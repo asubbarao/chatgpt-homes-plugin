@@ -5,14 +5,11 @@ CREATE OR REPLACE MACRO miles_between(lat1, lon1, lat2, lon2) AS
   3958.8 * 2 * asin(sqrt(pow(sin(radians(lat2 - lat1) / 2), 2) + cos(radians(lat1)) * cos(radians(lat2)) * pow(sin(radians(lon2 - lon1) / 2), 2)));
 
 -- '15101 Royal Creek Drive' and '15101 Royal Creek Dr.' are both '15101royalcreekdr'.
-CREATE OR REPLACE MACRO street_key(street) AS regexp_replace(list_reduce([
-    {'word': 'street', 'short': 'st'}, {'word': 'drive', 'short': 'dr'}, {'word': 'road', 'short': 'rd'}, {'word': 'avenue', 'short': 'ave'},
-    {'word': 'boulevard', 'short': 'blvd'}, {'word': 'lane', 'short': 'ln'}, {'word': 'parkway', 'short': 'pkwy'}, {'word': 'court', 'short': 'ct'},
-    {'word': 'place', 'short': 'pl'}, {'word': 'circle', 'short': 'cir'}, {'word': 'highway', 'short': 'hwy'}, {'word': 'trail', 'short': 'trl'},
-    {'word': 'north', 'short': 'n'}, {'word': 'south', 'short': 's'}, {'word': 'east', 'short': 'e'}, {'word': 'west', 'short': 'w'},
-    {'word': 'apt|unit|suite|ste', 'short': ''}],
-  lambda done, next: {'word': regexp_replace(done.word, concat('\b(', next.word, ')\b'), next.short, 'g'), 'short': ''},
-  {'word': lower(street), 'short': ''}).word, '[^a-z0-9]', '', 'g');
+CREATE OR REPLACE MACRO street_key(street) AS array_to_string(list_transform(
+  string_split(regexp_replace(lower(street), '[^a-z0-9 ]', '', 'g'), ' '),
+  lambda word: coalesce(MAP {'street': 'st', 'drive': 'dr', 'road': 'rd', 'avenue': 'ave', 'boulevard': 'blvd', 'lane': 'ln', 'parkway': 'pkwy',
+                             'court': 'ct', 'place': 'pl', 'circle': 'cir', 'highway': 'hwy', 'trail': 'trl', 'terrace': 'ter',
+                             'north': 'n', 'south': 's', 'east': 'e', 'west': 'w', 'apt': '', 'unit': '', 'suite': '', 'ste': ''}[word], word)), '');
 
 -- Filled by db/4_map.sql for places whose sites give no location. A row with no location is an address nobody could place.
 CREATE TABLE IF NOT EXISTS geocodes (address_key VARCHAR PRIMARY KEY, latitude DOUBLE, longitude DOUBLE, looked_up_at TIMESTAMPTZ);

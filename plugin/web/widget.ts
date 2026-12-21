@@ -19,7 +19,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", ...ch
 
 const number = (n: number) => n.toLocaleString("en-US");
 const range = (low: number, high: number | null, say = number) => high !== null && high !== low ? `${say(low)} to ${say(high)}` : say(low);
-const price = (h: Home) => h.price_usd === null ? "Price not known"
+const sold = (h: Home) => h.last_sold_usd === null ? "" : `, last sold for $${number(h.last_sold_usd)}${h.last_sold_date ? ` in ${h.last_sold_date.slice(0, 4)}` : ""}`;
+const price = (h: Home) => h.status === "not_listed" ? `Not on the market${sold(h)}` : h.price_usd === null ? "Price not known"
   : `${range(h.price_usd, h.price_max_usd, (n) => `$${number(n)}`)}${h.price_kind === "rent_monthly" ? " a month" : ""}`;
 const beds = (h: Home) => h.bedrooms === null ? null
   : h.bedrooms_max !== null && h.bedrooms_max !== h.bedrooms ? `${h.bedrooms === 0 ? "studio" : h.bedrooms} to ${h.bedrooms_max} bed`
@@ -39,6 +40,7 @@ function check(c: Home["criteria"][number]) {
 }
 
 function listing(h: Home) {
+  if (!h.listed_on.length) return el("span", "", "From public home records (RealEstateDataset.com)");
   const links = h.listed_on.map(({ source, url }) => {
     const name = SITES[source] ?? source;
     if (!url.startsWith("https://")) return el("span", "", name);

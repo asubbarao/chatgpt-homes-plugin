@@ -3,6 +3,9 @@ import { DuckDBInstance, type DuckDBConnection, type DuckDBValue } from "@duckdb
 import { z } from "zod";
 import { siteLoader, type Load } from "./loader.js";
 
+// How long a search waits for sources that are still answering before it replies with what it has.
+const WAIT_MS = Number(process.env.SEARCH_WAIT_MS ?? 6000);
+
 // What people ask for, and how listing sites word it. Sites use hundreds of phrasings for the same thing.
 const FEATURES = {
   pets_allowed: "pet[- ]?friendly|pets? (allowed|welcome|ok)|dogs? (allowed|ok)|cats? (allowed|ok)|(dog|bark|pet) parks?",
@@ -58,7 +61,7 @@ export const areaShape = {
   city: z.string().min(1).describe("City to search, e.g. Austin. If they gave only a ZIP code, the city it is in."),
   state: z.string().length(2).describe("Two-letter state code."),
   zip_code: z.string().regex(/^\d{5}$/).optional().describe("Only homes in this ZIP code."),
-  looking_to: z.enum(["rent", "buy"]),
+  looking_to: z.enum(["rent", "buy", "any"]).describe("rent or buy: only homes a listing site shows for that today. any: every home on record in the area, listed or not; ones not on the market have no price."),
 };
 const area = z.object(areaShape);
 export type Area = z.infer<typeof area>;
@@ -74,7 +77,7 @@ export const home = z.object({
   source: z.string(),
   source_url: z.string().nullable(),
   as_of: z.string(),
-  status: z.string().nullable(),
+  status: z.string().nullable().describe("for_rent, for_sale, or not_listed: on record but no listing site we read shows it."),
   building_name: z.string().nullable(),
   unit: z.string().nullable(),
   address: z.string().nullable(),
@@ -96,6 +99,8 @@ export const home = z.object({
   price_max_usd: z.number().nullable(),
   price_kind: z.string().nullable(),
   price_includes_fees: z.boolean().nullable(),
+  last_sold_usd: z.number().nullable(),
+  last_sold_date: z.string().nullable(),
   photo_url: z.string().nullable(),
   features: z.array(z.string()),
   miles_away: z.number().nullable(),
@@ -177,7 +182,7 @@ function checkedHomes(criteria: Criterion[], asked: Wants, where: string, whereV
       SELECT home_id, source, source_url, strftime(fetched_at, '%Y-%m-%d') AS as_of, status,
              building_name, unit, address, city, state, zip_code, latitude, longitude, property_type,
              bedrooms, bedrooms_max, bathrooms, bathrooms_max, sqft, sqft_max, lot_sqft, year_built,
-             price_usd, price_max_usd, price_kind, price_includes_fees, photo_url,
+             price_usd, price_max_usd, price_kind, price_includes_fees, last_sold_usd, strftime(last_sold_date, '%Y-%m-%d') AS last_sold_date, photo_url,
              features, nearby, listed_on, place_id,
              ${near ? `round(${MILES}, 2)` : "NULL::DOUBLE"} AS miles_away,
              [${criteria.map((c) => `(${c.sql})::BOOLEAN`).join(", ")}]::BOOLEAN[] AS checks
@@ -193,8 +198,6 @@ function checkedHomes(criteria: Criterion[], asked: Wants, where: string, whereV
 const passes = (criteria: Criterion[], skip?: number) =>
   criteria.flatMap((c, i) => (c.must_have && i !== skip ? [`checks[${i + 1}] IS DISTINCT FROM false`] : [])).join(" AND ") || "true";
 
-const MAP_WAIT_MS = 30_000;
-
 function detail(criterion: Criterion, row: Record<string, any>): string | null {
   const nearest = criterion.nearby && row.nearby.find((n: { kind: string }) => n.kind === criterion.nearby);
   return nearest ? `${nearest.name ?? "unnamed"}, ${nearest.miles} mi` : null;
@@ -205,6 +208,8 @@ export type SearchResult = {
   total_matches: number;
   homes_in_area: number;
   if_you_drop: { ask: string; homes: number }[];
+  still_loading: string[];
+  could_not_read: string[];
 };
 
 export class Homes {
@@ -213,7 +218,7 @@ export class Homes {
   // `live` reads listing sites when a city is asked for; without it only the homes already in the file are searched.
   static async open(path: string, live = false): Promise<Homes> {
     const instance = await DuckDBInstance.create(path);
-    return new Homes(await instance.connect(), live ? await siteLoader(await instance.connect()) : undefined);
+    return new Homes(await instance.connect(), live ? await siteLoader(instance) : undefined);
   }
 
   run(sql: string) {
@@ -236,13 +241,14 @@ export class Homes {
   }
 
   async search(where: Area, asked: Wants, limit: number): Promise<SearchResult> {
-    const load = this.load?.(where.city, where.state, where.looking_to === "rent" ? "rent" : "sale");
-    await load?.listings;
-    // A slow or failed map leaves distances not known; it never holds up the homes for long.
-    if (asked.near || asked.nearby?.length) await Promise.race([load?.map.catch(() => undefined), new Promise((done) => setTimeout(done, MAP_WAIT_MS))]);
+    const wantsMap = Boolean(asked.nearby?.length);
+    const loading = this.load?.(where, where.looking_to === "buy" ? "sale" : where.looking_to, wantsMap);
+    // Sources answer side by side. Whatever is not in by then is named in the reply and arrives for the next search.
+    if (loading) await Promise.race([loading.ready, new Promise((done) => setTimeout(done, WAIT_MS))]);
     const criteria = criteriaFor(asked);
-    const places = ["status = ?", "lower(city) = lower(?)", "state = upper(?)"];
-    const placeValues: DuckDBValue[] = [where.looking_to === "rent" ? "for_rent" : "for_sale", where.city, where.state];
+    const places = ["lower(city) = lower(?)", "state = upper(?)"];
+    const placeValues: DuckDBValue[] = [where.city, where.state];
+    if (where.looking_to !== "any") { places.push("status = ?"); placeValues.push(where.looking_to === "rent" ? "for_rent" : "for_sale"); }
     if (where.zip_code) { places.push("zip_code = ?"); placeValues.push(where.zip_code); }
     const checked = checkedHomes(criteria, asked, places.join(" AND "), placeValues);
     const candidates = `WITH candidates AS (${checked.sql})`;
@@ -251,8 +257,8 @@ export class Homes {
     const [totals] = await this.query(
       `${candidates} SELECT ${count("true")} AS homes_in_area, ${count(passes(criteria))} AS total_matches,
          [${musts.map((i) => count(passes(criteria, i))).join(", ")}]::INTEGER[] AS without FROM candidates`, checked.values);
-    // Fewest unknowns first, then most wishes met, then nearest, then cheapest. A place shows its best home.
-    const order = `len(list_filter([${musts.map((i) => `checks[${i + 1}]`).join(", ")}]::BOOLEAN[], lambda c: c IS NULL)),
+    // On the market first, then fewest unknowns, most wishes met, nearest, cheapest. A place shows its best home.
+    const order = `status = 'not_listed', len(list_filter([${musts.map((i) => `checks[${i + 1}]`).join(", ")}]::BOOLEAN[], lambda c: c IS NULL)),
       len(list_filter(checks, lambda c: c)) DESC, miles_away NULLS LAST, price_usd NULLS LAST, home_id`;
     const found = await this.query(
       `${candidates} SELECT * FROM candidates WHERE ${passes(criteria)}
@@ -266,6 +272,8 @@ export class Homes {
         .map((i, n) => ({ ask: criteria[i]!.ask, homes: Number(totals!.without[n]) }))
         .filter((drop) => drop.homes > 0)
         .sort((a, b) => b.homes - a.homes),
+      still_loading: loading?.pending() ?? [],
+      could_not_read: loading?.failed() ?? [],
     };
   }
 
@@ -275,10 +283,5 @@ export class Homes {
     const checked = checkedHomes(criteria, asked, `home_id IN (${ids.map(() => "?").join(", ")})`, ids);
     const found = new Map((await this.query(checked.sql, checked.values)).map((row) => [row.home_id, this.toHome(row, criteria)]));
     return ids.flatMap((id) => found.get(id) ?? []);
-  }
-
-  async coverage(): Promise<string[]> {
-    const rows = await this.query("SELECT DISTINCT city || ', ' || state AS place FROM homes WHERE city IS NOT NULL ORDER BY 1 LIMIT 50");
-    return rows.map((row) => row.place);
   }
 }

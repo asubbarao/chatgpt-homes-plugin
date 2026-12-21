@@ -2,7 +2,11 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { DuckDBInstance } from "@duckdb/node-api";
 import { Homes, type SearchResult } from "../src/homes.js";
+import { readRecords } from "../src/loader.js";
 import { createServer } from "../src/server.js";
 
 // Made-up homes in a made-up city. No listing-site data belongs in this repo.
@@ -23,12 +27,14 @@ beforeAll(async () => {
   homes = await Homes.open(":memory:");
   const sql = (file: string) => readFileSync(`../db/${file}`, "utf8");
   await homes.run("CREATE MACRO dispatch(stmt) AS {'status': 200, 'error': NULL}"); // the real one needs quackapi
+  await homes.run(sql("1_landed.sql"));
   await homes.run(sql("2_listings.sql"));
   await homes.run(`INSERT INTO listings BY NAME SELECT *, split_part(home_id, ':', 1) AS source, 'https://' || home_id AS source_url, 'for_rent' AS status,
     CASE WHEN bedrooms_max > bedrooms THEN 'building' ELSE 'unit' END AS listing_level,
     'Testville' AS city, 'TX' AS state, 'rent_monthly' AS price_kind, TIMESTAMPTZ '2026-12-21 12:00:00+00' AS fetched_at
     FROM (VALUES ${ROWS}) t(${COLUMNS})`);
   await homes.run(sql("3_places.sql"));
+  await homes.run(sql("sources/records.sql"));
   // Stands in for 4_map.sql and 5_nearby.sql, which need the network and the spatial extension.
   await homes.run(`CREATE TABLE point_areas AS SELECT -98 AS west, 29.9 AS south, -96 AS east, 30.1 AS north;
     CREATE TABLE place_nearby AS SELECT place_id, [{'kind': 'school', 'name': 'Test School', 'miles': 0.4::DOUBLE}] AS nearby
@@ -110,7 +116,7 @@ test("no matches says which requirement to loosen", async () => {
 
 test("a city not on file is said plainly", async () => {
   const result = await call("search_homes", { city: "Nowhere", state: "TX", looking_to: "rent" });
-  expect((result.content as { text: string }[])[0]!.text).toContain("No homes on file to rent in Nowhere, TX. Places on file: Testville, TX");
+  expect((result.content as { text: string }[])[0]!.text).toContain("No homes to rent found in Nowhere, TX");
 });
 
 test("quotes in what people type are data, not SQL", async () => {
@@ -133,4 +139,44 @@ test("every tool declares all three hints, and only show and compare draw the wi
   expect(drawing.map((t) => t.name).sort()).toEqual(["compare_homes", "show_homes"]);
   const { contents } = await client.readResource({ uri: "ui://homes/v1.html" });
   expect(contents[0]!.mimeType).toBe("text/html;profile=mcp-app");
+});
+
+// Home records arrive as files per ZIP code and per county. These stand in for the real ones.
+test("records land whole, whatever fields a file has, and merge with the listings", async () => {
+  const folder = mkdtempSync(`${tmpdir()}/records-`);
+  const sources = { records: folder, places: `${folder}/places.txt` };
+  const db = await (await DuckDBInstance.create(":memory:")).connect();
+  const load = new Homes(db);
+  await load.run("CREATE MACRO dispatch(stmt) AS {'status': 200, 'error': NULL}");
+  for (const file of ["1_landed.sql", "2_listings.sql", "3_places.sql", "sources/records.sql"]) await load.run(readFileSync(`../db/${file}`, "utf8"));
+  // The ZIP file has a field nobody has seen before and lacks the sale fields; the county file is the usual shape.
+  await load.run(`COPY (SELECT 'r1' AS id, '1 Test Street' AS street, NULL::VARCHAR AS unit, 'Testville' AS city, 'TX' AS state, '00001' AS zip, 30.0 AS lat, -97.0 AS lng,
+      'single_family' AS property_type, 3 AS beds, 2.5 AS baths, 1800 AS sqft, 1975 AS year_built, true AS garage, 'gas' AS brand_new_field) TO '${folder}/zip=00001.parquet';
+    COPY (SELECT * FROM (VALUES ('r2', '9 Far Rd', 'Testville', 'TX', '00003', 4, 3.0, 2400, 2019, true, 410000, DATE '2021-05-01'),
+                                ('r3', '5 Other Rd', 'Elsewhere', 'TX', '00009', 2, 1.0, 900, 1950, NULL, NULL, NULL))
+      t(id, street, city, state, zip, beds, baths, sqft, year_built, pool, last_sold_price, last_sold_date)) TO '${folder}/county=48001.parquet';
+    COPY (SELECT 'TX' AS STATE, '48' AS STATEFP, '001' AS COUNTYFP, 'Test County' AS COUNTYNAME, 'Testville city' AS PLACENAME) TO '${folder}/places.txt' (DELIMITER '|', HEADER)`);
+  await readRecords(db, { city: "Testville", state: "TX", zip_code: "00001" }, sources);
+  await readRecords(db, { city: "testville", state: "tx" }, sources);
+  await readRecords(db, { city: "testville", state: "tx" }, sources); // fresh: reads nothing again
+  await expect(readRecords(db, { city: "Nowhere", state: "TX" }, sources)).rejects.toThrow("no place called Nowhere");
+  expect(await load.query("SELECT DISTINCT record_id, year_built, features, last_sold_usd FROM records ORDER BY 1")).toEqual([
+    { record_id: "r1", year_built: 1975, features: ["Garage"], last_sold_usd: null },
+    { record_id: "r2", year_built: 2019, features: ["Pool"], last_sold_usd: 410000 },
+  ]);
+  expect(await load.query("SELECT fact.brand_new_field::VARCHAR AS kept FROM landed WHERE fact.id::VARCHAR = 'r1'")).toEqual([{ kept: "gas" }]);
+
+  // One listing site shows r1's address for sale with no year or size; the record fills them in.
+  await load.run(`INSERT INTO listings BY NAME SELECT 's:1' AS home_id, 's' AS source, 'https://s/1' AS source_url, now() AS fetched_at, 'for_sale' AS status,
+      'unit' AS listing_level, '1 Test St.' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 350000 AS price_usd, 'list' AS price_kind`);
+  await load.run(readFileSync("../db/3_places.sql", "utf8"));
+  await load.run("CREATE TABLE point_areas (west DOUBLE, south DOUBLE, east DOUBLE, north DOUBLE); CREATE TABLE place_nearby (place_id VARCHAR, nearby STRUCT(kind VARCHAR, name VARCHAR, miles DOUBLE)[])");
+  await load.run(readFileSync("../db/6_homes.sql", "utf8"));
+  const everything = await load.search({ city: "Testville", state: "TX", looking_to: "any" }, { must_have: { min_bedrooms: 3 } }, 10);
+  expect(everything.homes.map((h) => [h.home_id, h.status, h.price_usd, h.year_built, h.bedrooms, h.last_sold_usd])).toEqual([
+    ["s:1", "for_sale", 350000, 1975, 3, null],
+    ["record:r2", "not_listed", null, 2019, 4, 410000],
+  ]);
+  const forSale = await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, {}, 10);
+  expect(forSale.homes.map((h) => h.home_id)).toEqual(["s:1"]);
 });
