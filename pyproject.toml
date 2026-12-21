@@ -1,0 +1,6 @@
+[project]
+name = "chatgpt-home-search"
+version = "0.1.0"
+description = "A US home search tool for ChatGPT"
+requires-python = ">=3.11"
+dependencies = ["mcp>=1.20,<2"]
