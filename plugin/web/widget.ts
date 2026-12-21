@@ -31,20 +31,23 @@ const facts = (h: Home) => [
 const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", ") || [h.city, h.state].filter(Boolean).join(", ");
 const place = (h: Home) => h.building_name ?? street(h);
 const SITES: Record<string, string> = { zumper: "Zumper", apartmentlist: "Apartment List" };
-const site = (h: Home) => SITES[h.source] ?? h.source;
 
 function check(c: Home["criteria"][number]) {
   const mark = el("span", "", `${MARK[c.result]} `);
   mark.setAttribute("aria-hidden", "true");
-  return el("span", c.result, mark, `${SAID[c.result]}: ${c.ask}`);
+  return el("span", c.result, mark, `${SAID[c.result]}: ${c.ask}${c.detail ? ` (${c.detail})` : ""}`);
 }
 
 function listing(h: Home) {
-  if (!h.source_url?.startsWith("https://")) return el("span", "", `From ${site(h)}`);
-  const link = el("a", "", `See it on ${site(h)}`);
-  link.href = h.source_url;
-  link.addEventListener("click", (event) => { event.preventDefault(); void app.openLink({ url: h.source_url! }); });
-  return link;
+  const links = h.listed_on.map(({ source, url }) => {
+    const name = SITES[source] ?? source;
+    if (!url.startsWith("https://")) return el("span", "", name);
+    const link = el("a", "", name);
+    link.href = url;
+    link.addEventListener("click", (event) => { event.preventDefault(); void app.openLink({ url }); });
+    return link;
+  });
+  return el("span", "", "See it on ", ...links.flatMap((link, i) => (i ? [" and ", link] : [link])));
 }
 
 function row(h: Home) {

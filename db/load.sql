@@ -1,9 +1,12 @@
--- Everything the plugin server needs to read listing sites. It then calls save_page for each row of
--- due_pages and refresh_source for each site (plugin/src/loader.ts).
+-- Set up every layer. The plugin server runs this at start (plugin/src/loader.ts). Run from the repo folder.
 .read db/setup.sql
 .read db/web.sql
-.read db/raw_pages.sql
-.read db/city_pages.sql
+.read db/1_raw.sql
+.read db/sources/pages.sql
 .read db/sources/zumper.sql
 .read db/sources/apartmentlist.sql
-.read db/homes.sql
+.read db/2_listings.sql
+.read db/3_places.sql
+.read db/4_map.sql
+.read db/5_nearby.sql
+.read db/6_homes.sql

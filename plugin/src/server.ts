@@ -6,7 +6,7 @@ import { z } from "zod";
 import { areaShape, home, wantsShape, type Homes } from "./homes.js";
 
 const WIDGET_URI = "ui://homes/v1.html";
-const INSTRUCTIONS = `Finds US homes to rent or buy. Call search_homes, choose the homes that best fit, then call show_homes with their ids. When the person changes anything, call search_homes again with the full set of requirements, not only the change. Tell them what is not_known; never present it as met. Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
+const INSTRUCTIONS = `Finds US homes to rent or buy. Call search_homes, choose the homes that best fit, then call show_homes with their ids. When the person changes anything, call search_homes again with the full set of requirements, not only the change. Use nearby for schools, stations, parks, groceries and hospitals: it works even when no listing mentions them. Tell them what is not_known; never present it as met. Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const homeIds = (min: number, max: number) => z.array(z.string()).min(min).max(max).describe("home_id values from search_homes, best first.");
@@ -29,14 +29,13 @@ export function createServer(homes: Homes): McpServer {
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { "openai/toolInvocation/invoking": "Searching homes…", "openai/toolInvocation/invoked": "Homes searched" },
   }, async ({ city, state, zip_code, looking_to, limit, ...asked }) => {
-    if (looking_to === "buy") return problem("Homes for sale are not available yet, only rentals. Say so, and offer to look for a rental.");
     const result = await homes.search({ city, state, zip_code, looking_to }, asked, limit);
     const place = `${city}, ${state}${zip_code ? ` ${zip_code}` : ""}`;
     const text = result.homes_in_area === 0
       ? `No homes on file to ${looking_to} in ${place}. Places on file: ${(await homes.coverage()).join("; ") || "none yet"}.`
       : result.total_matches === 0
-        ? `None of the ${result.homes_in_area} buildings in ${place} fit everything. if_you_drop lists how many fit without each requirement.`
-        : `${result.total_matches} of ${result.homes_in_area} buildings in ${place} fit. Returned the best ${result.homes.length}. A home with a price range is a whole building: say the price depends on the unit.`;
+        ? `None of the ${result.homes_in_area} places in ${place} fit everything. if_you_drop lists how many fit without each requirement.`
+        : `${result.total_matches} of ${result.homes_in_area} places in ${place} fit. Returned the best ${result.homes.length}. A home with a price range is a whole building: say the price depends on the unit.`;
     return { structuredContent: result, content: [{ type: "text", text }] };
   });
 

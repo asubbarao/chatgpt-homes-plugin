@@ -21,10 +21,10 @@ So there are three pieces: **a scraper** that reads many sites, **a table** that
 | Piece | Where | State on 2026-12-21 |
 |---|---|---|
 | Plugin server, five tools except `get_area`, list and compare views | `plugin/` | Built. Answers from real Austin and Raleigh rentals. Not yet connected to ChatGPT |
-| Scraper | `db/` | Works for rentals from Zumper and Apartment List |
-| Plugin starts the scraper by itself | `plugin/src/loader.ts` | Written, not yet run against the live sites |
-| Homes for sale | | No working source yet |
-| Map view, `get_area` | | After that |
+| Raw, clean and merge layers | `db/1` to `db/3` | Built. Run on 286 real listings |
+| Map layer | `db/4`, `db/5` | Written. Not yet run: it needs the network |
+| Reading sites when someone asks | `plugin/src/loader.ts` | Written. Not yet run against the live sites |
+| Homes for sale | | Readable on three sites, not yet added |
 
 ## 2. How a ChatGPT plugin works
 
@@ -103,7 +103,7 @@ This is OpenAI's [tools step](https://developers.openai.com/plugins/plan/tools).
 
 | Tool | Use it when | Main inputs | Gives back | Shows UI |
 |---|---|---|---|---|
-| `search_homes` | The person describes homes they want, or changes a search | `area`, `looking_to` (rent, buy, either), `must_have`, `nice_to_have`, `near`, `other_wishes` | Up to 50 homes with met / missed / not known, the total, and what to loosen if nothing fits | No |
+| `search_homes` | The person describes homes they want, or changes a search | `city`, `state`, `looking_to` (rent, buy), `must_have`, `nice_to_have`, `near` (a named place), `nearby` (a school, station, park, grocery or hospital), `other_wishes` | Up to 25 homes with met / missed / not known, the total, and what to loosen if nothing fits | No |
 | `get_home` | They ask about one home | `home_id` | Everything we hold on it, with source and date | No |
 | `get_area` | They ask what is nearby or whether a price is normal | `home_id` or `zip_code` | Parks, groceries and transit by distance; typical rent and value | No |
 | `show_homes` | Results are ready to show | `home_ids`, the same criteria, `view` (list or map) | The homes, drawn | **Yes** |
@@ -119,7 +119,8 @@ A `search_homes` call for the Austin request in section 1:
   "looking_to": "rent",
   "must_have": { "max_price_usd": 2400, "min_bedrooms": 2 },
   "near": { "label": "downtown Austin", "latitude": 30.267, "longitude": -97.743, "max_miles": 2 },
-  "other_wishes": ["pets allowed"]
+  "nearby": [{ "kind": "train_station", "max_miles": 1 }],
+  "other_wishes": ["quiet street"]
 }
 ```
 
@@ -134,7 +135,8 @@ One home in the answer (made-up values):
   "criteria": [
     { "ask": "up to $2,400", "result": "met" },
     { "ask": "within 2 mi of downtown Austin", "result": "met" },
-    { "ask": "pets allowed", "result": "not_known" }
+    { "ask": "train station within 1 mi", "result": "met", "detail": "Example Station, 0.4 mi" },
+    { "ask": "quiet street", "result": "not_known" }
   ],
   "source": "Example site", "as_of": "2026-12-21"
 }
@@ -168,29 +170,59 @@ The clickable version of this flow is the next step after this document.
 
 alok chose this on 2026-12-21: our own scraper, reading many sites, as the core of the plugin.
 
-**One small piece per site.** Each site has its own file in `db/sources/` that turns its page into our common columns. If a site changes its layout, one file breaks and the others keep working. Adding a site means adding a file.
+### The layers
 
-**Read, save, then parse.** Every page is saved exactly as it arrived before anything reads it. Building and testing run on the saved pages, so development uses no live requests.
+```mermaid
+flowchart TB
+  Z[Zumper] & A[Apartment List] & X[more sites] -->|web_fetch| R["1. RAW<br/>every page, untouched<br/>split by site and day"]
+  R -->|one parser per site| L["2. CLEAN: listings<br/>same columns for every site<br/>each row dated"]
+  L -->|same address, or same spot| P["3. MERGE: places<br/>one row per real place<br/>with every site's facts"]
+  O["Overture Maps<br/>schools, stations, parks,<br/>groceries, hospitals"] --> M["4. MAP: points<br/>latitude and longitude"]
+  P --> H["HOMES<br/>what ChatGPT searches"]
+  M -->|joined by distance| H
+```
 
-**On demand, at most once a day per city.** A search for a city whose pages are older than 24 hours triggers a new read. Every home carries the date it was read.
+| Layer | What it holds | Why |
+|---|---|---|
+| **1. Raw** | Each page exactly as it came, in `data/raw/source=zumper/day=2026-12-21/` | Every site has its own shape, so nothing is forced into columns here. If a parser is wrong, we fix it and rerun it on the saved page with no new request |
+| **2. Clean** | `listings`: one row per listing per site, all with the same columns and a `fetched_at` time | This is where different schemas become one. `fetched_at` says how recent each row is |
+| **3. Merge** | `places`: one row per real building or house | No site has everything. Each place gets the union of what all of them say |
+| **4. Map** | `points`: schools, train stations, parks, groceries and hospitals, with their locations | "Near a train station" works even if no listing says so |
+| **Homes** | Listings with their gaps filled from layers 3 and 4 | The only table the plugin searches |
 
-**The same home on two sites shows once.** We match on address, ZIP and bedrooms, and keep the copy with a photo and the most facts.
+**Your example, worked through.** Site A says a home costs $2,000 and gives its location. Site B lists the same home and says it has a garage. Neither mentions a station. Layer 3 sees one address and puts price, location and garage on one place. Layer 4 measures from that location to the nearest station. A search for "garage, near a train" then finds it, and the answer names the station and the distance.
 
-**What each site did on 2026-12-21** (one plain request each, from alok's Mac)
+**How we decide two listings are the same place.** Same ZIP code, and one of:
 
-| Site | Result |
+- the same address once "Drive" and "Dr." are treated alike
+- the same building name
+- the same numbers in the address, within 0.05 miles, with a street spelled nearly the same
+
+Different unit numbers are different homes. On the first 286 listings this found 138 places, four of them on both sites. A home in the wrong merge would show another home's facts, so the rules lean towards keeping two apart.
+
+**What is never merged.** Price and bedrooms stay with the listing that gave them. When sites disagree on price, the home shows each site's price and link.
+
+**Homes with no location.** Apartment List gives addresses but no coordinates. We look those up in one batch with the US Census geocoder, which is free.
+
+**How recent.** A search for a city whose pages are over 24 hours old reads them again first. A listing its site no longer shows is removed.
+
+**One parser per site.** Each is a file in `db/sources/`. If a site changes, its parser fails alone, that site keeps the listings it had, and the rest update. `db/sources/README.md` has the steps for adding a site.
+
+### What each site did on 2026-12-21
+
+One plain request each to a city page, from alok's Mac.
+
+| Result | Sites |
 |---|---|
-| Zumper | Works. 25 buildings a page, with price ranges, location, photos and amenities |
-| Apartment List | Works. About 45 buildings a page with up to three priced units each, photos and six amenities. No map location, baths or size |
-| Zillow, Trulia, HotPads, Movoto | Refused the city page (403) |
-| Compass | Bot check, empty page |
-| Redfin, Rent.com, Apartments.com, Homes.com | Refused even `robots.txt` (429 or 403) |
-| Realtor.com, HUD Homestore | `robots.txt` disallows everything |
-| Craigslist | Not tried: its [terms](https://www.craigslist.org/about/terms.of.use/en) set damages of $3,000 a day |
+| **Rentals, in use** | Zumper, Apartment List |
+| **Homes for sale, readable** | Xome (48 on a page), Coldwell Banker (32), FSBO.com (30) |
+| **Rentals, readable** | Rentable (30 buildings). Uloop too, but its prices are unclear, so it is left out |
+| **Refused us** | Zillow, Redfin, Trulia, HotPads, Movoto, Compass, Apartments.com, Homes.com, Rent.com, RE/MAX, Keller Williams, BHHS, Estately, Point2Homes, Houzeo, PropertyShark, LandWatch, Dwellsy, Rentals.com, RentCafe, Furnished Finder, Auction.com, Rocket Homes |
+| **`robots.txt` says no** | Realtor.com, HUD Homestore, HomeFinder |
+| **No usable homes on the page** | Century 21, ERA, ForSaleByOwner, eXp, USDA |
+| **Not tried** | Craigslist: its [terms](https://www.craigslist.org/about/terms.of.use/en) set damages of $3,000 a day |
 
-So rentals work and homes for sale have no source yet. We read the first three pages per site and city. That is a sample, not every listing.
-
-**Ranges.** Zumper lists a building as a range, such as 1 to 3 beds at $1,775 to $3,028, without saying which price goes with which size. If the budget falls inside the range, the price counts as "not known", never as met.
+**Ranges.** Some sites list a building as a range, such as 1 to 3 beds at $1,775 to $3,028, without saying which price goes with which size. If the budget falls inside the range, the price counts as "not known", never as met.
 
 **Limits we keep**
 
@@ -199,7 +231,7 @@ So rentals work and homes for sale have no source yet. We read the first three p
 - No agent or owner names, phones or emails. Each home links back to the page it came from.
 - Saved pages and the database stay out of the repo.
 
-**The risk being taken.** Zillow's terms [ban scraping](https://conductatlas.com/platform/zillow/zillow-terms-of-use/provision/CA-P-032398/prohibition-on-automated-scraping-and-queries/), and other sites' terms may too. OpenAI's [guideline 3.5](https://developers.openai.com/plugins/plugin-guidelines) bars it for plugins in its public directory. This is a take-home that isn't being submitted there. Publishing it would mean replacing the scraped sources with licensed ones, which the one-file-per-site design allows.
+**The risk being taken.** Xome, Coldwell Banker, FSBO.com and Rentable all forbid automated collection in their terms, and so does Zillow. We have not read Zumper's or Apartment List's terms. OpenAI's [guideline 3.5](https://developers.openai.com/plugins/plugin-guidelines) bars unauthorised scraping for plugins in its public directory. This is a small take-home demo that isn't being submitted there. Publishing it would mean replacing these sources with licensed ones, which only touches layer 1 and one parser per source.
 
 ## 7. Architecture
 
@@ -223,7 +255,7 @@ flowchart LR
 | SDK versions | `@modelcontextprotocol/sdk` 1.x with `ext-apps` pinned to `~1.7.5` | Matches OpenAI's samples, so their code works as written. A plain install pulls two versions that don't work together, so the pin matters |
 | Database | DuckDB, running inside the TypeScript server | One process to run and host. The old draft put QuackAPI between them, which only added a hop for the plugin |
 | Scraper | DuckDB SQL with `shellfs`, `webbed`, `html_query` and QuackAPI's `selfdispatch` | Your extensions, the same way the docs crawl was done |
-| Distance | Plain SQL | "Within 2 miles of downtown" |
+| Map distances | DuckDB's `spatial` extension | Matches every home to the points around it |
 | Widget | Plain TypeScript, MapLibre for the map | Standard choices, one bundled file |
 | Hosting | One container with a small disk and a permanent HTTPS address | The widget's web origin is derived from the server's exact URL, so the address has to be settled early |
 | `duckdb-mcp` | Not now | A second MCP layer between our server and the database adds a hop and no feature |

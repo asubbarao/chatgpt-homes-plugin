@@ -5,7 +5,7 @@
 CREATE OR REPLACE VIEW zumper_homes AS
 WITH pages AS (
   SELECT fetched_at, regexp_extract(body, '(?s)window\.__PRELOADED_STATE__ = (\{.*?\});\s*window\.__GIT_SHA__', 1) AS state
-  FROM raw_pages WHERE source = 'zumper' AND kind = 'rent' AND status = 200
+  FROM recent_pages WHERE source = 'zumper' AND kind = 'rent'
   QUALIFY row_number() OVER (PARTITION BY url ORDER BY fetched_at DESC) = 1
 ), listings AS (
   SELECT fetched_at, unnest(from_json(json_extract(state, '$.currentSearch.listables.listables'), '["JSON"]')) AS l

@@ -44,7 +44,11 @@ export const wantsShape = {
     latitude: z.number().min(-90).max(90),
     longitude: z.number().min(-180).max(180),
     max_miles: z.number().positive().max(100),
-  }).optional().describe("A place the home should be close to. Straight-line distance. Use a place the person named, never their own location."),
+  }).optional().describe("One named place the home should be close to. Straight-line distance. Use a place the person named, never their own location."),
+  nearby: z.array(z.object({
+    kind: z.enum(["school", "train_station", "park", "grocery", "hospital"]),
+    max_miles: z.number().positive().max(5).default(1),
+  })).optional().describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance."),
   other_wishes: z.array(z.string()).max(10).optional().describe("Anything else they asked for that no other field covers, in their words, e.g. 'quiet street'. Reported as not_known, so nothing they asked for is lost."),
 };
 const wants = z.object(wantsShape);
@@ -63,6 +67,7 @@ export const criterionResult = z.object({
   ask: z.string(),
   result: z.enum(["met", "missed", "not_known"]),
   must_have: z.boolean(),
+  detail: z.string().nullable(),
 });
 export const home = z.object({
   home_id: z.string(),
@@ -94,20 +99,24 @@ export const home = z.object({
   photo_url: z.string().nullable(),
   features: z.array(z.string()),
   miles_away: z.number().nullable(),
+  nearby: z.array(z.object({ kind: z.string(), name: z.string().nullable(), miles: z.number() })),
+  listed_on: z.array(z.object({ source: z.string(), url: z.string(), price_usd: z.number().nullable(), price_max_usd: z.number().nullable(), as_of: z.string() })),
   criteria: z.array(criterionResult),
 });
 export type Home = z.infer<typeof home>;
 
-type Criterion = { ask: string; must_have: boolean; sql: string; values: DuckDBValue[] };
+type Criterion = { ask: string; must_have: boolean; sql: string; values: DuckDBValue[]; nearby?: string };
 
 const money = (n: number) => `$${n.toLocaleString("en-US")}`;
 
 // A missing fact makes a comparison NULL, which is exactly "not known". Some sites list a whole building
 // as a range. It has a home this large if its largest one is, but if only its cheapest home is in
 // budget we cannot tell whether that is the one they want, so that is "not known" too.
-const largest = (column: string) => `coalesce(${column}_max, ${column})`;
 function atLeast(ask: string, must_have: boolean, column: string, value: number): Criterion {
-  return { ask, must_have, sql: `${largest(column)} >= ?`, values: [value] };
+  return {
+    ask, must_have, values: [value, value],
+    sql: `CASE WHEN ${column} >= ? THEN true WHEN coalesce(${column}_max, ${column}) < ? THEN false WHEN listing_level = 'building' AND ${column} IS NOT NULL THEN true END`,
+  };
 }
 
 function requirementCriteria(asked: z.infer<typeof requirements> | undefined, must: boolean): Criterion[] {
@@ -141,7 +150,7 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
   return found;
 }
 
-const MILES = "3958.8 * 2 * asin(sqrt(pow(sin(radians(latitude - ?) / 2), 2) + cos(radians(?)) * cos(radians(latitude)) * pow(sin(radians(longitude - ?) / 2), 2)))";
+const MILES = "miles_between(latitude, longitude, ?::DOUBLE, ?::DOUBLE)";
 
 function criteriaFor(asked: Wants): Criterion[] {
   const near = asked.near;
@@ -149,8 +158,12 @@ function criteriaFor(asked: Wants): Criterion[] {
     ...requirementCriteria(asked.must_have, true),
     ...(near ? [{
       ask: `within ${near.max_miles} mi of ${near.label}`, must_have: true,
-      sql: `${MILES} <= ?`, values: [near.latitude, near.latitude, near.longitude, near.max_miles],
+      sql: `${MILES} <= ?`, values: [near.latitude, near.longitude, near.max_miles],
     }] : []),
+    ...(asked.nearby ?? []).map(({ kind, max_miles }) => ({
+      ask: `${kind.replaceAll("_", " ")} within ${max_miles} mi`, must_have: true, nearby: kind,
+      sql: "CASE WHEN map_known THEN coalesce(list_filter(nearby, lambda n: n.kind = ?)[1].miles <= ?, false) END", values: [kind, max_miles],
+    })),
     ...requirementCriteria(asked.nice_to_have, false),
     ...(asked.other_wishes ?? []).map((ask) => ({ ask, must_have: false, sql: "NULL::BOOLEAN", values: [] })),
   ];
@@ -165,12 +178,12 @@ function checkedHomes(criteria: Criterion[], asked: Wants, where: string, whereV
              building_name, unit, address, city, state, zip_code, latitude, longitude, property_type,
              bedrooms, bedrooms_max, bathrooms, bathrooms_max, sqft, sqft_max, lot_sqft, year_built,
              price_usd, price_max_usd, price_kind, price_includes_fees, photo_url,
-             coalesce(features, []) AS features,
+             features, nearby, listed_on, place_id,
              ${near ? `round(${MILES}, 2)` : "NULL::DOUBLE"} AS miles_away,
              [${criteria.map((c) => `(${c.sql})::BOOLEAN`).join(", ")}]::BOOLEAN[] AS checks
       FROM homes WHERE ${where}`,
     values: [
-      ...(near ? [near.latitude, near.latitude, near.longitude] : []),
+      ...(near ? [near.latitude, near.longitude] : []),
       ...criteria.flatMap((c) => c.values),
       ...whereValues,
     ],
@@ -180,6 +193,13 @@ function checkedHomes(criteria: Criterion[], asked: Wants, where: string, whereV
 const passes = (criteria: Criterion[], skip?: number) =>
   criteria.flatMap((c, i) => (c.must_have && i !== skip ? [`checks[${i + 1}] IS DISTINCT FROM false`] : [])).join(" AND ") || "true";
 
+const MAP_WAIT_MS = 30_000;
+
+function detail(criterion: Criterion, row: Record<string, any>): string | null {
+  const nearest = criterion.nearby && row.nearby.find((n: { kind: string }) => n.kind === criterion.nearby);
+  return nearest ? `${nearest.name ?? "unnamed"}, ${nearest.miles} mi` : null;
+}
+
 export type SearchResult = {
   homes: Home[];
   total_matches: number;
@@ -187,24 +207,20 @@ export type SearchResult = {
   if_you_drop: { ask: string; homes: number }[];
 };
 
-// One key per building, so a building on two sites, or with ten units, is one result: '12 Oak Drive' = '12 oak dr.'
-const STREET_WORDS = { street: "st", drive: "dr", road: "rd", avenue: "ave", boulevard: "blvd", lane: "ln", parkway: "pkwy", court: "ct", place: "pl", circle: "cir", highway: "hwy", north: "n", south: "s", east: "e", west: "w" };
-const shortAddress = Object.entries(STREET_WORDS).reduce((sql, [long, short]) => `regexp_replace(${sql}, '\\b${long}\\b', '${short}', 'g')`, "lower(address)");
-const BUILDING = `coalesce(regexp_replace(${shortAddress}, '[^a-z0-9]', '', 'g') || coalesce(zip_code, ''), home_id)`;
-
 export class Homes {
   constructor(private readonly db: DuckDBConnection, private readonly load?: Load) {}
 
-  static async open(path: string, setup?: string): Promise<Homes> {
+  // `live` reads listing sites when a city is asked for; without it only the homes already in the file are searched.
+  static async open(path: string, live = false): Promise<Homes> {
     const instance = await DuckDBInstance.create(path);
-    return new Homes(await instance.connect(), setup ? await siteLoader(await instance.connect(), setup) : undefined);
+    return new Homes(await instance.connect(), live ? await siteLoader(await instance.connect()) : undefined);
   }
 
   run(sql: string) {
     return this.db.run(sql);
   }
 
-  private async rows(sql: string, values: DuckDBValue[] = []): Promise<Record<string, any>[]> {
+  async query(sql: string, values: DuckDBValue[] = []): Promise<Record<string, any>[]> {
     return (await this.db.runAndReadAll(sql, values)).getRowObjectsJson() as Record<string, any>[];
   }
 
@@ -214,29 +230,33 @@ export class Homes {
       criteria: criteria.map((c, i) => ({
         ask: c.ask, must_have: c.must_have,
         result: row.checks[i] === null ? "not_known" : row.checks[i] ? "met" : "missed",
+        detail: detail(c, row),
       })),
     });
   }
 
   async search(where: Area, asked: Wants, limit: number): Promise<SearchResult> {
-    await this.load?.(where.city, where.state, where.looking_to === "rent" ? "rent" : "sale");
+    const load = this.load?.(where.city, where.state, where.looking_to === "rent" ? "rent" : "sale");
+    await load?.listings;
+    // A slow or failed map leaves distances not known; it never holds up the homes for long.
+    if (asked.near || asked.nearby?.length) await Promise.race([load?.map.catch(() => undefined), new Promise((done) => setTimeout(done, MAP_WAIT_MS))]);
     const criteria = criteriaFor(asked);
     const places = ["status = ?", "lower(city) = lower(?)", "state = upper(?)"];
     const placeValues: DuckDBValue[] = [where.looking_to === "rent" ? "for_rent" : "for_sale", where.city, where.state];
     if (where.zip_code) { places.push("zip_code = ?"); placeValues.push(where.zip_code); }
     const checked = checkedHomes(criteria, asked, places.join(" AND "), placeValues);
-    const candidates = `WITH candidates AS (SELECT *, ${BUILDING} AS building FROM (${checked.sql}))`;
-    const count = (condition: string) => `count(DISTINCT building) FILTER (WHERE ${condition})::INTEGER`;
+    const candidates = `WITH candidates AS (${checked.sql})`;
+    const count = (condition: string) => `count(DISTINCT place_id) FILTER (WHERE ${condition})::INTEGER`;
     const musts = criteria.flatMap((c, i) => (c.must_have ? [i] : []));
-    const [totals] = await this.rows(
+    const [totals] = await this.query(
       `${candidates} SELECT ${count("true")} AS homes_in_area, ${count(passes(criteria))} AS total_matches,
          [${musts.map((i) => count(passes(criteria, i))).join(", ")}]::INTEGER[] AS without FROM candidates`, checked.values);
-    // Fewest unknowns first, then most wishes met, then nearest, then cheapest. A building shows its best home.
+    // Fewest unknowns first, then most wishes met, then nearest, then cheapest. A place shows its best home.
     const order = `len(list_filter([${musts.map((i) => `checks[${i + 1}]`).join(", ")}]::BOOLEAN[], lambda c: c IS NULL)),
       len(list_filter(checks, lambda c: c)) DESC, miles_away NULLS LAST, price_usd NULLS LAST, home_id`;
-    const found = await this.rows(
+    const found = await this.query(
       `${candidates} SELECT * FROM candidates WHERE ${passes(criteria)}
-       QUALIFY row_number() OVER (PARTITION BY building ORDER BY ${order}) = 1 ORDER BY ${order} LIMIT ${limit}`, checked.values);
+       QUALIFY row_number() OVER (PARTITION BY place_id ORDER BY ${order}) = 1 ORDER BY ${order} LIMIT ${limit}`, checked.values);
     const total_matches = Number(totals!.total_matches);
     return {
       homes: found.map((row) => this.toHome(row, criteria)),
@@ -253,12 +273,12 @@ export class Homes {
   async byIds(ids: string[], asked: Wants = {}): Promise<Home[]> {
     const criteria = criteriaFor(asked);
     const checked = checkedHomes(criteria, asked, `home_id IN (${ids.map(() => "?").join(", ")})`, ids);
-    const found = new Map((await this.rows(checked.sql, checked.values)).map((row) => [row.home_id, this.toHome(row, criteria)]));
+    const found = new Map((await this.query(checked.sql, checked.values)).map((row) => [row.home_id, this.toHome(row, criteria)]));
     return ids.flatMap((id) => found.get(id) ?? []);
   }
 
   async coverage(): Promise<string[]> {
-    const rows = await this.rows("SELECT DISTINCT city || ', ' || state AS place FROM homes WHERE city IS NOT NULL ORDER BY 1 LIMIT 50");
+    const rows = await this.query("SELECT DISTINCT city || ', ' || state AS place FROM homes WHERE city IS NOT NULL ORDER BY 1 LIMIT 50");
     return rows.map((row) => row.place);
   }
 }

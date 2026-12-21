@@ -7,7 +7,7 @@ WITH pages AS (
   SELECT url, fetched_at, body,
          array_to_string(list_transform(
            regexp_extract_all(body, 'self\.__next_f\.push\((\[1,"(?:[^"\\]|\\.)*"\])\)', 1), lambda c: c::JSON->>'$[1]'), '') AS stream
-  FROM raw_pages WHERE source = 'apartmentlist' AND kind = 'rent' AND status = 200
+  FROM recent_pages WHERE source = 'apartmentlist' AND kind = 'rent'
   QUALIFY row_number() OVER (PARTITION BY url ORDER BY fetched_at DESC) = 1
 ), units AS (
   SELECT url, fetched_at, e.key AS rental_id, unnest(from_json(e.value, '["JSON"]')) AS u

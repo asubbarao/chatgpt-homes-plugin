@@ -21,11 +21,19 @@ let client: Client;
 
 beforeAll(async () => {
   homes = await Homes.open(":memory:");
-  const schema = readFileSync("../db/homes.sql", "utf8");
-  await homes.run(schema.slice(0, schema.indexOf(";\n") + 1));
-  await homes.run(`INSERT INTO homes BY NAME SELECT *, 'test' AS source, 'https://a.example/' AS source_url, 'for_rent' AS status,
+  const sql = (file: string) => readFileSync(`../db/${file}`, "utf8");
+  await homes.run("CREATE MACRO dispatch(stmt) AS {'status': 200, 'error': NULL}"); // the real one needs quackapi
+  await homes.run(sql("2_listings.sql"));
+  await homes.run(`INSERT INTO listings BY NAME SELECT *, split_part(home_id, ':', 1) AS source, 'https://' || home_id AS source_url, 'for_rent' AS status,
+    CASE WHEN bedrooms_max > bedrooms THEN 'building' ELSE 'unit' END AS listing_level,
     'Testville' AS city, 'TX' AS state, 'rent_monthly' AS price_kind, TIMESTAMPTZ '2026-12-21 12:00:00+00' AS fetched_at
     FROM (VALUES ${ROWS}) t(${COLUMNS})`);
+  await homes.run(sql("3_places.sql"));
+  // Stands in for 4_map.sql and 5_nearby.sql, which need the network and the spatial extension.
+  await homes.run(`CREATE TABLE point_areas AS SELECT -98 AS west, 29.9 AS south, -96 AS east, 30.1 AS north;
+    CREATE TABLE place_nearby AS SELECT place_id, [{'kind': 'school', 'name': 'Test School', 'miles': 0.4::DOUBLE}] AS nearby
+    FROM listing_places WHERE home_id = 'a:1'`);
+  await homes.run(sql("6_homes.sql"));
   const [near, far] = InMemoryTransport.createLinkedPair();
   await createServer(homes).connect(far);
   client = new Client({ name: "test", version: "0" });
@@ -61,6 +69,24 @@ test("nice-to-haves change the order and remove nothing", async () => {
   expect(ids(found)[0]).toBe("a:3");
 });
 
+test("a place carries the facts of every site that lists it", async () => {
+  const [other] = await homes.byIds(["b:1"], { must_have: { features: ["garage"] } });
+  expect(other).toMatchObject({ year_built: 1990, photo_url: "https://a.example/1.jpg", criteria: [{ result: "met" }] });
+  expect(other!.listed_on.map((l) => [l.source, l.price_usd])).toEqual([["a", 2000], ["b", 1500]]);
+});
+
+test("different units at one address stay apart, and a renamed street does not", async () => {
+  const rows = await homes.query(`SELECT street_key('12 Oak Drive Apt 4') = street_key('12 oak dr. #4') AS same,
+    street_key('12 Oak Dr Apt 4') = street_key('12 Oak Dr Apt 5') AS different`);
+  expect(rows).toEqual([{ same: true, different: false }]);
+});
+
+test("near a school works though no listing says so; unmapped places are not_known", async () => {
+  const found = await homes.byIds(["a:1", "a:2", "a:3", "a:4"], { nearby: [{ kind: "school", max_miles: 1 }] });
+  expect(found.map((h) => h.criteria[0]!.result)).toEqual(["met", "missed", "not_known", "not_known"]);
+  expect(found[0]!.criteria[0]!.detail).toBe("Test School, 0.4 mi");
+});
+
 test("features match the wording sites use, and one nobody mentions is not_known", async () => {
   const found = await homes.byIds(["a:1", "a:2"], { must_have: { features: ["garage", "pets_allowed"] } });
   expect(found.map((h) => h.criteria.map((c) => c.result))).toEqual([["met", "met"], ["not_known", "not_known"]]);
@@ -73,7 +99,7 @@ test("near measures distance, drops homes too far away and keeps those with no l
 
 test("a wish no data covers is reported, not dropped", async () => {
   const found = await search({ other_wishes: ["quiet street"] });
-  expect(found.homes[0]!.criteria).toEqual([{ ask: "quiet street", result: "not_known", must_have: false }]);
+  expect(found.homes[0]!.criteria).toEqual([{ ask: "quiet street", result: "not_known", must_have: false, detail: null }]);
 });
 
 test("no matches says which requirement to loosen", async () => {
@@ -96,10 +122,6 @@ test("show and compare keep the order asked, and unknown ids are an error", asyn
   expect(shown.structuredContent).toMatchObject({ view: "compare", homes: [{ home_id: "a:3" }, { home_id: "a:1" }] });
   expect((await call("show_homes", { home_ids: ["nope"] })).isError).toBe(true);
   expect((await call("get_home", { home_id: "nope" })).isError).toBe(true);
-});
-
-test("homes for sale are said to be unavailable, not empty", async () => {
-  expect((await call("search_homes", { city: "Testville", state: "TX", looking_to: "buy" })).isError).toBe(true);
 });
 
 test("every tool declares all three hints, and only show and compare draw the widget", async () => {

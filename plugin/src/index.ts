@@ -1,4 +1,5 @@
 // HTTP front door: POST /mcp. A fresh server per request, so nothing about a conversation is kept.
+import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
@@ -7,9 +8,10 @@ import { createServer } from "./server.js";
 
 const port = Number(process.env.PORT ?? 3000);
 const allowedHosts = ["localhost", "127.0.0.1", ...(process.env.PUBLIC_HOST ? [process.env.PUBLIC_HOST] : [])];
-// READ_SITES=no answers from the saved homes only, for work without the network.
-const setup = process.env.READ_SITES === "no" ? undefined : fileURLToPath(new URL("../../db/load.sql", import.meta.url));
-const homes = await Homes.open(process.env.HOMES_DB ?? "homes.duckdb", setup);
+process.chdir(fileURLToPath(new URL("../..", import.meta.url))); // the repo folder: db/ holds the SQL, data/ the homes
+mkdirSync("data", { recursive: true });
+// READ_SITES=no answers from the homes already saved, for work without the network.
+const homes = await Homes.open(process.env.HOMES_DB ?? "data/homes.duckdb", process.env.READ_SITES !== "no");
 
 const app = createMcpExpressApp({ host: "127.0.0.1", allowedHosts });
 app.post("/mcp", async (req, res) => {
