@@ -1,0 +1,11 @@
+// Bundle the widget into one self-contained HTML file, which is how ChatGPT loads it.
+import { build } from "esbuild";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+const { outputFiles } = await build({
+  entryPoints: ["web/widget.ts"], bundle: true, minify: true, format: "esm", target: "es2022", write: false,
+});
+const script = outputFiles[0].text.replaceAll("</script", "<\\/script");
+const html = readFileSync("web/widget.html", "utf8").replace("/*SCRIPT*/", () => script);
+mkdirSync("dist", { recursive: true });
+writeFileSync("dist/widget.html", html);

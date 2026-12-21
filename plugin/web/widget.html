@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Homes</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --ink: var(--color-text-primary, light-dark(#0d0d0d, #fff));
+    --soft: var(--color-text-secondary, light-dark(#5d5d5d, #cdcdcd));
+    --line: var(--color-border-primary, light-dark(#e3e3e3, #444));
+    --fill: var(--color-background-secondary, light-dark(#f3f3f3, #303030));
+    --met: light-dark(#0b6b3a, #6fd69b);
+    --missed: light-dark(#a3271b, #ff9d92);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; color: var(--ink); font: 1rem/1.45 var(--font-sans, system-ui, sans-serif); }
+  h2, p, ul, ol { margin: 0; padding: 0; }
+  ul, ol { list-style: none; }
+  .homes > li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .homes > li:first-child { border-top: 0; padding-top: 0; }
+  .homes > li.bare { grid-template-columns: minmax(0, 1fr); }
+  .photo { width: 104px; height: 78px; object-fit: cover; border-radius: 8px; background: var(--fill); }
+  .price { font-size: 1.0625rem; font-weight: 600; }
+  .soft { color: var(--soft); font-size: .875rem; }
+  .checks { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; font-size: .875rem; }
+  .met { color: var(--met); } .missed { color: var(--missed); } .not_known { color: var(--soft); }
+  a { color: inherit; text-underline-offset: 2px; }
+  button { min-height: 44px; margin-top: 8px; padding: 0 16px; border: 1px solid var(--line); border-radius: 22px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  .wide { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .9375rem; }
+  th, td { padding: 8px 12px 8px 0; border-top: 1px solid var(--line); text-align: start; vertical-align: top; min-width: 8em; }
+  thead :is(th, td) { border-top: 0; } tbody th { font-weight: 400; color: var(--soft); }
+</style>
+</head>
+<body>
+<main id="view" aria-live="polite"><p class="soft">Loading homes…</p></main>
+<script type="module">/*SCRIPT*/</script>
+</body>
+</html>

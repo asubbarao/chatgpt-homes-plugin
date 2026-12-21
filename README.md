@@ -1,5 +1,7 @@
 # ChatGPT Home Search
 
+> The TypeScript plugin in [`plugin/`](plugin/) replaces the Python prototype described below. Design and status: [docs/design.md](docs/design.md). To run it: `cd plugin && npm install && npm test && HOMES_DB=path/to/homes.duckdb npm start`, then connect to `http://127.0.0.1:3000/mcp`.
+
 Search US residential property records in ChatGPT, including homes that are off the market. Sort the returned homes, compare two side by side, open a location in Google Maps, or load another page. Each Philadelphia result links to the city's property record.
 
 ## Run locally
