@@ -107,6 +107,7 @@
     ["bedrooms", "Beds", number],
     ["bathrooms", "Baths", number],
     ["sqft", "Floor area", area],
+    ["footprint_sqft", "Footprint", area],
     ["lot_sqft", "Lot", area],
     ["year_built", "Year built", String],
     ["features", "Features", values => values.join(", ")]
@@ -115,6 +116,7 @@
     ["assessed_value_usd", "Lowest assessment", 1],
     ["estimated_value_usd", "Lowest estimate", 1],
     ["sqft", "Largest floor area", -1],
+    ["footprint_sqft", "Largest footprint", -1],
     ["lot_sqft", "Largest lot", -1],
     ["bedrooms", "Most bedrooms", -1],
     ["year_built", "Newest built", -1]
@@ -165,6 +167,7 @@
       home.bedrooms != null && home.bedrooms + " bd",
       home.bathrooms != null && home.bathrooms + " ba",
       home.sqft != null && area(home.sqft),
+      home.footprint_sqft != null && area(home.footprint_sqft) + " footprint",
       home.year_built && "Built " + home.year_built
     ].filter(Boolean);
     if (facts.length) summary.append(element("small", facts.join(" · "), "facts"));

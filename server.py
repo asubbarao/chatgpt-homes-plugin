@@ -1,111 +1,106 @@
-import os
-from json import JSONDecodeError
+"""Adapt DuckDB MCP's text results for the ChatGPT Apps interactive view."""
+
+import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
 
-import httpx
-from mcp.server.fastmcp import FastMCP
-from mcp.types import ToolAnnotations
-from pydantic import Field, ValidationError
+import uvicorn
+from mcp import types
+from mcp.server.lowlevel import Server
+from mcp.server.lowlevel.helper_types import ReadResourceContents
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
+from starlette.routing import Route
 
-from models import Feature, PropertyType, SearchQuery, SearchResults
-from properties import search_public
-from rentcast import search_national
+from backend import call_search, mcp_request, open_backend
+from models import SearchQuery, SearchResults
 
 
-app = FastMCP(
-    "US Home Search", stateless_http=True, json_response=True, port=3000, log_level="WARNING"
-)
 WIDGET_URI = "ui://homes/results.html"
+WIDGET_MIME = "text/html;profile=mcp-app"
+WIDGET_META = {"ui": {"prefersBorder": True}}
+INSTRUCTIONS = """
+USA Structures covers residential addresses, building type and footprint where available.
+Footprint is the area covered by a building. Living area, rooms, assessments and amenities
+require Philadelphia records or configured RentCast access. Never substitute footprint
+for living area or an assessment for asking price. Explain coverage limits and preserve
+all user constraints on follow-ups. Use next_offset with the same filters for more homes.
+"""
 
 
-@app.resource(
-    WIDGET_URI,
-    mime_type="text/html;profile=mcp-app",
-    meta={"ui": {"prefersBorder": True}},
-)
-def home_results() -> str:
-    """Interactive property results and comparison view."""
-    return Path(__file__).with_name("widget.html").read_text(encoding="utf-8")
-
-
-async def search_records(client: httpx.AsyncClient, query: SearchQuery) -> SearchResults:
-    city = (query.city or "").casefold()
-    philadelphia = city in {"philadelphia", "philly"} and query.state in (None, "PA")
-    local_zip = not city and (query.zip_code or "").startswith("191")
-    if philadelphia or local_zip:
-        return await search_public(client, query)
-
-    if not query.zip_code and not (query.city and query.state):
-        raise ValueError("Ask for a city and two-letter state code or a five-digit ZIP code.")
-    api_key = os.getenv("RENTCAST_API_KEY")
-    if not api_key:
-        raise ValueError(
-            "This server covers Philadelphia, PA. Other US locations require a "
-            "RENTCAST_API_KEY configured on the server. This is a coverage limit."
-        )
-    return await search_national(client, query, api_key)
-
-
-@app.tool(
-    title="Search US homes",
-    annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
-    meta={
-        "ui": {"resourceUri": WIDGET_URI},
-        "openai/outputTemplate": WIDGET_URI,
-        "openai/widgetAccessible": True,
-        "openai/toolInvocation/invoking": "Searching property records",
-        "openai/toolInvocation/invoked": "Property search complete",
-    },
-)
-async def search_homes(
-    city: str | None = None,
-    state: Annotated[str | None, Field(description="Two-letter US state code")] = None,
-    zip_code: Annotated[str | None, Field(description="Five-digit US ZIP code")] = None,
-    min_bedrooms: Annotated[int, Field(ge=0)] = 0,
-    min_bathrooms: Annotated[float | None, Field(ge=0)] = None,
-    min_sqft: Annotated[int | None, Field(ge=0)] = None,
-    min_year_built: Annotated[int | None, Field(ge=1, le=9999)] = None,
-    property_type: PropertyType | None = None,
-    max_value_usd: Annotated[int | None, Field(ge=0, description="Maximum tax assessment in USD")] = None,
-    required_features: list[Feature] | None = None,
-    limit: Annotated[int, Field(ge=1, le=20)] = 10,
-    offset: Annotated[int, Field(ge=0)] = 0,
-) -> SearchResults:
-    """Find residential properties by city and state or ZIP, regardless of sale status.
-
-    Philadelphia uses public records. Other US locations require server-side RentCast access.
-    Assessments do not establish asking prices or availability. Explain unsupported criteria
-    and ask before substituting an assessment for a purchase budget. Keep all prior constraints
-    on follow-ups unless changed. Use next_offset with identical filters to see more records.
-    """
-    query = SearchQuery(
-        city=city,
-        state=state,
-        zip_code=zip_code,
-        min_bedrooms=min_bedrooms,
-        min_bathrooms=min_bathrooms,
-        min_sqft=min_sqft,
-        min_year_built=min_year_built,
-        property_type=property_type,
-        max_value_usd=max_value_usd,
-        required_features=required_features or [],
-        limit=limit,
-        offset=offset,
+def create_app() -> Starlette:
+    server = Server("US Home Search")
+    transport = StreamableHTTPSessionManager(
+        app=server,
+        json_response=True,
+        stateless=True,
+        security_settings=TransportSecuritySettings(
+            allowed_hosts=["localhost:*", "127.0.0.1:*", "[::1]:*"],
+            allowed_origins=["http://localhost:*", "http://127.0.0.1:*", "http://[::1]:*"],
+        ),
     )
-    try:
-        async with httpx.AsyncClient(timeout=20) as client:
-            result = await search_records(client, query)
-    except httpx.HTTPStatusError as exc:
-        status = exc.response.status_code
-        raise ValueError(f"Property service returned HTTP {status}. Please retry later.") from exc
-    except httpx.RequestError as exc:
-        raise ValueError("Could not reach the property service. Please retry later.") from exc
-    except (ValidationError, KeyError, JSONDecodeError) as exc:
-        raise ValueError("The property service returned incomplete or invalid records.") from exc
-    result.query = query
-    return result
+
+    @asynccontextmanager
+    async def lifespan(app):
+        with open_backend() as db:
+            try:
+                tool, = mcp_request(db, "tools/list", {})["tools"]
+                app.state.db = db
+                app.state.tool = types.Tool(
+                    name=tool["name"],
+                    title="Search US homes",
+                    description=tool["description"] + INSTRUCTIONS,
+                    inputSchema=SearchQuery.model_json_schema(),
+                    outputSchema=SearchResults.model_json_schema(),
+                    annotations=types.ToolAnnotations(
+                        readOnlyHint=True, destructiveHint=False, openWorldHint=True
+                    ),
+                    _meta={
+                        "ui": {"resourceUri": WIDGET_URI},
+                        "openai/outputTemplate": WIDGET_URI,
+                        "openai/widgetAccessible": True,
+                        "openai/toolInvocation/invoking": "Searching property records",
+                        "openai/toolInvocation/invoked": "Property search complete",
+                    },
+                )
+                async with transport.run():
+                    yield
+            finally:
+                db.execute("SELECT mcp_server_stop()")
+
+    @server.list_resources()
+    async def resources():
+        return [types.Resource(
+            uri=WIDGET_URI, name="Property results", mimeType=WIDGET_MIME, _meta=WIDGET_META
+        )]
+
+    @server.read_resource()
+    async def read_widget(uri):
+        if str(uri) != WIDGET_URI:
+            raise ValueError("Unknown widget")
+        html = Path(__file__).with_name("widget.html").read_text(encoding="utf-8")
+        return [ReadResourceContents(content=html, mime_type=WIDGET_MIME, meta=WIDGET_META)]
+
+    @server.list_tools()
+    async def tools():
+        return [app.state.tool]
+
+    @server.call_tool(validate_input=False)
+    async def call(name, arguments):
+        if name != app.state.tool.name:
+            raise ValueError("Unknown tool")
+        query = SearchQuery.model_validate(arguments)
+        return await asyncio.to_thread(call_search, app.state.db, query)
+
+    # Route a complete ASGI scope to the SDK so it can use Streamable HTTP.
+    class MCPTransport:
+        async def __call__(self, scope, receive, send):
+            await transport.handle_request(scope, receive, send)
+
+    app = Starlette(routes=[Route("/mcp", MCPTransport())], lifespan=lifespan)
+    return app
 
 
 if __name__ == "__main__":
-    app.run(transport="streamable-http")
+    uvicorn.run(create_app(), host="127.0.0.1", port=3000, log_level="warning")

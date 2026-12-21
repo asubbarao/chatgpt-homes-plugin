@@ -17,8 +17,11 @@ class SearchQuery(BaseModel):
     min_bedrooms: int = Field(default=0, ge=0)
     min_bathrooms: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     min_sqft: int | None = Field(default=None, ge=0)
+    min_footprint_sqft: int | None = Field(
+        default=None, ge=0, description="Minimum building footprint in square feet, distinct from living area"
+    )
     min_year_built: int | None = Field(default=None, ge=1, le=9999)
-    max_value_usd: int | None = Field(default=None, ge=0)
+    max_value_usd: int | None = Field(default=None, ge=0, description="Maximum tax assessment in USD")
     required_features: list[Feature] = Field(default_factory=list)
     limit: int = Field(default=10, ge=1, le=20)
     offset: int = Field(default=0, ge=0)
@@ -39,6 +42,7 @@ class Home(BaseModel):
     bedrooms: int | None = None
     bathrooms: float | None = None
     sqft: int | None = None
+    footprint_sqft: int | None = None
     lot_sqft: int | None = None
     year_built: int | None = None
     latitude: float | None = None
