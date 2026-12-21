@@ -1,5 +1,5 @@
 import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
-import type { Home } from "../src/homes.js";
+import type { Home, Update, Wants } from "../src/homes.js";
 
 type Shown = { view: "list" | "compare"; homes: Home[] };
 const FIRST = 5;
@@ -7,6 +7,7 @@ const MARK = { met: "✓", missed: "✕", not_known: "?" } as const;
 const SAID = { met: "Meets", missed: "Misses", not_known: "Not known" } as const;
 
 const view = document.getElementById("view")!;
+const status = document.getElementById("status")!;
 const app = new App({ name: "homes", version: "0.1.0" });
 
 // Listing text comes from other sites, so it only ever goes in as text, never as HTML.
@@ -31,7 +32,7 @@ const facts = (h: Home) => [
 ].filter(Boolean).join(" · ");
 const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", ") || [h.city, h.state].filter(Boolean).join(", ");
 const place = (h: Home) => h.building_name ?? street(h);
-const SITES: Record<string, string> = { zumper: "Zumper", apartmentlist: "Apartment List" };
+const SITES: Record<string, string> = { zumper: "Zumper", apartmentlist: "Apartment List", rentable: "Rentable", xome: "Xome", coldwellbanker: "Coldwell Banker", fsbo: "FSBO.com" };
 
 function check(c: Home["criteria"][number]) {
   const mark = el("span", "", `${MARK[c.result]} `);
@@ -64,13 +65,21 @@ function row(h: Home) {
   return item;
 }
 
-function list(homes: Home[]) {
-  const items = el("ol", "homes", ...homes.slice(0, FIRST).map(row));
-  const rest = homes.slice(FIRST);
-  if (!rest.length) return [items];
-  const more = el("button", "", `Show ${rest.length} more`);
-  more.addEventListener("click", () => { items.append(...rest.map(row)); more.remove(); });
-  return [items, more];
+// The list on screen. A home that has not changed keeps its element, so photos do not reload and nothing jumps.
+const held = new Map<string, { home: Home; item: HTMLElement; version: string }>();
+let order: string[] = [], all = false;
+const items = el("ol", "homes"), more = el("button");
+more.addEventListener("click", () => { all = true; draw(); });
+
+function hold(homes: Home[], versions: Record<string, string> = {}) {
+  for (const h of homes) held.set(h.home_id, { home: h, item: row(h), version: versions[h.home_id] ?? "" });
+}
+function draw() {
+  const now = order.flatMap((id) => held.get(id)?.item ?? []), visible = all ? now : now.slice(0, FIRST);
+  for (const item of [...items.children]) if (!visible.includes(item as HTMLElement)) item.remove();
+  visible.forEach((item, i) => { if (items.children[i] !== item) items.insertBefore(item, items.children[i] ?? null); });
+  more.textContent = `Show ${now.length - visible.length} more`;
+  view.replaceChildren(items, ...(now.length > visible.length ? [more] : []));
 }
 
 function compare(homes: Home[]) {
@@ -102,12 +111,62 @@ function follow(host: McpUiHostContext | undefined) {
   if (host?.styles?.css?.fonts) applyHostFonts(host.styles.css.fonts);
 }
 
+type Input = Partial<Wants> & { search?: { city?: string; state?: string; marker?: number } };
+let input: Input = {};
+let open = true;
+
+// What they asked for, while ChatGPT is still writing it down.
+function asking({ must_have: must, near, nearby, search }: Input) {
+  const asks = [
+    must?.min_bedrooms ? `${must.min_bedrooms}+ bedrooms` : "", must?.min_bathrooms ? `${must.min_bathrooms}+ bathrooms` : "",
+    must?.max_price_usd ? `up to $${number(must.max_price_usd)}` : "", ...(must?.property_types ?? []), ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")),
+    near?.label ? `near ${near.label}` : "", ...(nearby ?? []).map((n) => (n?.kind ? `near a ${n.kind.replaceAll("_", " ")}` : "")),
+  ].filter(Boolean);
+  status.textContent = `Loading homes${search?.city ? ` in ${search.city}` : ""}${asks.length ? `: ${asks.join(", ")}` : ""}…`;
+}
+
+// Each call is answered when something new has landed, so calling again at once is not polling.
+async function fillIn() {
+  const { home_ids: _, search, ...asked } = input as Input & { home_ids?: string[] };
+  let marker = search?.marker ?? 0, changed = false;
+  const limit = Math.max(12, order.length);
+  try {
+    for (let done = false; open && !done;) {
+      const result = await app.callServerTool({ name: "homes_updates", arguments: {
+        ...asked, limit, search: { ...search, marker }, shown: Object.fromEntries([...held].map(([id, { version }]) => [id, version])) } });
+      const update = result.structuredContent as Update | undefined;
+      if (result.isError || !update) throw new Error("no update");
+      if (!open) return;
+      ({ marker, done } = update);
+      changed ||= update.homes.length > 0;
+      hold(update.homes, result._meta?.versions as Record<string, string> | undefined);
+      order = update.order;
+      draw();
+      status.textContent = done
+        ? `${number(update.total_matches)} homes fit.${update.could_not_read.length ? ` Could not read ${update.could_not_read.join(", ")}.` : ""}`
+        : `${number(update.total_matches)} homes fit so far. Still loading ${update.still_loading.join(", ")}…`;
+      if (done && changed) await app.updateModelContext({ content: [{ type: "text", text: [
+        `The list on screen has finished loading: ${update.total_matches} homes fit. On screen now, best first:`,
+        ...order.flatMap((id) => held.get(id) ?? []).map(({ home: h }) => `${h.home_id}: ${street(h)}, ${price(h)}`)].join("\n") }] });
+    }
+  } catch { if (open) status.textContent = "The rest could not be loaded here. Ask ChatGPT to search again for more."; }
+}
+
+app.ontoolinputpartial = ({ arguments: so_far }) => asking((so_far ?? {}) as Input);
+app.ontoolinput = ({ arguments: whole }) => { input = (whole ?? {}) as Input; asking(input); };
 app.ontoolresult = (result) => {
   const shown = result.structuredContent as Shown | undefined;
-  if (result.isError || !shown?.homes?.length) view.replaceChildren(el("p", "soft", "No homes to show. Ask ChatGPT to search again."));
+  status.textContent = "";
+  if (result.isError || !shown?.homes?.length) status.textContent = "No homes to show. Ask ChatGPT to search again.";
   else if (shown.view === "compare") view.replaceChildren(compare(shown.homes));
-  else view.replaceChildren(...list(shown.homes));
+  else {
+    hold(shown.homes, result._meta?.versions as Record<string, string> | undefined);
+    order = shown.homes.map((h) => h.home_id);
+    draw();
+    if (input.search) void fillIn();
+  }
 };
+app.onteardown = () => { open = false; return {}; };
 app.onhostcontextchanged = follow;
 await app.connect();
 follow(app.getHostContext());

@@ -21,10 +21,18 @@ So there are three pieces: **a scraper** that reads many sites, **a table** that
 | Piece | Where | State on 2026-12-21 |
 |---|---|---|
 | Plugin server, five tools except `get_area`, list and compare views | `plugin/` | Built. Answers from real Austin and Raleigh rentals. Not yet connected to ChatGPT |
-| Raw, clean and merge layers | `db/1` to `db/3` | Built. Run on 286 real listings |
-| Map layer | `db/4`, `db/5` | Written. Not yet run: it needs the network |
-| Reading sites when someone asks | `plugin/src/loader.ts` | Written. Not yet run against the live sites |
-| Homes for sale | | Readable on three sites, not yet added |
+| Raw pages, landed rows, homes merged when read | `db/1` to `db/3` | Built. Six listing sites and home records, checked on real pages |
+| Map layer | `db/4_map.sql` | Built. One small map tile at a time, only when a search asks what is nearby |
+| Reading sites when someone asks | `db/0_control.sql`, `plugin/src/plan.ts`, `runner.ts`, `fetch.ts` | Built. Run against the live sites |
+| Homes for sale | `db/sources/` | Xome, Coldwell Banker and FSBO.com |
+
+### How homes stream in
+
+1. `plan.ts` turns a search into small tasks: one per listing page, per ZIP code of home records, per map tile. It fetches nothing.
+2. Each task is a row in `fetch_tasks`. Asking for one that is running or still fresh changes nothing.
+3. `runner.ts` starts every new task at once. The only limit is how many requests one site may have open (`fetch_sources`). A first page says how many more there are, and those become tasks too. A site that answers 401, 403 or 429 is left alone for as long as it says, or a day.
+4. Each task writes only its own rows. Homes are merged when they are read (`db/3_homes.sql`), so nothing is ever rebuilt.
+5. `search_homes` answers at the first landing that brings homes. The list on screen then calls `homes_updates`, which answers at the next landing with only what changed, until everything has landed. Nothing waits on a clock.
 
 ## 2. How a ChatGPT plugin works
 
@@ -214,9 +222,9 @@ One plain request each to a city page, from alok's Mac.
 
 | Result | Sites |
 |---|---|
-| **Rentals, in use** | Zumper, Apartment List |
-| **Homes for sale, readable** | Xome (48 on a page), Coldwell Banker (32), FSBO.com (30) |
-| **Rentals, readable** | Rentable (30 buildings). Uloop too, but its prices are unclear, so it is left out |
+| **Rentals, in use** | Zumper, Apartment List, Rentable |
+| **Homes for sale, in use** | Xome, Coldwell Banker, FSBO.com |
+| **Rentals, readable** | Uloop, but its prices are unclear, so it is left out |
 | **Refused us** | Zillow, Redfin, Trulia, HotPads, Movoto, Compass, Apartments.com, Homes.com, Rent.com, RE/MAX, Keller Williams, BHHS, Estately, Point2Homes, Houzeo, PropertyShark, LandWatch, Dwellsy, Rentals.com, RentCafe, Furnished Finder, Auction.com, Rocket Homes |
 | **`robots.txt` says no** | Realtor.com, HUD Homestore, HomeFinder |
 | **No usable homes on the page** | Century 21, ERA, ForSaleByOwner, eXp, USDA |
@@ -226,7 +234,7 @@ One plain request each to a city page, from alok's Mac.
 
 **Limits we keep**
 
-- One request at a time per site, seconds apart, only on pages the site's `robots.txt` allows.
+- A few requests at a time per site (`at_once` in `fetch_sources`), only on pages the site's `robots.txt` allows. A site that says no is left alone.
 - No CAPTCHA solving, no proxies, no pretending to be a person's browser. A site that blocks us is dropped.
 - No agent or owner names, phones or emails. Each home links back to the page it came from.
 - Saved pages and the database stay out of the repo.
@@ -254,7 +262,7 @@ flowchart LR
 | Server | TypeScript, official MCP SDK | Your choice. It checks inputs, calls the database and shapes answers, and holds no search logic |
 | SDK versions | `@modelcontextprotocol/sdk` 1.x with `ext-apps` pinned to `~1.7.5` | Matches OpenAI's samples, so their code works as written. A plain install pulls two versions that don't work together, so the pin matters |
 | Database | DuckDB, running inside the TypeScript server | One process to run and host. The old draft put QuackAPI between them, which only added a hop for the plugin |
-| Scraper | DuckDB SQL with `shellfs`, `webbed`, `html_query` and QuackAPI's `selfdispatch` | Your extensions, the same way the docs crawl was done |
+| Scraper | DuckDB SQL with `shellfs` and `html_query`; TypeScript starts each fetch on its own connection | Fetches run side by side and none waits for another |
 | Map distances | DuckDB's `spatial` extension | Matches every home to the points around it |
 | Widget | Plain TypeScript, MapLibre for the map | Standard choices, one bundled file |
 | Hosting | One container with a small disk and a permanent HTTPS address | The widget's web origin is derived from the server's exact URL, so the address has to be settled early |

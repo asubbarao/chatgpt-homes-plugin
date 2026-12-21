@@ -1,13 +1,13 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { DuckDBInstance } from "@duckdb/node-api";
 import { Homes, type SearchResult } from "../src/homes.js";
-import { readRecords, taskRunner, type Task } from "../src/loader.js";
+import { refusedUntil, zip } from "../src/fetch.js";
+import { withConnection } from "../src/runner.js";
 import { createServer } from "../src/server.js";
+import { database } from "./database.js";
 
 // Made-up homes in a made-up city. No listing-site data belongs in this repo.
 const COLUMNS = "home_id, building_name, address, zip_code, latitude, longitude, bedrooms, bedrooms_max, price_usd, price_max_usd, year_built, photo_url, features";
@@ -24,22 +24,15 @@ let homes: Homes;
 let client: Client;
 
 beforeAll(async () => {
-  homes = await Homes.open(":memory:");
-  const sql = (file: string) => readFileSync(`../db/${file}`, "utf8");
-  await homes.run("CREATE MACRO dispatch(stmt) AS {'status': 200, 'error': NULL}"); // the real one needs quackapi
-  await homes.run(sql("1_landed.sql"));
-  await homes.run(sql("2_listings.sql"));
-  await homes.run(`INSERT INTO listings BY NAME SELECT *, split_part(home_id, ':', 1) AS source, 'https://' || home_id AS source_url, 'for_rent' AS status,
+  const instance = await database();
+  homes = new Homes(instance);
+  await homes.query(`INSERT INTO listings BY NAME SELECT *, 'p' AS page, split_part(home_id, ':', 1) AS source, 'https://' || home_id AS source_url, 'for_rent' AS status,
     CASE WHEN bedrooms_max > bedrooms THEN 'building' ELSE 'unit' END AS listing_level,
-    'Testville' AS city, 'TX' AS state, 'rent_monthly' AS price_kind, TIMESTAMPTZ '2026-12-21 12:00:00+00' AS fetched_at
+    'Testville' AS city, 'TX' AS state, 'rent_monthly' AS price_kind, now() AS fetched_at
     FROM (VALUES ${ROWS}) t(${COLUMNS})`);
-  await homes.run(sql("3_places.sql"));
-  await homes.run(sql("sources/records.sql"));
-  // Stands in for 4_map.sql and 5_nearby.sql, which need the network and the spatial extension.
-  await homes.run(`CREATE TABLE point_areas AS SELECT -98 AS west, 29.9 AS south, -96 AS east, 30.1 AS north;
-    CREATE TABLE place_nearby AS SELECT place_id, [{'kind': 'school', 'name': 'Test School', 'miles': 0.4::DOUBLE}] AS nearby
-    FROM listing_places WHERE home_id = 'a:1'`);
-  await homes.run(sql("6_homes.sql"));
+  // The map is here for the homes around 30.0, not for the one at 30.5. One school, 0.4 miles south of a:1.
+  await homes.query("INSERT INTO map_tiles SELECT tile_x(-97) + dx, tile_y(30) + dy, now() FROM around");
+  await homes.query("INSERT INTO points SELECT tile_x(-97), tile_y(29.9942), 'school', 'Test School', 29.9942, -97");
   const [near, far] = InMemoryTransport.createLinkedPair();
   await createServer(homes).connect(far);
   client = new Client({ name: "test", version: "0" });
@@ -88,7 +81,7 @@ test("different units at one address stay apart, and a renamed street does not",
 });
 
 test("near a school works though no listing says so; unmapped places are not_known", async () => {
-  const found = await homes.byIds(["a:1", "a:2", "a:3", "a:4"], { nearby: [{ kind: "school", max_miles: 1 }] });
+  const found = await homes.byIds(["a:1", "a:2", "a:3", "a:4"], { nearby: [{ kind: "school", max_miles: 0.5 }] });
   expect(found.map((h) => h.criteria[0]!.result)).toEqual(["met", "missed", "not_known", "not_known"]);
   expect(found[0]!.criteria[0]!.detail).toBe("Test School, 0.4 mi");
 });
@@ -135,42 +128,38 @@ test("every tool declares all three hints, and only show and compare draw the wi
   for (const tool of tools) {
     for (const hint of ["readOnlyHint", "destructiveHint", "openWorldHint"] as const) expect(typeof tool.annotations?.[hint]).toBe("boolean");
   }
-  const drawing = tools.filter((t) => (t._meta?.ui as { resourceUri?: string } | undefined)?.resourceUri);
-  expect(drawing.map((t) => t.name).sort()).toEqual(["compare_homes", "show_homes"]);
+  type Ui = { resourceUri?: string; visibility?: string[] } | undefined;
+  const ui = (t: (typeof tools)[number]) => t._meta?.ui as Ui, forModel = tools.filter((t) => ui(t)?.visibility?.includes("model") ?? true);
+  expect(forModel.map((t) => t.name).sort()).toEqual(["compare_homes", "get_home", "search_homes", "show_homes"]);
+  expect(forModel.filter((t) => ui(t)?.resourceUri).map((t) => t.name).sort()).toEqual(["compare_homes", "show_homes"]);
+  expect(ui(tools.find((t) => t.name === "homes_updates")!)?.visibility).toEqual(["app"]);
   const { contents } = await client.readResource({ uri: "ui://homes/v1.html" });
   expect(contents[0]!.mimeType).toBe("text/html;profile=mcp-app");
 });
 
-// Home records arrive as files per ZIP code and per county. These stand in for the real ones.
+// Home records arrive as one file per ZIP code. These stand in for the real ones.
 test("records land whole, whatever fields a file has, and merge with the listings", async () => {
-  const folder = mkdtempSync(`${tmpdir()}/records-`);
-  const sources = { records: folder, places: `${folder}/places.txt` };
-  const db = await (await DuckDBInstance.create(":memory:")).connect();
-  const load = new Homes(db);
-  await load.run("CREATE MACRO dispatch(stmt) AS {'status': 200, 'error': NULL}");
-  for (const file of ["1_landed.sql", "2_listings.sql", "3_places.sql", "sources/records.sql"]) await load.run(readFileSync(`../db/${file}`, "utf8"));
-  // The ZIP file has a field nobody has seen before and lacks the sale fields; the county file is the usual shape.
-  await load.run(`COPY (SELECT 'r1' AS id, '1 Test Street' AS street, NULL::VARCHAR AS unit, 'Testville' AS city, 'TX' AS state, '00001' AS zip, 30.0 AS lat, -97.0 AS lng,
-      'single_family' AS property_type, 3 AS beds, 2.5 AS baths, 1800 AS sqft, 1975 AS year_built, true AS garage, 'gas' AS brand_new_field) TO '${folder}/zip=00001.parquet';
-    COPY (SELECT * FROM (VALUES ('r2', '9 Far Rd', 'Testville', 'TX', '00003', 4, 3.0, 2400, 2019, true, 410000, DATE '2021-05-01'),
-                                ('r3', '5 Other Rd', 'Elsewhere', 'TX', '00009', 2, 1.0, 900, 1950, NULL, NULL, NULL))
-      t(id, street, city, state, zip, beds, baths, sqft, year_built, pool, last_sold_price, last_sold_date)) TO '${folder}/county=48001.parquet';
-    COPY (SELECT 'TX' AS STATE, '48' AS STATEFP, '001' AS COUNTYFP, 'Test County' AS COUNTYNAME, 'Testville city' AS PLACENAME) TO '${folder}/places.txt' (DELIMITER '|', HEADER)`);
-  await readRecords(db, { city: "Testville", state: "TX", zip_code: "00001" }, sources);
-  await readRecords(db, { city: "testville", state: "tx" }, sources);
-  await expect(readRecords(db, { city: "Nowhere", state: "TX" }, sources)).rejects.toThrow("no place called Nowhere");
-  expect(await load.query("SELECT DISTINCT record_id, year_built, features, last_sold_usd FROM records ORDER BY 1")).toEqual([
+  const folder = mkdtempSync(`${tmpdir()}/records-`), instance = await database(), load = new Homes(instance);
+  // The first file has a field nobody has seen before and lacks the sale fields; the second is the usual shape.
+  await load.query(`COPY (SELECT 'r1' AS id, '1 Test Street' AS street, NULL::VARCHAR AS unit, 'Testville' AS city, 'TX' AS state, '00001' AS zip, 30.0 AS lat, -97.0 AS lng,
+    'single_family' AS property_type, 3 AS beds, 2.5 AS baths, 1800 AS sqft, 1975 AS year_built, true AS garage, 'gas' AS brand_new_field) TO '${folder}/zip=00001.parquet'`);
+  await load.query(`COPY (SELECT * FROM (VALUES ('r2', '9 Far Rd', 'Testville', 'TX', '00003', 4, 3.0, 2400, 2019, true, 410000, DATE '2021-05-01'),
+      ('r3', '5 Other Rd', 'Elsewhere', 'TX', '00003', 2, 1.0, 900, 1950, NULL, NULL, NULL))
+    t(id, street, city, state, zip, beds, baths, sqft, year_built, pool, last_sold_price, last_sold_date)) TO '${folder}/zip=00003.parquet'`);
+  // At the same time, and one of them twice: read again, a ZIP code is replaced, not doubled.
+  const read = (code: string) => withConnection(instance, (db) => zip(db, code, folder, `${folder}/saved`));
+  await Promise.all([read("00001"), read("00003")]);
+  await read("00003");
+  expect(await load.query("SELECT record_id, year_built, features, last_sold_usd FROM records ORDER BY 1")).toEqual([
     { record_id: "r1", year_built: 1975, features: ["Garage"], last_sold_usd: null },
     { record_id: "r2", year_built: 2019, features: ["Pool"], last_sold_usd: 410000 },
+    { record_id: "r3", year_built: 1950, features: [], last_sold_usd: null },
   ]);
-  expect(await load.query("SELECT fact.brand_new_field::VARCHAR AS kept FROM landed WHERE fact.id::VARCHAR = 'r1'")).toEqual([{ kept: "gas" }]);
+  expect(await load.query(`SELECT brand_new_field AS kept FROM '${folder}/saved/zip=00001.parquet'`)).toEqual([{ kept: "gas" }]);
 
   // One listing site shows r1's address for sale with no year or size; the record fills them in.
-  await load.run(`INSERT INTO listings BY NAME SELECT 's:1' AS home_id, 's' AS source, 'https://s/1' AS source_url, now() AS fetched_at, 'for_sale' AS status,
+  await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:1' AS home_id, 's' AS source, 'https://s/1' AS source_url, now() AS fetched_at, 'for_sale' AS status,
       'unit' AS listing_level, '1 Test St.' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 350000 AS price_usd, 'list' AS price_kind`);
-  await load.run(readFileSync("../db/3_places.sql", "utf8"));
-  await load.run("CREATE TABLE point_areas (west DOUBLE, south DOUBLE, east DOUBLE, north DOUBLE); CREATE TABLE place_nearby (place_id VARCHAR, nearby STRUCT(kind VARCHAR, name VARCHAR, miles DOUBLE)[])");
-  await load.run(readFileSync("../db/6_homes.sql", "utf8"));
   const everything = await load.search({ city: "Testville", state: "TX", looking_to: "any" }, { must_have: { min_bedrooms: 3 } }, 10);
   expect(everything.homes.map((h) => [h.home_id, h.status, h.price_usd, h.year_built, h.bedrooms, h.last_sold_usd])).toEqual([
     ["s:1", "for_sale", 350000, 1975, 3, null],
@@ -178,49 +167,41 @@ test("records land whole, whatever fields a file has, and merge with the listing
   ]);
   const forSale = await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, {}, 10);
   expect(forSale.homes.map((h) => h.home_id)).toEqual(["s:1"]);
+  expect((await load.byIds(["record:r2", "s:1"])).map((h) => h.home_id)).toEqual(["record:r2", "s:1"]);
 });
 
-// The control table decides what is fetched and when. Here the "fetching" is a stand-in that records what ran.
-test("the control table fetches each thing once, a few at a time, most urgent first, and remembers failures", async () => {
-  const db = await (await DuckDBInstance.create(":memory:")).connect();
-  await db.run(readFileSync("../db/0_control.sql", "utf8"));
-  await db.run("INSERT INTO fetch_sources VALUES ('site', 1, 0, INTERVAL 1 DAY, INTERVAL 1 DAY), ('files', 2, 0, INTERVAL 1 DAY, INTERVAL 0 SECONDS)");
-  const ran: string[] = [];
-  let atOnce = 0, most = 0;
-  const runner = await taskRunner(db, async (task) => {
-    ran.push(task.task);
-    most = Math.max(most, ++atOnce);
-    await new Promise((done) => setTimeout(done, 20));
-    atOnce--;
-    if (task.task === "f:bad") throw new Error("refused");
-  });
-  const task = (name: string, source: string, priority: 1 | 2 = 1): Task => ({ task: name, source, label: name, detail: { n: name }, priority });
-  const settle = async (tasks: Task[]) => Promise.all(await runner.asked(tasks));
+test("a listing without a ZIP code or location gets both from its address, and then meets its twin", async () => {
+  const instance = await database(), load = new Homes(instance);
+  const listing = (id: string, zipCode: string) => `SELECT 'p' AS page, '${id}' AS home_id, split_part('${id}', ':', 1) AS source, 'https://${id}' AS source_url, now() AS fetched_at, 'for_rent' AS status,
+    'unit' AS listing_level, '7 Lost Ln' AS address, 'Testville' AS city, 'TX' AS state, ${zipCode} AS zip_code, 900 AS price_usd, 'rent_monthly' AS price_kind`;
+  await load.query(`INSERT INTO listings BY NAME ${listing("a:7", "NULL::VARCHAR")} UNION ALL BY NAME ${listing("b:7", "'00001'")}`);
+  const area = { city: "Testville", state: "TX", looking_to: "rent" } as const;
+  expect((await load.search(area, {}, 10)).homes_in_area).toBe(2);
+  await load.query("INSERT INTO geocodes VALUES (geocode_key('7 Lost Ln', 'Testville', 'TX', NULL), 30, -97, '00001', now())");
+  const found = await load.search(area, {}, 10);
+  expect(found.homes_in_area).toBe(1);
+  expect(found.homes[0]).toMatchObject({ zip_code: "00001", latitude: 30 });
+});
 
-  // Later pages are queued first, but the page a search waits for goes ahead of them; the site gets one request at a time.
-  const later = settle([task("s:2", "site", 2), task("s:3", "site", 2)]);
-  const first = settle([task("s:1", "site")]);
-  const files = settle([task("f:1", "files"), task("f:2", "files"), task("f:3", "files"), task("f:bad", "files")]);
-  expect(await first).toEqual(["done"]);
-  expect(await files).toEqual(["done", "done", "done", "failed"]);
-  await later;
-  expect(ran.filter((name) => name.startsWith("s:"))).toEqual(["s:1", "s:2", "s:3"]);
-  expect(most).toBeLessThanOrEqual(3); // one for the site, two for the files
+test("a city's ZIP codes come from the list that ships with the plugin", async () => {
+  const zips = async (city: string, state: string) => (await homes.query("FROM zips_of(?, ?)", [city, state])).map((row) => row.zip_code);
+  expect(await zips("Marfa", "tx")).toEqual(["79843"]);
+  expect(await zips("St. Louis", "MO")).toEqual(await zips("Saint Louis", "MO"));
+  expect(await zips("Brooklyn", "NY")).toContain("11201");
+  expect(await zips("Nowhere", "TX")).toEqual([]);
+});
 
-  // Asked again while fresh: answered from the table, nothing fetched. The failure may be retried, and is.
-  const before = ran.length;
-  expect(await settle([task("s:1", "site"), task("f:1", "files"), task("f:bad", "files")])).toEqual(["done", "done", "failed"]);
-  expect(ran.slice(before)).toEqual(["f:bad"]);
-  expect(await new Homes(db).query("SELECT task, state, error, seconds >= 0 AS timed FROM fetch_tasks WHERE source = 'files' ORDER BY task")).toEqual([
-    { task: "f:1", state: "done", error: null, timed: true }, { task: "f:2", state: "done", error: null, timed: true },
-    { task: "f:3", state: "done", error: null, timed: true }, { task: "f:bad", state: "failed", error: "refused", timed: true },
-  ]);
+test("a price of $1 is no price", async () => {
+  const load = new Homes(await database());
+  await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:1' AS home_id, 's' AS source, 'https://s/1' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level,
+    '1 Test St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 1 AS price_usd, 1 AS price_max_usd, 'list' AS price_kind`);
+  const { homes: [found] } = await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, { must_have: { max_price_usd: 300000 } }, 10);
+  expect(found).toMatchObject({ price_usd: null, criteria: [{ result: "not_known" }] });
+});
 
-  // A server that stopped mid-task carries on when it starts again.
-  await db.run("UPDATE fetch_tasks SET state = 'running' WHERE task = 'f:2'");
-  await db.run(readFileSync("../db/0_control.sql", "utf8"));
-  const again = await taskRunner(db, async (t) => { ran.push(`again ${t.task}`); });
-  await again.start();
-  expect(await Promise.all(await again.asked([task("f:2", "files")]))).toEqual(["done"]);
-  expect(ran.at(-1)).toBe("again f:2");
+test("a refusal holds as long as the site says, else a day", () => {
+  const now = new Date("2026-12-21T12:00:00Z");
+  expect(refusedUntil("120", now).toISOString()).toBe("2026-12-21T12:02:00.000Z");
+  expect(refusedUntil("Mon, 21 Dec 2026 13:00:00 GMT", now).toISOString()).toBe("2026-12-21T13:00:00.000Z");
+  expect(refusedUntil(null, now).toISOString()).toBe("2026-12-22T12:00:00.000Z");
 });

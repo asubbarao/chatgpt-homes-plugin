@@ -2,11 +2,10 @@
 -- ranges: the plain column is the lowest, the _max column the highest. The page does not say which
 -- price goes with which bed count.
 -- Data: the page's own state object. The page also carries phones and agent names; they are not read.
-CREATE OR REPLACE VIEW zumper_homes AS
+CREATE OR REPLACE MACRO zumper_homes(p_file) AS TABLE
 WITH pages AS (
   SELECT fetched_at, regexp_extract(body, '(?s)window\.__PRELOADED_STATE__ = (\{.*?\});\s*window\.__GIT_SHA__', 1) AS state
-  FROM recent_pages WHERE source = 'zumper' AND kind = 'rent'
-  QUALIFY row_number() OVER (PARTITION BY url ORDER BY fetched_at DESC) = 1
+  FROM read_parquet(p_file)
 ), listings AS (
   SELECT fetched_at, unnest(from_json(json_extract(state, '$.currentSearch.listables.listables'), '["JSON"]')) AS l
   FROM pages WHERE state <> ''
@@ -31,3 +30,7 @@ SELECT concat('zumper:', l->>'$.listing_id') AS home_id, 'zumper' AS source,
        nullif(list_sort(list_distinct(list_concat(from_json(l->'$.amenity_tags', '["VARCHAR"]'),
                                                   from_json(l->'$.building_amenity_tags', '["VARCHAR"]')))), []) AS features
 FROM listings;
+
+-- The page says how many rentals there are, 25 to a page.
+CREATE OR REPLACE MACRO zumper_pages(p_file) AS (
+  SELECT ceil(TRY_CAST(replace(regexp_extract(body, '([0-9,]+) Rentals Updated', 1), ',', '') AS INTEGER) / 25)::INTEGER FROM read_parquet(p_file));

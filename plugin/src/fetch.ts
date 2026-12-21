@@ -1,0 +1,119 @@
+// How each kind of task is fetched. Every one has a connection of its own and writes only its own rows, so none waits
+// for another. The SQL in db/ does the parsing.
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import type { DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
+import { pageTasks } from "./plan.js";
+import { message, reader, Refused, taskRunner, withConnection, type Runner, type Task, type Work } from "./runner.js";
+
+const RECORDS = process.env.RECORDS_URL ?? "https://realestatedataset.com/data/latest";
+const ADDRESSES_AT_ONCE = 200;
+const literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
+
+// The db/ files name each other from the repo folder, as the duckdb command line would: follow their .read lines.
+export function script(path: string): string {
+  return readFileSync(path, "utf8").split("\n").map((line) => {
+    const file = /^\.read (.+)$/.exec(line)?.[1];
+    return file ? script(file) : line;
+  }).join("\n");
+}
+
+async function inTransaction(db: DuckDBConnection, steps: () => Promise<unknown>) {
+  await db.run("BEGIN");
+  try { await steps(); await db.run("COMMIT"); } catch (error) { await db.run("ROLLBACK").catch(() => undefined); throw error; }
+}
+// Saves what a query gives as one file, which has its final name only once it is whole.
+async function save(db: DuckDBConnection, query: string, folder: string, name: string): Promise<string> {
+  const file = `${folder}/${name}.parquet`, partial = `${file}.${randomUUID()}`;
+  mkdirSync(folder, { recursive: true });
+  try { await db.run(`COPY (${query}) TO ${literal(partial)} (FORMAT parquet)`); renameSync(partial, file); } finally { rmSync(partial, { force: true }); }
+  return file;
+}
+
+// Until when a refusal holds: as long as the site says, else a day.
+export function refusedUntil(retryAfter: string | null, now = new Date()): Date {
+  const seconds = Number(retryAfter), date = new Date(retryAfter ?? "");
+  if (retryAfter && Number.isFinite(seconds)) return new Date(now.getTime() + seconds * 1000);
+  return retryAfter && date > now ? date : new Date(now.getTime() + 864e5);
+}
+
+type Page = { url: string; city: string; state: string; kind: string; page: number };
+// One page of one site: saved as it came, then its listings. Asks for the later pages, and for the places of homes the site does not locate.
+async function page(db: DuckDBConnection, source: string, area: string, p: Page, ask: (tasks: Task[]) => Promise<void>) {
+  const rows = reader(db);
+  const file = await save(db, `FROM page_answer(${[p.url, p.city, p.state, p.kind].map(literal).join(", ")})`,
+    `data/raw/source=${source}/day=${new Date().toISOString().slice(0, 10)}`, randomUUID());
+  const [answer] = await rows<{ status: number; retry_after: string | null }>("SELECT status, headers->>'$.retry-after[0]' AS retry_after FROM read_parquet(?)", [file]);
+  const { status, retry_after } = answer!;
+  if (status === 401 || status === 403 || status === 429) throw new Refused(status, refusedUntil(retry_after));
+  if (status === 404 || status === 410) return; // the site has no such page: nothing listed there
+  if (status !== 200) throw new Error(`the site answered ${status}`);
+  await inTransaction(db, async () => {
+    await db.run("DELETE FROM listings WHERE page = ?", [p.url]);
+    await db.run(`INSERT INTO listings BY NAME SELECT *, ? AS page FROM ${source}_homes(${literal(file)}) QUALIFY row_number() OVER (PARTITION BY home_id) = 1`, [p.url]);
+  });
+  const [site] = await rows<{ pages: number | null }>(`SELECT least(${source}_pages(${literal(file)}), pages) AS pages FROM fetch_sources WHERE source = ?`, [source]);
+  const later: number[] = [];
+  for (let n = p.page + 1; n <= (site?.pages ?? 1); n++) later.push(n);
+  const lost = await rows<Record<string, string | null>>(`SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked, regexp_replace(address, ',.*', '') AS street, city, state, zip_code
+    FROM listings WHERE page = ? AND address IS NOT NULL AND city IS NOT NULL AND latitude IS NULL
+      AND geocode_key(address, city, state, zip_code) NOT IN (SELECT asked FROM geocodes) ORDER BY 1`, [p.url]);
+  const locate: Task[] = [];
+  for (let i = 0; i < lost.length; i += ADDRESSES_AT_ONCE) {
+    const addresses = lost.slice(i, i + ADDRESSES_AT_ONCE).map((a) => [a.asked, a.street, a.city, a.state, a.zip_code]);
+    locate.push({ task: `locate|${createHash("md5").update(JSON.stringify(addresses)).digest("hex")}`, source: "census", area, label: "where some of the homes are", detail: { addresses }, place: p.page });
+  }
+  await ask([...(await Promise.all(later.map((n) => pageTasks(rows, p.city, p.state, p.kind, n, source)))).flat(), ...locate]);
+}
+
+// The home records of one ZIP code: one small file, kept as published, then transformed.
+export async function zip(db: DuckDBConnection, zip_code: string, from = RECORDS, folder = "data/records") {
+  let file: string;
+  try {
+    file = await save(db, `FROM read_parquet(${literal(`${from}/zip=${zip_code}.parquet`)}, hive_partitioning = false)`, folder, `zip=${zip_code}`);
+  } catch (error) {
+    if (/HTTP 404/.test(message(error))) return; // some ZIP codes are only post office boxes: no homes, so no file
+    throw error;
+  }
+  await inTransaction(db, async () => {
+    await db.run("DELETE FROM records WHERE zip_code = ?", [zip_code]);
+    await db.run(`INSERT INTO records BY NAME FROM record_rows(${literal(file)})`);
+  });
+}
+
+// One map tile.
+async function tile(db: DuckDBConnection, x: number, y: number) {
+  const files = (await reader(db)<{ file_name: string }>("FROM tile_files(?::INTEGER, ?::INTEGER)", [x, y])).map((row) => literal(row.file_name));
+  await inTransaction(db, async () => {
+    await db.run("DELETE FROM points WHERE x = ? AND y = ?", [x, y]);
+    if (files.length) await db.run(`INSERT INTO points BY NAME FROM tile_points([${files.join(", ")}], ${x}, ${y})`); // none: open sea
+    await db.run("INSERT INTO map_tiles VALUES (?, ?, now())", [x, y]);
+  });
+}
+
+// Where up to 200 addresses are.
+async function locate(db: DuckDBConnection, checksum: string, addresses: (string | null)[][]) {
+  const file = `data/addresses/${checksum.replace(/[^0-9a-f]/g, "")}.csv`; // only this name goes on a command line
+  mkdirSync("data/addresses", { recursive: true });
+  writeFileSync(file, addresses.map((address) => address.map((value) => `"${(value ?? "").replaceAll('"', "")}"`).join(",")).join("\n"));
+  try { await db.run(`INSERT INTO geocodes BY NAME FROM placed_addresses(${literal(file)})`); } finally { rmSync(file); }
+}
+
+export const fetchWith = (instance: DuckDBInstance): Work => ({ task, source, area, detail }, ask) => withConnection(instance, async (db) => {
+  const [what, name] = task.split("|") as [string, string];
+  if (what === "page") return page(db, source, area!, detail as Page, ask);
+  if (what === "zip") return zip(db, name);
+  if (what === "tile") return tile(db, Number(detail.x), Number(detail.y));
+  if (what === "locate") return locate(db, name, detail.addresses as (string | null)[][]);
+  throw new Error(`nothing knows how to fetch ${task}`);
+});
+
+// Sets up the database and carries on with whatever a stopped server left unfinished. Expects to run in the repo folder.
+export async function liveRunner(instance: DuckDBInstance): Promise<Runner> {
+  // The two lists a search is planned from are made once, the first time the server starts without them.
+  const lists = ["db/city_zips.parquet", "db/overture_index.parquet"].every((file) => existsSync(file));
+  await withConnection(instance, async (db) => { if (!lists) await db.run(script("db/build_indexes.sql")); await db.run(script("db/load.sql")); });
+  const runner = await taskRunner(instance, fetchWith(instance));
+  runner.start();
+  return runner;
+}

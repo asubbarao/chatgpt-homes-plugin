@@ -1,10 +1,10 @@
 // Everything the tools ask of the homes table. All matching happens here, in SQL.
-import { DuckDBInstance, type DuckDBConnection, type DuckDBValue } from "@duckdb/node-api";
+import { createHash } from "node:crypto";
+import { DuckDBInstance, type DuckDBValue } from "@duckdb/node-api";
 import { z } from "zod";
-import { siteLoader, type Load } from "./loader.js";
-
-// How long a search waits for sources that are still answering before it replies with what it has.
-const WAIT_MS = Number(process.env.SEARCH_WAIT_MS ?? 6000);
+import { liveRunner } from "./fetch.js";
+import { plan, tileTasks, type Area, type Plan, type Question } from "./plan.js";
+import { reader, withConnection, type Runner } from "./runner.js";
 
 // What people ask for, and how listing sites word it. Sites use hundreds of phrasings for the same thing.
 const FEATURES = {
@@ -63,8 +63,6 @@ export const areaShape = {
   zip_code: z.string().regex(/^\d{5}$/).optional().describe("Only homes in this ZIP code."),
   looking_to: z.enum(["rent", "buy", "any"]).describe("rent or buy: only homes a listing site shows for that today. any: every home on record in the area, listed or not; ones not on the market have no price."),
 };
-const area = z.object(areaShape);
-export type Area = z.infer<typeof area>;
 
 export const criterionResult = z.object({
   ask: z.string(),
@@ -175,7 +173,7 @@ function criteriaFor(asked: Wants): Criterion[] {
 }
 
 // One row per home with `checks`, a list of true / false / NULL in the order of `criteria`.
-function checkedHomes(criteria: Criterion[], asked: Wants, where: string, whereValues: DuckDBValue[]) {
+function checkedHomes(criteria: Criterion[], asked: Wants, from: string, fromValues: DuckDBValue[]) {
   const near = asked.near;
   return {
     sql: `
@@ -186,11 +184,11 @@ function checkedHomes(criteria: Criterion[], asked: Wants, where: string, whereV
              features, nearby, listed_on, place_id,
              ${near ? `round(${MILES}, 2)` : "NULL::DOUBLE"} AS miles_away,
              [${criteria.map((c) => `(${c.sql})::BOOLEAN`).join(", ")}]::BOOLEAN[] AS checks
-      FROM homes WHERE ${where}`,
+      FROM ${from}`,
     values: [
       ...(near ? [near.latitude, near.longitude] : []),
       ...criteria.flatMap((c) => c.values),
-      ...whereValues,
+      ...fromValues,
     ],
   };
 }
@@ -203,31 +201,34 @@ function detail(criterion: Criterion, row: Record<string, any>): string | null {
   return nearest ? `${nearest.name ?? "unnamed"}, ${nearest.miles} mi` : null;
 }
 
-export type SearchResult = {
+export type Loading = { marker: number; still_loading: string[]; could_not_read: string[]; done: boolean };
+export type SearchResult = Omit<Loading, "done"> & {
   homes: Home[];
   total_matches: number;
   homes_in_area: number;
   if_you_drop: { ask: string; homes: number }[];
-  still_loading: string[];
-  could_not_read: string[];
 };
+export type Update = Loading & {
+  homes: Home[];    // the ones that are new or changed
+  order: string[];  // every home to show now, best first
+  total_matches: number;
+};
+// A short stamp of what a home says, so that a list on screen is only sent what changed.
+export const versionOf = (h: Home) => createHash("md5").update(JSON.stringify(h)).digest("base64url").slice(0, 8);
+
+const KINDS = ["school", "train_station", "park", "grocery", "hospital"];
+const HOMES_NEAR = "homes_near(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ?::JSON::VARCHAR[], ?::JSON::VARCHAR[])";
 
 export class Homes {
-  constructor(private readonly db: DuckDBConnection, private readonly load?: Load) {}
+  // Without a runner, only the homes already in the file are searched.
+  constructor(private readonly instance: DuckDBInstance, private readonly runner?: Runner) {}
 
-  // `live` reads listing sites when a city is asked for; without it only the homes already in the file are searched.
   static async open(path: string, live = false): Promise<Homes> {
-    const instance = await DuckDBInstance.create(path);
-    return new Homes(await instance.connect(), live ? await siteLoader(instance) : undefined);
+    const instance = await DuckDBInstance.create(path, live ? { memory_limit: process.env.HOMES_MEMORY ?? "3GB" } : {});
+    return new Homes(instance, live ? await liveRunner(instance) : undefined);
   }
 
-  run(sql: string) {
-    return this.db.run(sql);
-  }
-
-  async query(sql: string, values: DuckDBValue[] = []): Promise<Record<string, any>[]> {
-    return (await this.db.runAndReadAll(sql, values)).getRowObjectsJson() as Record<string, any>[];
-  }
+  query = <T = Record<string, any>>(sql: string, values: DuckDBValue[] = []) => withConnection(this.instance, (db) => reader(db)<T>(sql, values));
 
   private toHome(row: Record<string, any>, criteria: Criterion[]): Home {
     return home.parse({
@@ -240,48 +241,94 @@ export class Homes {
     });
   }
 
-  async search(where: Area, asked: Wants, limit: number): Promise<SearchResult> {
-    const wantsMap = Boolean(asked.nearby?.length);
-    const loading = this.load?.(where, where.looking_to === "buy" ? "sale" : where.looking_to, wantsMap);
-    // Sources answer side by side. Whatever is not in by then is named in the reply and arrives for the next search.
-    if (loading) await Promise.race([loading.ready, new Promise((done) => setTimeout(done, WAIT_MS))]);
-    const criteria = criteriaFor(asked);
-    const places = ["lower(city) = lower(?)", "state = upper(?)"];
-    const placeValues: DuckDBValue[] = [where.city, where.state];
-    if (where.looking_to !== "any") { places.push("status = ?"); placeValues.push(where.looking_to === "rent" ? "for_rent" : "for_sale"); }
-    if (where.zip_code) { places.push("zip_code = ?"); placeValues.push(where.zip_code); }
-    const checked = checkedHomes(criteria, asked, places.join(" AND "), placeValues);
-    const candidates = `WITH candidates AS (${checked.sql})`;
+  // Every home in the area, best first: the best `limit`, and any already on screen.
+  private async rank(where: Area, asked: Wants, limit: number, shown: string[] = []) {
+    const criteria = criteriaFor(asked), kinds = [...new Set((asked.nearby ?? []).map((n) => n.kind))];
+    const values: DuckDBValue[] = [where.city, where.state, where.zip_code ?? null, JSON.stringify(kinds), null];
+    const status = where.looking_to === "any" ? "" : `WHERE status = '${where.looking_to === "rent" ? "for_rent" : "for_sale"}'`;
+    const checked = checkedHomes(criteria, asked, `${HOMES_NEAR} ${status}`, values);
     const count = (condition: string) => `count(DISTINCT place_id) FILTER (WHERE ${condition})::INTEGER`;
     const musts = criteria.flatMap((c, i) => (c.must_have ? [i] : []));
-    const [totals] = await this.query(
-      `${candidates} SELECT ${count("true")} AS homes_in_area, ${count(passes(criteria))} AS total_matches,
-         [${musts.map((i) => count(passes(criteria, i))).join(", ")}]::INTEGER[] AS without FROM candidates`, checked.values);
     // On the market first, then fewest unknowns, most wishes met, nearest, cheapest. A place shows its best home.
-    const order = `status = 'not_listed', len(list_filter([${musts.map((i) => `checks[${i + 1}]`).join(", ")}]::BOOLEAN[], lambda c: c IS NULL)),
+    const order = `NOT fits, status = 'not_listed', len(list_filter([${musts.map((i) => `checks[${i + 1}]`).join(", ")}]::BOOLEAN[], lambda c: c IS NULL)),
       len(list_filter(checks, lambda c: c)) DESC, miles_away NULLS LAST, price_usd NULLS LAST, home_id`;
-    const found = await this.query(
-      `${candidates} SELECT * FROM candidates WHERE ${passes(criteria)}
-       QUALIFY row_number() OVER (PARTITION BY place_id ORDER BY ${order}) = 1 ORDER BY ${order} LIMIT ${limit}`, checked.values);
+    // One statement, so the counts and the homes agree even while more homes are landing.
+    const [totals] = await this.query(
+      `WITH candidates AS MATERIALIZED (SELECT *, ${passes(criteria)} AS fits FROM (${checked.sql})), best AS (
+         SELECT *, row_number() OVER (ORDER BY ${order}) AS rank FROM candidates WHERE fits
+         QUALIFY row_number() OVER (PARTITION BY place_id ORDER BY ${order}) = 1 ORDER BY ${order} LIMIT ${limit}),
+       showing AS (SELECT * EXCLUDE (rank) FROM best UNION FROM candidates WHERE list_contains(?::JSON::VARCHAR[], home_id)),
+       counts AS (
+         SELECT ${count("true")} AS homes_in_area, ${count("fits")} AS total_matches,
+           [${musts.map((i) => count(passes(criteria, i))).join(", ")}]::INTEGER[] AS without FROM candidates)
+       SELECT counts.*, (SELECT list(showing ORDER BY ${order}) FROM showing) AS found FROM counts`, [...checked.values, JSON.stringify(shown)]);
     const total_matches = Number(totals!.total_matches);
     return {
-      homes: found.map((row) => this.toHome(row, criteria)),
+      homes: ((totals!.found ?? []) as Record<string, any>[]).map((row) => this.toHome(row, criteria)),
       total_matches,
       homes_in_area: Number(totals!.homes_in_area),
       if_you_drop: total_matches > 0 ? [] : musts
         .map((i, n) => ({ ask: criteria[i]!.ask, homes: Number(totals!.without[n]) }))
         .filter((drop) => drop.homes > 0)
         .sort((a, b) => b.homes - a.homes),
-      still_loading: loading?.pending() ?? [],
-      could_not_read: loading?.failed() ?? [],
     };
+  }
+
+  // How the question's tasks stand. Asks for the map around the homes that have landed since the last look.
+  private async look(question: Question, { tasks, areas }: Plan): Promise<Loading> {
+    const tiles = question.map ? await tileTasks(this.runner!.rows, question) : [];
+    if (tiles.length) await this.runner!.ask(tiles);
+    const mine = await this.runner!.rows<{ label: string; source: string; state: string; n: number; landed: string | null }>(
+      `SELECT label, source, CASE WHEN state IN ('due', 'running') THEN 'loading' ELSE state END AS state, count(*)::INTEGER AS n, max(landed) AS landed
+       FROM fetch_tasks WHERE list_contains(?::JSON::VARCHAR[], area) OR task IN (SELECT unnest(?::JSON::VARCHAR[])) GROUP BY ALL ORDER BY min(place), label`,
+      [JSON.stringify(areas), JSON.stringify([...tasks, ...tiles].map((t) => t.task))]);
+    const say = (state: string) => mine.filter((t) => t.state === state).map((t) =>
+      t.source === "realestatedataset" ? `home records for ${t.n} ZIP code${t.n === 1 ? "" : "s"}` : t.source === "overture" || t.source === "census" ? t.label : `${t.label} (${t.n} page${t.n === 1 ? "" : "s"})`);
+    return { marker: Math.max(0, ...mine.map((t) => Number(t.landed ?? 0))), still_loading: say("loading"), could_not_read: say("failed"), done: !mine.some((t) => t.state === "loading") };
+  }
+
+  // Asks for everything the question needs, then reads again each time some of it lands, until `enough` says so.
+  private async follow<T>(where: Area, asked: Wants, enough: (loading: Loading) => Promise<T | undefined>, signal?: AbortSignal): Promise<T> {
+    const question = { ...where, map: Boolean(asked.nearby?.length) };
+    if (!this.runner) return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true }))!;
+    const planned = await plan(this.runner.rows, question);
+    await this.runner.ask(planned.tasks);
+    for (;;) {
+      const landing = this.runner.next(planned.mine, signal); // listens before looking, so nothing lands unheard in between
+      try {
+        const answer = await enough(await this.look(question, planned));
+        if (answer !== undefined) return answer;
+        await landing.heard;
+      } finally { landing.stop(); }
+    }
+  }
+
+  // Answers as soon as there is a home to show in the area, or when nothing more is coming.
+  search(where: Area, asked: Wants, limit: number, { signal, heard }: { signal?: AbortSignal; heard?: (loading: Loading) => void } = {}): Promise<SearchResult> {
+    return this.follow(where, asked, async ({ done, ...loading }) => {
+      heard?.({ done, ...loading });
+      const found = await this.rank(where, asked, limit);
+      return found.homes_in_area > 0 || done ? { ...found, ...loading } : undefined;
+    }, signal);
+  }
+
+  // What a list on screen is missing: answers at the next landing after `marker`. `shown` maps each home on screen to its version.
+  updates(where: Area, asked: Wants, limit: number, marker: number, shown: Record<string, string>, signal?: AbortSignal): Promise<Update> {
+    return this.follow(where, asked, async (loading) => {
+      if (loading.marker <= marker && !loading.done) return undefined;
+      const { homes, total_matches } = await this.rank(where, asked, limit, Object.keys(shown));
+      return { ...loading, total_matches, order: homes.map((h) => h.home_id), homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
+    }, signal);
   }
 
   // The homes asked for, in the order asked. An id we do not hold is simply absent.
   async byIds(ids: string[], asked: Wants = {}): Promise<Home[]> {
-    const criteria = criteriaFor(asked);
-    const checked = checkedHomes(criteria, asked, `home_id IN (${ids.map(() => "?").join(", ")})`, ids);
-    const found = new Map((await this.query(checked.sql, checked.values)).map((row) => [row.home_id, this.toHome(row, criteria)]));
+    const criteria = criteriaFor(asked), wanted = JSON.stringify(ids);
+    const areas = await this.query<{ city: string; state: string; zip_code: string | null }>("FROM areas_of(?::JSON::VARCHAR[])", [wanted]);
+    const found = new Map((await Promise.all(areas.map(async (a) => {
+      const checked = checkedHomes(criteria, asked, HOMES_NEAR, [a.city, a.state, a.zip_code, JSON.stringify(KINDS), wanted]);
+      return this.query(checked.sql, checked.values);
+    }))).flat().map((row) => [row.home_id, this.toHome(row, criteria)]));
     return ids.flatMap((id) => found.get(id) ?? []);
   }
 }

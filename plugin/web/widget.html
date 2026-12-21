@@ -28,6 +28,7 @@
   .met { color: var(--met); } .missed { color: var(--missed); } .not_known { color: var(--soft); }
   a { color: inherit; text-underline-offset: 2px; }
   button { min-height: 44px; margin-top: 8px; padding: 0 16px; border: 1px solid var(--line); border-radius: 22px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+  #status:not(:empty) { padding-top: 8px; }
   :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
   .wide { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-size: .9375rem; }
@@ -36,7 +37,8 @@
 </style>
 </head>
 <body>
-<main id="view" aria-live="polite"><p class="soft">Loading homes…</p></main>
+<main id="view"></main>
+<p id="status" class="soft" role="status">Loading homes…</p>
 <script type="module">/*SCRIPT*/</script>
 </body>
 </html>

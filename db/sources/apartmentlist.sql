@@ -2,16 +2,15 @@
 -- of each building, not all of them. No bathrooms, sqft or coordinates on this page.
 -- The units come from the page's data stream, address and amenities from its cards, photos from its JSON-LD.
 -- The page also carries phone numbers; they are not read.
-CREATE OR REPLACE VIEW apartmentlist_homes AS
+CREATE OR REPLACE MACRO apartmentlist_homes(p_file) AS TABLE
 WITH pages AS (
   SELECT url, fetched_at, body,
          array_to_string(list_transform(
            regexp_extract_all(body, 'self\.__next_f\.push\((\[1,"(?:[^"\\]|\\.)*"\])\)', 1), lambda c: c::JSON->>'$[1]'), '') AS stream
-  FROM recent_pages WHERE source = 'apartmentlist' AND kind = 'rent'
-  QUALIFY row_number() OVER (PARTITION BY url ORDER BY fetched_at DESC) = 1
+  FROM read_parquet(p_file)
 ), units AS (
   SELECT url, fetched_at, e.key AS rental_id, unnest(from_json(e.value, '["JSON"]')) AS u
-  FROM pages, json_each(regexp_extract(stream, '\n[0-9a-f]+:(\{"status":"success","data":[^\n]*unit_rental_id[^\n]*)', 1)::JSON, '$.data') e
+  FROM pages, json_each(nullif(regexp_extract(stream, '\n[0-9a-f]+:(\{"status":"success","data":[^\n]*unit_rental_id[^\n]*)', 1), '')::JSON, '$.data') e  -- a town with no units has no such line
 ), buildings AS (
   SELECT DISTINCT url, b.rental_id, b.path
   FROM (SELECT url, unnest(regexp_extract_all(stream, '"listing":\{"rental_id":"[^"]+","slug":"[^"]+"', 0)) AS s FROM pages),
@@ -50,3 +49,8 @@ SELECT concat('apartmentlist:', u->>'$.unit_rental_id') AS home_id, 'apartmentli
 FROM units JOIN buildings b USING (url, rental_id)
 LEFT JOIN cards c USING (url, path)
 LEFT JOIN photos ph ON ph.path = concat('https://www.apartmentlist.com', b.path);
+
+-- The page's data gives the number of buildings and how many it shows.
+CREATE OR REPLACE MACRO apartmentlist_pages(p_file) AS (
+  SELECT ceil(TRY_CAST(c.total AS INTEGER) / TRY_CAST(c.size AS INTEGER))::INTEGER
+  FROM (SELECT regexp_extract(body, '\\"pageSize\\":(\d+),\\"totalCount\\":(\d+)', ['size', 'total']) AS c FROM read_parquet(p_file)));

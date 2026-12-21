@@ -1,35 +1,45 @@
 -- The control table: every piece of fetching is one small row here, and nothing is fetched any other way.
--- A search adds rows only for what it needs (plugin/src/loader.ts); workers take them a few at a time.
--- So no run is ever large, a restart carries on where it stopped, and this table says what was
--- fetched, when, how long it took and what failed. Goes online for nothing itself.
+-- plugin/src/plan.ts says which rows a question needs, plugin/src/runner.ts runs them, all at the same time.
+-- Goes online for nothing itself.
 
--- How hard each source may be asked, how long its answer stays fresh, and how soon a failure may be tried again.
-CREATE TABLE IF NOT EXISTS fetch_sources (source VARCHAR PRIMARY KEY, at_once INTEGER NOT NULL, pause_ms INTEGER NOT NULL,
-  fresh_for INTERVAL NOT NULL, retry_after_failure INTERVAL NOT NULL);
-INSERT OR REPLACE INTO fetch_sources VALUES
-  ('zumper', 1, 2000, INTERVAL 24 HOURS, INTERVAL 24 HOURS), -- a listing site: one request at a time, and a refusal is not argued with today
-  ('apartmentlist', 1, 2000, INTERVAL 24 HOURS, INTERVAL 24 HOURS),
-  ('realestatedataset', 8, 0, INTERVAL 7 DAYS, INTERVAL 10 MINUTES), -- small files, published to be downloaded
-  ('map', 2, 0, INTERVAL 7 DAYS, INTERVAL 10 MINUTES); -- Overture places and the Census address lookup
+-- at_once: the most requests open to one source at the same moment, so that a burst cannot open hundreds. Not a queue:
+-- everything starts at once up to that number. pages: the most pages of one city read from a listing site.
+CREATE TABLE IF NOT EXISTS fetch_sources (source VARCHAR PRIMARY KEY, at_once INTEGER NOT NULL, pages INTEGER,
+  fresh_for INTERVAL NOT NULL, retry_after_failure INTERVAL NOT NULL,
+  closed_until TIMESTAMPTZ, closed_because VARCHAR);  -- the source refused us: it is asked for nothing until then
+INSERT INTO fetch_sources BY NAME
+SELECT unnest([
+  {'source': 'zumper', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
+  {'source': 'apartmentlist', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
+  {'source': 'rentable', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
+  {'source': 'xome', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
+  {'source': 'coldwellbanker', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
+  {'source': 'fsbo', 'at_once': 8, 'pages': 1, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
+  {'source': 'realestatedataset', 'at_once': 32, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES}, -- one file per ZIP code, published to be downloaded
+  {'source': 'overture', 'at_once': 32, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES},
+  {'source': 'census', 'at_once': 4, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES}], recursive := true)
+ON CONFLICT (source) DO UPDATE SET at_once = excluded.at_once, pages = excluded.pages, fresh_for = excluded.fresh_for, retry_after_failure = excluded.retry_after_failure;
 
+CREATE SEQUENCE IF NOT EXISTS landings;
 CREATE TABLE IF NOT EXISTS fetch_tasks (
-  task VARCHAR PRIMARY KEY,   -- what is fetched, spelled one way: 'page|<url>', 'records|zip=78704', 'records|city=austin|TX', 'map|austin|TX'
+  task VARCHAR PRIMARY KEY,   -- what is fetched, spelled one way: 'page|<url>', 'zip|78704', 'tile|<x>|<y>', 'locate|<checksum>'
   source VARCHAR NOT NULL,    -- a row of fetch_sources
+  area VARCHAR,               -- 'austin|TX|rent' for what belongs to one city's listings; NULL for what any search may share
   label VARCHAR NOT NULL,     -- what a person is told is still loading
-  detail JSON NOT NULL,       -- what the worker needs: url, city, state, kind, zip_code
-  priority INTEGER NOT NULL,  -- 1: a search is waiting for it; 2: more of the same, for while the person reads
+  detail JSON NOT NULL,       -- what the worker needs
+  place INTEGER NOT NULL,     -- its turn within the search that asked, so that two searches share a ceiling evenly
   state VARCHAR NOT NULL CHECK (state IN ('due', 'running', 'done', 'failed')),
-  asked_at TIMESTAMPTZ NOT NULL, started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ, seconds DOUBLE,
+  asked_at TIMESTAMPTZ NOT NULL, started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ,
+  landed BIGINT,              -- counts up with every task that ends: "what is new since 41"
   due_again TIMESTAMPTZ,      -- before this, asking for the task again fetches nothing
   error VARCHAR);
 
 -- A task that was running when the server stopped was never finished.
 UPDATE fetch_tasks SET state = 'due', started_at = NULL WHERE state = 'running';
 
--- The next tasks a source may start now: most urgent first, never more at once than the source allows.
+-- Everything that is due, up to each source's ceiling.
 CREATE OR REPLACE VIEW tasks_to_start AS
-SELECT t.task, t.source, t.detail, s.pause_ms
-FROM fetch_tasks t JOIN fetch_sources s USING (source)
+SELECT t.task FROM fetch_tasks t JOIN fetch_sources s USING (source)
+LEFT JOIN (SELECT source, count(*) AS n FROM fetch_tasks WHERE state = 'running' GROUP BY source) r USING (source)
 WHERE t.state = 'due'
-QUALIFY row_number() OVER (PARTITION BY t.source ORDER BY t.priority, t.asked_at, t.task)
-        <= s.at_once - (SELECT count(*) FROM fetch_tasks r WHERE r.source = t.source AND r.state = 'running');
+QUALIFY row_number() OVER (PARTITION BY t.source ORDER BY t.place, t.asked_at, t.task) <= s.at_once - coalesce(r.n, 0);

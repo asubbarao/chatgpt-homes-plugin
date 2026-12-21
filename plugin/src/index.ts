@@ -10,8 +10,11 @@ const port = Number(process.env.PORT ?? 3000);
 const allowedHosts = ["localhost", "127.0.0.1", ...(process.env.PUBLIC_HOST ? [process.env.PUBLIC_HOST] : [])];
 process.chdir(fileURLToPath(new URL("../..", import.meta.url))); // the repo folder: db/ holds the SQL, data/ the homes
 mkdirSync("data", { recursive: true });
+// DuckDB runs each query on one of Node's shared worker threads, and Node has four unless told otherwise. Fetches would then
+// go four at a time whatever the control table allows, so npm start sets UV_THREADPOOL_SIZE.
+if (!process.env.UV_THREADPOOL_SIZE) console.warn("UV_THREADPOOL_SIZE is not set: only four fetches can run at once. Use npm start.");
 // READ_SITES=no answers from the homes already saved, for work without the network.
-const homes = await Homes.open(process.env.HOMES_DB ?? "data/homes.duckdb", process.env.READ_SITES !== "no");
+const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", process.env.READ_SITES !== "no");
 
 const app = createMcpExpressApp({ host: "127.0.0.1", allowedHosts });
 app.post("/mcp", async (req, res) => {
