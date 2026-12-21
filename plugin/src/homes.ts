@@ -1,6 +1,28 @@
 // Everything the tools ask of the homes table. All matching happens here, in SQL.
 import { DuckDBInstance, type DuckDBConnection, type DuckDBValue } from "@duckdb/node-api";
 import { z } from "zod";
+import { siteLoader, type Load } from "./loader.js";
+
+// What people ask for, and how listing sites word it. Sites use hundreds of phrasings for the same thing.
+const FEATURES = {
+  pets_allowed: "pet[- ]?friendly|pets? (allowed|welcome|ok)|dogs? (allowed|ok)|cats? (allowed|ok)|(dog|bark|pet) parks?",
+  in_unit_laundry: "in[- ]?unit (laundry|washer)|washer (and|&) dryer in|in[- ]home washer",
+  garage: "garage",
+  parking: "parking|garage|carport",
+  pool: "\\bpool\\b",
+  gym: "gym|fitness",
+  air_conditioning: "air condition|central air|\\ba/?c\\b",
+  dishwasher: "dishwasher",
+  balcony_or_patio: "balcon|patio",
+  hardwood_floors: "hardwood",
+  walk_in_closet: "walk[- ]?in closet",
+  fireplace: "fireplace",
+  elevator: "elevator",
+  furnished: "^furnished",
+  ev_charging: "\\bev\\b|electric (vehicle|car)",
+  yard: "\\byard|backyard",
+} as const;
+const featureNames = Object.keys(FEATURES) as (keyof typeof FEATURES)[];
 
 export const criteriaShape = {
   max_price_usd: z.number().positive().optional().describe("Most they will pay: monthly rent when renting, asking price when buying."),
@@ -10,7 +32,7 @@ export const criteriaShape = {
   min_sqft: z.number().positive().optional(),
   min_year_built: z.number().int().optional(),
   property_types: z.array(z.enum(["single-family", "condo", "townhouse", "multi-family", "apartment"])).optional(),
-  features: z.array(z.string()).optional().describe("Things the home itself has, e.g. garage, pets allowed, in-unit laundry."),
+  features: z.array(z.enum(featureNames as [keyof typeof FEATURES, ...(keyof typeof FEATURES)[]])).optional().describe("Put anything not in this list in other_wishes."),
 };
 const requirements = z.object(criteriaShape);
 
@@ -29,9 +51,9 @@ const wants = z.object(wantsShape);
 export type Wants = z.infer<typeof wants>;
 
 export const areaShape = {
-  city: z.string().optional().describe("City to search, e.g. Austin."),
-  state: z.string().length(2).optional().describe("Two-letter state code. Required with city."),
-  zip_code: z.string().regex(/^\d{5}$/).optional(),
+  city: z.string().min(1).describe("City to search, e.g. Austin. If they gave only a ZIP code, the city it is in."),
+  state: z.string().length(2).describe("Two-letter state code."),
+  zip_code: z.string().regex(/^\d{5}$/).optional().describe("Only homes in this ZIP code."),
   looking_to: z.enum(["rent", "buy"]),
 };
 const area = z.object(areaShape);
@@ -48,6 +70,8 @@ export const home = z.object({
   source_url: z.string().nullable(),
   as_of: z.string(),
   status: z.string().nullable(),
+  building_name: z.string().nullable(),
+  unit: z.string().nullable(),
   address: z.string().nullable(),
   city: z.string().nullable(),
   state: z.string().nullable(),
@@ -56,12 +80,17 @@ export const home = z.object({
   longitude: z.number().nullable(),
   property_type: z.string().nullable(),
   bedrooms: z.number().nullable(),
+  bedrooms_max: z.number().nullable(),
   bathrooms: z.number().nullable(),
+  bathrooms_max: z.number().nullable(),
   sqft: z.number().nullable(),
+  sqft_max: z.number().nullable(),
   lot_sqft: z.number().nullable(),
   year_built: z.number().nullable(),
   price_usd: z.number().nullable(),
+  price_max_usd: z.number().nullable(),
   price_kind: z.string().nullable(),
+  price_includes_fees: z.boolean().nullable(),
   photo_url: z.string().nullable(),
   features: z.array(z.string()),
   miles_away: z.number().nullable(),
@@ -73,20 +102,29 @@ type Criterion = { ask: string; must_have: boolean; sql: string; values: DuckDBV
 
 const money = (n: number) => `$${n.toLocaleString("en-US")}`;
 
-// A comparison with a missing fact is NULL in SQL, which is exactly "not known".
-function compare(ask: string, must_have: boolean, column: string, operator: ">=" | "<=", value: number): Criterion {
-  return { ask, must_have, sql: `${column} ${operator} ?`, values: [value] };
+// A missing fact makes a comparison NULL, which is exactly "not known". Some sites list a whole building
+// as a range. It has a home this large if its largest one is, but if only its cheapest home is in
+// budget we cannot tell whether that is the one they want, so that is "not known" too.
+const largest = (column: string) => `coalesce(${column}_max, ${column})`;
+function atLeast(ask: string, must_have: boolean, column: string, value: number): Criterion {
+  return { ask, must_have, sql: `${largest(column)} >= ?`, values: [value] };
 }
 
 function requirementCriteria(asked: z.infer<typeof requirements> | undefined, must: boolean): Criterion[] {
   if (!asked) return [];
   const found: Criterion[] = [];
-  if (asked.max_price_usd !== undefined) found.push(compare(`up to ${money(asked.max_price_usd)}`, must, "price_usd", "<=", asked.max_price_usd));
-  if (asked.min_price_usd !== undefined) found.push(compare(`at least ${money(asked.min_price_usd)}`, must, "price_usd", ">=", asked.min_price_usd));
-  if (asked.min_bedrooms !== undefined) found.push(compare(asked.min_bedrooms === 0 ? "studio or larger" : `${asked.min_bedrooms}+ bedrooms`, must, "bedrooms", ">=", asked.min_bedrooms));
-  if (asked.min_bathrooms !== undefined) found.push(compare(`${asked.min_bathrooms}+ bathrooms`, must, "bathrooms", ">=", asked.min_bathrooms));
-  if (asked.min_sqft !== undefined) found.push(compare(`${asked.min_sqft.toLocaleString("en-US")}+ sq ft`, must, "sqft", ">=", asked.min_sqft));
-  if (asked.min_year_built !== undefined) found.push(compare(`built ${asked.min_year_built} or later`, must, "year_built", ">=", asked.min_year_built));
+  if (asked.max_price_usd !== undefined) found.push({
+    ask: `up to ${money(asked.max_price_usd)}`, must_have: must,
+    sql: "CASE WHEN coalesce(price_max_usd, price_usd) <= ? THEN true WHEN price_usd > ? THEN false END", values: [asked.max_price_usd, asked.max_price_usd],
+  });
+  if (asked.min_price_usd !== undefined) found.push({
+    ask: `at least ${money(asked.min_price_usd)}`, must_have: must,
+    sql: "CASE WHEN price_usd >= ? THEN true WHEN coalesce(price_max_usd, price_usd) < ? THEN false END", values: [asked.min_price_usd, asked.min_price_usd],
+  });
+  if (asked.min_bedrooms !== undefined) found.push(atLeast(asked.min_bedrooms === 0 ? "studio or larger" : `${asked.min_bedrooms}+ bedrooms`, must, "bedrooms", asked.min_bedrooms));
+  if (asked.min_bathrooms !== undefined) found.push(atLeast(`${asked.min_bathrooms}+ bathrooms`, must, "bathrooms", asked.min_bathrooms));
+  if (asked.min_sqft !== undefined) found.push(atLeast(`${asked.min_sqft.toLocaleString("en-US")}+ sq ft`, must, "sqft", asked.min_sqft));
+  if (asked.min_year_built !== undefined) found.push({ ask: `built ${asked.min_year_built} or later`, must_have: must, sql: "year_built >= ?", values: [asked.min_year_built] });
   if (asked.property_types?.length) {
     found.push({
       ask: asked.property_types.join(" or "), must_have: must,
@@ -96,8 +134,8 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
   for (const feature of asked.features ?? []) {
     // Listings name what a home has, not what it lacks, so an unlisted feature is unknown, not missing.
     found.push({
-      ask: feature, must_have: must,
-      sql: "CASE WHEN list_contains(list_transform(features, lambda f: lower(f)), lower(?)) THEN true END", values: [feature],
+      ask: feature.replaceAll("_", " "), must_have: must,
+      sql: "CASE WHEN len(list_filter(features, lambda f: regexp_matches(f, ?, 'i'))) > 0 THEN true END", values: [FEATURES[feature]],
     });
   }
   return found;
@@ -124,8 +162,9 @@ function checkedHomes(criteria: Criterion[], asked: Wants, where: string, whereV
   return {
     sql: `
       SELECT home_id, source, source_url, strftime(fetched_at, '%Y-%m-%d') AS as_of, status,
-             address, city, state, zip_code, latitude, longitude, property_type, bedrooms, bathrooms,
-             sqft, lot_sqft, year_built, price_usd::DOUBLE AS price_usd, price_kind, photo_url,
+             building_name, unit, address, city, state, zip_code, latitude, longitude, property_type,
+             bedrooms, bedrooms_max, bathrooms, bathrooms_max, sqft, sqft_max, lot_sqft, year_built,
+             price_usd, price_max_usd, price_kind, price_includes_fees, photo_url,
              coalesce(features, []) AS features,
              ${near ? `round(${MILES}, 2)` : "NULL::DOUBLE"} AS miles_away,
              [${criteria.map((c) => `(${c.sql})::BOOLEAN`).join(", ")}]::BOOLEAN[] AS checks
@@ -148,11 +187,17 @@ export type SearchResult = {
   if_you_drop: { ask: string; homes: number }[];
 };
 
-export class Homes {
-  private constructor(private readonly db: DuckDBConnection) {}
+// One key per building, so a building on two sites, or with ten units, is one result: '12 Oak Drive' = '12 oak dr.'
+const STREET_WORDS = { street: "st", drive: "dr", road: "rd", avenue: "ave", boulevard: "blvd", lane: "ln", parkway: "pkwy", court: "ct", place: "pl", circle: "cir", highway: "hwy", north: "n", south: "s", east: "e", west: "w" };
+const shortAddress = Object.entries(STREET_WORDS).reduce((sql, [long, short]) => `regexp_replace(${sql}, '\\b${long}\\b', '${short}', 'g')`, "lower(address)");
+const BUILDING = `coalesce(regexp_replace(${shortAddress}, '[^a-z0-9]', '', 'g') || coalesce(zip_code, ''), home_id)`;
 
-  static async open(path: string): Promise<Homes> {
-    return new Homes(await (await DuckDBInstance.create(path)).connect());
+export class Homes {
+  constructor(private readonly db: DuckDBConnection, private readonly load?: Load) {}
+
+  static async open(path: string, setup?: string): Promise<Homes> {
+    const instance = await DuckDBInstance.create(path);
+    return new Homes(await instance.connect(), setup ? await siteLoader(await instance.connect(), setup) : undefined);
   }
 
   run(sql: string) {
@@ -174,30 +219,24 @@ export class Homes {
   }
 
   async search(where: Area, asked: Wants, limit: number): Promise<SearchResult> {
+    await this.load?.(where.city, where.state, where.looking_to === "rent" ? "rent" : "sale");
     const criteria = criteriaFor(asked);
-    const places = ["status = ?"];
-    const placeValues: DuckDBValue[] = [where.looking_to === "rent" ? "for_rent" : "for_sale"];
-    if (where.city) { places.push("lower(city) = lower(?)"); placeValues.push(where.city); }
-    if (where.state) { places.push("state = upper(?)"); placeValues.push(where.state); }
+    const places = ["status = ?", "lower(city) = lower(?)", "state = upper(?)"];
+    const placeValues: DuckDBValue[] = [where.looking_to === "rent" ? "for_rent" : "for_sale", where.city, where.state];
     if (where.zip_code) { places.push("zip_code = ?"); placeValues.push(where.zip_code); }
     const checked = checkedHomes(criteria, asked, places.join(" AND "), placeValues);
-    // The same home is often on several sites: keep the copy with a photo and the most facts.
-    const candidates = `
-      WITH checked AS (${checked.sql}), candidates AS (
-        SELECT * FROM checked
-        QUALIFY row_number() OVER (
-          PARTITION BY coalesce(regexp_replace(lower(address), '[^a-z0-9]', '', 'g'), home_id), zip_code, bedrooms
-          ORDER BY (photo_url IS NOT NULL) DESC, (sqft IS NOT NULL)::INT + (year_built IS NOT NULL)::INT + len(features) DESC, home_id) = 1)`;
-    const count = (condition: string) => `count(*) FILTER (WHERE ${condition})::INTEGER`;
+    const candidates = `WITH candidates AS (SELECT *, ${BUILDING} AS building FROM (${checked.sql}))`;
+    const count = (condition: string) => `count(DISTINCT building) FILTER (WHERE ${condition})::INTEGER`;
     const musts = criteria.flatMap((c, i) => (c.must_have ? [i] : []));
     const [totals] = await this.rows(
       `${candidates} SELECT ${count("true")} AS homes_in_area, ${count(passes(criteria))} AS total_matches,
          [${musts.map((i) => count(passes(criteria, i))).join(", ")}]::INTEGER[] AS without FROM candidates`, checked.values);
-    const niceMet = "len(list_filter(checks, lambda c: c))";
-    const mustUnknown = `len(list_filter([${musts.map((i) => `checks[${i + 1}]`).join(", ")}]::BOOLEAN[], lambda c: c IS NULL))`;
+    // Fewest unknowns first, then most wishes met, then nearest, then cheapest. A building shows its best home.
+    const order = `len(list_filter([${musts.map((i) => `checks[${i + 1}]`).join(", ")}]::BOOLEAN[], lambda c: c IS NULL)),
+      len(list_filter(checks, lambda c: c)) DESC, miles_away NULLS LAST, price_usd NULLS LAST, home_id`;
     const found = await this.rows(
       `${candidates} SELECT * FROM candidates WHERE ${passes(criteria)}
-       ORDER BY ${mustUnknown}, ${niceMet} DESC, miles_away NULLS LAST, price_usd NULLS LAST, home_id LIMIT ${limit}`, checked.values);
+       QUALIFY row_number() OVER (PARTITION BY building ORDER BY ${order}) = 1 ORDER BY ${order} LIMIT ${limit}`, checked.values);
     const total_matches = Number(totals!.total_matches);
     return {
       homes: found.map((row) => this.toHome(row, criteria)),

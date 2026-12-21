@@ -20,9 +20,10 @@ So there are three pieces: **a scraper** that reads many sites, **a table** that
 
 | Piece | Where | State on 2026-12-21 |
 |---|---|---|
-| Plugin server, five tools except `get_area`, list and compare views | `plugin/` | Built. Tested with made-up homes, not yet connected to ChatGPT |
-| Scraper | `db/` | Being built on alok's Mac |
-| The two joined up | | Next |
+| Plugin server, five tools except `get_area`, list and compare views | `plugin/` | Built. Answers from real Austin and Raleigh rentals. Not yet connected to ChatGPT |
+| Scraper | `db/` | Works for rentals from Zumper and Apartment List |
+| Plugin starts the scraper by itself | `plugin/src/loader.ts` | Written, not yet run against the live sites |
+| Homes for sale | | No working source yet |
 | Map view, `get_area` | | After that |
 
 ## 2. How a ChatGPT plugin works
@@ -175,17 +176,21 @@ alok chose this on 2026-12-21: our own scraper, reading many sites, as the core 
 
 **The same home on two sites shows once.** We match on address, ZIP and bedrooms, and keep the copy with a photo and the most facts.
 
-**Sites being tested first**
+**What each site did on 2026-12-21** (one plain request each, from alok's Mac)
 
-| Kind | Sites |
+| Site | Result |
 |---|---|
-| Rent and sale | Zillow, Redfin, Realtor.com, Trulia, Homes.com, Compass, Movoto |
-| Rent | Apartments.com, Rent.com, Zumper, HotPads, Apartment List |
-| Government homes for sale | HUD Homestore |
-| Optional later, needs a key | RentCast |
-| Left out | Craigslist: its [terms](https://www.craigslist.org/about/terms.of.use/en) set damages of $3,000 a day |
+| Zumper | Works. 25 buildings a page, with price ranges, location, photos and amenities |
+| Apartment List | Works. About 45 buildings a page with up to three priced units each, photos and six amenities. No map location, baths or size |
+| Zillow, Trulia, HotPads, Movoto | Refused the city page (403) |
+| Compass | Bot check, empty page |
+| Redfin, Rent.com, Apartments.com, Homes.com | Refused even `robots.txt` (429 or 403) |
+| Realtor.com, HUD Homestore | `robots.txt` disallows everything |
+| Craigslist | Not tried: its [terms](https://www.craigslist.org/about/terms.of.use/en) set damages of $3,000 a day |
 
-Which of these can be read is a finding, not an assumption. The results go here when the test finishes.
+So rentals work and homes for sale have no source yet. We read the first three pages per site and city. That is a sample, not every listing.
+
+**Ranges.** Zumper lists a building as a range, such as 1 to 3 beds at $1,775 to $3,028, without saying which price goes with which size. If the budget falls inside the range, the price counts as "not known", never as met.
 
 **Limits we keep**
 

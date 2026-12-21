@@ -17,14 +17,21 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", ...ch
   return node;
 }
 
+const number = (n: number) => n.toLocaleString("en-US");
+const range = (low: number, high: number | null, say = number) => high !== null && high !== low ? `${say(low)} to ${say(high)}` : say(low);
 const price = (h: Home) => h.price_usd === null ? "Price not known"
-  : `$${h.price_usd.toLocaleString("en-US")}${h.price_kind === "rent_monthly" ? " a month" : ""}`;
-const beds = (n: number) => n === 0 ? "Studio" : `${n} bed`;
+  : `${range(h.price_usd, h.price_max_usd, (n) => `$${number(n)}`)}${h.price_kind === "rent_monthly" ? " a month" : ""}`;
+const beds = (h: Home) => h.bedrooms === null ? null
+  : h.bedrooms_max !== null && h.bedrooms_max !== h.bedrooms ? `${h.bedrooms === 0 ? "studio" : h.bedrooms} to ${h.bedrooms_max} bed`
+  : h.bedrooms === 0 ? "Studio" : `${h.bedrooms} bed`;
 const facts = (h: Home) => [
-  h.bedrooms === null ? "" : beds(h.bedrooms), h.bathrooms === null ? "" : `${h.bathrooms} bath`,
-  h.sqft === null ? "" : `${h.sqft.toLocaleString("en-US")} sq ft`, h.miles_away === null ? "" : `${h.miles_away} mi away`,
+  beds(h), h.bathrooms === null ? null : `${range(h.bathrooms, h.bathrooms_max)} bath`,
+  h.sqft === null ? null : `${range(h.sqft, h.sqft_max)} sq ft`, h.miles_away === null ? null : `${h.miles_away} mi away`,
 ].filter(Boolean).join(" · ");
-const place = (h: Home) => h.address ?? [h.city, h.state].filter(Boolean).join(", ");
+const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", ") || [h.city, h.state].filter(Boolean).join(", ");
+const place = (h: Home) => h.building_name ?? street(h);
+const SITES: Record<string, string> = { zumper: "Zumper", apartmentlist: "Apartment List" };
+const site = (h: Home) => SITES[h.source] ?? h.source;
 
 function check(c: Home["criteria"][number]) {
   const mark = el("span", "", `${MARK[c.result]} `);
@@ -33,15 +40,15 @@ function check(c: Home["criteria"][number]) {
 }
 
 function listing(h: Home) {
-  if (!h.source_url?.startsWith("https://")) return el("span", "", `From ${h.source}`);
-  const link = el("a", "", `See it on ${h.source}`);
+  if (!h.source_url?.startsWith("https://")) return el("span", "", `From ${site(h)}`);
+  const link = el("a", "", `See it on ${site(h)}`);
   link.href = h.source_url;
   link.addEventListener("click", (event) => { event.preventDefault(); void app.openLink({ url: h.source_url! }); });
   return link;
 }
 
 function row(h: Home) {
-  const about = el("div", "", el("p", "price", price(h)), el("p", "", place(h)), el("p", "soft", facts(h)),
+  const about = el("div", "", el("p", "price", price(h)), el("p", "", place(h)), ...(h.building_name ? [el("p", "soft", street(h))] : []), el("p", "soft", facts(h)),
     el("div", "checks", ...h.criteria.map(check)), el("p", "soft", listing(h), `, read ${h.as_of}`));
   if (!h.photo_url?.startsWith("https://")) return el("li", "bare", about);
   const photo = el("img", "photo");
@@ -67,16 +74,16 @@ function compare(homes: Home[]) {
     head.scope = "row";
     return el("tr", "", head, ...cells.map((cell) => el("td", "", cell)));
   };
-  const known = (value: number | null, say = (n: number) => n.toLocaleString("en-US")) => value === null ? "Not known" : say(value);
+  const known = (low: number | null, high: number | null = null, say = number) => low === null ? "Not known" : range(low, high, say);
   const heads = homes.map((h) => { const th = el("th", "", place(h)); th.scope = "col"; return th; });
   return el("div", "wide", el("table", "",
     el("thead", "", el("tr", "", el("td"), ...heads)),
     el("tbody", "",
       line("Price", homes.map(price)),
-      line("Bedrooms", homes.map((h) => known(h.bedrooms, beds))),
-      line("Bathrooms", homes.map((h) => known(h.bathrooms))),
-      line("Square feet", homes.map((h) => known(h.sqft))),
-      line("Year built", homes.map((h) => known(h.year_built, String))),
+      line("Bedrooms", homes.map((h) => beds(h) ?? "Not known")),
+      line("Bathrooms", homes.map((h) => known(h.bathrooms, h.bathrooms_max))),
+      line("Square feet", homes.map((h) => known(h.sqft, h.sqft_max))),
+      line("Year built", homes.map((h) => known(h.year_built, null, String))),
       ...(homes[0]?.criteria ?? []).map((c, i) => line(c.ask, homes.map((h) => {
         const result = h.criteria[i]!.result;
         return el("span", result, `${MARK[result]} ${SAID[result]}`);
