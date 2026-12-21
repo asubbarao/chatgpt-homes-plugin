@@ -2,7 +2,7 @@
 
 Rewritten from scratch on 2026-12-21, after reading all 37 pages of OpenAI's [plugin docs](https://developers.openai.com/plugins). It replaces the earlier draft and `docs/plan/01-use-cases.md`. Due 2026-12-27.
 
-Status: **draft for alok to go through**. Nothing described here is built yet unless it says so.
+Status: **draft for alok to go through**. Nothing described here is built yet unless it says so. Section 6 was redone after alok's first comments: nationwide sources, no schools, and scraping laid out as a choice. The rest of this document assumes option A there.
 
 "HomeFit" is a working name.
 
@@ -75,7 +75,7 @@ This is OpenAI's [use-case step](https://developers.openai.com/plugins/plan/use-
 
 | Request | What happens instead |
 |---|---|
-| Filter by who lives somewhere ("safe area", "no immigrants") | ChatGPT says it can't, and offers things that can be measured. This avoids steering people in ways the Fair Housing Act prohibits. The tools have no input for it, and we store no demographics, crime scores or school ratings |
+| Filter by who lives somewhere ("safe area", "no immigrants") | ChatGPT says it can't, and offers things that can be measured. This avoids steering people in ways the Fair Housing Act prohibits. The tools have no input for it, and we store no demographics or crime scores |
 | Contact an agent, book or apply | A link to the source, where there is one |
 | Mortgage rates, writing a listing, homes outside the US | No search |
 
@@ -97,7 +97,7 @@ This is OpenAI's [tools step](https://developers.openai.com/plugins/plan/tools).
 |---|---|---|---|---|
 | `search_homes` | The person describes homes they want, or changes a search | `area`, `looking_to` (rent, buy, either), `must_have`, `nice_to_have`, `near`, `other_wishes` | Up to 50 homes with met / missed / not known, the total, and what to loosen if nothing fits | No |
 | `get_home` | They ask about one home | `home_id` | Everything we hold on it, with source and date | No |
-| `get_area` | They ask what is nearby or whether a price is normal | `home_id` or `zip_code` | Parks, groceries, transit and schools by distance; typical rent and value | No |
+| `get_area` | They ask what is nearby or whether a price is normal | `home_id` or `zip_code` | Parks, groceries and transit by distance; typical rent and value | No |
 | `show_homes` | Results are ready to show | `home_ids`, the same criteria, `view` (list or map) | The homes, drawn | **Yes** |
 | `compare_homes` | They are choosing between 2 to 4 homes | `home_ids`, the same criteria | A side-by-side on their own criteria | **Yes** |
 
@@ -150,7 +150,7 @@ From the [UI guidelines](https://developers.openai.com/plugins/concepts/ui-guide
 | **Comparison** | `compare_homes` | One column per home, one row per criterion they gave |
 | **Nothing found** | Search returns zero | What ruled out the most homes, and how many come back without it |
 
-- **No photos.** RentCast's documented listing fields don't include any. OpenAI says carousel items should always have an image, so we use a list with a map, not a carousel or grey photo boxes.
+- **No photos.** RentCast's documented listing fields don't include any (option B or C in section 6 would change this). OpenAI says carousel items should always have an image, so we use a list with a map, not a carousel or grey photo boxes.
 - ChatGPT's own fonts and colours, light and dark, phone and desktop. Met / missed / not known use words and icons, never colour alone.
 - The widget appears above ChatGPT's text, so the text adds judgement and doesn't repeat the list.
 
@@ -158,26 +158,41 @@ The clickable version of this flow is the next step after this document.
 
 ## 6. Where the homes come from
 
-Zillow, Redfin and similar sites are out. OpenAI's guidelines forbid scraping and unauthorised use of other services.
+**Open decision, alok's to make.** The plugin has to cover the whole country. There are three ways to get there.
 
-| Source | Gives us | Limits |
-|---|---|---|
-| **RentCast** (paid API with a free tier) | Homes for rent and for sale now, across the US | 50 free requests a month, up to 500 homes each, then a fee. No photos; its examples show no pet or garage fields. **Needs an API key** |
-| **Philadelphia property records** | Deep facts on Philadelphia homes, including garage and central air | One city; assessed value, not asking price; mostly not on the market |
-| **USA Structures** (FEMA) | Residential buildings nationwide | Very thin: building type and footprint |
-| **Overture Maps** | Parks, groceries, transit | Attribution required |
-| **NCES schools, Census, HUD** | School locations; typical rents and values | Area-level figures only |
-| **OpenFreeMap** | The map background | Attribution required |
+| | A. Listings API (recommended) | B. Reseller with photos | C. Our own scraper |
+|---|---|---|---|
+| What it is | [RentCast](https://developers.rentcast.io/reference/property-listings): one API for listings and property records | A service such as [RealtyDataAPI](https://realtydataapi.com/) that advertises MLS listings with photos | We read Zillow, Redfin and Craigslist pages ourselves |
+| Coverage | Nationwide: homes for sale and rent, plus 150+ million property records | US and Canada, as advertised | Whatever those sites show |
+| Photos and descriptions | No | Photos, as advertised | Yes |
+| Allowed? | Its [terms](https://www.rentcast.io/terms-api) appear to allow storing and public display (read through a summary) | Unclear. It doesn't name where its listings come from | No, see below |
+| Work before the 27th | Small: one API to call | Small | Most of the week, one scraper per site, and it can break at any time |
+| Cost | 50 requests a month free, then a [reported](https://housingfeed.com/compare/rentcast-alternative) $0.20 each, or $74 a month for 1,000 | From $9, as advertised | Our time, probably paid proxies |
 
-The old Python code already queries the Philadelphia and USA Structures sources, so what it learned carries over.
+**What the sites say about scraping**
 
-**Which homes come first:** homes someone can actually rent or buy. Where there are none, we fall back to property records and label them "not listed". The brief allows homes that aren't for sale, and this covers both.
+- **Zillow** bans automated queries and scraping in its terms ([excerpt](https://conductatlas.com/platform/zillow/zillow-terms-of-use/provision/CA-P-032398/prohibition-on-automated-scraping-and-queries/)), and it runs bot blocking ([overview](https://scrapeops.io/websites/zillow), from a company that sells scraping tools).
+- **Craigslist** bans it, and its [terms](https://www.craigslist.org/about/terms.of.use/en) set damages of $3,000 a day for reusing its content. It won a [$60 million judgment](https://newmedialaw.proskauer.com/2017/04/17/craigslist-garners-60-million-judgment-against-radpad-in-scraping-dispute/) against RadPad, a rental site.
+- **Redfin** is [reported](https://conductatlas.com/platform/redfin/redfin-terms-of-use/prohibition-on-automated-scraping/) to ban it too. Its [terms page](https://www.redfin.com/about/terms-of-use) wouldn't load for us, so this isn't confirmed at the source.
+- **OpenAI** says plugins must not scrape without authorization ([guideline 3.5](https://developers.openai.com/plugins/plugin-guidelines)). That is checked when a plugin is submitted to its directory. We aren't submitting, so nobody reviews this demo, but the rule is easy for a reader of this repo to look up.
 
-**Making 50 requests last:** the first search of a city fetches it once and keeps it for a day. Later searches there, including every "cheaper" and "bigger", cost nothing. We load a few cities ahead of the demo. A counter stops us before the free limit, and after that people get saved results or property records, with a note saying so. A city with more than 500 listings needs more requests, so there we fetch within the person's price and bedroom range and say the list is partial.
+If C is chosen, it means low-volume reading of public pages, stopping when a site blocks us. We would not build ways around CAPTCHAs or blocks, so some searches would fail.
 
-RentCast's [API terms](https://www.rentcast.io/terms-api) appear to allow storing the data and showing it in a public AI app. I read them through a summarising tool, so read the original before launch.
+**Zillow and Redfin without scraping:** every home can carry a "See photos on Zillow" link that opens a Zillow search for its address. We copy nothing. The link format still needs testing.
 
-OpenAI also turns down plugins that only pass another service through. Our own matching, the combined sources and the area facts are what make this more than that.
+### If we go with A
+
+| Source | Gives us |
+|---|---|
+| **RentCast listings** | Homes for sale and rent now, anywhere in the US |
+| **RentCast property records** | Homes not on the market, and extra facts such as garage, cooling or pool where recorded |
+| **Overture Maps** | Parks, groceries and transit |
+| **Census, HUD** | Typical rents and values |
+| **OpenFreeMap** | The map background |
+
+No city gets special treatment. The previous draft leaned on Philadelphia because the first prototype happened to use that city's free records. That is gone, and so are schools and the USA Structures building data.
+
+**Making 50 free requests last:** the first search of a city fetches up to 500 homes and keeps them for a day. Later searches there, including every "cheaper" and "bigger", cost nothing. We load a few cities before the demo. A counter stops us at the free limit, and after that people get saved results with a note saying so. In a city with more than 500 listings, we fetch within the person's price and bedroom range and say the list is partial. Extra facts from property records are looked up when someone opens one home, so in a list "garage" will often be "not known".
 
 ## 7. Architecture
 
@@ -194,7 +209,7 @@ flowchart LR
   end
   Q -->|first search of a city| R[RentCast]
   B[Loaded ahead of time] --> DB
-  B --- O[Philadelphia, USA Structures,<br/>Overture, NCES, Census, HUD]
+  B --- O[Overture, Census, HUD]
 ```
 
 | Piece | Pick | Why |
@@ -206,12 +221,12 @@ flowchart LR
 | Distance | DuckDB's `spatial` extension | "Within half a mile of a park" |
 | Widget | React, MapLibre for the map | Standard choices, one bundled file |
 | Hosting | One container with a small disk and a permanent HTTPS address | The widget's web origin is derived from the server's exact URL, so the address has to be settled early |
-| `sitemap`, `webbed`, `netquack`, `dns` | Not in the running plugin | They read web pages, and home data doesn't come from web pages. `sitemap` and `webbed` did the work of reading OpenAI's docs |
+| `sitemap`, `webbed`, `netquack`, `dns` | Not in the running plugin | They read web pages, and under option A home data doesn't come from web pages. Option C would use them. `sitemap` and `webbed` did the work of reading OpenAI's docs |
 | `duckdb-mcp` | Not now | A second MCP layer between our server and the database adds a hop and no feature |
 
 **Speed:** searches of saved cities should take a few hundred milliseconds, the point past which OpenAI says a UI starts to feel slow. The first search of a new city waits on RentCast. ChatGPT shows a "Searching homes…" message meanwhile.
 
-**When something breaks:** if RentCast is down or over budget, people get saved results or property records plus a sentence saying so. An unknown home id returns a clear message, never an empty widget.
+**When something breaks:** if RentCast is down or over budget, people get saved results plus a sentence saying so. An unknown home id returns a clear message, never an empty widget.
 
 **Secrets:** the RentCast key stays on the server. It never reaches ChatGPT or the widget.
 
@@ -236,7 +251,7 @@ Before ChatGPT, every tool is tested with MCP Inspector, OpenAI's suggested test
 
 | Day | Done when |
 |---|---|
-| Tue 22 | Project skeleton runs. DuckDB, QuackAPI and `spatial` confirmed working together. One real RentCast response checked against section 6. Philadelphia loaded |
+| Tue 22 | Project skeleton runs. DuckDB, QuackAPI and `spatial` confirmed working together. One real RentCast response checked against section 6 and saved |
 | Wed 23 | `search_homes` and `get_home` give right answers in Inspector, including not known and no results |
 | Thu 24 | `show_homes` list is visible **inside ChatGPT** through a temporary address |
 | Fri 25 | Full-screen map, comparison, `get_area` |
@@ -249,7 +264,7 @@ If time runs short, cut in this order: the skill, `get_area` rent figures, compa
 
 **Needed from alok**
 
-1. A free RentCast API key, by Tuesday. Without it the plugin runs on property records only.
+1. A choice in section 6. For option A, a free RentCast API key by Tuesday; without it there are no homes to search.
 2. A ChatGPT account that can add a custom MCP server, by Thursday.
 3. A hosting account, by Saturday.
 
@@ -259,7 +274,7 @@ These are my calls, and each can change until its build day.
 
 | Pick | Instead of |
 |---|---|
-| Live listings first, property records as the fallback | Records only, or Philadelphia only |
+| Homes on the market first, off-market records as the fallback | Off-market records only |
 | Any US city on request | Three preloaded cities |
 | Homes with missing facts stay in, labelled | Dropping them, as listing filters do |
 | List and map | Photo carousel |
