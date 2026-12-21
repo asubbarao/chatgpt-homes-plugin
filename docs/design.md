@@ -6,17 +6,40 @@ Status: **draft for alok to go through**. Nothing described here is built yet un
 
 "HomeFit" is a working name.
 
-## 1. The short version
+## 1. How it works, start to finish
 
-Someone tells ChatGPT what they want in a home, in their own words. They get a short list of real US homes, and each home shows how it did on every one of their criteria: **meets it, misses it, or not known**.
+There are two jobs, and they run at different times.
 
-The "not known" part is the idea. Listing sites give you a filter panel, and anything that isn't a filter is lost. Here nothing the person asked for is silently dropped.
+**Job 1: fill a table with homes. We run this ahead of time.**
 
-We build three things:
+1. Our loader asks RentCast for homes for rent in Austin.
+2. RentCast sends back up to 500 homes **in one call**: address, price, beds, baths, size, location.
+3. We save them in a `homes` table in DuckDB, and repeat for homes for sale and for other cities.
 
-1. A **TypeScript server** that gives ChatGPT five tools.
-2. A **small web page** (list, map, comparison) that ChatGPT shows inside the chat.
-3. A **DuckDB database** behind the server that holds the homes and does the searching.
+**Job 2: answer someone in ChatGPT. This happens live.**
+
+1. A person types: "2-bed rental in Austin under $2,400, near a park, pets ok."
+2. ChatGPT reads that and calls our `search_homes` tool with city Austin, 2 beds, max $2,400, near a park, pets.
+3. Our server runs a SQL query on **our own table** and sends back the matches. RentCast isn't contacted.
+4. ChatGPT picks the best ones and calls our `show_homes` tool, and a list with a map appears in the chat. Each home shows what it meets, what it misses and what isn't known, such as pets.
+5. The person says "cheaper". ChatGPT calls `search_homes` again with a lower price, and we query our table again.
+
+So the plugin is a small server with a few tools, a database of homes behind it, and a list and map that ChatGPT can display. ChatGPT does the understanding and the talking.
+
+**Where a scraper would fit.** Job 1 is the part a scraper would do. Something has to fill the table, and either a scraper or a listings API can do it. RentCast has already gathered the homes, so our loader is one web request, not a scraper for each site. The rest of the plugin doesn't care who filled the table, so another source can be added later without redoing it.
+
+**Why 50 free calls is enough.** Calls are used to fill the table, not to search it.
+
+| What happens | RentCast calls |
+|---|---|
+| Load 10 cities, rent and sale, up to 500 homes each | 20 |
+| Load them all again just before we submit, so they're fresh | 20 |
+| Left for a reviewer who asks for another city (2 each) | 10, so 5 more cities |
+| Every search, "cheaper", map and comparison in a loaded city | **0** |
+
+That is up to 10,000 homes for $0. Past 50 calls in a month it is $0.20 each, so another 50 would cost $10. The next plan is $74 a month for 1,000 calls ([prices](https://www.rentcast.io/api)), which we don't need. A counter in our loader stops at 50 unless alok raises it. Big cities have more than 500 listings, so there we hold only part of them, and the plugin says so.
+
+**What makes it worth using:** each home is checked against everything the person asked for, and nothing they asked for is silently dropped.
 
 ## 2. How a ChatGPT plugin works
 
@@ -167,7 +190,7 @@ The clickable version of this flow is the next step after this document.
 | Photos and descriptions | No | Photos, as advertised | Yes |
 | Allowed? | Its [terms](https://www.rentcast.io/terms-api) appear to allow storing and public display (read through a summary) | Unclear. It doesn't name where its listings come from | No, see below |
 | Work before the 27th | Small: one API to call | Small | Most of the week, one scraper per site, and it can break at any time |
-| Cost | 50 requests a month free, then a [reported](https://housingfeed.com/compare/rentcast-alternative) $0.20 each, or $74 a month for 1,000 | From $9, as advertised | Our time, probably paid proxies |
+| Cost | 50 calls a month free, then $0.20 each ([prices](https://www.rentcast.io/api)) | From $9, as advertised | Our time, and possibly paid proxies |
 
 **What the sites say about scraping**
 
@@ -192,7 +215,9 @@ If C is chosen, it means low-volume reading of public pages, stopping when a sit
 
 No city gets special treatment. The previous draft leaned on Philadelphia because the first prototype happened to use that city's free records. That is gone, and so are schools and the USA Structures building data.
 
-**Making 50 free requests last:** the first search of a city fetches up to 500 homes and keeps them for a day. Later searches there, including every "cheaper" and "bigger", cost nothing. We load a few cities before the demo. A counter stops us at the free limit, and after that people get saved results with a note saying so. In a city with more than 500 listings, we fetch within the person's price and bedroom range and say the list is partial. Extra facts from property records are looked up when someone opens one home, so in a list "garage" will often be "not known".
+**Loading:** ten cities are loaded ahead of time (section 1 has the call budget). If someone asks for a city we don't hold, we load it then, which takes a little longer that once. Every home shows the date we got it. If the free calls run out, people still search everything already saved, and the plugin says which cities it has.
+
+**Gaps:** RentCast's listing examples don't show garage or pets, so those will often be "not known" in a list. When someone opens one home and calls are left, we can look up its property record for extra facts such as a garage.
 
 ## 7. Architecture
 
@@ -207,7 +232,7 @@ flowchart LR
     S -->|local only| Q["DuckDB + QuackAPI<br/>search written in SQL"]
     Q --> DB[(homes, places, area facts)]
   end
-  Q -->|first search of a city| R[RentCast]
+  Q -->|loads a city, once| R[RentCast]
   B[Loaded ahead of time] --> DB
   B --- O[Overture, Census, HUD]
 ```
@@ -275,7 +300,7 @@ These are my calls, and each can change until its build day.
 | Pick | Instead of |
 |---|---|
 | Homes on the market first, off-market records as the fallback | Off-market records only |
-| Any US city on request | Three preloaded cities |
+| Ten cities loaded ahead, any other US city on request | Loaded cities only |
 | Homes with missing facts stay in, labelled | Dropping them, as listing filters do |
 | List and map | Photo carousel |
 | QuackAPI beside the TypeScript server | DuckDB called directly from TypeScript |
