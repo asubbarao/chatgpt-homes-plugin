@@ -15,6 +15,10 @@ FROM places p WHERE latitude IS NOT NULL
   AND NOT EXISTS (FROM point_areas a WHERE a.city = p.city AND a.state = p.state)
 GROUP BY city, state HAVING count(*) >= 5;
 
+-- Which Overture file covers which box, so that a search opens one file and not all sixteen. Made from the
+-- files' own footers for the release named in it; a new release needs a new index.
+CREATE OR REPLACE VIEW overture_index AS FROM 'db/overture_index.parquet';
+
 -- Overture Maps places (open data; attribution: Overture Maps Foundation, overturemaps.org).
 CREATE OR REPLACE MACRO load_points(west, south, east, north) AS dispatch(concat(
   'INSERT OR IGNORE INTO points SELECT id, kind, names."primary", (bbox.ymin + bbox.ymax) / 2, (bbox.xmin + bbox.xmax) / 2, ''Overture Maps'' FROM (',
@@ -24,8 +28,11 @@ CREATE OR REPLACE MACRO load_points(west, south, east, north) AS dispatch(concat
   'WHEN regexp_matches(taxonomy."primary", ''^(park|dog_park|state_park|national_park)$'') THEN ''park'' ',
   'WHEN regexp_matches(taxonomy."primary", ''^(grocery_store|supermarket|organic_grocery_store)$'') THEN ''grocery'' ',
   'WHEN taxonomy."primary" = ''hospital'' THEN ''hospital'' END AS kind ',
-  'FROM read_parquet(''s3://overturemaps-us-west-2/release/2026-12-16.0/theme=places/type=place/*'', hive_partitioning = true) ',
-  'WHERE bbox.xmin BETWEEN ', west, ' AND ', east, ' AND bbox.ymin BETWEEN ', south, ' AND ', north, ' AND confidence >= 0.7) WHERE kind IS NOT NULL'));
+  'FROM read_parquet([', (SELECT string_agg(DISTINCT sql_text(i.file_name), ', ') FROM overture_index i
+     WHERE i.kind = 'places' AND i.w <= east AND i.e >= west AND i.s <= north AND i.n >= south), ']) ',
+  'WHERE bbox.xmin BETWEEN ', west, ' AND ', east, ' AND bbox.ymin BETWEEN ', south, ' AND ', north, ' AND confidence >= 0.7) WHERE kind IS NOT NULL ',
+  -- rail yards, junctions and the like are filed as train stations, but nobody can board there
+  'AND NOT (kind = ''train_station'' AND regexp_matches(coalesce(names."primary", ''''), ''\b(yard|junction|freight|intermodal terminal|maintenance|museum|closed|former|abandoned|parking)\b'', ''i''))'));
 
 -- Addresses whose sites give no location, looked up in one batch with the US Census geocoder (free, no key).
 CREATE OR REPLACE VIEW addresses_due AS

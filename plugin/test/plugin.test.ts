@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { Homes, type SearchResult } from "../src/homes.js";
-import { readRecords } from "../src/loader.js";
+import { readRecords, taskRunner, type Task } from "../src/loader.js";
 import { createServer } from "../src/server.js";
 
 // Made-up homes in a made-up city. No listing-site data belongs in this repo.
@@ -158,7 +158,6 @@ test("records land whole, whatever fields a file has, and merge with the listing
     COPY (SELECT 'TX' AS STATE, '48' AS STATEFP, '001' AS COUNTYFP, 'Test County' AS COUNTYNAME, 'Testville city' AS PLACENAME) TO '${folder}/places.txt' (DELIMITER '|', HEADER)`);
   await readRecords(db, { city: "Testville", state: "TX", zip_code: "00001" }, sources);
   await readRecords(db, { city: "testville", state: "tx" }, sources);
-  await readRecords(db, { city: "testville", state: "tx" }, sources); // fresh: reads nothing again
   await expect(readRecords(db, { city: "Nowhere", state: "TX" }, sources)).rejects.toThrow("no place called Nowhere");
   expect(await load.query("SELECT DISTINCT record_id, year_built, features, last_sold_usd FROM records ORDER BY 1")).toEqual([
     { record_id: "r1", year_built: 1975, features: ["Garage"], last_sold_usd: null },
@@ -179,4 +178,49 @@ test("records land whole, whatever fields a file has, and merge with the listing
   ]);
   const forSale = await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, {}, 10);
   expect(forSale.homes.map((h) => h.home_id)).toEqual(["s:1"]);
+});
+
+// The control table decides what is fetched and when. Here the "fetching" is a stand-in that records what ran.
+test("the control table fetches each thing once, a few at a time, most urgent first, and remembers failures", async () => {
+  const db = await (await DuckDBInstance.create(":memory:")).connect();
+  await db.run(readFileSync("../db/0_control.sql", "utf8"));
+  await db.run("INSERT INTO fetch_sources VALUES ('site', 1, 0, INTERVAL 1 DAY, INTERVAL 1 DAY), ('files', 2, 0, INTERVAL 1 DAY, INTERVAL 0 SECONDS)");
+  const ran: string[] = [];
+  let atOnce = 0, most = 0;
+  const runner = await taskRunner(db, async (task) => {
+    ran.push(task.task);
+    most = Math.max(most, ++atOnce);
+    await new Promise((done) => setTimeout(done, 20));
+    atOnce--;
+    if (task.task === "f:bad") throw new Error("refused");
+  });
+  const task = (name: string, source: string, priority: 1 | 2 = 1): Task => ({ task: name, source, label: name, detail: { n: name }, priority });
+  const settle = async (tasks: Task[]) => Promise.all(await runner.asked(tasks));
+
+  // Later pages are queued first, but the page a search waits for goes ahead of them; the site gets one request at a time.
+  const later = settle([task("s:2", "site", 2), task("s:3", "site", 2)]);
+  const first = settle([task("s:1", "site")]);
+  const files = settle([task("f:1", "files"), task("f:2", "files"), task("f:3", "files"), task("f:bad", "files")]);
+  expect(await first).toEqual(["done"]);
+  expect(await files).toEqual(["done", "done", "done", "failed"]);
+  await later;
+  expect(ran.filter((name) => name.startsWith("s:"))).toEqual(["s:1", "s:2", "s:3"]);
+  expect(most).toBeLessThanOrEqual(3); // one for the site, two for the files
+
+  // Asked again while fresh: answered from the table, nothing fetched. The failure may be retried, and is.
+  const before = ran.length;
+  expect(await settle([task("s:1", "site"), task("f:1", "files"), task("f:bad", "files")])).toEqual(["done", "done", "failed"]);
+  expect(ran.slice(before)).toEqual(["f:bad"]);
+  expect(await new Homes(db).query("SELECT task, state, error, seconds >= 0 AS timed FROM fetch_tasks WHERE source = 'files' ORDER BY task")).toEqual([
+    { task: "f:1", state: "done", error: null, timed: true }, { task: "f:2", state: "done", error: null, timed: true },
+    { task: "f:3", state: "done", error: null, timed: true }, { task: "f:bad", state: "failed", error: "refused", timed: true },
+  ]);
+
+  // A server that stopped mid-task carries on when it starts again.
+  await db.run("UPDATE fetch_tasks SET state = 'running' WHERE task = 'f:2'");
+  await db.run(readFileSync("../db/0_control.sql", "utf8"));
+  const again = await taskRunner(db, async (t) => { ran.push(`again ${t.task}`); });
+  await again.start();
+  expect(await Promise.all(await again.asked([task("f:2", "files")]))).toEqual(["done"]);
+  expect(ran.at(-1)).toBe("again f:2");
 });

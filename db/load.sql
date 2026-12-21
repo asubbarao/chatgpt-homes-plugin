@@ -1,6 +1,7 @@
 -- Set up every layer. The plugin server runs this at start (plugin/src/loader.ts). Run from the repo folder.
 .read db/setup.sql
 .read db/web.sql
+.read db/0_control.sql
 .read db/1_raw.sql
 .read db/1_landed.sql
 .read db/sources/pages.sql

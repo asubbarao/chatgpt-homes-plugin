@@ -11,7 +11,3 @@ FROM place, pages WHERE kind = 'rent'
 UNION ALL
 SELECT 'apartmentlist', page, concat('https://www.apartmentlist.com/', state_slug, '/', city_slug, CASE WHEN page > 1 THEN concat('/page-', page) END), city, state, kind
 FROM place, pages WHERE kind = 'rent';
-
--- A page asked for in the last 24 hours is not asked for again, whatever the site answered.
-CREATE OR REPLACE MACRO due_pages(p_city, p_state, p_kind) AS TABLE
-FROM city_pages(p_city, p_state, p_kind) c WHERE NOT EXISTS (FROM raw_pages r WHERE r.url = c.url AND r.fetched_at > now() - INTERVAL 24 HOURS);
