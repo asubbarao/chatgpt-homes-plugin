@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { z } from "zod";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { Homes, type Home, type SearchResult, type Wants, wantsShape, without } from "../src/homes.js";
+import { featureTest, Homes, needsOf, type Home, type SearchResult, type Wants, wantsShape, without } from "../src/homes.js";
 import { boxOf } from "../src/places.js";
 import { refusedUntil, zip } from "../src/fetch.js";
 import { withConnection } from "../src/runner.js";
@@ -52,7 +52,7 @@ const search = async (args: Record<string, unknown>) =>
 const ids = (r: SearchResult) => r.homes.map((h) => h.home_id);
 
 // The facts the map holds about a ZIP code, none of them known, for a made-up ZIP code.
-const ZIP_FACTS = `, NULL::VARCHAR AS school_district, NULL::INTEGER AS people, {'home_value': NULL::DOUBLE, 'rent': NULL::DOUBLE, 'property_tax': NULL::DOUBLE, 'commute_minutes': NULL::DOUBLE, 'year_built': NULL::DOUBLE} AS living, {'violent': NULL::DOUBLE, 'property': NULL::DOUBLE} AS crime, {'in_flood_zone': NULL::DOUBLE, 'flood': NULL::DOUBLE, 'wildfire': NULL::DOUBLE, 'hurricane': NULL::DOUBLE, 'tornado': NULL::DOUBLE, 'earthquake': NULL::DOUBLE} AS risk, {'winter_low': NULL::DOUBLE, 'summer_high': NULL::DOUBLE, 'snow_inches': NULL::DOUBLE, 'rain_inches': NULL::DOUBLE} AS climate, {'walkability': NULL::DOUBLE} AS getting_around`;
+const ZIP_FACTS = `, NULL::DOUBLE AS school_rank, NULL::VARCHAR AS school_district, NULL::INTEGER AS people, {'home_value': NULL::DOUBLE, 'rent': NULL::DOUBLE, 'property_tax': NULL::DOUBLE, 'commute_minutes': NULL::DOUBLE, 'year_built': NULL::DOUBLE} AS living, {'violent': NULL::DOUBLE, 'property': NULL::DOUBLE} AS crime, {'in_flood_zone': NULL::DOUBLE, 'flood': NULL::DOUBLE, 'wildfire': NULL::DOUBLE, 'hurricane': NULL::DOUBLE, 'tornado': NULL::DOUBLE, 'earthquake': NULL::DOUBLE} AS risk, {'winter_low': NULL::DOUBLE, 'summer_high': NULL::DOUBLE, 'snow_inches': NULL::DOUBLE, 'rain_inches': NULL::DOUBLE} AS climate, {'walkability': NULL::DOUBLE} AS getting_around`;
 
 test("a home that fails a must-have is left out; one with no data stays, last, as not_known", async () => {
   const found = await search({ must_have: { min_bedrooms: 2, max_price_usd: 2400 } });
@@ -118,7 +118,9 @@ test("no matches says which requirement to loosen", async () => {
 
 test("a city not on file is said plainly", async () => {
   const result = await call("search_homes", { city: "Nowhere", state: "TX", looking_to: "rent" });
-  expect((result.content as { text: string }[])[0]!.text).toContain("No homes to rent found in Nowhere, TX");
+  expect((result.content as { text: string }[])[0]!.text).toContain("The map has no city called Nowhere in TX");
+  // a city the map knows, with nothing read there, is an honest "no homes"
+  expect(((await call("search_homes", { city: "Marfa", state: "TX", looking_to: "rent" })).content as { text: string }[])[0]!.text).toContain("No homes to rent found in Marfa, TX");
 });
 
 test("quotes in what people type are data, not SQL", async () => {
@@ -473,15 +475,25 @@ test("homes without a price come closest first to the places asked for", async (
 });
 
 test("a search of several ZIP codes holds only their homes, each still measured by itself", async () => {
-  const found = await search({ city: undefined, zip_codes: ["00002"] });
+  const found = await search({ zip_codes: ["00002"] });
+  // a ZIP code the map does not know, with no city beside it, is refused and not asked of the sites as all of Texas
+  const refused = await call("search_homes", { state: "TX", looking_to: "rent", zip_codes: ["00002"] });
+  expect([refused.isError, JSON.stringify(refused.content)]).toEqual([true, expect.stringContaining("No place is known for ZIP code 00002")]);
   expect(ids(found).sort()).toEqual(["a:4", "b:5"]);
   const both = await search({ zip_codes: ["00001", "00002"], nearby: [{ kind: "school", max_miles: 0.5 }] });
   expect(both.homes_in_area).toBe(5);
   expect(both.homes[0]).toMatchObject({ zip_code: "00001", criteria: [{ result: "met", detail: "Test School, 0.4 mi" }] });
   expect((await call("search_homes", { state: "TX", looking_to: "rent" })).isError).toBe(true);
-  expect(ids(await search({ city: undefined, zip_code: "00002" })).sort()).toEqual(["a:4", "b:5"]);
+  expect(ids(await search({ zip_code: "00002" })).sort()).toEqual(["a:4", "b:5"]);
   const { structuredContent } = await call("find_areas", { state: "RI", city: "Newport" });
   expect((structuredContent as { areas: { zip_code: string }[] }).areas.map((a) => a.zip_code)).toContain("02840");
+  // the Census Bureau records no home value above $2,000,001: asked for more, the places at that top are the answer
+  const dear = (await call("find_areas", { state: "CA", facts: [{ fact: "home_value_usd", min: 2_500_000 }] })).structuredContent as { zip_codes_fitting: number };
+  expect(dear.zip_codes_fitting).toBeGreaterThan(10);
+  const schooled = (await call("find_areas", { state: "RI", facts: [{ fact: "school_rank", min: 70 }] })).structuredContent as { zip_codes_fitting: number; zip_codes_looked_at: number; areas: { facts: { fact: string; value: number }[] }[] };
+  expect(schooled.zip_codes_fitting).toBeGreaterThan(0);
+  expect(schooled.zip_codes_fitting).toBeLessThan(schooled.zip_codes_looked_at);
+  expect(schooled.areas[0]!.facts[0]).toMatchObject({ fact: "school_rank" });
 });
 
 test("an apartment does not take the size of its whole building from the record at its street address", async () => {
@@ -527,6 +539,18 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
   const ask = (must_have: object) => load.search({ city: "Wordville", state: "TX", looking_to: "rent" }, { must_have }, 10).then((found) => found.homes.filter((h) => h.criteria.every((c) => c.result === "met")).map((h) => h.address));
   expect(await ask({ street: "400 Elm" })).toEqual(["400 Elm Street"]);
   expect((await ask({ street: "Elm" })).sort()).toEqual(["1400 Elm St", "400 Elm Street"]);
+  // a line that names a feature without meaning the home has it
+  const has = async (feature: string, line: string) => Object.values((await load.query(`SELECT len(list_filter(['${line}'], lambda f: regexp_matches(f, ?, 'i') AND NOT regexp_matches(f, ?, 'i'))) > 0 AS met`, featureTest(feature)))[0]!)[0];
+  expect(await Promise.all([has("pool", "Pool Table"), has("pool", "Swimming pool"), has("in_unit_laundry", "Washer and dryer in building"), has("in_unit_laundry", "Washer and dryer in unit"),
+    has("garage", "Garage: None"), has("garage", "2-car garage"), has("pets_allowed", "Dogs allowed: no"), has("pets_allowed", "Dogs allowed")])).toEqual([false, true, false, true, false, true, false, true]);
+  expect(wantsShape.must_have.safeParse({ min_bedrooms: 2, max_bedrooms: 100000 }).success).toBe(false);
+  // Rentable's lists stop at four bedrooms: never more than three of them are asked for, and "3 or more" says what is left out
+  expect(await load.query(`SELECT len(rentable_asks(site_filters(NULL, NULL, NULL, 2, 100000, NULL)))::INTEGER AS lists,
+    (SELECT list(DISTINCT leaves_out) FROM site_pages('Austin', 'TX', 'rent', 1, site_filters(NULL, NULL, NULL, 3, NULL, NULL)) WHERE source = 'rentable') AS warning`))
+    .toEqual([{ lists: 3, warning: ["homes with 5 or more bedrooms"] }]);
+  expect(Object.values((await load.query("SELECT on_street(street_key('350 5th Avenue'), street_key('5th Avenue')) AS a, on_street(street_key('12 E 5th Ave'), street_key('Fifth Ave')) AS b, on_street(street_key('350 6th Avenue'), street_key('5th Avenue')) AS c"))[0]!)).toEqual([true, true, false]);
+  expect(Object.values((await load.query("SELECT street_key('13021 N Highway 183 #205') AS a, street_key('13021 N Highway 95 #205') AS b, on_street(street_key('13021 N Highway 183 #205'), street_key('Highway 183')) AS c"))[0]!))
+    .toEqual(["13021 183 hwy n 205", "13021 95 hwy n 205", true]);
   expect(await ask({ features: ["pets_allowed"] })).toEqual(["1400 Elm St"]);
   await expect(load.search({ state: "TX", looking_to: "rent" }, {}, 10)).rejects.toThrow("Name a city or a ZIP code");
   expect(await load.query(`SELECT street_key('34 14th St') <> street_key('341 4th St') AS apart, street_key('120 Broadway') <> street_key('120 Broad') AS two`)).toEqual([{ apart: true, two: true }]);
@@ -550,7 +574,7 @@ test("a home is measured to a school of the size asked for, not to the nearest s
 
 test("a rent that looks like one bedroom's is kept, says so, and does not meet a budget", async () => {
   const load = new Homes(await database());
-  await load.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00005' AS zip_code, {'total': 500} AS homes, {'rent': 1500.0} AS living");
+  await load.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00005' AS zip_code, 'TX' AS state, 'Test' AS county, {'total': 500} AS homes, {'rent': 1500.0} AS living");
   const listing = (id: string, bedrooms: number, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source, 'https://r/${id}' AS source_url, now() AS fetched_at,
     'for_rent' AS status, 'building' AS listing_level, '${id.split("#")[0]} Campus St' AS address, 'Rentville' AS city, 'TX' AS state, '00005' AS zip_code, ${bedrooms} AS bedrooms, ${price} AS price_usd, 'rent_monthly' AS price_kind`);
   await listing("10#4", 4, 650); await listing("20#2", 2, 1400); await listing("30#1", 1, 1300); await listing("30#3", 3, 1150); await listing("40#1", 1, 600);
@@ -565,6 +589,13 @@ test("a rent that looks like one bedroom's is kept, says so, and does not meet a
   expect(similar(cheap).wants.must_have).not.toHaveProperty("max_price_usd");
   expect(said["20#2"]).toEqual([null, "met"]);
   expect(said["40#1"]).toEqual([null, "met"]); // a cheap one-bedroom is just cheap
+  // with no budget the cheapest would lead, and the cheapest are the doubtful ones: they come after the rest
+  const all = (await load.search({ city: "Rentville", state: "TX", looking_to: "rent" }, {}, 10)).homes;
+  expect(all.map((h) => h.price_note !== null)).toEqual([...all.filter((h) => !h.price_note).map(() => false), ...all.filter((h) => h.price_note).map(() => true)]);
+  expect(all.at(-1)!.home_id).toBe("10#4");
+  // over the budget is over it, whatever the note says: if one bedroom alone costs more, the home does too
+  const tight = await load.search({ city: "Rentville", state: "TX", looking_to: "rent" }, { must_have: { max_price_usd: 600 } }, 10);
+  expect(tight.homes.map((h) => h.home_id)).toEqual(["40#1"]);
   // with no ZIP code, what is typical in the city is used: Austin's is well over $1,000
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '50#3' AS home_id, 'rentable' AS source, 'https://r/50' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'building' AS listing_level,
     '50 Nowhere St' AS address, 'Austin' AS city, 'TX' AS state, 3 AS bedrooms, 609 AS price_usd, 'rent_monthly' AS price_kind`);
@@ -578,7 +609,7 @@ test("what is outside a door comes from the map, nearest first, and is said in a
   const steps = found.austin!;
   expect(steps.length).toBeLessThanOrEqual(9);
   expect(steps.map((s) => s.miles)).toEqual(steps.map((s) => s.miles).toSorted((a, b) => a - b));
-  expect(steps).toContainEqual({ kind: "train_station", name: "Plaza Saltillo Station", miles: 0.22 });
+  expect(steps).toContainEqual(expect.objectContaining({ kind: "train_station", name: "Plaza Saltillo Station", miles: 0.22, latitude: expect.closeTo(30.263, 2) }));
   expect(new Set(steps.map((s) => s.kind)).size).toBe(steps.length); // one of each kind
   expect(await walks(undefined, [at("austin", 30.2652, -97.729)])).toEqual({});
 
@@ -586,4 +617,13 @@ test("what is outside a door comes from the map, nearest first, and is said in a
   expect(words.outside([step("restaurant", 0), step("park", 0.15), step("train_station", 0.22), step("grocery", 0.29)])).toBe("A restaurant and a park around the corner, a train within a quarter mile.");
   expect(words.outside([step("grocery", 0.8)])).toBe("Not much on foot: the nearest is groceries, within a mile.");
   expect(words.outside([])).toBe("");
+});
+
+test("each thing asked comes with the search that is left without it, wishes too", () => {
+  const asked = { must_have: { min_bedrooms: 2, features: ["pets_allowed", "garage"] }, nice_to_have: { features: ["garage"] }, nearby: [{ kind: "park", max_miles: 1 }], other_wishes: ["quiet"] } as Wants;
+  const left = Object.fromEntries(needsOf(asked).map((n) => [`${n.must_have ? "must" : "nice"} ${n.ask}`, n.wants]));
+  expect(Object.keys(left)).toHaveLength(6);
+  expect(left["must garage"]).toEqual({ ...asked, must_have: { min_bedrooms: 2, features: ["pets_allowed"] } });
+  expect(left["nice garage"]).toEqual({ ...asked, nice_to_have: {} });
+  expect(left["nice quiet"]).toEqual({ ...asked, other_wishes: [] });
 });

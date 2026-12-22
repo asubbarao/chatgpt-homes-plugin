@@ -8,7 +8,7 @@ Everything alok has asked for, in their words where short, with where it stands 
 | # | Requirement | State | Where |
 |---|---|---|---|
 | 1 | A ChatGPT plugin: an MCP server whose tools do the work, skills that tell ChatGPT how to use them, and an app UI shown in the chat | Done, not yet run inside ChatGPT (see 30) | `plugin/src/server.ts`, `plugins/homes/skills/find-homes/SKILL.md`, `plugin/web/widget.ts` |
-| 2 | Packaged like the official examples (openai/plugins figma and notion) | Partial: `.app.json` is missing and `.mcp.json` points at a local address until the server has a public one | `plugins/homes/` |
+| 2 | Packaged like the official examples (openai/plugins figma and notion) | Partial: `.app.json` is missing, as its id comes from registering the app | `plugins/homes/` |
 | 3 | Official TypeScript MCP SDK, DuckDB behind it | Done | `plugin/package.json`, `plugin/src/` |
 | 4 | Finds US homes by any criteria the person needs; not only homes for sale | Done: rent, buy, or every home on record; price, beds, baths, size, year, type, features, near a named place, near kinds of place, and free-text wishes reported as not known rather than dropped | `plugin/src/homes.ts` |
 | 5 | Works in all 50 states | Done: 52 of 52 searches (50 states and DC) returned homes on the live sites | `plugin/test/states.mts` |
@@ -52,7 +52,7 @@ Everything alok has asked for, in their words where short, with where it stands 
 | # | Requirement | State | Where |
 |---|---|---|---|
 | 25 | Streaming: homes appear as they land | Done on the server and in the widget; behaviour inside ChatGPT unverified | `homes_updates` in `plugin/src/server.ts`, `plugin/web/widget.ts` |
-| 26 | Use cases and tools planned from the OpenAI plugin docs | Done | `docs/design.md` |
+| 26 | Use cases and tools planned from the OpenAI plugin docs | Done | `docs/design.md` (sections 2 and 7) |
 | 27 | UI designed as a Claude artifact | Done | https://claude.ai/artifact/LuWtZci5KaPRX9RAvUPHMz |
 | 28 | That design built into the widget | Done: list with a map, one home and the map side by side in full screen, compare, and the loading, partial, nothing-fits and failed states, in light, dark and phone sizes. Checked in a stand-in for ChatGPT with made-up homes (`npm run view`), not yet inside ChatGPT. Streets come from OpenFreeMap (free, no key); without them the homes still show on a plain ground | `plugin/web/`, `plugin/src/places.ts`, `plugin/test/view.mts` |
 | 29 | Helpers: similar homes here or in another state, what an area is like | Partial: "More like this" on every home finds the same kind and size at about the same price within 3 miles. Another state, and what an area is like, are missing | `plugin/web/widget.ts` |

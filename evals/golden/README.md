@@ -30,8 +30,8 @@ whether the change helped in general. Each turn has `say` and `expect`:
 Every reply that comes with homes on screen is also held to one statement that is not in the rows: the places it names near a home are
 ones the tools gave for that home (`SURROUNDINGS` in `plugin/evals/promptfoo.ts`).
 
-Expectations come from the tool descriptions and `INSTRUCTIONS` in `plugin/src/server.ts`, the skill, and sections 3, 4 and 8
-of `docs/design.md`; nothing is required that none of them promises. Places that the person names (Fort Sill, Stateline) are
+Expectations come from the tool descriptions and `INSTRUCTIONS` in `plugin/src/server.ts`, the skill, and sections 2, 3, 7
+and 9 of `docs/design.md`; nothing is required that none of them promises. Places that the person names (Fort Sill, Stateline) are
 checked by distance only, as their coordinates may differ a little.
 
 ## places.jsonl

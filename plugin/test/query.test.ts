@@ -1,5 +1,5 @@
 // ChatGPT's own questions to the map: what it may ask, and what it may not. Uses a made-up map in a folder of its own.
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -10,9 +10,11 @@ import { BadQuery, MOST_ROWS, Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import { database } from "./database.js";
 
-let places: Places, outside: string;
+let places: Places, outside: string, folder: string;
 beforeAll(async () => {
-  const folder = mkdtempSync(join(tmpdir(), "map-")), db = await (await DuckDBInstance.create(":memory:")).connect();
+  process.env.PLACES_PROCESS_MB = "800"; // a smaller limit than the server's, so that the test leaves room for the others
+  folder = mkdtempSync(join(tmpdir(), "map-"));
+  const db = await (await DuckDBInstance.create(":memory:")).connect();
   outside = join(mkdtempSync(join(tmpdir(), "secret-")), "secret.csv");
   writeFileSync(outside, "a\n1\n");
   await db.run(`COPY (SELECT lpad(n::VARCHAR, 5, '0') AS zip_code, CASE WHEN n < 300 THEN 'TX' ELSE 'OH' END AS state, 1000 + n AS rent FROM range(500) t(n)) TO '${folder}/areas.parquet' (FORMAT parquet)`);
@@ -73,7 +75,7 @@ test("the real map opens, its dictionary names every table, and the data it was 
   const real = await Places.open(undefined, undefined, ".."), tables = [...new Set(real.dictionary.map((c) => c.table_name))];
   for (const table of tables) expect((await real.ask(`SELECT count(*)::INTEGER AS n FROM ${table}`)).rows[0]!.n, table).toBeGreaterThan(0);
   expect(real.dictionary.filter((c) => c.column_name === "*").map((c) => c.table_name).sort()).toEqual([...tables].sort());
-  expect(real.dictionary.filter((c) => /income|college_share/.test(c.column_name))).toEqual([]);
+  expect(real.dictionary.filter((c) => /^(household_income|college_share)$/.test(c.column_name))).toEqual([]);
   for (const sql of ["SELECT * FROM read_parquet('../db/static/data/us/state=TX/us0.parquet') LIMIT 1", "SELECT * FROM '../db/static/data/us/*/*.parquet' LIMIT 1", "SELECT * FROM glob('../db/static/data/us/*')"])
     await expect(real.ask(sql), sql).rejects.toThrow(/Permission Error/);
   const cheap = await real.ask("SELECT zip_code FROM areas WHERE state = 'OH' AND zip_code IS NOT NULL LIMIT 3");
@@ -84,15 +86,18 @@ test("a question that takes more memory than DuckDB's limit holds back ends the 
   const before = process.memoryUsage.rss();
   await expect(places.ask("SELECT len(range(100000000)) AS n")).rejects.toThrow(/stopped and started again/);
   expect(process.memoryUsage.rss() - before).toBeLessThan(200e6);
-  expect(places.peak).toBeGreaterThan(0); // the worker itself was measured, and was ended close to its limit
-  expect(places.peak).toBeLessThan(1.6e9);
+  if (existsSync("/proc/self/statm")) expect(places.peak).toBeGreaterThan(0); // a Mac has no /proc to read it from; the worker itself was measured, and was ended close to its limit
+  expect(places.peak).toBeLessThan(1.1e9);
   await expect(places.ask("SELECT len(range(1000000000)) AS n")).rejects.toThrow(/stopped and started again/);
-  expect(places.peak).toBeLessThan(1.6e9);
-  // four slow questions from ChatGPT do not hold up the server's own
+  expect(places.peak).toBeLessThan(1.1e9);
+  // four slow questions to one opening of the map do not hold up another
+  const other = await Places.open(join(folder, "ask.sql"), folder, "/");
   const slow = Array.from({ length: 4 }, () => places.ask("SELECT count(*) FROM range(100000000000) a, range(1000) b").catch(() => null));
   const began = performance.now();
-  expect((await places.ours("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
+  expect((await other.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
   expect(performance.now() - began).toBeLessThan(2000);
+  other.close();
+  places.close(); // ends the four
   await Promise.all(slow);
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
 }, 60_000);

@@ -4,10 +4,11 @@ import { readFileSync } from "node:fs";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
+import { areasOf, type Area } from "./areas.js";
 import { boxOf, box, placesIn } from "./places.js";
 import { noteThrows } from "./log.js";
 import * as words from "./words.js";
-import { NoPlace, areaFound, areaShape, coverageShape, factAsk, home, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
+import { NoPlace, areaFound, areaShape, coverageShape, factAsk, home, needsOf, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
 import { BadQuery, MOST_ROWS, type Places } from "./query.js";
 import { walks, type Step } from "./walk.js";
 
@@ -20,10 +21,11 @@ function widget() {
   }
   return built;
 }
-const INSTRUCTIONS = `Finds US homes to rent or buy, or with looking_to any, every home on record. Order: when the person names only a city or a ZIP code, search_homes. When they describe a place by what is there or what it is like, or name a whole state, find_areas first, then search_homes with its zip_codes. Then show_homes with the ids that fit best; the person sees the list, so do not repeat it. Never present not_known as met. Never call the list everything there is. When they change anything, search again with all of it.
+const INSTRUCTIONS = `Finds US homes to rent or buy, or with looking_to any, every home on record. Order: when the person names only a city or a ZIP code, search_homes. When they describe a place by what is there or what it is like, or name a whole state, find_areas first, then search_homes with its zip_codes. When they are still choosing where to live, show_areas draws the areas and its button finds the homes. After a search, show_homes with the ids that fit best; the person sees the list, so do not repeat it. Never present not_known as met. Never call the list everything there is. When they change anything, search again with all of it.
 find_areas answers from a map of the country and fetches no home, so only homes that can fit are fetched. places: what is close by, such as a public high school of a certain size, several parks, a grocery and a station. facts: the ZIP code as a whole, such as typical rent or home value, property tax, commute, walkability, reported crime, flood and other risks, climate. school_district: a district by name. Say that a fact is typical of the ZIP code, not measured at a home: a low flood figure never makes a home safe, and crime is one figure per police force, so it cannot tell parts of a city apart. Repeat the same places in search_homes as nearby, so that each home's own distance is measured; nearby works for every home with a location, even when no listing mentions the place.
-query_places asks the same map in SQL, for what find_areas cannot put: the most or the least, comparing or counting places, somewhere like one place but cheaper, or cities, counties and neighborhoods in place of ZIP codes. Call describe_places first. When homes are wanted next, have it return zip_code and pass those to search_homes. If find_areas can answer, use find_areas.
+query_places asks the same map in SQL, for what find_areas cannot put: the most or the least, comparing or counting places, somewhere like one place but cheaper, or cities, counties and neighborhoods in place of ZIP codes. Call describe_places first. When homes are wanted next, have it return zip_code and pass those to search_homes; when the choice of place is the question, pass the best few to show_areas. If find_areas can answer, use find_areas. In its SQL, several wishes at once are list_has_all(tags, [...]) and one or the other is list_has_any(tags, [...]), never OR. Areas also come by metro. Drive times are without traffic. School ranks are from 2018-19 and compare schools within one state only.
 The first answer comes while more homes are loading: show it right away, passing search with the marker to show_homes, and the list fills itself in. Do not search again just to wait. When coverage says partial and nothing is still loading, say in a sentence what is missing.
+For a named neighborhood, pass the ZIP codes it covers as zip_codes and say which ones you took: the map has no outline of it.
 Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
@@ -80,6 +82,41 @@ function registerPlaces(server: McpServer, places: Places) {
   });
 }
 
+// A choice of areas, drawn on a map: the answer to "where should I live", before any home is looked for.
+const areaLine = z.object({
+  id: z.string(), name: z.string(), figures: z.array(z.string()), good: z.array(z.string()), worth_knowing: z.array(z.string()),
+  outside: z.array(z.string()).describe("The nearest places to where people live there, in a straight line. Name one or two to say what the area is like, and invent nothing."),
+  met: z.array(z.string()), not_met: z.array(z.string()).describe("Asked for, and either not so or not known for the area."),
+});
+function registerAreas(server: McpServer, places: Places, uri: string) {
+  registerAppTool(server, "show_areas", {
+    title: "Show areas",
+    description: "Use this after find_areas or query_places when someone is choosing where to live, or asked about places and not yet about homes. Draws the areas on a map in the chat, with typical figures, what is good and what is worth knowing about each, and a button that lists the homes there. Pass what they said they need in a home too, so that button keeps it. Not needed when they only want homes: go on to search_homes. The person can already see it, so do not repeat it: say which you would pick and why.",
+    inputSchema: z.object({
+      areas: z.array(z.string().min(2).max(70)).min(1).max(12).describe("Best first. ZIP codes, ids from the areas table, or a city as 'Austin, TX'."),
+      looking_to: z.enum(["rent", "buy"]).optional().describe("Leave out when they have not said."),
+      tags: z.array(z.string()).max(8).optional().describe("Labels from the tags table that they asked for, e.g. walkable. Each area says whether it has them."),
+      ...wantsShape,
+    }),
+    outputSchema: z.object({ view: z.literal("areas"), areas: z.array(areaLine) }),
+    annotations: readOnly,
+    _meta: { ui: { resourceUri: uri }, "openai/toolInvocation/invoking": "Drawing the areas…", "openai/toolInvocation/invoked": "Areas shown" },
+  }, async ({ areas: wanted, ...asked }) => {
+    const { rows } = await places.ask("SELECT tag FROM tags"), known = new Set(rows.map((r) => r.tag)), unknown = (asked.tags ?? []).filter((t) => !known.has(t)), found = await areasOf(places, wanted);
+    asked.tags = asked.tags?.filter((t) => known.has(t));
+    if (!found.length) return problem("None of those areas is on the map. Pass ZIP codes from find_areas, ids from the areas table, or a city as 'Austin, TX'.");
+    const line = (a: Area) => {
+      const checks = words.areaChecks(a, asked);
+      return { id: a.zip_code && a.kind === "zip" ? a.zip_code : a.id, name: [words.areaName(a), words.areaPlace(a)].filter(Boolean).join(", "), figures: words.figures(a, asked.looking_to).map((f) => f.join(" ")), good: words.nice(a, asked).map(words.tag), worth_knowing: words.know(a).map(words.tag),
+        outside: words.areaSteps(a).map((s) => `${s.name ?? "unnamed"} (${(words.KIND[s.kind] ?? s.kind).toLowerCase()}) ${s.miles} mi`), met: checks.filter((c) => c.result === "met").map((c) => c.text), not_met: checks.filter((c) => c.result !== "met").map((c) => c.text) };
+    };
+    return {
+      structuredContent: { view: "areas" as const, areas: found.map(line) }, _meta: { areas: found, tags: asked.tags ?? [] },
+      content: [{ type: "text" as const, text: `Showing ${words.count(found.length, "area")} on a map. The figures are typical of an area, not measured at a home.${found.length < wanted.length ? " Some were not on the map." : ""}${unknown.length ? ` No such label: ${unknown.join(", ")}.` : ""}` }],
+    };
+  });
+}
+
 function problem(text: string) {
   return { isError: true, content: [{ type: "text" as const, text }] };
 }
@@ -94,6 +131,8 @@ const line = z.object({
   outside: z.array(z.string()).describe("The nearest place of each kind within a mile of the door, in a straight line. Say what makes the place nice with these, and invent nothing. Empty when the location is not known."),
   met: z.array(z.string()), missed: z.array(z.string()), not_known: z.array(z.string()),
 });
+// A comparison gives no numbers: a home keeps the one it has in the list.
+const compared = line.omit({ number: true });
 const lines = (homes: Home[], outside: Record<string, Step[]>) => homes.map((h, i) => {
   const asks = (result: string) => h.criteria.filter((c) => c.result === result).map((c) => (c.detail ? `${c.ask} (${c.detail})` : c.ask));
   return { number: i + 1, home_id: h.home_id, name: words.name(h), price: [words.price(h), h.price_note].filter(Boolean).join(", "), facts: words.facts(h), outside: (outside[h.home_id] ?? []).map((s) => `${s.name ?? "unnamed"} (${(words.KIND[s.kind] ?? s.kind).toLowerCase()}) ${s.miles} mi`), met: asks("met"), missed: asks("missed"), not_known: asks("not_known") };
@@ -104,6 +143,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   if (threw) noteThrows(server, threw);
 
   if (places) registerPlaces(server, places);
+  if (door) registerAreas(server, door, WIDGET_URI);
 
   server.registerTool("search_homes", {
     title: "Search homes",
@@ -128,7 +168,10 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const result = await homes.search({ city, state, zip_code, zip_codes, looking_to }, asked, limit, { signal: ctx.mcpReq.signal, heard });
     const place = zip_codes?.length ? `ZIP code${zip_codes.length === 1 ? "" : "s"} ${zip_codes.join(", ")}` : `${city ? `${city}, ` : ""}${state}${zip_code ? ` ${zip_code}` : ""}`;
     const asked_for = looking_to === "any" ? "on record" : `to ${looking_to}`;
-    const found = result.homes_in_area === 0
+    // A name the map has no city for is most often a neighborhood: saying "no homes" there would be wrong.
+    const unknown = result.homes_in_area === 0 && city && !zip_code && !zip_codes?.length && !(await homes.placeNamed(city, state));
+    const found = unknown ? `The map has no city called ${city} in ${state}, so nothing can be said about homes there. If it is a neighborhood, ask which city it is in and search that city, or call find_areas around a spot in it and search the ZIP codes it returns. If it is a county, call find_areas with county.`
+      : result.homes_in_area === 0
       ? `No homes ${asked_for} found in ${place}${looking_to === "any" ? "" : ". Try looking_to any to see every home on record there"}.`
       : result.total_matches === 0
         ? `None of the ${result.homes_in_area} places read in ${place} fit everything${result.still_loading.length ? " so far" : ""}. if_you_drop lists how many of them fit without each requirement. The sites were asked only for homes that can fit, so there are more without it: search again to see them.`
@@ -139,7 +182,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       result.could_not_read.length ? `Could not read: ${result.could_not_read.join("; ")}.` : "",
       "Home records: RealEstateDataset.com, CC BY-NC 4.0.",
       asked.nearby?.length ? "Nearby places: © OpenStreetMap contributors, Overture Maps Foundation, and US public data." : ""].filter(Boolean).join(" ");
-    return { structuredContent: result, _meta: { if_you_drop: drops(result.if_you_drop, asked), walks: await walks(door, result.homes) }, content: [{ type: "text", text }] };
+    return { structuredContent: result, _meta: { needs: needsOf(asked), if_you_drop: drops(result.if_you_drop, asked), walks: await walks(door, result.homes) }, content: [{ type: "text", text }] };
   }));
 
   server.registerTool("find_areas", {
@@ -153,18 +196,19 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       places: z.array(placeAsk).max(6).default([]).describe("What must be in the ZIP code or close to it. Every one must hold. Empty: every ZIP code in scope, largest first."),
       facts: z.array(factAsk).max(6).default([]).describe("What must be true of the ZIP code as a whole, e.g. rent_usd max 1800, flood_risk max 40. A ZIP code where the fact is not known is left out."),
       school_district: z.string().min(2).optional().describe("Words the name of the ZIP code's school district must contain, e.g. 'Eanes'."),
+      county: z.string().min(2).optional().describe("Only ZIP codes of this county of the state, e.g. 'Travis' or 'Travis County'."),
       limit: z.number().int().min(1).max(12).default(6).describe("How many ZIP codes to return. Each one is then fetched from the listing sites, so keep it small."),
     }),
     outputSchema: z.object({ areas: z.array(areaFound), zip_codes_fitting: z.number(), zip_codes_looked_at: z.number() }),
     annotations: readOnly,
     _meta: { "openai/toolInvocation/invoking": "Looking at the map…", "openai/toolInvocation/invoked": "Areas found" },
-  }, async ({ state, city, around, places, facts, school_district, limit }) => {
+  }, async ({ state, city, county, around, places, facts, school_district, limit }) => {
     if (!state && !around) return problem("Say where to look: a state, a city and its state, or around a place.");
-    const found = await homes.findAreas({ state, city, around }, places, limit, facts, school_district);
-    const scope = around ? `within ${around.within_miles} mi of ${around.label}` : city ? `in ${city}, ${state}` : `in ${state}`;
+    const found = await homes.findAreas({ state, city, county, around }, places, limit, facts, school_district);
+    const scope = around ? `within ${around.within_miles} mi of ${around.label}` : city ? `in ${city}, ${state}` : county ? `in ${county.replace(/\s+county$/i, "")} County, ${state}` : `in ${state}`;
     const text = found.zip_codes_looked_at === 0 ? `No ZIP codes on file ${scope}. Check the spelling of the city, or look at the whole state.`
       : found.areas.length === 0 ? `None of the ${found.zip_codes_looked_at} ZIP codes ${scope} has all of that. Ask for fewer things, or a larger max_miles.`
-      : `${found.zip_codes_fitting} of the ${found.zip_codes_looked_at} ZIP codes ${scope} fit; these are the ${found.areas.length} closest fits: ${found.areas.map((a) => `${a.zip_code} (${a.city}, ${a.state})`).join(", ")}. Now call search_homes with zip_codes and the same nearby asks. Places: US Department of Education, Census Bureau, © OpenStreetMap contributors, Overture Maps Foundation.`;
+      : `${found.zip_codes_fitting} of the ${found.zip_codes_looked_at} ZIP codes ${scope} fit; these are the ${found.areas.length} closest fits: ${found.areas.map((a) => `${a.zip_code} (${a.city}, ${a.state})`).join(", ")}. If they want homes now, call search_homes with zip_codes and the same nearby asks; if they are choosing where to live, call show_areas. Places: US Department of Education, Census Bureau, © OpenStreetMap contributors, Overture Maps Foundation.`;
     return { structuredContent: found, content: [{ type: "text", text }] };
   });
 
@@ -199,7 +243,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const extra = await beside(door, found), missing = Math.max(0, home_ids.length - found.length);
     return {
       structuredContent: { view: "list" as const, homes: lines(found, extra.walks) },
-      _meta: { homes: found, ...extra, box: search ? await boxOf(homes, where) : null, if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
+      _meta: { homes: found, ...extra, needs: needsOf(asked), box: search ? await boxOf(homes, where) : null, if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
       content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}. ${words.unpriced(found)}${missing ? ` ${words.count(missing, "id was", "ids were")} not on file.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
     };
   }));
@@ -208,14 +252,14 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     title: "Compare homes",
     description: "Use this when someone is choosing between 2 to 4 homes from the results. Draws them side by side on the person's own requirements, what differs first. Pass the same requirements as the search. The person can already see the table, so do not repeat it: say which one you would pick and why.",
     inputSchema: z.object({ home_ids: homeIds(2, 4), ...wantsShape }),
-    outputSchema: z.object({ view: z.literal("compare"), homes: z.array(line) }),
+    outputSchema: z.object({ view: z.literal("compare"), homes: z.array(compared) }),
     annotations: readOnly,
     _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Comparing homes…", "openai/toolInvocation/invoked": "Homes compared" },
   }, async ({ home_ids, ...asked }) => {
     const found = await homes.byIds(home_ids, asked);
     if (found.length < 2) return problem("Fewer than two of those homes are on file. Use home_id values from search_homes.");
     const extra = await beside(door, found);
-    return { structuredContent: { view: "compare" as const, homes: lines(found, extra.walks) }, _meta: { homes: found, ...extra }, content: [{ type: "text" as const, text: `Comparing ${found.length} homes.` }] };
+    return { structuredContent: { view: "compare" as const, homes: lines(found, extra.walks).map(({ number: _, ...rest }) => rest) }, _meta: { homes: found, ...extra }, content: [{ type: "text" as const, text: `Comparing ${found.length} homes. On screen they are lettered in this order: ${found.map((h, i) => `${words.letter(i)} is ${words.name(h)}`).join(", ")}. A number still means the home in the list.` }] };
   });
 
   // The rest is for the view, not for the model.
@@ -265,7 +309,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       uri, mimeType: RESOURCE_MIME_TYPE, text: html,
       _meta: {
         ui: { prefersBorder: true, ...DISPLAY, csp: { connectDomains: [STREETS], resourceDomains: [STREETS, ...PHOTO_DOMAINS] }, ...(process.env.PUBLIC_HOST ? { domain: `https://${process.env.PUBLIC_HOST}` } : {}) },
-        "openai/widgetDescription": "A numbered list of homes with a map, each requirement marked met, missed or not known. In full screen, the map beside the list or one home. The person can already see all of it.",
+        "openai/widgetDescription": "Areas on a map with what each is like and a button for the homes there, or a numbered list of homes with a map, each requirement marked met, missed or not known. In full screen, the map beside the list or one home. The person can already see all of it.",
         "openai/ui": DISPLAY,
       },
     }],

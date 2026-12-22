@@ -1,4 +1,4 @@
-// The view in a stand-in for ChatGPT, for looking at it and for test/view.check.mts. Made-up homes in Austin land in three
+// The view in a stand-in for ChatGPT, for looking at it and for test/view.check.ts. Made-up homes in Austin land in three
 // steps; the map's places are the real ones. npx tsx test/view.mts, then http://127.0.0.1:3200/?scene=list
 import { build } from "esbuild";
 import { createMcpExpressApp } from "@modelcontextprotocol/express";

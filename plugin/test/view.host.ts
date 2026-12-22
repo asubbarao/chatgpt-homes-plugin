@@ -3,7 +3,7 @@ import { AppBridge, PostMessageTransport, type McpUiHostContext } from "@modelco
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 
-const query = new URLSearchParams(location.search), scene = query.get("scene") ?? "list", theme = query.get("theme") === "dark" ? "dark" : "light", seen: Record<string, unknown[]> = { messages: [], context: [], links: [] };
+const query = new URLSearchParams(location.search), scene = query.get("scene") ?? "list", theme = query.get("theme") === "dark" ? "dark" : "light", seen: Record<string, unknown[]> = { messages: [], context: [], links: [], unanswered: [] };
 Object.assign(window, { seen });
 document.body.classList.toggle("dark", theme === "dark");
 const client = new Client({ name: "stand-in", version: "0" });
@@ -11,7 +11,8 @@ await client.connect(new StreamableHTTPClientTransport(new URL(`/mcp/${scene}`, 
 
 const wants = { must_have: { min_bedrooms: 2, max_price_usd: 2400, features: ["pets_allowed"] }, nice_to_have: { features: ["in_unit_laundry"] }, near: { label: "Downtown", latitude: 30.2672, longitude: -97.7431, max_miles: 4 }, nearby: [{ kind: "train_station", max_miles: 2 }], other_wishes: ["quiet street"] };
 const search = { city: "Austin", state: "TX", looking_to: "rent", marker: 0 };
-const [name, args] = scene === "compare" ? ["compare_homes", { ...wants, home_ids: ["x:1", "x:4"] }]
+const areas = { areas: ["78702", "78704", "78751", "78722", "78741"], tags: ["walkable", "near_lake"], ...wants };
+const [name, args] = scene === "areas" ? ["show_areas", query.has("rent") ? { ...areas, looking_to: "rent" } : areas] : scene === "compare" ? ["compare_homes", { ...wants, home_ids: ["x:1", "x:4"] }]
   : scene === "none" ? ["show_homes", { must_have: { min_bedrooms: 2, max_price_usd: 1500, min_year_built: 2000 }, home_ids: [], search }]
   : scene === "error" ? ["show_homes", { home_ids: ["nope"] }] : ["show_homes", { ...wants, home_ids: ["x:1", "x:2", "x:3"], search }];
 const { tools } = await client.listTools(), address = (tools.find((t) => t.name === name)!._meta as { ui: { resourceUri: string } }).ui.resourceUri;
@@ -19,6 +20,7 @@ const { contents: [page] } = await client.readResource({ uri: address });
 const csp = (page!._meta as { ui: { csp: { connectDomains: string[]; resourceDomains: string[] } } }).ui.csp, from = csp.resourceDomains.join(" ");
 const rules = `default-src 'none'; script-src 'unsafe-inline' blob: ${from}; worker-src blob:; style-src 'unsafe-inline' ${from}; img-src data: blob: ${from}; font-src data: ${from}; connect-src ${csp.connectDomains.join(" ")}`;
 const frame = document.createElement("iframe");
+frame.title = "Homes";
 frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
 document.getElementById("chat")!.append(frame);
 
@@ -47,5 +49,6 @@ bridge.oninitialized = async () => {
   await bridge.sendToolResult(result);
 };
 await bridge.connect(new PostMessageTransport(frame.contentWindow!, frame.contentWindow!));
+if (query.has("deaf")) bridge.oncalltool = ({ name: tool }) => { seen.unanswered!.push(tool); return new Promise(() => undefined); }; // ?deaf: never answers what the view asks. Set after connect, which passes calls on by itself
 const text = (page as { text: string }).text.replace("<head>", () => `<head><meta http-equiv="Content-Security-Policy" content="${rules}">`);
 frame.srcdoc = text;

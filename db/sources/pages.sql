@@ -8,7 +8,7 @@
 CREATE OR REPLACE MACRO site_pages(p_city, p_state, p_kind, p_page, p_filters) AS TABLE
 SELECT *, concat_ws('|', city_key(p_city), upper(p_state), p_kind) AS area, concat_ws('|', area, source, filters::JSON) AS reading FROM (
   SELECT 'apartmentlist' AS source, 'Apartment List' AS name, f AS filters, apartmentlist_url(p_city, p_state, p_kind, p_page, f) AS url, NULL::VARCHAR AS leaves_out FROM (SELECT unnest(apartmentlist_asks(p_filters)) AS f)
-  UNION ALL SELECT 'rentable', 'Rentable', f, rentable_url(p_city, p_state, p_kind, p_page, f), rentable_leaves_out(f) FROM (SELECT unnest(rentable_asks(p_filters)) AS f)
+  UNION ALL SELECT 'rentable', 'Rentable', f, rentable_url(p_city, p_state, p_kind, p_page, f), rentable_leaves_out(p_filters) FROM (SELECT unnest(rentable_asks(p_filters)) AS f)
   UNION ALL SELECT 'xome', 'Xome', f, xome_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(xome_asks(p_filters)) AS f)
   UNION ALL SELECT 'coldwellbanker', 'Coldwell Banker', f, coldwellbanker_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(coldwellbanker_asks(p_filters)) AS f)
   UNION ALL SELECT 'fsbo', 'FSBO.com', f, fsbo_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(fsbo_asks(p_filters)) AS f)

@@ -33,8 +33,23 @@ jobs:
       - name: Evals # runs once package.json has a script named eval:ci
         run: npm run eval:ci --if-present
 
+  view: # the page ChatGPT draws, used the way a person would, in a real browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: plugin } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:view
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with: { name: view-results, path: plugin/dist/view-results, if-no-files-found: ignore }
+
   deploy:
-    needs: check
+    needs: [check, view]
     if: github.ref_name == 'main' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 20

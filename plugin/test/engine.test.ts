@@ -189,7 +189,7 @@ test("a list that is closed stops waiting", async () => {
 });
 
 // A reading as it stands in the tables once it has landed: what the site said, and what came of each page.
-async function landed(db: Homes, source: string, filters: Record<string, unknown>, { reported, pages, read = reported, failed = 0, kind = "sale" }: { reported: number; pages: number; read?: number; failed?: number; kind?: string }) {
+async function landed(db: Homes, source: string, filters: Record<string, unknown>, { reported, pages, read = reported ?? 0, failed = 0, kind = "sale" }: { reported: number | null; pages: number; read?: number; failed?: number; kind?: string }) {
   const name = reading(source, filters, kind);
   const [first] = await db.query("SELECT url FROM site_pages('Testville', 'TX', ?::VARCHAR, 1, filters_from(?::JSON)) WHERE source = ?", [kind, JSON.stringify(filters), source]);
   const address = (n: string) => `CASE WHEN ${n} = 1 THEN '${first!.url}' ELSE concat('${first!.url}#', ${n}) END`;
@@ -226,6 +226,14 @@ test("a broader reading that is not whole, or is of something narrower, does not
     "page|https://www.xome.com/realestate/tx/testville?homes,multifamily&status=for-sale&price_max=100020"]); // and what is only nice to have is not asked of a site
 });
 
+test("a site with no page for a town has none there; a page with neither a count nor a home is not read in full", async () => {
+  const { homes } = await city();
+  await landed(homes, "xome", {}, { reported: 0, pages: 1 }); // what a 404 records
+  await landed(homes, "fsbo", {}, { reported: null, pages: 1 }); // the page came, and nothing on it could be read
+  const sites = Object.fromEntries((await homes.query<{ source: string; complete: boolean; why_not: string | null }>("FROM site_coverage((SELECT list(reading) FROM site_totals))")).map((s) => [s.source, [s.complete, s.why_not]]));
+  expect(sites).toEqual({ xome: [true, null], fsbo: [false, "its page gave neither a count nor a home: it has none here, or its page has changed"] });
+});
+
 test("the answer says how much of what each site has was read, and why not all", async () => {
   const { homes } = await city();
   await landed(homes, "xome", {}, { reported: 2300, pages: 48, read: 400, failed: 8 });
@@ -243,7 +251,7 @@ test("the answer says how much of what each site has was read, and why not all",
 
 test("numbers that cannot be right are called out", async () => {
   const { homes } = await city();
-  await homes.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00001' AS zip_code, {'total': 90000} AS homes, {'rent': NULL::DOUBLE} AS living");
+  await homes.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00001' AS zip_code, 'TX' AS state, 'Test' AS county, {'total': 90000} AS homes, {'rent': NULL::DOUBLE} AS living");
   await landed(homes, "xome", {}, { reported: 60, pages: 2, read: 3 }); // every page read, and nearly nothing on them
   const { coverage } = await homes.search(BUY, {}, 10);
   expect(coverage.partial).toBe(true);

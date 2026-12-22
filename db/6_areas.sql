@@ -9,21 +9,24 @@
 -- asked for is not known is left out. p_district: words its school district's name must contain. A ZIP code answers an ask when at least min_count such places lie in it,
 -- or so near that a home in it can be within max_miles: its homes spread about as far from their middle as a circle of
 -- its land does. The closest come first. Scope: around a spot if p_lat is given, else a city, else a state.
-CREATE OR REPLACE MACRO zip_facts_of(people, living, crime, risk, climate, getting_around) AS MAP {
+CREATE OR REPLACE MACRO zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank) AS MAP {
   'people': people::DOUBLE, 'home_value_usd': living.home_value::DOUBLE, 'rent_usd': living.rent::DOUBLE, 'property_tax_usd': living.property_tax::DOUBLE,
   'commute_minutes': living.commute_minutes::DOUBLE, 'homes_built_year': living.year_built::DOUBLE, 'walkability': getting_around.walkability::DOUBLE,
   'violent_crime_per_1000': crime.violent::DOUBLE, 'property_crime_per_1000': crime.property::DOUBLE, 'share_in_flood_zone': risk.in_flood_zone::DOUBLE,
   'flood_risk': risk.flood::DOUBLE, 'wildfire_risk': risk.wildfire::DOUBLE, 'hurricane_risk': risk.hurricane::DOUBLE, 'tornado_risk': risk.tornado::DOUBLE,
   'earthquake_risk': risk.earthquake::DOUBLE, 'winter_low_f': climate.winter_low::DOUBLE, 'summer_high_f': climate.summer_high::DOUBLE,
-  'snow_inches': climate.snow_inches::DOUBLE, 'rain_inches': climate.rain_inches::DOUBLE};
+  'snow_inches': climate.snow_inches::DOUBLE, 'rain_inches': climate.rain_inches::DOUBLE, 'school_rank': school_rank::DOUBLE};
 
-CREATE OR REPLACE MACRO areas_for(p_state, p_city, p_lat, p_lon, p_within, p_asks, p_facts, p_district) AS TABLE
+-- 'Travis County', 'travis' and 'Travis county' are one county.
+CREATE OR REPLACE MACRO county_key(name) AS regexp_replace(lower(trim(name)), '\s+(county|parish|borough|census area|municipality)$', '');
+CREATE OR REPLACE MACRO areas_for(p_state, p_city, p_lat, p_lon, p_within, p_asks, p_facts, p_district, p_county) AS TABLE
 WITH scope AS MATERIALIZED (
   SELECT zip_code, state, post_city, place, county, latitude, longitude, homes, sqrt(coalesce(land_sq_miles, 0) / pi()) AS reach, school_district,
-         zip_facts_of(people, living, crime, risk, climate, getting_around) AS facts,
+         zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank) AS facts,
          (p_district IS NULL OR coalesce(contains(lower(school_district), lower(p_district)), false))
-    AND len(list_filter(p_facts, lambda f: NOT coalesce((f.min IS NULL OR zip_facts_of(people, living, crime, risk, climate, getting_around)[f.fact] >= f.min)
-          AND (f.max IS NULL OR zip_facts_of(people, living, crime, risk, climate, getting_around)[f.fact] <= f.max), false))) = 0 AS holds,
+    AND (p_county IS NULL OR coalesce(county_key(county) = county_key(p_county), false))
+    AND len(list_filter(p_facts, lambda f: NOT coalesce((f.min IS NULL OR zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank)[f.fact] >= f.min)
+          AND (f.max IS NULL OR zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank)[f.fact] <= f.max), false))) = 0 AS holds,
          CASE WHEN p_lat IS NOT NULL THEN round(static_miles(p_lat, p_lon, latitude, longitude), 1) END AS miles_from_spot
   FROM static_zips
   WHERE CASE WHEN p_lat IS NOT NULL THEN static_miles(p_lat, p_lon, latitude, longitude) <= p_within

@@ -1,32 +1,39 @@
 // The view ChatGPT draws in the chat: a list with a map, a comparison, and in full screen the map beside the list or one home.
 import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
+import type { Area } from "../src/areas.js";
 import type { Coverage, Home, SearchResult, Update, Wants } from "../src/homes.js";
 import type { Box, MapPlace } from "../src/places.js";
 import type { Step } from "../src/walk.js";
 import * as words from "../src/words.js";
+import { areaRow, areasSay } from "./areas.js";
 import { covered, kept, type Kept } from "./host.js";
 import { similar, type Search } from "./like.js";
-import { button, el, hidden, icon, iconOf, label, type Child } from "./dom.js";
-import { around, HomesMap } from "./map.js";
+import { button, dot, el, hidden, icon, iconOf, label, type Child } from "./dom.js";
+import { around, corners, HomesMap } from "./map.js";
 
 type Asked = Partial<Wants>;
-type Input = Asked & { home_ids?: string[]; search?: Search };
+type Input = Asked & { home_ids?: string[]; search?: Search; areas?: string[]; tags?: string[]; looking_to?: "rent" | "buy" };
 // One list of homes and how far along it is. `like` names the home that the list was made to resemble. Each list keeps its own
 // copy of a home, because the marks on it answer what that list was searched for.
-type Listing = { ids: string[]; total: number | null; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; broken: boolean; like?: string; homes: Map<string, Home>; versions: Map<string, string> };
+type Listing = { ids: string[]; total: number | null; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; broken: boolean; best: string[]; like?: string; homes: Map<string, Home>; versions: Map<string, string> };
 type Drop = { ask: string; homes: number; wants?: Asked }; // wants: the search again without that ask
-type Extra = { homes?: Home[]; versions?: Record<string, string>; box?: Box | null; if_you_drop?: Drop[]; walks?: Record<string, Step[]> };
+type Need = { ask: string; must_have: boolean; wants?: Asked };
+type Extra = { needs?: Need[]; homes?: Home[]; versions?: Record<string, string>; box?: Box | null; if_you_drop?: Drop[]; walks?: Record<string, Step[]>; areas?: Area[]; tags?: string[] };
 
 const LIMIT = 12, TRIES = 3;
 const LAYERS: Record<string, string> = { train_station: "Trains", park: "Parks", grocery: "Groceries", school: "Schools" };
 const NEARBY_FIRST = ["train_station", "park", "grocery", "school", "pharmacy", "library", "hospital", "bus_stop"];
-const listing = (more: Partial<Listing> = {}): Listing => ({ ids: [], total: null, loading: [], sites: [], failed: [], short: null, done: true, broken: false, homes: new Map(), versions: new Map(), ...more });
+const listing = (more: Partial<Listing> = {}): Listing => ({ ids: [], total: null, loading: [], sites: [], failed: [], short: null, done: true, broken: false, best: [], homes: new Map(), versions: new Map(), ...more });
 
 const app = new App({ name: "homes", version: "0.2.0" }, { availableDisplayModes: ["inline", "fullscreen"] });
 const view = document.getElementById("view")!, live = document.getElementById("live")!;
 
-let input: Input = {}, shown: "waiting" | "list" | "compare" | "problem" = "waiting";
+let input: Input = {}, shown: "waiting" | "areas" | "list" | "compare" | "problem" = "waiting";
 let main = listing({ done: false }), like: Listing | null = null;
+// The choice of areas ChatGPT drew, what was asked of them, and the one that is looked at or whose homes are listed.
+let areas: Area[] = [], areasAsk: Input = {}, area: Area | null = null;
+let needs: Need[] = [], undo: { ask: string; search: Search; wants: Asked } | null = null; // what was asked, and the last thing given up
+let sortBy = "best";
 let drops: Drop[] = [], gaveUp: string[] = [], box: Box | null = null, trouble = "";
 let all = false;                    // the card shows every home, not only the first few
 let full = false, hostFull = false; // full: our map-and-list layout. hostFull: ChatGPT gave it the whole screen
@@ -35,6 +42,8 @@ let alive = true, host: McpUiHostContext = {};
 const numbers = new Map<string, number>(), detailed = new Map<string, Home["nearby"]>(), walks = new Map<string, Step[]>();
 const learn = (from: Extra) => { for (const [id, steps] of Object.entries(from.walks ?? {})) walks.set(id, steps); };
 let comparison: { ids: string[]; homes: Home[] | null; failed: boolean } | null = null; // the ticked homes side by side, in full screen
+// What stands for a home on screen: its number in the list, or a letter in a comparison ChatGPT drew, so that no home gets two numbers.
+const tag = (id: string) => (shown === "compare" ? words.letter(numbers.get(id)! - 1) : String(numbers.get(id)));
 const picked = new Set<string>(), layers = new Set<string>();
 
 const current = () => like ?? main;
@@ -42,7 +51,7 @@ const current = () => like ?? main;
 const alikes: Listing[] = [];
 const home = (id: string) => (like?.homes.get(id) ?? main.homes.get(id) ?? alikes.find((l) => l.homes.has(id))?.homes.get(id));
 const get = (ids: string[]) => ids.flatMap((id) => home(id) ?? []);
-const asked = (): Asked => { const { home_ids: _, search: __, ...rest } = input; return rest; };
+const asked = (): Asked => { const { home_ids: _, search: __, areas: ___, tags: ____, looking_to: _____, ...rest } = input; return rest; };
 const where = (s: Search | undefined = input.search) => (s?.city ? s.city : s?.zip_code ? s.zip_code : s?.zip_codes?.length ? words.count(s.zip_codes.length, "ZIP code") : "");
 const narrow = () => innerWidth < 560;
 
@@ -56,11 +65,35 @@ function hold(to: Listing, found: Home[], said: Record<string, string> = {}) {
 }
 // A home keeps its place and its number once it is on screen; new ones join below.
 function join(to: Listing, order: string[]) {
+  to.best = order;
   for (const id of order) if (to.homes.has(id)) {
     if (!numbers.has(id)) numbers.set(id, Math.max(0, ...numbers.values()) + 1);
     if (!to.ids.includes(id)) to.ids.push(id);
   }
   if (before && to === main) to.ids.sort((a, b) => numbers.get(a)! - numbers.get(b)!); // a list drawn again lands in another order
+}
+// Those that would stand higher if the list were sorted again: the best came later than the rest.
+function better(l: Listing): number {
+  const rank = new Map(l.best.map((id, i) => [id, i])), at = (id: string) => rank.get(id) ?? Infinity;
+  let worst = -1, count = 0;
+  for (const id of l.ids) { if (at(id) < worst) count++; worst = Math.max(worst, at(id)); }
+  return count;
+}
+// The orders a person can choose. Each home keeps its number: it is the home's name in the chat, not its rank.
+type Order = { key: string; text: string; of: (h: Home) => number | null };
+function orders(l: Listing): Order[] {
+  const near = l === main && input.near?.label, kinds = l === main ? [...new Set((input.nearby ?? []).map((n) => n.kind as string))] : [];
+  return [
+    { key: "price", text: "Lowest price", of: (h) => h.price_usd }, { key: "size", text: "Largest", of: (h) => (h.sqft === null ? null : -(h.sqft_max ?? h.sqft)) },
+    ...(near ? [{ key: "near", text: `Nearest to ${near}`, of: (h: Home) => h.miles_away }] : []),
+    ...kinds.map((kind) => ({ key: kind, text: `Nearest ${(words.KIND[kind] ?? kind).toLowerCase()}`, of: (h: Home) => { const all = h.nearby.filter((n) => n.kind === kind).map((n) => n.miles); return all.length ? Math.min(...all) : null; } })),
+  ];
+}
+function inOrder(l: Listing): string[] {
+  const order = orders(l).find((o) => o.key === sortBy);
+  if (!order) return l.ids;
+  const value = (id: string) => { const h = l.homes.get(id); return (h && order.of(h)) ?? Infinity; };
+  return l.ids.toSorted((a, b) => { const x = value(a), y = value(b); return x === y ? 0 : x - y; });
 }
 // Another site lists the same place better: that listing takes over the row, the number and whatever the person had chosen.
 function swap(to: Listing, replaced: Record<string, string>) {
@@ -89,11 +122,11 @@ const pause = (ms: number) => new Promise((resume) => setTimeout(resume, ms));
 async function fillIn(to: Listing, search: Search, wants: Asked) {
   let marker = search.marker ?? 0;
   to.done = false;
-  for (let failures = 0; alive && !to.done && (to === main || to === like);) {
+  for (let failures = 0, heard = false; alive && !to.done && (to === main || to === like);) {
     try {
       const { data, extra } = await call<Update>("homes_updates", { ...wants, limit: Math.min(25, Math.max(LIMIT, to.ids.length)), search: { ...search, marker }, shown: Object.fromEntries(to.ids.map((id) => [id, to.versions.get(id) ?? ""])) });
       if (!alive) return;
-      failures = 0;
+      failures = 0; heard = true;
       marker = data.marker;
       hold(to, data.homes, extra.versions);
       swap(to, data.replaced);
@@ -101,8 +134,10 @@ async function fillIn(to: Listing, search: Search, wants: Asked) {
       openAgain();
       progress(to, data, data.done);
       draw();
-    } catch {
-      if (++failures >= TRIES) { Object.assign(to, { done: true, broken: true, loading: [] }); draw(); return; }
+    } catch (error) {
+      // Some chat apps never answer a view's calls. When not one was answered, more tries only keep the person waiting.
+      const deaf = !heard && (error as { code?: unknown }).code === "REQUEST_TIMEOUT";
+      if (deaf || ++failures >= TRIES) { Object.assign(to, { done: true, broken: true, loading: [] }); draw(); return; }
       await pause(1000 * 3 ** failures);
     }
   }
@@ -111,13 +146,15 @@ async function fillIn(to: Listing, search: Search, wants: Asked) {
 
 // What ChatGPT should know is on screen, so that "the second one" means the same home to both. Each call replaces the last.
 function tell() {
-  const line = (h: Home) => `${numbers.get(h.home_id)}. ${words.name(h)} (${h.home_id}), ${[words.price(h), h.price_note].filter(Boolean).join(", ")}, ${words.facts(h)}`;
+  if (shown === "areas") return app.updateModelContext({ content: [{ type: "text", text: areasSay(areas, area) }] }).catch(() => undefined);
+  const line = (h: Home) => `${tag(h.home_id)}. ${words.name(h)} (${h.home_id}), ${[words.price(h), h.price_note].filter(Boolean).join(", ")}, ${words.facts(h)}`;
   const list = current(), text = [
+    area ? `In the view the person asked for the homes in ${words.areaName(area)}, out of the areas you showed.` : "",
     gaveUp.length ? `In the view the person gave up: ${gaveUp.join("; ")}. Leave ${gaveUp.length > 1 ? "them" : "it"} out of any later search.` : "",
-    `${list.like ? `The person asked the view for homes like ${words.name(home(list.like)!)}. ` : ""}On screen now, by the number the person sees: ${list.total === null ? "" : `${list.total} homes fit${list.done ? "" : " so far"}.`}${list.done && list.short ? ` This is not everything there is, so tell the person: ${list.short}` : ""}`,
-    ...get(list.ids).map(line),
-    open && chosen ? `They are looking at home ${numbers.get(chosen)}.` : "",
-    comparison ? `They are looking at these side by side: ${words.list(get(comparison.ids).map((h) => `${numbers.get(h.home_id)}`))}.` : picked.size ? `They ticked these to compare: ${get([...picked]).map((h) => `${numbers.get(h.home_id)} (${h.home_id})`).join(", ")}.` : "",
+    `${list.like ? `The person asked the view for homes like ${words.name(home(list.like)!)}. ` : ""}On screen now, by the ${shown === "compare" ? "letter" : "number"} the person sees: ${list.total === null ? "" : `${list.total} homes fit${list.done ? "" : " so far"}.`}${list.done && list.short ? ` This is not everything there is, so tell the person: ${list.short}` : ""}`,
+    ...get(inOrder(list)).map(line),
+    open && chosen ? `They are looking at home ${tag(chosen)}.` : "",
+    comparison ? `They are looking at these side by side: ${words.list(get(comparison.ids).map((h) => tag(h.home_id)))}.` : picked.size ? `They ticked these to compare: ${get([...picked]).map((h) => `${tag(h.home_id)} (${h.home_id})`).join(", ")}.` : "",
   ].filter(Boolean).join("\n");
   return app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => undefined);
 }
@@ -158,18 +195,19 @@ async function giveUp(drop: Drop) {
   if (!drop.wants || !input.search) return void say(`Search again without “${drop.ask}”`);
   const { marker: _, ...search } = input.search;
   gaveUp.push(drop.ask);
+  undo = { ask: drop.ask, search, wants: asked() };
   await searchAgain(search, drop.wants);
 }
 async function searchAgain(search: Search, wants: Asked) {
   const mine = listing({ done: false });
   input = { search, ...wants };
-  main = mine; drops = []; trouble = "";
+  main = mine; drops = []; needs = []; trouble = "";
   draw();
   live.textContent = headline(mine);
   try {
     const { data, extra } = await call<SearchResult>("search_homes", { ...search, ...wants, limit: LIMIT });
     if (main !== mine) return;
-    drops = extra.if_you_drop ?? [];
+    drops = extra.if_you_drop ?? []; needs = extra.needs ?? [];
     hold(mine, data.homes);
     join(mine, data.homes.map((h) => h.home_id));
     progress(mine, data, !data.still_loading.length);
@@ -179,11 +217,24 @@ async function searchAgain(search: Search, wants: Asked) {
   } catch { if (main === mine) { Object.assign(mine, { done: true, broken: true }); draw(); } }
 }
 
+// The homes in one of the areas, here, with everything the person said they need in a home; and the way back to the areas.
+function homesIn(a: Area, looking_to: "rent" | "buy") {
+  const { areas: _, tags: __, looking_to: ___, ...wants } = areasAsk;
+  area = a; shown = "list"; all = false; gaveUp = []; undo = null; like = null; comparison = null; chosen = null; open = false; box = around(corners(a.parts));
+  numbers.clear(); picked.clear();
+  void searchAgain({ state: a.state, looking_to, ...(a.zip_code && a.kind !== "city" ? { zip_code: a.zip_code } : { city: a.name }) }, wants);
+}
+function toAreas() {
+  last = null; shown = "areas"; input = areasAsk; main = listing({ done: false }); like = null; comparison = null; chosen = null; open = false; box = null;
+  draw(); void tell();
+}
+const backToAreas = () => areas.length > 0 && keyed("areas", button("quiet back", toAreas, icon("back"), areas.length > 1 ? `All ${areas.length} areas` : "The area"));
+
 // Kept with the chat app after each change, where it offers that, so that a reloaded view is the one the person left.
 let saved = "", saving: ReturnType<typeof setTimeout> | undefined, before: Kept | null = null, reopen: string | null = null;
 function keep() {
   const can = app.getHostCapabilities()?.viewState;
-  if (!can || can.readOnly || shown !== "list") return;
+  if (!can || can.readOnly || shown !== "list" || areas.length) return;
   const { home_ids: _, ...now } = input;
   const state: Kept = { v: 1, numbers: [...numbers].sort((a, b) => a[1] - b[1]).map(([id]) => id), picked: [...picked], layers: [...layers], all, open: reopen ?? (open && !like ? chosen : null), gaveUp, asked: gaveUp.length ? now : null };
   const text = JSON.stringify(state);
@@ -208,10 +259,10 @@ function openAgain() {
 
 // Homes like one of them: same kind and size, about the same price, close by. The new ones take the next numbers.
 async function moreLike(h: Home) {
-  const { search, wants } = similar(h);
+  const { search, wants } = similar(h, asked());
   const mine = listing({ like: h.home_id, done: false });
   alikes.unshift(mine);
-  like = mine; open = false; chosen = null; comparison = null; picked.clear();
+  like = mine; open = false; chosen = null; comparison = null;
   draw();
   try {
     const { data } = await call<SearchResult>("search_homes", { ...search, ...wants, limit: LIMIT });
@@ -228,7 +279,7 @@ async function moreLike(h: Home) {
 // ---- the map
 
 const map = new HomesMap({
-  pick: (id) => { if (full) { chosen = id; open = true; draw(); void lookCloser(id); void tell(); } else look(id); },
+  pick: (id) => { const a = shown === "areas" && areas.find((o) => o.id === id); if (a) toArea(a); else if (full) { chosen = id; open = true; draw(); void lookCloser(id); void tell(); } else look(id); },
   moved: () => void loadPlaces(), link: (url) => void app.openLink({ url }),
 });
 let places: MapPlace[] = [], placesFor = "";
@@ -244,28 +295,35 @@ async function loadPlaces() {
   drawMarks();
 }
 function drawMarks() {
-  const ids = full || all ? current().ids : current().ids.slice(0, first());
+  const ids = inOrder(current()).slice(0, full || all ? undefined : first());
   const anchor = like?.like && home(like.like);
   map.show({
-    chosen, spot: input.near && !like ? { ...input.near } : anchor && anchor.latitude !== null ? { label: words.name(anchor), latitude: anchor.latitude, longitude: anchor.longitude! } : null,
-    pins: get(ids).filter((h) => h.latitude !== null && h.longitude !== null).map((h) => ({ id: h.home_id, number: numbers.get(h.home_id)!, name: words.name(h), latitude: h.latitude!, longitude: h.longitude! })),
-    places: places.filter((p) => layers.has(p.kind)),
+    chosen: shown === "areas" ? area?.id ?? null : chosen, spot: input.near && !like ? { ...input.near } : anchor && anchor.latitude !== null ? { label: words.name(anchor), latitude: anchor.latitude, longitude: anchor.longitude! } : null,
+    pins: get(ids).filter((h) => h.latitude !== null && h.longitude !== null).map((h) => ({ id: h.home_id, number: tag(h.home_id), name: words.name(h), latitude: h.latitude!, longitude: h.longitude! })),
+    places: places.filter((p) => layers.has(p.kind)), walk: outside(),
+    areas: (shown === "areas" ? areas : area ? [area] : []).map((a) => ({ id: a.id, name: words.areaPlace(a), label: shown === "areas" ? words.areaName(a) : null, latitude: a.latitude, longitude: a.longitude, parts: a.parts })),
   });
+}
+// The home that is open in full screen, with what is outside its door: drawn around it on the map as it is told beside it.
+function outside() {
+  const h = full && open && chosen ? home(chosen) : undefined, steps = h && walks.get(h.home_id);
+  return h && h.latitude !== null && steps?.length ? { from: { latitude: h.latitude, longitude: h.longitude! }, steps: steps.map((s) => ({ ...s, name: s.name ?? words.KIND[s.kind] ?? s.kind })) } : null;
 }
 let fitted = "", fittedPage = "";
 function fitMap() {
-  const ids = full || all ? current().ids : current().ids.slice(0, first()), spots = get(ids).filter((h) => h.latitude !== null).map((h) => ({ latitude: h.latitude!, longitude: h.longitude! }));
+  const ids = inOrder(current()).slice(0, full || all ? undefined : first()), spots = get(ids).filter((h) => h.latitude !== null).map((h) => ({ latitude: h.latitude!, longitude: h.longitude! }));
   const anchor = like?.like ? home(like.like) : null;
   if (spots.length && input.near && !like) spots.push(input.near);
   if (anchor && anchor.latitude !== null) spots.push({ latitude: anchor.latitude, longitude: anchor.longitude! });
-  const key = JSON.stringify([ids, full, like?.like]);
+  if (shown === "areas") for (const a of areas) spots.push(...corners(a.parts));
+  const key = JSON.stringify([ids.toSorted(), full, like?.like, spots.length, shown]);
   if (key === fitted) return;
   fitted = key;
-  const other = JSON.stringify([full, like?.like]) !== fittedPage;
-  fittedPage = JSON.stringify([full, like?.like]);
+  const other = JSON.stringify([full, like?.like, shown]) !== fittedPage;
+  fittedPage = JSON.stringify([full, like?.like, shown]);
   map.fit(around(spots) ?? box, other); // another list, or another size: look at all of it, wherever the person had moved the map
 }
-const hasMap = () => box !== null || get(current().ids).some((h) => h.latitude !== null);
+const hasMap = () => shown === "areas" || box !== null || get(current().ids).some((h) => h.latitude !== null);
 
 // ---- moving between the card and full screen
 
@@ -280,13 +338,38 @@ function close() {
   if (hostFull) void app.requestDisplayMode({ mode: "inline" }).catch(() => undefined);
   full = hostFull = open = false; chosen = null; like = null; comparison = null;
   draw();
+  void tell();
 }
 
 // ---- drawing
 
+// ---- areas
+
+const seenAreas = () => (full || all ? areas : areas.slice(0, first()));
+// Pressed on the map: in the chat it opens the large map, there it brings the area's words into sight.
+function toArea(a: Area) {
+  area = a;
+  if (!full) look(null); else { draw(); void tell(); }
+  view.querySelector(`[data-area="${CSS.escape(a.id)}"]`)?.scrollIntoView({ block: "start" });
+}
+function areaRows(): Child[] {
+  const same = words.shared(areas, (a) => words.nice(a, areasAsk)), care = words.shared(areas, words.know);
+  return [
+    same.length > 0 && el("p", "s", `${areas.length === 2 ? "Both" : `All ${areas.length}`}: ${words.list(same.map((t) => words.tag(t).toLowerCase()))}.`), care.length > 0 && el("p", "s", `Worth knowing about ${areas.length === 2 ? "both" : `all ${areas.length}`}: ${words.list(care.map((t) => words.tag(t).toLowerCase()))}.`),
+    el("ol", "rows", ...seenAreas().map((a) => areaRow(a, { all: areas, asked: areasAsk, leaveOut: [...same, ...care], on: full && a === area, door: doorstep(words.areaSteps(a), words.plenty(a) && `${words.capital(words.plenty(a))} within a mile.`), mark, keyed, open: () => toArea(a), homes: (to) => homesIn(a, to), ask: () => void say(`Which ZIP codes in ${words.areaName(a)} fit best?`) }))),
+  ];
+}
+const areasHead = () => (areas.length === 1 ? words.areaName(areas[0]!) : `${areas.length} areas to look at`);
+const AREAS_FROM = "Figures are typical of the area, not of one home. Distances are straight lines from where people live. The shaded ground is about as large as the area, not its border. From US public data, © OpenStreetMap contributors and Overture Maps Foundation.";
+function areasCard(): Child[] {
+  const left = areas.length - seenAreas().length;
+  return [mapBox("small"), el("div", "pad", el("h2", "", areasHead()), ...areaRows(), left > 0 && el("div", "acts", keyed("more", button("sec", () => { all = true; draw(); }, `Show ${left} more`))), el("p", "s foot", AREAS_FROM))];
+}
+const areasSide = (): Child[] => [el("div", "sidehead", el("h2", "", areasHead())), el("div", "sidenotes", ...areaRows().slice(0, 2)), areaRows().at(-1), el("p", "s foot sidenotes", AREAS_FROM)];
+
 const first = () => 3; // three homes with their walks fill a card in the chat
 const mark = (result: words.Check["result"]) => el("span", `mark ${result}`, icon(result));
-const photos = new Map<string, HTMLImageElement | null>();
+const photos = new Map<string, HTMLImageElement | null>(), unloaded = new Set<string>();
 // The same picture element is used again on every draw, so a photo is fetched once and never blinks.
 function photo(h: Home, slot: string) {
   const key = `${slot} ${h.home_id} ${h.photo_url}`;
@@ -295,7 +378,7 @@ function photo(h: Home, slot: string) {
     if (h.photo_url?.startsWith("https://")) {
       made = el("img", `photo ${slot}`);
       made.alt = `Photo of ${words.name(h)}`;
-      made.addEventListener("error", () => { photos.set(key, null); made!.remove(); });
+      made.addEventListener("error", () => { photos.set(key, null); unloaded.add(h.home_id); made!.remove(); if (open && chosen === h.home_id) draw(); });
       made.src = h.photo_url;
     }
     photos.set(key, made);
@@ -303,49 +386,60 @@ function photo(h: Home, slot: string) {
   return photos.get(key);
 }
 const checkLine = (c: words.Check, h: Home) => el("span", "check", mark(c.result), el("span", "", hidden(`${words.SAID[c.result]}: `), words.said(c, h), c.result === "missed" && !c.must_have && el("span", "s", " (nice to have)")));
-const num = (h: Home) => el("span", "num", hidden("Home "), String(numbers.get(h.home_id)));
+const num = (h: Home) => el("span", "num", hidden("Home "), tag(h.home_id));
 const nameButton = (h: Home, go: () => void) => { const b = button("name", go, words.name(h)); b.dataset.key = `name ${h.home_id}`; return b; };
 const money = (h: Home) => el("p", "price", words.amount(h), words.per(h) && el("span", "per", words.per(h)));
 const doubt = (h: Home) => words.doubtShort(h) && el("p", "s", words.doubtShort(h));
 // A line from the door to a mile away, with the nearest place of each kind on it. The gaps grow with the distance, and the
 // places keep their size and their order however narrow the line is.
 const MARKS = [{ miles: 0.25, text: "¼ mi" }, { miles: 0.5, text: "½ mi" }, { miles: 1, text: "1 mi" }];
-const tone = (kind: string) => ({ train_station: "train", park: "park", playground: "park", grocery: "shop", farmers_market: "shop", pharmacy: "shop", library: "school", school: "school", museum: "school" })[kind] ?? "food";
-const dot = (s: Step) => el("span", `dot ${tone(s.kind)}`, icon(iconOf(s.kind), 14));
-function doorstep(h: Home) {
-  const every = walks.get(h.home_id) ?? [], steps = every.slice(0, narrow() || full ? 6 : 9);
+function doorstep(every: Pick<Step, "kind" | "name" | "miles">[] = [], told = words.outside(every)) {
+  const steps = every.slice(0, narrow() || full ? 6 : 9);
   if (!steps.length) return null;
-  const line = el("ul", "walk"), at = [...steps.map((s) => ({ miles: s.miles, node: () => { const li = el("li", "", dot(s), hidden(`${s.name ?? words.KIND[s.kind] ?? s.kind}, ${s.miles} mi`)); li.title = `${s.name ?? words.KIND[s.kind] ?? s.kind}, ${s.miles} mi`; return li; } })),
+  const line = el("ul", "walk"), at = [...steps.map((s) => ({ miles: s.miles, node: () => { const li = el("li", "", dot(s.kind), hidden(`${s.name ?? words.KIND[s.kind] ?? s.kind}, ${s.miles} mi`)); li.title = `${s.name ?? words.KIND[s.kind] ?? s.kind}, ${s.miles} mi`; return li; } })),
     ...MARKS.map((m) => ({ miles: m.miles, node: () => { const li = el("li", "tickmark", m.text); li.setAttribute("aria-hidden", "true"); return li; } }))].sort((a, b) => a.miles - b.miles);
-  let from = 0;
-  for (const { miles, node } of at) { const gap = el("li", "gap"), to = Math.sqrt(miles); gap.setAttribute("aria-hidden", "true"); gap.style.flexGrow = String(Math.max(0.001, to - from)); line.append(gap, node()); from = to; }
-  return el("div", "door", el("p", "", words.outside(every)), line);
+  let from = 0, label = false; // two distances side by side get room for their words
+  for (const { miles, node } of at) { const gap = el("li", "gap"), to = Math.sqrt(miles); gap.setAttribute("aria-hidden", "true"); gap.style.flexGrow = String(Math.max(0.001, to - from)); const made = node(), next = made.className === "tickmark"; if (label && next) gap.style.minWidth = "34px"; label = next; line.append(gap, made); from = to; }
+  return el("div", "door", told && el("p", "", told), line);
 }
 const RINGS = [["Around the corner", 0.15], ["Within a quarter mile", 0.25], ["Within half a mile", 0.5], ["Within a mile", 1]] as const;
 const rings = (steps: Step[]) => RINGS.flatMap(([title, to], i) => {
   const inside = steps.filter((s) => s.miles <= to && (i === 0 || s.miles > RINGS[i - 1]![1]));
-  return inside.length ? [el("section", "", el("h4", "", title), el("ul", "", ...inside.map((s) => el("li", "", dot(s), el("span", "grow", s.name ?? words.KIND[s.kind] ?? s.kind), el("span", "s", words.miles(s.miles))))))] : [];
+  return inside.length ? [el("section", "", el("h4", "", title), el("ul", "", ...inside.map((s) => el("li", "", dot(s.kind), el("span", "grow", s.name ?? words.KIND[s.kind] ?? s.kind), el("span", "s", words.miles(s.miles))))))] : [];
 });
 const under = (h: Home) => [h.building_name ? words.street(h) : null, h.status === "not_listed" ? words.sold(h) : null].filter(Boolean).join(". ");
 
-function cardRow(h: Home, leaveOut: string[]) {
-  const { telling, all: every, text } = words.fit(h, leaveOut);
-  return el("li", "row", num(h),
-    el("div", "about", money(h), doubt(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h))), photo(h, "thumb"),
-    text && el("div", "checks", el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h))), doorstep(h));
+const whyLine = (h: Home, list: Home[], l: Listing) => { const why = words.why(h, list, l === main ? input.near?.label : undefined); return why && el("p", "why", `${words.capital(why)}.`); };
+function cardRow(h: Home, leaveOut: string[], list: Home[]) {
+  const { telling, all: every, text } = words.fit(h, leaveOut), picture = photo(h, "lead");
+  return el("li", `row${picture ? " led" : ""}`, picture && el("div", "frame", picture), num(h),
+    el("div", "about", money(h), doubt(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h)), whyLine(h, list, main),
+      text && el("div", "checks", el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h)))), doorstep(walks.get(h.home_id)));
 }
-function sideRow(h: Home, leaveOut: string[]) {
-  const { telling, all: every, text } = words.fit(h, leaveOut), box = el("input"), id = h.home_id;
+function sideRow(h: Home, leaveOut: string[], list: Home[]) {
+  const { telling, all: every, text } = words.fit(h, leaveOut), box = el("input"), id = h.home_id, picture = photo(h, "lead");
   Object.assign(box, { type: "checkbox", checked: picked.has(id), disabled: !picked.has(id) && picked.size >= 4 });
   box.dataset.key = `pick ${id}`;
   box.addEventListener("change", () => { if (box.checked) picked.add(id); else picked.delete(id); draw(); void tell(); });
   const more = button("quiet", () => void moreLike(h), "More like this", hidden(` ${words.name(h)}`));
   more.dataset.key = `like ${id}`;
-  return el("li", `siderow${id === chosen ? " on" : ""}`, num(h),
-    el("div", "about", money(h), doubt(h), nameButton(h, () => { chosen = id; open = true; draw(); void lookCloser(id); void tell(); }), el("p", "s", words.facts(h)),
+  return el("li", `siderow${id === chosen ? " on" : ""}${picture ? " led" : ""}`, picture && el("div", "frame", picture), num(h),
+    el("div", "about", money(h), doubt(h), nameButton(h, () => { chosen = id; open = true; draw(); void lookCloser(id); void tell(); }), el("p", "s", words.facts(h)), whyLine(h, list, current()),
       el("div", "checks", text && el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h))),
-      el("div", "tools", el("label", "tick", box, "Compare", hidden(` ${words.name(h)}`)), more)),
-    photo(h, "square"));
+      words.outside(walks.get(id) ?? []) && el("p", "outside", words.outside(walks.get(id) ?? [])), el("div", "tools", el("label", "tick", box, "Compare", hidden(` ${words.name(h)}`)), more)));
+}
+// Sorting, what was asked with a way to give each thing up, and word of better homes that landed below: all without a chat message.
+function controls(l: Listing): Child[] {
+  const select = el("select"), late = l.done && sortBy === "best" ? better(l) : 0, last = undo;
+  for (const [key, text] of [["best", "Best fit first"], ...orders(l).map((o) => [o.key, o.text] as const)] as const) { const option = el("option", "", text); option.value = key; option.selected = key === sortBy; select.append(option); }
+  select.addEventListener("change", () => { sortBy = select.value; draw(); void tell(); });
+  const canDrop = l === main && Boolean(input.search);
+  return [
+    late > 0 && el("div", "late", el("span", "", `${words.count(late, "better match", "better matches")} arrived below.`), keyed("again", button("sec", () => { const rank = l.best.filter((id) => l.ids.includes(id)); l.ids = [...rank, ...l.ids.filter((id) => !rank.includes(id))]; draw(); void tell(); live.textContent = "Sorted, best fit first"; }, "Sort again"))),
+    el("div", "controls", l.ids.length > 1 && el("label", "sort", el("span", "s", "Sort"), keyed("sort", select)),
+      canDrop && last && gaveUp.at(-1) === last.ask && keyed("undo", label(button("need gone", () => { gaveUp.pop(); undo = null; void searchAgain(last.search, last.wants); }, icon("plus", 14), words.asked(last.ask)), `${words.asked(last.ask)}: put it back and search again`)),
+      canDrop && needs.length > 0 && folded("What you asked for", el("div", "needs", el("p", "s", "Tap one to give it up."), ...needs.map((n) => n.wants && keyed(`need ${n.ask}`, label(button("need", () => void giveUp({ ask: n.ask, homes: 0, wants: n.wants }), words.asked(n.ask), icon("close", 14)), `${words.asked(n.ask)}: give it up and search again`)))))),
+  ];
 }
 
 function headline(l: Listing) {
@@ -373,12 +467,12 @@ function notes(l: Listing, unsaid: string[]): Child[] {
     l.done && failed.length > 0 && el("p", "warn", icon("warn"), el("span", "", `Could not read ${words.list(failed)}. Homes found only there are missing.`)),
     unpriced && el("p", "s", unpriced),
     unsaid.length > 0 && el("p", "s", `No listing ${l.done ? "" : "so far "}says anything about: ${words.list(unsaid)}.`),
-    el("div", "more s", checked && folded("What was checked", `${words.capital(checked)}.`), l.done && l.short && folded("This is not every home there is", words.capital(l.short))),
+    el("div", "more s", checked && (l !== main || !needs.length) && folded("What was checked", `${words.capital(checked)}.`), l.done && l.short && folded("This is not every home there is", words.capital(l.short))),
   ];
 }
 const unfolded = new Set<string>(); // stays open while more homes land and the page is drawn again
-function folded(title: string, text: string) {
-  const node = el("details", "", keyed(`fold ${title}`, el("summary", "", title)), el("p", "", text));
+function folded(title: string, inside: string | HTMLElement) {
+  const node = el("details", "", keyed(`fold ${title}`, el("summary", "", title)), typeof inside === "string" ? el("p", "", inside) : inside);
   node.open = unfolded.has(title);
   node.addEventListener("toggle", () => { if (node.open) unfolded.add(title); else unfolded.delete(title); });
   return node;
@@ -387,14 +481,14 @@ const readOn = (list: Home[]) => { const days = [...new Set(list.map((h) => h.as
 const bones = (n: number) => Array.from({ length: n }, () => { const li = el("li", "row", el("span", "num bone"), el("div", "about", el("div", "bar wide"), el("div", "bar"), el("div", "bar long"))); li.setAttribute("aria-hidden", "true"); return li; });
 
 function card(): Child[] {
-  const list = get(main.ids), visible = all ? list : list.slice(0, first()), left = list.length - visible.length, unsaid = words.unsaid(list);
+  const list = get(inOrder(main)), visible = all ? list : list.slice(0, first()), left = list.length - visible.length, unsaid = words.unsaid(list);
   const best = main.total !== null && main.total > list.length && main.done ? `The ${list.length} best are here. ` : "";
   return [
     hasMap() && mapBox("small"),
-    el("div", "pad",
+    el("div", "pad", backToAreas(),
       el("div", "head", el("h2", "", headline(main)), el("span", "s", main.done ? best + readOn(visible) : list.length ? "" : asking())),
-      sitesLine(main), ...notes(main, unsaid),
-      el("ol", "rows", ...visible.map((h) => cardRow(h, unsaid)), ...(main.done ? [] : bones(Math.max(0, Math.min(2, first() - visible.length))))),
+      sitesLine(main), ...notes(main, unsaid), ...(list.length ? controls(main) : []),
+      el("ol", "rows", ...visible.map((h) => cardRow(h, unsaid, list)), ...(main.done ? [] : bones(Math.max(0, Math.min(2, first() - visible.length))))),
       list.length > 0 && (left > 0 || !hasMap()) && el("div", "acts", !hasMap() && openMap(),
         left > 0 && keyed("more", button("sec", () => { all = true; draw(); }, `Show ${left} more`)))),
   ];
@@ -408,16 +502,16 @@ function mapBox(size: "small" | "large") {
     return b;
   }));
   if (tools) label(tools, "Show on the map").setAttribute("role", "group");
-  return el("div", `mapbox ${size}`, map.element, tools, size === "small" && get(main.ids).length > 0 && openMap(), size === "large" && el("div", "zoom",
+  return el("div", `mapbox ${size}`, map.element, tools, size === "small" && (shown === "areas" || get(main.ids).length > 0) && openMap(), size === "large" && el("div", "zoom",
     keyed("in", label(button("round", () => map.zoom(1), icon("plus", 20)), "Zoom in")), keyed("out", label(button("round", () => map.zoom(-1), icon("minus", 20)), "Zoom out"))));
 }
 const layerNames = () => [...new Set([...(input.nearby ?? []).map((n) => n.kind as string), ...Object.keys(LAYERS)])].slice(0, 6).map((kind) => [kind, LAYERS[kind] ?? words.KIND[kind] ?? kind] as const);
 
 function nothing(): Child[] {
   const place = where(), failed = main.failed.length > 0 && main.sites.every((s) => s.read === 0);
-  if (failed || main.broken) return [el("div", "pad", el("h2", "", "No listings could be read"), ...notes(main, []), el("div", "acts", button("pri", () => void say("Try that search again"), "Try again")))];
+  if (failed || main.broken) return [el("div", "pad", backToAreas(), el("h2", "", "No listings could be read"), ...notes(main, []), el("div", "acts", button("pri", () => void say("Try that search again"), "Try again")))];
   const top = drops.slice(0, 2);
-  return [el("div", "pad", el("h2", "", `No home${place ? ` in ${place}` : ""} fits all of that`),
+  return [el("div", "pad", backToAreas(), el("h2", "", `No home${place ? ` in ${place}` : ""} fits all of that`),
     drops.length > 0 && el("p", "s", "Of the homes read, this many fit if you give up one thing."),
     el("ul", "drops", ...drops.slice(0, 4).map((d) => el("li", "", el("strong", "", words.count(d.homes, "home")), el("span", "", `without “${d.ask}”`)))),
     ...notes(main, []), !drops.length && el("p", "s", "Tell ChatGPT what matters least, or name another place."),
@@ -425,10 +519,11 @@ function nothing(): Child[] {
 }
 
 function side(): Child[] {
-  const l = current(), list = get(l.ids), unsaid = words.unsaid(list), back = like && keyed("back", button("quiet back", () => { like = null; chosen = null; draw(); }, icon("back"), "All homes"));
+  const l = current(), list = get(inOrder(l)), unsaid = words.unsaid(list), back = like && keyed("back", button("quiet back", () => { like = null; chosen = null; draw(); void tell(); }, icon("back"), "All homes"));
+  if (l === main && l.done && !l.ids.length) return nothing();
   return [
-    el("div", "sidehead", back, el("h2", "", headline(l)), picked.size > 1 && keyed("compare", button("pri", () => void compareTicked(), `Compare ${picked.size} homes`))),
-    el("div", "sidenotes", sitesLine(l), ...notes(l, unsaid)), el("ol", "rows", ...list.map((h) => sideRow(h, unsaid)), ...(l.done ? [] : bones(1))),
+    el("div", "sidehead", back || backToAreas(), el("h2", "", headline(l)), picked.size > 1 && keyed("compare", button("pri", () => void compareTicked(), `Compare ${picked.size} homes`))),
+    el("div", "sidenotes", sitesLine(l), ...notes(l, unsaid), ...(list.length ? controls(l) : [])), el("ol", "rows", ...list.map((h) => sideRow(h, unsaid, list)), ...(l.done ? [] : bones(1))),
   ];
 }
 function detail(h: Home): Child[] {
@@ -440,9 +535,9 @@ function detail(h: Home): Child[] {
   const go = (l: Home["listed_on"][number], className: string) => { const a = el("a", className, `See it on ${words.SITES[l.source] ?? l.source}`); a.href = l.url; a.addEventListener("click", (e) => { e.preventDefault(); void app.openLink({ url: l.url }); }); return a; };
   return [el("div", "detail",
     keyed("back", button("quiet back", () => { open = false; draw(); void tell(); }, icon("back"), comparison ? "Comparison" : "All homes")),
-    photo(h, "wide") ?? el("p", "s", h.listed_on.length ? "The listing has no photo." : ""),
+    photo(h, "wide") ?? el("p", "s", unloaded.has(h.home_id) ? "The photo could not be loaded." : h.listed_on.length ? "The listing has no photo." : ""),
     el("p", "big", words.amount(h), words.per(h) && el("span", "per", words.per(h))), h.price_note && el("p", "s", `${words.doubt(h)}. Ask before you count on it.`),
-    el("h2", "", `${numbers.get(h.home_id)}. ${words.name(h)}`), el("p", "s", [h.building_name && words.street(h), h.city, h.state, h.zip_code].filter(Boolean).join(", ")),
+    el("h2", "", `${tag(h.home_id)}. ${words.name(h)}`), el("p", "s", [h.building_name && words.street(h), h.city, h.state, h.zip_code].filter(Boolean).join(", ")),
     el("p", "s", [words.facts(h), words.type(h), h.year_built && `built ${h.year_built}`].filter(Boolean).join(", ")), words.sold(h) && el("p", "s", words.sold(h)),
     new Set(prices.map((l) => `${l.price_usd} ${l.price_max_usd}`)).size > 1 && el("p", "s", words.list(prices.map((l) => `${words.SITES[l.source] ?? l.source} says ${words.range(l.price_usd!, l.price_max_usd, words.usd)}`))),
     el("div", "acts", links[0] && go(links[0], "pri"), h.listed_on.length > 0 && button("sec", () => void say(`Write a message asking about ${words.name(h)}${unknown.length ? `, covering what the listing leaves out: ${words.list(unknown)}` : ""}`), "Write a message"),
@@ -467,18 +562,24 @@ function compareBeside(c: NonNullable<typeof comparison>): Child[] {
 }
 function compare(list: Home[]): Child[] {
   const text = (v: string | null) => v ?? "Not known";
-  type Row = { label: string; cells: { text: string; result?: words.Check["result"] }[] };
+  type Best = [string, (number | null)[]]; // what the lowest of these is called
+  const miles = (said: string) => { const found = /([\d.]+)\u00a0mi$/.exec(said); return found ? Number(found[1]) : null; };
+  // Only like with like: a building's range, a doubtful rent or a sale price beside a rent has no lowest.
+  const plain = list.every((h) => h.price_usd !== null && !h.price_note && (h.price_max_usd ?? h.price_usd) === h.price_usd && h.price_kind === list[0]!.price_kind);
+  type Row = { best?: Best; label: string; cells: { text: string; result?: words.Check["result"] }[] };
   const rows: Row[] = [
-    { label: "Price", cells: list.map((h) => ({ text: [words.price(h), words.doubtShort(h)].filter(Boolean).join(". ") })) }, { label: "Bedrooms", cells: list.map((h) => ({ text: text(words.beds(h)) })) }, { label: "Bathrooms", cells: list.map((h) => ({ text: text(words.baths(h)) })) },
-    { label: "Size", cells: list.map((h) => ({ text: text(words.size(h)) })) }, { label: "Built", cells: list.map((h) => ({ text: text(h.year_built === null ? null : String(h.year_built)) })) }, { label: "Kind", cells: list.map((h) => ({ text: text(words.type(h)) })) },
-    ...(list[0]?.criteria ?? []).map((c, i) => ({ label: words.asked(c.ask), cells: list.map((h) => { const own = h.criteria[i]!; return { result: own.result, text: own.detail?.replace(/ mi$/, "\u00a0mi") ?? words.away(own, h) ?? { met: "Yes", missed: "No", not_known: "Not mentioned" }[own.result] }; }) })),
+    { label: "Price", cells: list.map((h) => ({ text: [words.price(h), words.doubtShort(h)].filter(Boolean).join(". ") })), best: ["Lowest", list.map((h) => (plain ? h.price_usd : null))] }, { label: "Bedrooms", cells: list.map((h) => ({ text: text(words.beds(h)) })) }, { label: "Bathrooms", cells: list.map((h) => ({ text: text(words.baths(h)) })) },
+    { label: "Size", cells: list.map((h) => ({ text: text(words.size(h)) })), best: ["Largest", list.map((h) => (h.sqft === null || (h.sqft_max ?? h.sqft) !== h.sqft ? null : -h.sqft))] }, { label: "Built", cells: list.map((h) => ({ text: text(h.year_built === null ? null : String(h.year_built)) })) }, { label: "Kind", cells: list.map((h) => ({ text: text(words.type(h)) })) },
+    ...(list[0]?.criteria ?? []).map((c, i) => ({ label: words.asked(c.ask), cells: list.map((h) => { const own = h.criteria[i]!; return { result: own.result, text: words.compared(own, h) }; }), best: ["Closest", list.map((h) => (h.criteria[i]!.result === "not_known" ? null : miles(words.compared(h.criteria[i]!, h))))] as Best })),
   ];
   const same = (r: Row) => r.cells.every((c) => c.text === r.cells[0]!.text && c.result === r.cells[0]!.result);
-  const cell = (c: Row["cells"][number]) => el("span", "check", c.result && mark(c.result), el("span", "", c.result && hidden(`${words.SAID[c.result]}: `), c.text));
+  const cell = (c: Row["cells"][number], best = "") => el("span", "check", c.result && mark(c.result), el("span", best && "best", c.result && hidden(`${words.SAID[c.result]}: `), c.text, best && el("span", "s how", best)));
+  // One home alone at the lowest is worth pointing out; a tie, or a home that says nothing, is not.
+  const winner = (r: Row) => { const of = r.best?.[1] ?? [], low = Math.min(...of.map((n) => n ?? -Infinity)); return Number.isFinite(low) && of.filter((n) => n === low).length === 1 ? of.indexOf(low) : -1; };
   const head = (h: Home) => { const th = el("th", "", photo(h, "wide"), num(h), nameButton(h, () => look(h.home_id))); th.scope = "col"; return th; };
   const corner = el("th", "", hidden("What")); corner.scope = "col";
   const table = el("table", ""); table.style.setProperty("--homes", String(list.length));
-  const line = (r: Row) => { const th = el("th", "", r.label); th.scope = "row"; return el("tr", "", th, ...r.cells.map((c) => el("td", "", cell(c)))); };
+  const line = (r: Row) => { const th = el("th", "", r.label); th.scope = "row"; return el("tr", "", th, ...r.cells.map((c, i) => el("td", "", cell(c, i === winner(r) ? r.best![0] : "")))); };
   const alike = rows.filter(same);
   table.append(el("thead", "", el("tr", "", corner, ...list.map(head))), el("tbody", "", ...rows.filter((r) => !same(r)).map(line)));
   return [el("div", "pad", el("div", "scroll", table),
@@ -500,13 +601,13 @@ function asking() {
 
 let panel: HTMLElement | null = null; // kept, so the list stays scrolled where it was when more homes land
 function draw() {
-  const focus = (document.activeElement as HTMLElement | null)?.dataset?.key, page = open ? `home ${chosen}` : comparison ? "compare" : like ? `like ${like.like}` : "list";
+  const inside = view.contains(document.activeElement), focus = (document.activeElement as HTMLElement | null)?.dataset?.key, page = open ? `home ${chosen}` : comparison ? "compare" : like ? `like ${like.like}` : shown === "areas" ? "areas" : "list";
   if (full) {
     const h = open && chosen ? home(chosen) : undefined, scrolled = panel?.dataset.page === page ? panel.scrollTop : page === "list" ? listScroll : 0;
     if (panel?.dataset.page === "list") listScroll = panel.scrollTop;
-    panel = el("div", "side", ...(h ? detail(h) : comparison ? compareBeside(comparison) : side()));
+    panel = el("div", "side", ...(h ? detail(h) : comparison ? compareBeside(comparison) : shown === "areas" ? areasSide() : side()).filter((n) => n !== null && n !== undefined));
     panel.dataset.page = page;
-    const bar = !hostFull && el("div", "bar-top", keyed("close", label(button("round bare", close, icon("close", 20)), "Close map")), el("strong", "", where() ? `Homes in ${where()}` : "Homes"));
+    const bar = !hostFull && el("div", "bar-top", keyed("close", label(button("round bare", close, icon("close", 20)), "Close map")), el("strong", "", shown === "areas" ? "Areas" : where() ? `Homes in ${where()}` : "Homes"));
     view.className = `full${hostFull ? " host" : ""}${h ? " one" : comparison ? " beside" : ""}`;
     view.replaceChildren(...[bar, el("div", "panes", panel, (h || !comparison) && mapBox("large"))].filter((n) => n !== false));
     panel.scrollTop = scrolled;
@@ -514,22 +615,26 @@ function draw() {
     panel = null; listScroll = 0;
     const children = shown === "problem" ? [el("div", "pad", el("p", "", "No homes to show. Ask ChatGPT to search again."))]
       : shown === "waiting" ? [el("div", "pad", el("div", "head", el("h2", "", headline(main)), el("span", "s", asking())), el("ol", "rows", ...bones(first())))]
-      : shown === "compare" ? compare(get(main.ids)) : main.done && !main.ids.length ? nothing() : card();
+      : shown === "areas" ? areasCard() : shown === "compare" ? compare(get(main.ids)) : main.done && !main.ids.length ? nothing() : card();
     view.className = "card";
     view.replaceChildren(...children.filter((c): c is Node => c instanceof Node));
   }
-  if (focus) view.querySelector<HTMLElement>(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+  // Whoever works with the keyboard goes on from where they were: the same button, else the way back, else the home they came from.
+  const by = (key: string | null | undefined) => (key ? view.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) : null);
+  if (inside) (by(focus) ?? by("back") ?? by("areas") ?? by(last && `name ${last}`))?.focus({ preventScroll: true });
+  if (open) last = chosen;
   if (map.element.isConnected) {
     map.interactive(full);
     fitMap();
     drawMarks();
-    if (full && open && chosen !== wentTo) { const h = home(chosen!); if (h && h.latitude !== null) map.goTo({ latitude: h.latitude, longitude: h.longitude! }); }
-    wentTo = open ? chosen : null;
+    const h = full && open ? home(chosen!) : undefined, walk = outside(), to = h ? `${chosen} ${walk !== null}` : null;
+    if (h && h.latitude !== null && to !== wentTo) map.goTo({ latitude: h.latitude, longitude: h.longitude! }, walk?.steps);
+    wentTo = to;
     void loadPlaces();
   }
   keep();
 }
-let listScroll = 0, wentTo: string | null = null;
+let listScroll = 0, wentTo: string | null = null, last: string | null = null; // last: the home that was open last
 
 // ---- talking with ChatGPT
 
@@ -549,12 +654,20 @@ function follow(change: McpUiHostContext | undefined) {
 app.ontoolinputpartial = ({ arguments: sofar }) => { input = (sofar ?? {}) as Input; if (shown === "waiting") draw(); };
 app.ontoolinput = ({ arguments: whole }) => { input = (whole ?? {}) as Input; for (const n of input.nearby ?? []) layers.add(n.kind); if (!layers.size) layers.add("train_station"); if (shown === "waiting") draw(); };
 app.ontoolresult = async (result) => {
-  const extra = (result._meta ?? {}) as Extra, said = result.structuredContent as { view?: "list" | "compare"; homes?: { home_id: string }[] } | undefined;
+  const extra = (result._meta ?? {}) as Extra, said = result.structuredContent as { view?: "list" | "compare" | "areas"; homes?: { home_id: string }[] } | undefined;
   if (result.isError || !said?.view) {
     shown = "problem";
     return draw();
   }
   if (!layers.size) layers.add("train_station");
+  if (said.view === "areas") {
+    areas = extra.areas ?? [];
+    if (!areas.length) { shown = "problem"; return draw(); }
+    areasAsk = { ...input, tags: extra.tags ?? [] }; shown = "areas";
+    draw(); map.start(host.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")); fitted = ""; draw();
+    live.textContent = areasHead();
+    return;
+  }
   const ids = (said.homes ?? []).map((h) => h.home_id);
   let found = extra.homes;
   // A host that does not pass the view-only part on: ask for it.
@@ -568,7 +681,7 @@ app.ontoolresult = async (result) => {
   if (left) restore(left);
   join(main, ids);
   openAgain();
-  box = extra.box ?? null; drops = extra.if_you_drop ?? []; shown = said.view;
+  box = extra.box ?? null; drops = extra.if_you_drop ?? []; needs = extra.needs ?? []; shown = said.view;
   draw();
   map.start(host.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   fitted = ""; draw();

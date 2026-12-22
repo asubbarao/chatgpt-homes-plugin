@@ -87,7 +87,7 @@ export class Engine {
 }
 
 type Reply = { id: number; answer?: Answer; bad?: string; error?: string } | { ready: Column[] } | { failed: string };
-const MEMORY_MB = Number(process.env.PLACES_PROCESS_MB ?? 1200); // the worker's whole size; DuckDB's own limit is well under it
+const memoryMb = () => Number(process.env.PLACES_PROCESS_MB ?? 1200); // the worker's whole size; DuckDB's own limit is well under it
 const PAGE = 4096;
 
 // One worker process and the questions waiting on it. It is watched from here, because while DuckDB plans a question the
@@ -107,7 +107,7 @@ class Worker {
       const here = fileURLToPath(import.meta.url), file = here.replace(/query\.(ts|js)$/, "query-worker.$1");
       // Under tsx the worker inherits its loader; anything else that runs TypeScript directly (the tests) is given it.
       const execArgv = here.endsWith(".ts") && !process.execArgv.some((a) => a.includes("tsx")) ? ["--import", "tsx"] : process.execArgv;
-      const child = this.child = fork(file, this.args, { execArgv, env: { ...process.env, PLACES_PROCESS_MB: String(MEMORY_MB) }, stdio: ["ignore", "inherit", "inherit", "ipc"] });
+      const child = this.child = fork(file, this.args, { execArgv, env: { ...process.env, PLACES_PROCESS_MB: String(memoryMb()) }, stdio: ["ignore", "inherit", "inherit", "ipc"] });
       const proc = `/proc/${child.pid}`;
       if (existsSync(proc)) {
         writeFile(`${proc}/oom_score_adj`, "1000", () => {}); // if the system runs short all the same, this is what it ends first
@@ -115,7 +115,7 @@ class Worker {
           try {
             const size = Number(readFileSync(`${proc}/statm`, "utf8").split(" ")[1]) * PAGE;
             this.peak = Math.max(this.peak, size);
-            if (size > MEMORY_MB * 1e6) child.kill("SIGKILL");
+            if (size > memoryMb() * 1e6) child.kill("SIGKILL");
           } catch { clearInterval(watch); }
         }, 25);
         child.once("exit", () => clearInterval(watch));
@@ -153,20 +153,19 @@ class Worker {
   close() { this.child.kill(); }
 }
 
-// The map as the server sees it. ChatGPT's questions and the server's own fixed ones (what is a walk from a home) go to
-// separate workers, so that nothing ChatGPT sends can slow or stop a search.
+// The map as the server sees it. It may be opened more than once: each opening is a process of its own with its own limit,
+// which is how the server keeps its own fixed questions (what is a walk from a home) apart from the ones ChatGPT writes.
 export class Places {
-  private constructor(private readonly asked: Worker, private readonly own: Worker) {}
+  private constructor(private readonly worker: Worker) {}
 
   static async open(ask = "db/static/ask.sql", folder = "db/static/data/ask", root = "."): Promise<Places> {
-    const places = new Places(new Worker([ask, folder, root]), new Worker([ask, folder, root]));
-    await Promise.all([places.asked.start(), places.own.start()]);
+    const places = new Places(new Worker([ask, folder, root]));
+    await places.worker.start();
     return places;
   }
 
-  get dictionary(): Column[] { return this.asked.dictionary; }
-  get peak(): number { return this.asked.peak; }
-  ask(sql: string): Promise<Answer> { return this.asked.ask(sql); } // a question ChatGPT wrote
-  ours(sql: string): Promise<Answer> { return this.own.ask(sql); } // a question this server wrote
-  close() { this.asked.close(); this.own.close(); }
+  get dictionary(): Column[] { return this.worker.dictionary; }
+  get peak(): number { return this.worker.peak; }
+  ask(sql: string): Promise<Answer> { return this.worker.ask(sql); }
+  close() { this.worker.close(); }
 }

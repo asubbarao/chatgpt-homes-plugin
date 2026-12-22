@@ -28,23 +28,28 @@ CREATE OR REPLACE MACRO address_words(street) AS list_filter(list_transform(
 CREATE OR REPLACE MACRO street_key(street) AS (
   WITH a AS (SELECT address_words(street) AS all_words),
   b AS (SELECT list_filter(all_words, lambda word, i: i = 1 OR word <> all_words[i - 1]) AS words FROM a),
-  c AS (SELECT CASE WHEN regexp_matches(words[1], '^\d') THEN words[1] ELSE '-' END AS house, CASE WHEN regexp_matches(words[1], '^\d') THEN words[2:] ELSE words END AS after_house FROM b),
+  -- '5th Avenue' has no house number: an ordinal names the street
+  c AS (SELECT CASE WHEN regexp_matches(words[1], '^\d') AND NOT regexp_matches(words[1], '^\d+(st|nd|rd|th)$') THEN words[1] ELSE '-' END AS house, CASE WHEN regexp_matches(words[1], '^\d') AND NOT regexp_matches(words[1], '^\d+(st|nd|rd|th)$') THEN words[2:] ELSE words END AS after_house FROM b),
   d AS (SELECT house, CASE WHEN list_contains(after_house, 'unit') THEN after_house[:list_position(after_house, 'unit') - 1] ELSE after_house END AS road,
                CASE WHEN list_contains(after_house, 'unit') THEN array_to_string(list_filter(after_house[list_position(after_house, 'unit') + 1:], lambda word: word <> 'unit'), '') END AS marked FROM c),
   -- a numbered road names its kind first ('cr 189'); any other street names it last, and 'St Marks' or 'Avenue B' with nothing after has none
+  -- with a direction before it ('N Highway 183') it is numbered all the same
+  d2 AS (SELECT house, marked, CASE WHEN len(road) > 2 AND road[1] IN ('n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw') AND road[2] IN ('cr', 'fm', 'hwy') AND regexp_matches(road[3], '^\d') THEN road[1] ELSE '' END AS before,
+                CASE WHEN len(road) > 2 AND road[1] IN ('n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw') AND road[2] IN ('cr', 'fm', 'hwy') AND regexp_matches(road[3], '^\d') THEN road[2:] ELSE road END AS road FROM d),
   e AS (SELECT *, len(road) > 1 AND road[1] IN ('cr', 'fm', 'hwy') AND regexp_matches(road[2], '^\d') AS numbered,
                len(road) + 1 - nullif(list_position(list_transform(list_reverse(road[2:]), lambda word: word IN ('st', 'dr', 'rd', 'ave', 'blvd', 'ln', 'pkwy', 'ct', 'pl', 'cir', 'hwy', 'trl', 'ter',
-                 'sq', 'plz', 'cv', 'xing', 'expy', 'fwy', 'way', 'loop', 'pt', 'bnd', 'cr', 'fm')), true), 0) AS kind_at FROM d),
-  f AS (SELECT house, marked, CASE WHEN numbered THEN [road[2]] WHEN kind_at IS NULL THEN road ELSE road[:kind_at - 1] END AS name_words,
+                 'sq', 'plz', 'cv', 'xing', 'expy', 'fwy', 'way', 'loop', 'pt', 'bnd', 'cr', 'fm')), true), 0) AS kind_at FROM d2),
+  f AS (SELECT house, marked, before, CASE WHEN numbered THEN [road[2]] WHEN kind_at IS NULL THEN road ELSE road[:kind_at - 1] END AS name_words,
                CASE WHEN numbered THEN road[1] WHEN kind_at IS NULL THEN '-' ELSE road[kind_at] END AS kind,
                CASE WHEN numbered THEN road[3:] WHEN kind_at IS NULL THEN [] ELSE road[kind_at + 1:] END AS tail FROM e),
   g AS (SELECT *, len(name_words) > 1 AND name_words[1] IN ('n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw') AS leads, coalesce(tail[1] IN ('n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'), false) AS follows FROM f)
   SELECT CASE WHEN street IS NOT NULL THEN concat_ws(' ', house,
     coalesce(nullif(array_to_string(CASE WHEN leads THEN name_words[2:] ELSE name_words END, ''), ''), '-'), kind,
-    coalesce(nullif(concat(CASE WHEN leads THEN name_words[1] ELSE '' END, CASE WHEN follows THEN tail[1] ELSE '' END), ''), '-'),
+    coalesce(nullif(concat(CASE WHEN leads THEN name_words[1] ELSE before END, CASE WHEN follows THEN tail[1] ELSE '' END), ''), '-'),
     -- what follows the kind of street is a unit when it has a number, is one letter, or is a word for a part of a house; otherwise it is the town
-    coalesce(nullif(coalesce(marked, array_to_string(list_filter(CASE WHEN follows THEN tail[2:] ELSE tail END,
-      lambda word: regexp_matches(word, '\d') OR len(word) = 1 OR word IN ('rear', 'front', 'upper', 'lower', 'ph', 'bsmt', 'basement')), '')), ''), '-')) END FROM g);
+    -- and it comes before a marked unit ('Bldg 5 Apt 103' is unit 5.103, which is not Bldg 6's 103)
+    coalesce(nullif(concat_ws('.', nullif(array_to_string(list_filter(CASE WHEN follows THEN tail[2:] ELSE tail END,
+      lambda word: regexp_matches(word, '\d') OR len(word) = 1 OR word IN ('rear', 'front', 'upper', 'lower', 'ph', 'bsmt', 'basement')), ''), ''), nullif(marked, '')), ''), '-')) END FROM g);
 
 -- The parts of an address key ('4633 douglas st - -|68117').
 CREATE OR REPLACE MACRO key_house(address_key) AS split_part(address_key, ' ', 1);
@@ -68,9 +73,9 @@ CREATE OR REPLACE MACRO is_share(words) AS coalesce(regexp_matches(words, '(?i)\
 CREATE OR REPLACE MACRO building_key(street) AS regexp_replace(street_key(street), ' [^ ]+$', ' -');
 
 -- 'St. Louis' and 'Saint Louis' are both 'st louis'; 'New York City' and 'New York (Manhattan)' are 'new york', 'Montclair Twp.' is 'montclair',
--- 'Winston-Salem' is 'winston salem'. db/static/data holds keys made with this: after a change run db/static/4_build.sql again.
-CREATE OR REPLACE MACRO city_key(name) AS regexp_replace(regexp_replace(regexp_replace(trim(regexp_replace(regexp_replace(lower(name), '[.'']', '', 'g'), '[\s-]+', ' ', 'g')),
-  '( twp| \(.*\))$', ''), '^saint ', 'st '), '^new york city$', 'new york');
+-- 'Winston-Salem' is 'winston salem', 'Ft. Worth' is 'fort worth', 'Mt Vernon' is 'mount vernon', 'Cañon City' is 'canon city'. db/static/data holds keys made with this: after a change run db/static/4_build.sql again.
+CREATE OR REPLACE MACRO city_key(name) AS regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(trim(regexp_replace(regexp_replace(strip_accents(lower(name)), '[.'']', '', 'g'), '[\s-]+', ' ', 'g')),
+  '( twp| \(.*\))$', ''), '\bsaint\b', 'st', 'g'), '\bft\b', 'fort', 'g'), '\bmt\b', 'mount', 'g'), '^new york city$', 'new york');
 
 -- The same names as sites write them in an address: 'st-louis' and 'mo'.
 CREATE OR REPLACE MACRO city_slug(name) AS trim(regexp_replace(city_key(name), '[^a-z0-9]+', '-', 'g'), '-');

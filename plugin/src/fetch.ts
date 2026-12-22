@@ -7,7 +7,7 @@ import { laterPage, type Page } from "./plan.js";
 import { message, reader, Refused, taskRunner, withConnection, type Rows, type Runner, type Task, type Work } from "./runner.js";
 
 const RECORDS = process.env.RECORDS_URL ?? "https://realestatedataset.com/data/latest";
-const ADDRESSES_AT_ONCE = 200;
+const ADDRESSES_AT_ONCE = 1000; // the Census Bureau takes 10,000 in one file; this many come back well inside its time limit
 const literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
 // The db/ files name each other from the repo folder, as the duckdb command line would: follow their .read lines.
@@ -45,7 +45,7 @@ async function page(db: DuckDBConnection, source: string, reading: string, p: Pa
   const [answer] = await rows<{ status: number; retry_after: string | null; challenge: boolean }>("SELECT status, headers->>'$.retry-after[0]' AS retry_after, is_challenge(body) AS challenge FROM read_parquet(?)", [file]);
   const { status, retry_after, challenge } = answer!;
   if (status === 401 || status === 403 || status === 429 || challenge) throw new Refused(challenge ? "it asked for proof of a browser" : status, refusedUntil(retry_after));
-  if (status === 404 || status === 410) return firstPageSays(rows, source, reading, p, null, 1); // the site has no such page: nothing listed there
+  if (status === 404 || status === 410) return firstPageSays(rows, source, reading, p, 0, 1); // the site has no such page: it says it lists nothing there, which is not a page that changed
   if (status !== 200) throw new Error(`the site answered ${status}`);
   await readPage(db, source, reading, p, file, ask);
 }
@@ -67,14 +67,12 @@ export async function readPage(db: DuckDBConnection, source: string, reading: st
   await firstPageSays(rows, source, reading, p, site!.total, site!.pages);
   const later: number[] = []; // all of them from the first page, so that they start together
   if (p.page === 1) for (let n = 2; n <= Math.min(site!.pages, site!.ceiling); n++) later.push(n);
-  const lost = await rows<Record<string, string | null>>(`SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked, regexp_replace(address, ',.*', '') AS street, city, state, zip_code
-    FROM listings WHERE page = ? AND address IS NOT NULL AND city IS NOT NULL AND latitude IS NULL
-      AND geocode_key(address, city, state, zip_code) NOT IN (SELECT asked FROM geocodes) ORDER BY 1`, [p.url]);
-  const locate: Task[] = [];
-  for (let i = 0; i < lost.length; i += ADDRESSES_AT_ONCE) {
-    const addresses = lost.slice(i, i + ADDRESSES_AT_ONCE).map((a) => [a.asked, a.street, a.city, a.state, a.zip_code]);
-    locate.push({ task: `locate|${createHash("md5").update(JSON.stringify(addresses)).digest("hex")}`, source: "census", area: reading, label: "where some of the homes are", detail: { addresses }, place: p.page });
-  }
+  // Where its homes are: a home record places most of them at once. For the rest one task is asked, which looks up every
+  // address still unplaced when it runs, this page's and any other's, so that many pages landing together make few requests.
+  await db.run("INSERT INTO geocodes BY NAME FROM placed_by_records");
+  const lost = await rows<{ asked: string }>(`SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked FROM listings WHERE page = ? AND address IS NOT NULL AND city IS NOT NULL AND latitude IS NULL
+    AND geocode_key(address, city, state, zip_code) NOT IN (SELECT asked FROM geocodes) ORDER BY 1`, [p.url]);
+  const locate: Task[] = lost.length ? [{ task: `locate|${createHash("md5").update(JSON.stringify(lost)).digest("hex")}`, source: "census", area: reading, label: "where some of the homes are", detail: {}, place: p.page }] : [];
   await ask([...(await Promise.all(later.map((n) => laterPage(rows, source, p, n)))).flat(), ...locate]);
 }
 
@@ -93,19 +91,34 @@ export async function zip(db: DuckDBConnection, zip_code: string, from = RECORDS
   });
 }
 
-// Where up to 200 addresses are.
-async function locate(db: DuckDBConnection, checksum: string, addresses: (string | null)[][]) {
+// Where the addresses are that nobody has placed yet, in one request. Each address is taken by one task only: taking is
+// one step at a time, and what is taken stands in geocodes without a time until its answer replaces it.
+let taking: Promise<unknown> = Promise.resolve();
+async function locate(db: DuckDBConnection, checksum: string) {
+  const rows = reader(db);
+  let addresses: Record<string, string | null>[] = [];
+  const take = taking.then(() => inTransaction(db, async () => {
+    await db.run("INSERT INTO geocodes BY NAME FROM placed_by_records");
+    addresses = await rows<Record<string, string | null>>(`FROM lost_addresses ORDER BY asked LIMIT ${ADDRESSES_AT_ONCE}`);
+    if (addresses.length) await db.run("INSERT INTO geocodes (asked) SELECT unnest(?::JSON::VARCHAR[])", [JSON.stringify(addresses.map((a) => a.asked))]);
+  }));
+  taking = take.catch(() => undefined);
+  await take;
+  if (!addresses.length) return; // another task has them all
   const file = `data/addresses/${checksum.replace(/[^0-9a-f]/g, "")}.csv`; // only this name goes on a command line
   mkdirSync("data/addresses", { recursive: true });
-  writeFileSync(file, addresses.map((address) => address.map((value) => `"${(value ?? "").replaceAll('"', "")}"`).join(",")).join("\n"));
-  try { await db.run(`INSERT INTO geocodes BY NAME FROM placed_addresses(${literal(file)})`); } finally { rmSync(file); }
+  writeFileSync(file, addresses.map((a) => [a.asked, a.street, a.city, a.state, a.zip_code].map((value) => `"${(value ?? "").replaceAll('"', "")}"`).join(",")).join("\n"));
+  try { await db.run(`INSERT INTO geocodes BY NAME FROM placed_addresses(${literal(file)})`); } finally {
+    rmSync(file);
+    await db.run("DELETE FROM geocodes WHERE looked_up_at IS NULL AND list_contains(?::JSON::VARCHAR[], asked)", [JSON.stringify(addresses.map((a) => a.asked))]);
+  }
 }
 
 export const fetchWith = (instance: DuckDBInstance): Work => ({ task, source, area, detail }, ask) => withConnection(instance, async (db) => {
   const [what, name] = task.split("|") as [string, string];
   if (what === "page") return page(db, source, area!, detail as Page, ask);
   if (what === "zip") return zip(db, name);
-  if (what === "locate") return locate(db, name, detail.addresses as (string | null)[][]);
+  if (what === "locate") return locate(db, name);
   throw new Error(`nothing knows how to fetch ${task}`);
 });
 
@@ -113,10 +126,17 @@ export const fetchWith = (instance: DuckDBInstance): Work => ({ task, source, ar
 export async function liveRunner(instance: DuckDBInstance): Promise<Runner> {
   await withConnection(instance, async (db) => {
     await db.run(script("db/load.sql"));
+    await db.run("DELETE FROM geocodes WHERE looked_up_at IS NULL"); // addresses a stopped server was asking about: nobody is now
     // Sources that refuse this host (HOMES_CLOSED_SOURCES=apartmentlist,...): asked for nothing from here, and every answer says they are missing.
     const closed = (process.env.HOMES_CLOSED_SOURCES ?? "").split(",").map((source) => source.trim()).filter(Boolean);
     await reader(db)("UPDATE fetch_sources SET closed_until = NULL, closed_because = NULL WHERE closed_because = 'not read from this host'"); // taken off the list since: open again
     if (closed.length) await reader(db)("UPDATE fetch_sources SET closed_until = now() + INTERVAL 10 YEARS, closed_because = 'not read from this host' WHERE list_contains(?::JSON::VARCHAR[], source)", [JSON.stringify(closed)]);
+    // The tasks follow the list: what waits for a site closed just now ends, as db/0_control.sql ends it for the others, and
+    // what failed for a site that is open again may be asked for at once.
+    await reader(db)(`UPDATE fetch_tasks t SET state = 'failed', finished_at = now(), landed = nextval('landings'), error = s.closed_because, due_again = s.closed_until
+      FROM fetch_sources s WHERE s.source = t.source AND t.state = 'due' AND s.closed_until > now()`);
+    await reader(db)(`UPDATE fetch_tasks t SET due_again = now() FROM fetch_sources s
+      WHERE s.source = t.source AND t.state = 'failed' AND t.error = 'not read from this host' AND s.closed_until IS NULL`);
   });
   const runner = await taskRunner(instance, fetchWith(instance));
   runner.start();

@@ -25,6 +25,10 @@ const FEATURES = {
   ev_charging: "\\bev\\b|electric (vehicle|car)",
   yard: "\\byard|backyard",
 } as const;
+// A line that names a feature and does not mean the home has it: 'No pets', 'Garage: None', 'Dogs allowed: no', 'Pool table',
+// 'Washer and dryer in building'.
+const NOT_A_FEATURE = "^\\s*(no|not)\\b|:\\s*(no|none|n/?a|false)\\s*$|\\bpool table|(laundry|washer|dryer)[^,;]* in (the )?building";
+export const featureTest = (feature: string): [string, string] => [FEATURES[feature as keyof typeof FEATURES], NOT_A_FEATURE];
 // What was asked cannot be searched as it stands: an ordinary answer to the person, not a fault of the server.
 export class NoPlace extends Error {}
 
@@ -36,14 +40,14 @@ const featureNames = Object.keys(FEATURES) as (keyof typeof FEATURES)[];
 export const criteriaShape = {
   max_price_usd: z.number().positive().max(1e9).optional().describe("Most they will pay: monthly rent when renting, asking price when buying."),
   min_price_usd: z.number().positive().max(1e9).optional(),
-  min_bedrooms: z.number().min(0).optional().describe("0 means a studio is fine."),
-  max_bedrooms: z.number().min(0).optional().describe("With min_bedrooms set to the same number: exactly that many."),
-  min_bathrooms: z.number().min(0).optional(),
-  max_bathrooms: z.number().min(0).optional(),
-  min_sqft: z.number().positive().optional(),
-  max_sqft: z.number().positive().optional().describe("'About 1,500 sq ft' is min_sqft 1300 and max_sqft 1700."),
-  min_year_built: z.number().int().optional(),
-  max_year_built: z.number().int().optional().describe("'Built in the 1960s' is min_year_built 1960 and max_year_built 1969; 'prewar' is max_year_built 1939."),
+  min_bedrooms: z.number().min(0).max(20).optional().describe("0 means a studio is fine."),
+  max_bedrooms: z.number().min(0).max(20).optional().describe("With min_bedrooms set to the same number: exactly that many."),
+  min_bathrooms: z.number().min(0).max(20).optional(),
+  max_bathrooms: z.number().min(0).max(20).optional(),
+  min_sqft: z.number().positive().max(1e6).optional(),
+  max_sqft: z.number().positive().max(1e6).optional().describe("'About 1,500 sq ft' is min_sqft 1300 and max_sqft 1700."),
+  min_year_built: z.number().int().min(1600).max(2100).optional(),
+  max_year_built: z.number().int().min(1600).max(2100).optional().describe("'Built in the 1960s' is min_year_built 1960 and max_year_built 1969; 'prewar' is max_year_built 1939."),
   street: z.string().regex(/[a-z0-9]/i).optional().describe("The street the home must be on, with the house number if they gave one, e.g. 'Lake Shore Drive' or '400 Elm'. Spelled either way: Drive or Dr."),
   property_types: z.array(z.enum(["single-family", "condo", "townhouse", "multi-family", "apartment"])).optional(),
   features: z.array(z.enum(featureNames as [keyof typeof FEATURES, ...(keyof typeof FEATURES)[]])).optional().describe("Put anything not in this list in other_wishes."),
@@ -63,8 +67,8 @@ export const wantsShape = {
     kind: z.enum(KINDS),
     detail: z.string().optional().describe("As in find_areas: a word its description must contain, e.g. 'high', 'public', 'elementary'."),
     name: z.string().optional().describe("Words its name must contain, e.g. 'whole foods'."),
-    min_students: z.number().int().min(1).optional().describe("Schools only, as in find_areas: pass the same numbers here, so that the distance is to a school of that size."),
-    max_students: z.number().int().min(1).optional(),
+    min_students: z.number().int().min(1).max(100_000).optional().describe("Schools only, as in find_areas: pass the same numbers here, so that the distance is to a school of that size."),
+    max_students: z.number().int().min(1).max(100_000).optional(),
     max_miles: z.number().positive().max(5).default(1),
   })).optional().describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance. school is where a school is, not which one a home is assigned to; having no bus_stop on file is weaker evidence than having one."),
   other_wishes: z.array(z.string()).max(10).optional().describe("Anything else they asked for that no other field covers, in their words, e.g. 'quiet street'. Reported as not_known, so nothing they asked for is lost."),
@@ -149,8 +153,8 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
   const found: Criterion[] = [];
   if (asked.max_price_usd !== undefined) found.push({
     ask: `up to ${money(asked.max_price_usd)}`, must_have: must,
-    // a rent that may be for one bedroom tells us nothing about a budget for the home: not known
-    sql: "CASE WHEN price_note IS NOT NULL THEN NULL WHEN coalesce(price_max_usd, price_usd) <= ? THEN true WHEN price_usd > ? THEN false END", values: [asked.max_price_usd, asked.max_price_usd],
+    // over the budget is over it; under it, a rent that may be for one bedroom tells us nothing about the home: not known
+    sql: "CASE WHEN price_usd > ? THEN false WHEN price_note IS NOT NULL THEN NULL WHEN coalesce(price_max_usd, price_usd) <= ? THEN true END", values: [asked.max_price_usd, asked.max_price_usd],
   });
   if (asked.min_price_usd !== undefined) found.push({
     ask: `at least ${money(asked.min_price_usd)}`, must_have: must,
@@ -175,7 +179,7 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
     // Listings name what a home has, not what it lacks, so an unlisted feature is unknown, not missing.
     found.push({
       ask: feature.replaceAll("_", " "), must_have: must,
-      sql: "CASE WHEN len(list_filter(features, lambda f: regexp_matches(f, ?, 'i') AND NOT regexp_matches(f, '^\\s*(no|not)\\b', 'i'))) > 0 THEN true END", values: [FEATURES[feature]],
+      sql: "CASE WHEN len(list_filter(features, lambda f: regexp_matches(f, ?, 'i') AND NOT regexp_matches(f, ?, 'i'))) > 0 THEN true END", values: featureTest(feature),
     });
   }
   return found;
@@ -219,20 +223,23 @@ function criteriaFor(asked: Wants): Criterion[] {
   ];
 }
 
-// The same search with one requirement given up, for the view to run when the person says so.
-export function without(asked: Wants, ask: string): Wants | undefined {
-  const must = asked.must_have ?? {}, nearby = asked.nearby ?? [];
-  const fewer: Wants[] = [
-    ...Object.entries(must).flatMap(([key, value]) => [
-      ...(Array.isArray(value) && value.length > 1 ? value.map((one) => ({ ...must, [key]: value.filter((other) => other !== one) })) : []),
-      Object.fromEntries(Object.entries(must).filter(([other]) => other !== key)),
-    ]).map((must_have) => ({ ...asked, must_have }) as Wants),
+// The same search with one thing given up, for the view to run when the person says so.
+export function without(asked: Wants, ask: string, must_have = true): Wants | undefined {
+  const { must_have: must = {}, nice_to_have: nice = {}, nearby = [], other_wishes: wishes = [] } = asked;
+  const fewerOf = (of: Record<string, unknown>) => Object.entries(of).flatMap(([key, value]) => [
+    ...(Array.isArray(value) && value.length > 1 ? value.map((one) => ({ ...of, [key]: value.filter((other) => other !== one) })) : []),
+    Object.fromEntries(Object.entries(of).filter(([other]) => other !== key)),
+  ]);
+  const fewer = [
+    ...fewerOf(must).map((must_have) => ({ ...asked, must_have })), ...fewerOf(nice).map((nice_to_have) => ({ ...asked, nice_to_have })),
     { ...asked, near: undefined },
-    ...nearby.map((_, i) => ({ ...asked, nearby: nearby.filter((_, other) => other !== i) })),
-  ];
-  const asks = (wants: Wants) => criteriaFor(wants).filter((c) => c.must_have).map((c) => c.ask), all = asks(asked);
-  return fewer.find((wants) => { const left = asks(wants); return left.length === all.length - 1 && left.filter((a) => a === ask).length < all.filter((a) => a === ask).length; });
+    ...nearby.map((_, i) => ({ ...asked, nearby: nearby.filter((_, other) => other !== i) })), ...wishes.map((_, i) => ({ ...asked, other_wishes: wishes.filter((_, other) => other !== i) })),
+  ] as Wants[];
+  const asks = (wants: Wants) => criteriaFor(wants).map((c) => `${c.must_have} ${c.ask}`), all = asks(asked), one = `${must_have} ${ask}`;
+  return fewer.find((wants) => { const left = asks(wants); return left.length === all.length - 1 && left.filter((a) => a === one).length < all.filter((a) => a === one).length; });
 }
+// Everything asked, each with the search that is left without it.
+export const needsOf = (asked: Wants) => criteriaFor(asked).map((c) => ({ ask: c.ask, must_have: c.must_have, wants: without(asked, c.ask, c.must_have) }));
 
 // One row per home with `checks`, a list of true / false / NULL in the order of `criteria`.
 function checkedHomes(criteria: Criterion[], asked: Wants, from: string, fromValues: DuckDBValue[]) {
@@ -270,15 +277,16 @@ export const placeAsk = z.object({
   name: z.string().optional().describe("Words the place's name must contain, e.g. 'montessori', 'whole foods'."),
   max_miles: z.number().positive().max(5).default(1).describe("How far from the ZIP code's homes the place may be, if it is not in the ZIP code itself."),
   min_count: z.number().int().min(1).max(50).default(1).describe("How many such places there must be, e.g. 3 for 'several parks'."),
-  min_students: z.number().int().min(1).optional().describe("Schools only: the fewest students it may have. 'A high school of about 1,000' is min_students 800 and max_students 1200. Known for public schools, not private ones."),
-  max_students: z.number().int().min(1).optional(),
+  min_students: z.number().int().min(1).max(100_000).optional().describe("Schools only: the fewest students it may have. 'A high school of about 1,000' is min_students 800 and max_students 1200. Known for public schools, not private ones."),
+  max_students: z.number().int().min(1).max(100_000).optional(),
 });
 // What the map knows about a ZIP code as a whole. All measured things; nothing about who lives there.
 export const factAsk = z.object({
-  fact: z.enum(["people", "home_value_usd", "rent_usd", "property_tax_usd", "commute_minutes", "homes_built_year", "walkability", "violent_crime_per_1000", "property_crime_per_1000", "share_in_flood_zone", "flood_risk", "wildfire_risk", "hurricane_risk", "tornado_risk", "earthquake_risk", "winter_low_f", "summer_high_f", "snow_inches", "rain_inches"]).describe("people: how many live there. home_value_usd, rent_usd (a month), property_tax_usd (a year): what is typical there, from the Census Bureau. commute_minutes: the usual way to work. homes_built_year: the typical year. walkability: 1 to 20, EPA. Crime: reported a year per 1,000 people, where the police report it. It is one figure for a whole police force, so every ZIP code of one city has the same number: it compares towns, never parts of a city, and must not be presented as a comparison of neighborhoods. share_in_flood_zone: 0 to 1, FEMA. The risks: 0 to 100 against the rest of the country, FEMA. Climate: a usual winter night and summer afternoon in F, and inches a year."),
+  fact: z.enum(["people", "home_value_usd", "rent_usd", "property_tax_usd", "commute_minutes", "homes_built_year", "walkability", "violent_crime_per_1000", "property_crime_per_1000", "share_in_flood_zone", "flood_risk", "wildfire_risk", "hurricane_risk", "tornado_risk", "earthquake_risk", "winter_low_f", "summer_high_f", "snow_inches", "rain_inches", "school_rank"]).describe("school_rank: 0 to 100, how the five public schools nearest to where people live did in the state's reading and math tests of 2018-19, against schools of the same level in that state; 'good schools' is min 70. Say the year, that it compares within one state only, and that it is not the school an address is assigned to. people: how many live there. home_value_usd, rent_usd (a month), property_tax_usd (a year): what is typical there, from the Census Bureau. commute_minutes: the usual way to work. homes_built_year: the typical year. walkability: 1 to 20, EPA. Crime: reported a year per 1,000 people, where the police report it. It is one figure for a whole police force, so every ZIP code of one city has the same number: it compares towns, never parts of a city, and must not be presented as a comparison of neighborhoods. share_in_flood_zone: 0 to 1, FEMA. The risks: 0 to 100 against the rest of the country, FEMA. Climate: a usual winter night and summer afternoon in F, and inches a year."),
   min: z.number().optional(), max: z.number().optional(),
 });
 export type FactAsk = z.infer<typeof factAsk>;
+const TOP: Partial<Record<FactAsk["fact"], number>> = { home_value_usd: 2_000_001, rent_usd: 3_501 };
 export type PlaceAsk = z.input<typeof placeAsk>;
 const area_ = z.object({
   zip_code: z.string(), state: z.string(), city: z.string().nullable(), county: z.string().nullable(),
@@ -344,7 +352,8 @@ export type Update = Omit<Loading, "first_round"> & {
 // A short stamp of what a home says, so that a list on screen is only sent what changed.
 export const versionOf = (h: Home) => createHash("md5").update(JSON.stringify(h)).digest("base64url").slice(0, 8);
 
-const HOMES_NEAR = "homes_near(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[], ?::JSON::VARCHAR[])";
+const ASKS = "?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[]";
+const HOMES_NEAR = `homes_near(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ${ASKS}, ?::JSON::VARCHAR[])`;
 
 export class Homes {
   // Without a runner, only the homes already in the file are searched.
@@ -368,27 +377,44 @@ export class Homes {
     });
   }
 
+  // What the map knows a name in a state to be. Nothing: it may be a neighborhood, which the map has no names for yet.
+  async placeNamed(name: string, state: string): Promise<"city" | "county" | undefined> {
+    const [known] = await this.query<{ city: boolean; county: boolean }>(`SELECT (SELECT count(*) > 0 FROM zips_of(?::VARCHAR, ?::VARCHAR)) AS city,
+      (SELECT count(*) > 0 FROM static_zips WHERE state = upper(?::VARCHAR) AND county_key(county) = county_key(?::VARCHAR)) AS county`, [name, state, state, name]);
+    return known!.city ? "city" : known!.county ? "county" : undefined;
+  }
+
   // The areas a search names: the city, or one for each ZIP code, in the city and state the static layer says it is in. A
   // city the person named with their ZIP code stands.
   private async areas(where: Where): Promise<Area[]> {
     const { looking_to } = where, city = where.city ?? "", zip_codes = where.zip_codes?.length ? where.zip_codes : where.zip_code && !city ? [where.zip_code] : [];
     if (!zip_codes.length && !city.trim()) throw new NoPlace("Name a city or a ZIP code: a state alone is too wide to search for homes. find_areas narrows a state to ZIP codes.");
-    if (!zip_codes.length) return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
+    if (!zip_codes.length) {
+      // A county is not a city: no site has a page for it, and the map knows its ZIP codes.
+      const place = await this.placeNamed(city, where.state);
+      if (place === "county") throw new NoPlace(`${city} is a county, not a city. Call find_areas with state ${where.state} and county "${city.replace(/\s+county$/i, "")}" for its ZIP codes, then search_homes with those zip_codes.`);
+      return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
+    }
     const known = new Map((await this.query<{ zip_code: string; city: string; state: string }>("FROM zip_places(?::JSON::VARCHAR[])", [JSON.stringify(zip_codes)])).map((z) => [z.zip_code, z]));
+    // A ZIP code nobody knows, with no city beside it, would be asked of the sites as a whole state.
+    const unknown = zip_codes.filter((zip_code) => !known.has(zip_code) && !city.trim());
+    if (unknown.length) throw new NoPlace(`No place is known for ZIP code ${unknown.join(", ")}. Check the number, or name the city.`);
     return [...new Set(zip_codes)].map((zip_code) => ({ city: known.get(zip_code)?.city ?? city, state: known.get(zip_code)?.state ?? where.state, zip_code, looking_to }));
   }
 
   // Every home in the areas, best first: the best `limit`, and any already on screen.
   private async rank(areas: Area[], asked: Wants, limit: number, shown: string[] = []) {
     const criteria = criteriaFor(asked), asks = nearbyAsks(asked);
-    const values: DuckDBValue[] = areas.flatMap((a) => [a.city, a.state, a.zip_code ?? null, JSON.stringify(asks), null]);
-    const status = areas[0]!.looking_to === "any" ? "" : `WHERE status = '${areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale"}'`;
-    const checked = checkedHomes(criteria, asked, `(${areas.map(() => `FROM ${HOMES_NEAR} ${status}`).join(" UNION ALL BY NAME ")})`, values);
+    // All the areas in one question, and for renting or buying without the homes that are not on the market.
+    const listed = areas[0]!.looking_to !== "any";
+    const values: DuckDBValue[] = [JSON.stringify(areas.map((a) => ({ city: a.city, state: a.state, zip_code: a.zip_code ?? null }))), JSON.stringify(asks)];
+    const status = listed ? `WHERE status = '${areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale"}'` : "";
+    const checked = checkedHomes(criteria, asked, `(FROM homes_near_among(?::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ${ASKS}, NULL, ${listed}) ${status})`, values);
     const count = (condition: string) => `count(DISTINCT place_id) FILTER (WHERE ${condition})::INTEGER`;
     const musts = criteria.flatMap((c, i) => (c.must_have ? [i] : []));
-    // On the market first, then fewest unknowns, most wishes met, nearest, cheapest, and among homes without a price
+    // On the market first, a price that may not be the home's after the ones that are, then fewest unknowns, most wishes met, nearest, cheapest, and among homes without a price
     // the closest to the places asked for. A place shows its best home.
-    const order = `NOT fits, status = 'not_listed', len(list_filter([${musts.map((i) => `checks[${i + 1}]`).join(", ")}]::BOOLEAN[], lambda c: c IS NULL)),
+    const order = `NOT fits, status = 'not_listed', price_note IS NOT NULL, len(list_filter([${musts.map((i) => `checks[${i + 1}]`).join(", ")}]::BOOLEAN[], lambda c: c IS NULL)),
       len(list_filter(checks, lambda c: c)) DESC, miles_away NULLS LAST, price_usd NULLS LAST, list_sum(list_transform(nearby, lambda n: n.miles)) NULLS LAST, home_id`;
     // One statement, so the counts and the homes agree even while more homes are landing.
     const [totals] = await this.query(
@@ -492,12 +518,14 @@ export class Homes {
   }
 
   // Which ZIP codes answer a question about places, from the static layer alone: no home is fetched for it.
-  async findAreas(scope: { state?: string; city?: string; around?: { latitude: number; longitude: number; within_miles: number } }, places: PlaceAsk[], limit: number, facts: FactAsk[] = [], school_district?: string): Promise<AreasFound> {
+  async findAreas(scope: { state?: string; city?: string; county?: string; around?: { latitude: number; longitude: number; within_miles: number } }, places: PlaceAsk[], limit: number, facts: FactAsk[] = [], school_district?: string): Promise<AreasFound> {
     const asks = places.map((p) => ({ kind: p.kind, detail: p.detail ?? null, name: p.name ?? null, max_miles: p.max_miles ?? 1, min_count: p.min_count ?? 1, min_students: p.min_students ?? null, max_students: p.max_students ?? null }));
     const ask = (asks: unknown[], facts: unknown[], district: string | null, limit: number) => this.query(`FROM areas_for(?::VARCHAR, ?::VARCHAR, ?::DOUBLE, ?::DOUBLE, ?::DOUBLE,
-      ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, max_miles DOUBLE, min_count INTEGER, min_students INTEGER, max_students INTEGER)[], ?::JSON::STRUCT(fact VARCHAR, min DOUBLE, max DOUBLE)[], ?::VARCHAR) LIMIT ${limit}`,
-      [scope.state ?? null, scope.city ?? null, scope.around?.latitude ?? null, scope.around?.longitude ?? null, scope.around?.within_miles ?? null, JSON.stringify(asks), JSON.stringify(facts), district]);
-    const found = await ask(asks, facts.map((f) => ({ fact: f.fact, min: f.min ?? null, max: f.max ?? null })), school_district ?? null, limit);
+      ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, max_miles DOUBLE, min_count INTEGER, min_students INTEGER, max_students INTEGER)[], ?::JSON::STRUCT(fact VARCHAR, min DOUBLE, max DOUBLE)[], ?::VARCHAR, ?::VARCHAR) LIMIT ${limit}`,
+      [scope.state ?? null, scope.city ?? null, scope.around?.latitude ?? null, scope.around?.longitude ?? null, scope.around?.within_miles ?? null, JSON.stringify(asks), JSON.stringify(facts), district, scope.county ?? null]);
+    // The Census Bureau records nothing above these: asked for more, the places at the top are the answer, not none.
+    const atMost = (f: FactAsk) => (f.min !== undefined && TOP[f.fact] !== undefined ? Math.min(f.min, TOP[f.fact]!) : f.min ?? null);
+    const found = await ask(asks, facts.map((f) => ({ fact: f.fact, min: atMost(f), max: f.max ?? null })), school_district ?? null, limit);
     // None fits: how many were looked at, so that "none of these" is told apart from "no such place".
     const looked_at = found.length ? Number(found[0]!.looked_at) : Number((await ask([], [], null, 1))[0]?.looked_at ?? 0);
     const said = (p: PlaceAsk) => `${p.min_count && p.min_count > 1 ? `${p.min_count}+ ` : ""}${called(p)} in it or within ${p.max_miles ?? 1} mi of it`;

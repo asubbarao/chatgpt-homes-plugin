@@ -1,58 +1,81 @@
-# ChatGPT Home Search
+# Doorstep Homes
 
-> The TypeScript plugin in [`plugin/`](plugin/) replaces the Python prototype described below. Design and status: [docs/design.md](docs/design.md). To run it: `cd plugin && npm install && npm test && npm start`, then connect to `http://127.0.0.1:3000/mcp`.
->
-> Every push is checked by [GitHub Actions](.github/workflows/ci.yml): types, lint, tests, and the MCP contract against a running server. A push to `main` or a `v*` tag is then deployed to Modal and the live server checked.
+A ChatGPT plugin that finds US homes by whatever matters to you, and tells you what is outside each door.
 
-Search US residential property records in ChatGPT, including homes that are off the market. Sort the returned homes, compare two side by side, open a location in Google Maps, or load another page. Each Philadelphia result links to the city's property record.
+> "A 2-bedroom under $2,400 that takes dogs, walkable, by a train, near a lake."
 
-## Run locally
+![A list of homes in ChatGPT, with a map and, under each home, what is within a mile of its door](docs/images/homes-in-the-chat.png)
 
-Install [uv](https://docs.astral.sh/uv/), then run `uv run --locked python server.py`. The first run downloads DuckDB 2.0.0 and the signed `quackapi` and `duckdb_mcp` extensions from DuckDB Community. Connect an MCP client over Streamable HTTP to `http://127.0.0.1:3000/mcp`. Clients that support MCP Apps render the interactive view. Other clients receive the same structured records.
+*The view in our stand-in for ChatGPT, with made-up homes among real places and streets.*
 
-For ChatGPT developer mode, put the server behind a reachable HTTPS endpoint that forwards requests with the local Host header. Register its `/mcp` URL as an app and select it in a chat. [Apps SDK connection guide](https://developers.openai.com/apps-sdk/deploy/connect-chatgpt/)
+## What it does
 
-## Try a search
+- **Finds homes for rent or sale, today.** Listings are read live from the listing sites, merged so that each home appears once, and joined with its public record. Homes that are not on the market can be looked up too.
+- **Knows the country.** A map of 2.7 million places and 33,748 ZIP codes ships with the server: schools, trains, parks, groceries, rent, taxes, commute, walkability, flood and climate. ChatGPT can question it directly, so "like 78704, but cheaper" has an answer.
+- **Says how each home did.** Every wish is met, missed or not known. Not known is never shown as met.
+- **Shows what living there is like.** Each home has a line with the nearest coffee, park, train and grocery by distance. Open one and they appear on the map around it.
+- **Stays in the conversation.** Compare homes, ask for more like one, or give up a wish inside the view, and ChatGPT knows what is on screen.
 
-> Find single-family homes in Austin, Texas with a building footprint of at least 1,500 square feet.
+More examples, and what each one does, are in [docs/design.md](docs/design.md).
 
-This calls `search_homes` with `{"city":"Austin","state":"TX","property_type":"single-family","min_footprint_sqft":1500}`. Select two results to compare them. Try the same search in Seattle.
+## Try it in ChatGPT
 
-For more detailed filters, try the Philadelphia assessor data.
+1. Open [chatgpt.com/plugins](https://chatgpt.com/plugins), press **+** and choose **Add custom MCP server**.
+2. Paste `https://aloksubbarao--homes-web.us-east.modal.run/mcp`. It needs no sign-in.
+3. Choose **Create as a plugin**, then start a new chat and mention it.
 
-> Find single-family homes in Philadelphia ZIP 19128 with at least three bedrooms, two bathrooms, 1,300 sq ft, a garage and central air. Limit the assessed value to $650,000.
+Good first messages:
 
-> Keep those requirements and only show homes built since 1950.
+- Find a 2 bedroom rental in Austin under $2,500 that allows pets
+- Where in Denver should I live, near a train and a park, with rent under $2,000?
+- Show homes in 78704 with 3+ bedrooms built after 2000, near a school
 
-The second search calls `search_homes` with these arguments.
+The server sleeps when nobody uses it, so the first question can take some seconds longer.
 
-```json
-{
-  "zip_code": "19128",
-  "property_type": "single-family",
-  "min_bedrooms": 3,
-  "min_bathrooms": 2,
-  "min_sqft": 1300,
-  "min_year_built": 1950,
-  "max_value_usd": 650000,
-  "required_features": ["garage", "central air"],
-  "limit": 5
-}
+## Run it yourself
+
+You need Node 22.
+
+```sh
+cd plugin
+npm ci
+npm start          # http://127.0.0.1:3000/mcp
+npm run view       # the view in a stand-in for ChatGPT: http://127.0.0.1:3200/?scene=list
 ```
 
-## Coverage and interpretation
+Check it:
 
-- **National public data** comes from [USA Structures](https://www.arcgis.com/home/item.html?id=0ec8512ad21e4bb987d7e848d14e7e24). Search by city and state or ZIP, single-family or multi-family occupancy, and minimum building footprint. Results require mapped addresses. Some areas have missing addresses or classifications. Footprint measures ground coverage and can differ substantially from total living area. A footprint request always uses this source.
-- **Philadelphia, PA** uses the [Office of Property Assessment](https://opendataphilly.org/datasets/philadelphia-properties-and-assessment-history/) via the city's CARTO SQL API. No key is required. The query selects residential building types with usable addresses, coordinates and living area. OPA reports whole bathrooms. A request for at least 1.5 requires two recorded bathrooms.
-- **Other US areas** use [RentCast property records](https://developers.rentcast.io/reference/property-records) when the server has the `RENTCAST_API_KEY` environment variable. Supply a ZIP or a correctly capitalized city and two-letter state. Each tool call sends one request and checks up to 100 candidates for required features and assessed value. A sparse page may have more records to search.
-- **Values** are municipal assessments in Philadelphia and the latest reported tax assessments from RentCast elsewhere. These records establish neither current asking price nor availability. Multi-family records can describe entire buildings.
-- **Filters** include single-family, multi-family or condo, plus garage, central air, fireplace, single story and off-street parking. Every requested feature must be documented. RentCast uses confirmed garages for off-street parking.
-- **Pagination** returns up to 20 homes per call. The widget sends back the original query with `offset` set to `next_offset` when more records are available. Sorting applies to loaded homes.
+```sh
+npm run check && npm run lint
+npm test           # the server, the SQL and the tools
+npm run test:view  # the view in a real browser, on a computer and a phone
+```
 
-## Request path
+## How it is built
 
-1. The Python MCP SDK handles Streamable HTTP and attaches the ChatGPT widget resource and input schema to the published tool.
-2. The [DuckDB MCP extension](https://duckdb.org/community_extensions/extensions/duckdb_mcp) runs in memory with its built-in tools disabled. Its `search_homes` SQL tool calls the [QuackAPI](https://duckdb.org/community_extensions/extensions/quackapi) route `POST /homes` through `quackapi_request` in the same DuckDB process.
-3. The route invokes a Python function that selects the provider and sends a filtered HTTPS request. The provider supplies the property records on demand. The adapter converts DuckDB MCP's text result to structured content for the widget.
+One TypeScript server with DuckDB inside, on the official [MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk) and [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview). It runs no language model: ChatGPT does the understanding, the server supplies facts and a view to look at them.
 
-Only `/mcp` is exposed over HTTP. The search route is internal. Queries requiring details absent from a provider return a coverage explanation so the user can decide which requirements to keep.
+A search narrows the place on the map first and reads the listing sites last, only for the ZIP codes that can fit. The list appears with the first homes and fills in while more arrive.
+
+| Folder | What is in it |
+|---|---|
+| [`plugin/src`](plugin/src) | the server: tools, fetching, search |
+| [`plugin/web`](plugin/web) | the view ChatGPT draws |
+| [`db`](db) | the SQL: site adapters, merging, distances |
+| [`db/static`](db/static) | the map of the country: sources, terms, how to rebuild it |
+| [`plugins/homes`](plugins/homes) | the package ChatGPT installs, with the skill |
+| [`evals`](evals), [`docs/evaluation`](docs/evaluation) | golden sets, and how every part is measured |
+| [`deploy`](deploy) | hosting on Modal |
+
+Read next: [architecture](docs/design.md), [requirements and where each stands](docs/requirements.md), [the plan](docs/plan.md).
+
+Every push runs types, lint, tests, the view in a browser and the tools against a running server. A push to `main` or a `v*` tag also deploys.
+
+## Good to know
+
+- It only reads. It books nothing, sends nothing and keeps no account.
+- Sites that refuse automatic reading are left alone, so a list is never everything there is, and the view says so.
+- It does not search or rank places by who lives there.
+- Distances are straight lines, and area facts are typical of the area, not measured at one home.
+
+Data: RealEstateDataset.com (CC BY-NC 4.0), © OpenStreetMap contributors, Overture Maps Foundation, US public data. Street map: OpenFreeMap, © OpenMapTiles.

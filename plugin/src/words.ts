@@ -1,5 +1,6 @@
 // How a home is put into words. Shared by the server, which tells ChatGPT, and the view, which shows the person.
-import type { Home } from "./homes.js";
+import type { Area } from "./areas.js";
+import type { Home, Wants } from "./homes.js";
 import type { Step } from "./walk.js";
 
 export type Check = Home["criteria"][number];
@@ -21,6 +22,7 @@ export const miles = (n: number) => (n < 0.1 ? "under 0.1 mi" : `${n.toFixed(1)}
 export const range = (low: number, high: number | null, say = number) => (high !== null && high !== low ? `${say(low)} to ${say(high)}` : say(low));
 export const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
+export const letter = (i: number) => String.fromCharCode(65 + i);
 export const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", ") || [h.city, h.state].filter(Boolean).join(", ") || "Address not given";
 export const name = (h: Home) => h.building_name ?? street(h);
 export const amount = (h: Home) => (h.status === "not_listed" ? "Not on the market" : h.price_usd === null ? "Price not given" : range(h.price_usd, h.price_max_usd, usd));
@@ -40,10 +42,12 @@ export const type = (h: Home) => (h.property_type === null ? null : TYPE[h.prope
 export const facts = (h: Home) => [beds(h), baths(h), size(h)].filter(Boolean).join(", ");
 export const sites = (h: Home) => h.listed_on.map((l) => SITES[l.source] ?? l.source);
 
+// The everyday places a walk is told by.
+export const WALK_KINDS = ["restaurant", "coffee_shop", "park", "playground", "train_station", "grocery", "farmers_market", "library", "school", "museum", "movie_theater", "live_venue", "pharmacy"];
 // What is outside the door, in a sentence: the nearest first, and a grocery or a station by how far it is.
 const PLACE: Record<string, string> = { restaurant: "a restaurant", coffee_shop: "coffee", park: "a park", playground: "a playground", train_station: "a train", grocery: "groceries", farmers_market: "a farmers market", library: "a library",
   school: "a school", museum: "a museum", movie_theater: "a cinema", live_venue: "live music", pharmacy: "a pharmacy" };
-export function outside(steps: Step[]): string {
+export function outside(steps: Pick<Step, "kind" | "miles">[]): string {
   const near = (from: number, to: number) => steps.filter((s) => s.miles > from && s.miles <= to && PLACE[s.kind]).map((s) => PLACE[s.kind]!);
   const parts = ([["around the corner", 0, 0.15, 3], ["within a quarter mile", 0.15, 0.25, 3], ["within half a mile", 0.25, 0.5, 2]] as const)
     .map(([where, from, to, most]) => { const found = near(from === 0 ? -1 : from, to).slice(0, most); return found.length ? `${list(found)} ${where}` : ""; }).filter(Boolean).slice(0, 2);
@@ -66,6 +70,8 @@ export function said(c: Check, h: Home): string {
 }
 // The same for one home on its own page, where the requirement stands beside it.
 export const unsure = (c: Check, h: Home) => (!isBudget(c) || h.price_usd === null ? "No source says." : h.price_note ? `${doubtShort(h)}.` : "The price depends on the unit.");
+// And for the table of a comparison.
+export const compared = (c: Check, h: Home) => c.detail?.replace(/ mi$/, "\u00a0mi") ?? away(c, h) ?? (c.result !== "not_known" ? { met: "Yes", missed: "No" }[c.result] : isBudget(c) ? said(c, h) : "Not mentioned");
 // Said once above the list instead of on every row: what no home on it says anything about.
 export function unsaid(homes: Home[]): string[] {
   if (homes.length < 2) return [];
@@ -87,4 +93,58 @@ export function fit(h: Home, leaveOut: string[] = []) {
   const telling = checks.filter((c) => !(h.price_note && isBudget(c)) && (c.result !== "met" || c.detail || c.ask.startsWith("within "))).sort((a, b) => ORDER[a.result] - ORDER[b.result]);
   return { telling, all: every, text: !checks.length ? "" : every && met > 1 ? `Fits all ${met}` : `Fits ${met} of ${checks.length}` };
 }
+// What a home is ahead in among those on the list, at most two things: the one line on why to look at it first.
+export function why(h: Home, homes: Home[], near?: string): string {
+  if (homes.length < 3) return "";
+  const alone = (of: (h: Home) => number | null) => { const mine = of(h); return mine !== null && homes.every((o) => o === h || (of(o) ?? Infinity) > mine); };
+  const one = homes.every((o) => o.price_kind === h.price_kind), sure = (h.price_max_usd ?? h.price_usd) === h.price_usd && !h.price_note;
+  const plain = (o: Home) => (one && sure && !o.price_note ? o.price_usd : null); // a building counts from its cheapest home
+  const full = (o: Home) => o.criteria.length > 1 && o.criteria.every((c) => c.result === "met"), measured = (i: number) => (o: Home) => { const far = / ([\d.]+) mi$/.exec(o.criteria[i]?.detail ?? ""); return far ? Number(far[1]) : null; };
+  const kinds = h.criteria.flatMap((c, i) => { const what = /^(.+) within [\d.]+ mi$/.exec(c.ask)?.[1]; return what && alone(measured(i)) ? [`the closest to a ${what}`] : []; });
+  return list([
+    full(h) && homes.filter(full).length === 1 && "the only one that fits everything", alone(plain) && "the lowest price here", near && alone((o) => o.miles_away) && `the closest to ${near}`, ...kinds,
+    alone((o) => (o.sqft === null || (o.sqft_max ?? o.sqft) !== o.sqft ? null : -o.sqft)) && "the largest", alone((o) => (o.year_built === null ? null : -o.year_built)) && "the newest building",
+  ].filter((s): s is string => Boolean(s)).slice(0, 2));
+}
 export const list = (words: string[]) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+
+// ---- areas
+
+const TAG: Record<string, string> = { by_the_train: "By the train", by_a_park: "By a park", near_beach: "Near a beach", near_ocean: "Near the sea", near_lake: "Near a lake", near_college: "Near a college", near_airport: "Near an airport", restaurants_around: "Many restaurants", nightlife: "Nightlife",
+  grocery_on_foot: "Groceries on foot", no_flood_zone: "Hardly any flood zone", low_price_for_state: "Low prices for the state", low_rent_for_state: "Low rents for the state", high_price_for_state: "High prices for the state", high_rent_for_state: "High rents for the state",
+  low_crime_town: "Little crime reported in town", high_crime_town: "Much crime reported in town", low_disaster_risk: "Low risk of disasters", by_a_highway: "By a highway", ev_ready: "Car charging around", prewar_homes: "Homes from before 1945", much_building: "Much being built",
+  no_state_income_tax: "No state income tax", many_work_from_home: "Many work from home", insurers_leaving: "Insurers leaving", good_schools: "Good school test results", top_schools: "Top school test results" };
+export const tag = (t: string) => TAG[t] ?? capital(t.replaceAll("_", " "));
+// What makes a place nice, the most telling first, and what a person should know before choosing it. Other labels are left to ChatGPT.
+const NICE = ["near_beach", "near_ocean", "near_lake", "by_the_train", "very_walkable", "walkable", "grocery_on_foot", "nightlife", "restaurants_around", "by_a_park", "historic", "top_schools", "good_schools", "near_skiing", "near_college", "short_commute", "good_transit", "low_crime_town", "low_disaster_risk", "no_flood_zone",
+  "low_rent_for_state", "low_price_for_state", "low_property_tax", "no_state_income_tax", "sunny", "mild_winters", "cool_summers", "clean_air", "away_from_traffic", "prewar_homes", "new_homes", "mostly_houses", "rural"];
+const KNOW = ["flood_prone", "wildfire_prone", "hurricane_prone", "tornado_prone", "earthquake_prone", "high_crime_town", "insurers_leaving", "high_home_insurance", "high_property_tax", "far_from_hospital", "long_commute", "needs_a_car", "by_a_highway"];
+const WEAKER: Record<string, string> = { walkable: "very_walkable", good_schools: "top_schools", near_ocean: "near_beach" }; // not said beside the stronger one
+const labels = (a: Area, from: string[]) => from.filter((t) => a.tags.includes(t) && !a.tags.includes(WEAKER[t] ?? ""));
+export type AreaAsk = Pick<Wants, "nearby"> & { tags?: string[]; looking_to?: "rent" | "buy" };
+export type AreaCheck = { result: Check["result"]; text: string };
+// How an area did on what the person asked about places. A kind of place asked for by name or sort is left out: only homes are measured for those.
+export function areaChecks(a: Area, asked: AreaAsk): AreaCheck[] {
+  const near = (asked.nearby ?? []).filter((n) => n?.kind && !n.detail && !n.name && !n.min_students && !n.max_students && a.kind === "zip").map((n): AreaCheck => {
+    const found = a.near.find((o) => o.kind === n.kind), what = (KIND[n.kind] ?? n.kind).toLowerCase(), most = n.max_miles ?? 1;
+    const named = found?.name && (found.name.toLowerCase().includes(what.split(" ").at(-1)!) ? found.name : `${found.name} (${what})`);
+    return found ? { result: found.miles <= most ? "met" : "missed", text: `${miles(found.miles)} to ${named || `a ${what}`}` } : { result: "missed", text: `No ${what} within 5\u00a0mi` };
+  });
+  return [...(asked.tags ?? []).map((t): AreaCheck => (a.tags.includes(t) ? { result: "met", text: tag(t) } : { result: "not_known", text: `Not marked “${tag(t).toLowerCase()}”` })), ...near];
+}
+export const nice = (a: Area, asked: AreaAsk = {}) => labels(a, NICE).filter((t) => !asked.tags?.some((o) => o === t || WEAKER[o] === t));
+export const know = (a: Area) => labels(a, KNOW);
+export const areaName = (a: Area) => (a.kind === "neighborhood" ? a.name.split(",")[0]!.replace("Tract", "tract") : a.name);
+export const areaPlace = (a: Area) => (a.kind === "zip" || a.kind === "neighborhood" ? [a.kind === "neighborhood" && a.zip_code, a.city ?? a.county, a.state].filter(Boolean).join(", ") : a.name.endsWith(a.state) ? "" : a.state);
+export const areaRent = (a: Area) => (a.rent === null ? "" : a.rent > 3500 ? "over $3,500" : usd(a.rent));
+export const areaValue = (a: Area) => (a.home_value === null ? "" : a.home_value > 2_000_000 ? "over $2 million" : usd(a.home_value));
+// The typical figures, by what the person wants to do: [the figure, what it is].
+export const figures = (a: Area, to?: "rent" | "buy"): [string, string][] => ([
+  to !== "buy" && [areaRent(a), "a month, typical rent"], to !== "rent" && [areaValue(a), "typical home"],
+  to === "buy" && [a.property_tax === null ? "" : usd(a.property_tax), "a year, property tax"], [a.commute_minutes === null ? "" : `${Math.round(a.commute_minutes)} min`, "to work"],
+] as ([string, string] | false)[]).filter((f): f is [string, string] => f !== false && f[0] !== "");
+export const plenty = (a: Area) => list([a.restaurants && count(a.restaurants, "restaurant"), a.coffee_shops && count(a.coffee_shops, "coffee shop"), a.parks && count(a.parks, "park")].filter((s): s is string => Boolean(s)));
+// Said once above the list instead of on every row.
+export const shared = (areas: Area[], of: (a: Area) => string[]) => (areas.length < 2 ? [] : of(areas[0]!).filter((t) => areas.every((a) => of(a).includes(t))));
+// The everyday places within a mile of where people live, for the same line that is drawn under a home.
+export const areaSteps = (a: Area) => a.near.filter((n) => n.miles <= 1 && WALK_KINDS.includes(n.kind)).slice(0, 9);

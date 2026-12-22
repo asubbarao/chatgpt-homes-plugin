@@ -7,28 +7,37 @@ CREATE OR REPLACE MACRO miles_between(lat1, lon1, lat2, lon2) AS
 -- How an address is written when the Census geocoder is asked about it.
 CREATE OR REPLACE MACRO geocode_key(address, city, state, zip_code) AS lower(concat_ws('|', regexp_replace(address, ',.*', ''), city, state, zip_code));
 
--- One area's listings, the newest reading of each, placed on the map where its site did not say. An area is a ZIP code
--- if there is one, else a city. A page is read again after a day, so a listing older than two is no longer shown.
-CREATE OR REPLACE MACRO listings_in(p_city, p_state, p_zip) AS TABLE
+-- The areas of one search, as a list: each is a ZIP code if there is one, else a city. Everything below takes the whole
+-- list and answers in one go, so that twelve ZIP codes are one question and not twelve.
+CREATE OR REPLACE MACRO area(p_city, p_state, p_zip) AS {'city': p_city::VARCHAR, 'state': p_state::VARCHAR, 'zip_code': p_zip::VARCHAR};
+CREATE OR REPLACE MACRO areas_asked(p_areas) AS TABLE
+SELECT DISTINCT upper(a.state) AS state, a.zip_code, CASE WHEN a.zip_code IS NULL THEN city_key(a.city) END AS city_key FROM (SELECT unnest(p_areas) AS a);
+
+-- The listings of some areas, the newest reading of each, placed on the map where its site did not say. A page is read
+-- again after a day, so a listing older than two is no longer shown.
+CREATE OR REPLACE MACRO listings_among(p_areas) AS TABLE
+WITH asked AS MATERIALIZED (FROM areas_asked(p_areas))
 SELECT l.* EXCLUDE (page, facts, from_nearby) REPLACE (coalesce(l.zip_code, g.zip_code) AS zip_code, coalesce(l.latitude, g.latitude) AS latitude, coalesce(l.longitude, g.longitude) AS longitude,
          -- a $1 house is a site's way of not naming a price, and one for $2,100 is a rental filed as a sale
          CASE WHEN price_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_usd END AS price_usd, CASE WHEN price_max_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_max_usd END AS price_max_usd),
        CASE WHEN address IS NULL OR coalesce(l.zip_code, g.zip_code) IS NULL THEN split_part(home_id, '#', 1) ELSE concat(street_key(address), '|', coalesce(l.zip_code, g.zip_code)) END AS address_key
 FROM listings l LEFT JOIN geocodes g ON l.address IS NOT NULL AND g.asked = geocode_key(l.address, l.city, l.state, l.zip_code)
-WHERE l.state = upper(p_state) AND l.fetched_at > now() - INTERVAL 2 DAYS
-  AND CASE WHEN p_zip IS NULL THEN city_key(l.city) = city_key(p_city) ELSE coalesce(l.zip_code, g.zip_code) = p_zip END
+WHERE l.fetched_at > now() - INTERVAL 2 DAYS
+  AND ((l.state, coalesce(l.zip_code, g.zip_code)) IN (SELECT (state, zip_code) FROM asked WHERE zip_code IS NOT NULL)
+    OR (l.state, city_key(l.city)) IN (SELECT (state, city_key) FROM asked WHERE zip_code IS NULL))
 QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY l.fetched_at DESC, g.latitude NULLS LAST, l.page) = 1;
+CREATE OR REPLACE MACRO listings_in(p_city, p_state, p_zip) AS TABLE FROM listings_among([area(p_city, p_state, p_zip)]);
 
 -- What rent is typical in a ZIP code (Census Bureau, all sizes of home together), to see a rent that cannot be for the whole home.
 CREATE OR REPLACE VIEW typical_rents AS SELECT zip_code, living.rent::DOUBLE AS rent FROM static_zips WHERE living.rent > 0;
 -- The same for a city, for a listing whose ZIP code nobody gives.
 CREATE OR REPLACE VIEW typical_city_rents AS SELECT city_key, state, max(living.rent)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town') AND living.rent > 0 GROUP BY city_key, state;
 
--- One area's homes on the market, one row per listing. Listings that are the same place on different sites share a
+-- The areas' homes on the market, one row per listing. Listings that are the same place on different sites share a
 -- place_id and each other's facts; what is still missing comes from the home's public record.
 -- Price is always a listing's own. A size or bath count borrowed from the building is a range.
-CREATE OR REPLACE MACRO listed_in(p_city, p_state, p_zip) AS TABLE
-WITH RECURSIVE l AS MATERIALIZED (FROM listings_in(p_city, p_state, p_zip)), spots AS (
+CREATE OR REPLACE MACRO listed_among(p_areas) AS TABLE
+WITH RECURSIVE l AS MATERIALIZED (FROM listings_among(p_areas)), spots AS (
   SELECT address_key, min(zip_code) AS zip_code,  -- min, not any_value: the same rows must always give the same places
          avg(latitude) AS latitude, avg(longitude) AS longitude,
          regexp_replace(regexp_replace(lower(min(building_name)), '\b(the|apartments?|apartment homes|at)\b', '', 'g'), '[^a-z0-9]', '', 'g') AS name_key,
@@ -46,6 +55,7 @@ WITH RECURSIVE l AS MATERIALIZED (FROM listings_in(p_city, p_state, p_zip)), spo
      OR (a.is_address AND b.is_address AND key_house(a.address_key) = key_house(b.address_key) AND key_unit(a.address_key) = key_unit(b.address_key) AND key_kind(a.address_key) = key_kind(b.address_key)
          AND (key_direction(a.address_key) = key_direction(b.address_key) OR '-' IN (key_direction(a.address_key), key_direction(b.address_key)))
          AND miles_between(a.latitude, a.longitude, b.latitude, b.longitude) < 0.05 AND jaro_winkler_similarity(key_name(a.address_key), key_name(b.address_key)) > 0.85
+         AND least(length(key_name(a.address_key)), length(key_name(b.address_key))) >= 6  -- a slip of the pen in a long name; Avenue B is not Avenue C
          AND regexp_replace(key_name(a.address_key), '[^0-9]+', ' ', 'g') = regexp_replace(key_name(b.address_key), '[^0-9]+', ' ', 'g'))  -- 92nd is not 93rd
   UNION ALL
   -- One site writes '4633 Douglas' and another '4633 Douglas Street', wherever they put it on the map: the same home, unless
@@ -123,24 +133,28 @@ LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.b
 WHERE l.status <> 'for_sale' OR coalesce(l.property_type, p.property_type, r.property_type, b.property_type) IS NOT NULL
    OR coalesce(l.bedrooms, p.bathrooms, p.sqft) IS NOT NULL;
 
--- Every home we know of in one area. A home on record that no site lists is here too, as 'not_listed', with no price.
-CREATE OR REPLACE MACRO homes_in(p_city, p_state, p_zip) AS TABLE
-WITH listed AS MATERIALIZED (FROM listed_in(p_city, p_state, p_zip))
+CREATE OR REPLACE MACRO listed_in(p_city, p_state, p_zip) AS TABLE FROM listed_among([area(p_city, p_state, p_zip)]);
+
+-- Every home we know of in the areas. A home on record that no site lists is here too, as 'not_listed', with no price,
+-- unless p_listed says that only homes on the market are wanted: then the records are not read for it at all.
+CREATE OR REPLACE MACRO homes_among(p_areas, p_listed) AS TABLE
+WITH listed AS MATERIALIZED (FROM listed_among(p_areas)), asked AS MATERIALIZED (FROM areas_asked(p_areas) WHERE NOT p_listed)
 SELECT * EXCLUDE (address_key, record_key) FROM listed
 UNION ALL BY NAME
 SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, fetched_at, 'not_listed' AS status, 'unit' AS listing_level,
        street AS address, unit, city, state, zip_code, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft, year_built,
        features, last_sold_usd, last_sold_date, address_key AS place_id, [] AS listed_on
-FROM records WHERE state = upper(p_state) AND CASE WHEN p_zip IS NULL THEN city_key = city_key(p_city) ELSE zip_code = p_zip END
+FROM records WHERE NOT p_listed AND ((state, zip_code) IN (SELECT (state, zip_code) FROM asked WHERE zip_code IS NOT NULL) OR (state, city_key) IN (SELECT (state, city_key) FROM asked WHERE zip_code IS NULL))
   AND address_key NOT IN (SELECT address_key FROM listed) AND address_key NOT IN (SELECT record_key FROM listed WHERE record_key IS NOT NULL);
+CREATE OR REPLACE MACRO homes_in(p_city, p_state, p_zip) AS TABLE FROM homes_among([area(p_city, p_state, p_zip)], false);
 
 -- The same with the nearest place for each of p_asks, within five miles, measured against the static layer. An ask is a kind
 -- and, or NULL, words the place's detail and name must contain and a school's fewest and most students, as in db/6_areas.sql; `ask` in the answer is its number.
 -- map_known false: the home has no location, so nothing is claimed about what is near it. p_ids: only these homes, or
 -- NULL for all. Joined by tile and never by state: the nearest school may be across the state line.
-CREATE OR REPLACE MACRO homes_near(p_city, p_state, p_zip, p_asks, p_ids) AS TABLE
+CREATE OR REPLACE MACRO homes_near_among(p_areas, p_asks, p_ids, p_listed) AS TABLE
 WITH area AS MATERIALIZED (
-  SELECT *, map_square(latitude, longitude) AS square FROM homes_in(p_city, p_state, p_zip) WHERE p_ids IS NULL OR list_contains(p_ids, home_id)
+  SELECT *, map_square(latitude, longitude) AS square FROM homes_among(p_areas, p_listed) WHERE p_ids IS NULL OR list_contains(p_ids, home_id)
 ), asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS ask)
 ), squares AS (  -- homes within about 100 metres of each other share the search for the nearest place
   SELECT square, avg(latitude) AS lat, avg(longitude) AS lon FROM area
@@ -155,8 +169,27 @@ SELECT area.* EXCLUDE (square),  -- the distance is each home's own, not its squ
        coalesce(list_transform(spots, lambda s: {'ask': s.ask, 'kind': s.kind, 'name': s.name, 'miles': round(miles_between(latitude, longitude, s.lat, s.lon), 2)}), []) AS nearby,
        squares.square IS NOT NULL AS map_known
 FROM area LEFT JOIN squares USING (square) LEFT JOIN nearby USING (square);
+CREATE OR REPLACE MACRO homes_near(p_city, p_state, p_zip, p_asks, p_ids) AS TABLE FROM homes_near_among([area(p_city, p_state, p_zip)], p_asks, p_ids, false);
 
 -- Where to look for homes named by id: their ZIP code, or their city if the site gives no ZIP code.
 CREATE OR REPLACE MACRO areas_of(p_ids) AS TABLE
 SELECT DISTINCT city, state, zip_code FROM listings WHERE list_contains(p_ids, home_id)
 UNION SELECT DISTINCT city, state, zip_code FROM records WHERE list_contains(p_ids, concat('record:', record_id));
+
+-- Listings nobody has placed yet: their site gives no location, and none was looked up or is being looked up (a row in
+-- geocodes with no looked_up_at is an address somebody is asking about right now).
+CREATE OR REPLACE VIEW lost_addresses AS
+SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked, regexp_replace(address, ',.*', '') AS street, city, state, zip_code
+FROM listings WHERE address IS NOT NULL AND city IS NOT NULL AND latitude IS NULL AND fetched_at > now() - INTERVAL 2 DAYS
+  AND geocode_key(address, city, state, zip_code) NOT IN (SELECT asked FROM geocodes);
+
+-- The ones a home record already places: the record at that address in its ZIP code, or with no ZIP code, in its city when
+-- only one ZIP code of the city has such an address. Nobody needs to be asked about these.
+CREATE OR REPLACE VIEW placed_by_records AS
+SELECT asked, avg(latitude) AS latitude, avg(longitude) AS longitude, min(zip_code) AS zip_code, now() AS looked_up_at FROM (
+  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM lost_addresses a JOIN records r ON r.address_key = concat(street_key(a.street), '|', a.zip_code)
+  WHERE r.latitude IS NOT NULL
+  UNION ALL
+  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM lost_addresses a JOIN records r ON r.state = a.state AND r.city_key = city_key(a.city) AND split_part(r.address_key, '|', 1) = street_key(a.street)
+  WHERE a.zip_code IS NULL AND r.latitude IS NOT NULL)
+GROUP BY asked HAVING count(DISTINCT zip_code) = 1;
