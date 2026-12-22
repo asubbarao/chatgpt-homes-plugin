@@ -10,9 +10,10 @@ import { BadQuery, MOST_ROWS, Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import { database } from "./database.js";
 
-let places: Places, outside: string;
+let places: Places, outside: string, folder: string;
 beforeAll(async () => {
-  const folder = mkdtempSync(join(tmpdir(), "map-")), db = await (await DuckDBInstance.create(":memory:")).connect();
+  folder = mkdtempSync(join(tmpdir(), "map-"));
+  const db = await (await DuckDBInstance.create(":memory:")).connect();
   outside = join(mkdtempSync(join(tmpdir(), "secret-")), "secret.csv");
   writeFileSync(outside, "a\n1\n");
   await db.run(`COPY (SELECT lpad(n::VARCHAR, 5, '0') AS zip_code, CASE WHEN n < 300 THEN 'TX' ELSE 'OH' END AS state, 1000 + n AS rent FROM range(500) t(n)) TO '${folder}/areas.parquet' (FORMAT parquet)`);
@@ -87,7 +88,7 @@ test("a question that takes more memory than DuckDB's limit holds back ends the 
   await expect(places.ask("SELECT len(range(1000000000)) AS n")).rejects.toThrow(/stopped and started again/);
   expect(places.peak).toBeLessThan(1.6e9);
   // four slow questions to one opening of the map do not hold up another
-  const other = await Places.open("ask.sql", "data", folder);
+  const other = await Places.open(join(folder, "ask.sql"), folder, "/");
   const slow = Array.from({ length: 4 }, () => places.ask("SELECT count(*) FROM range(100000000000) a, range(1000) b").catch(() => null));
   const began = performance.now();
   expect((await other.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
