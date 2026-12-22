@@ -180,6 +180,7 @@ test("a home opens in full screen, says what fits and links to its listing", asy
   await expect.poll(() => chat.onScreen()).toContain("They are looking at home 1.");
   await chat.button("All homes").click();
   await expect(chat.heading(/homes fit$/)).toBeVisible();
+  await expect.poll(() => chat.view.locator(".pin").evaluateAll((pins) => pins.filter((p) => p.style.visibility === "hidden").length)).toBe(0); // the map shows the whole list again
 });
 
 test("ticked homes are compared inside the view, and ChatGPT can be asked to pick", async ({ chat }) => {

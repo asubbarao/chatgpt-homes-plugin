@@ -25,7 +25,8 @@ FROM listings l LEFT JOIN geocodes g ON l.address IS NOT NULL AND g.asked = geoc
 WHERE l.fetched_at > now() - INTERVAL 2 DAYS
   AND ((l.state, coalesce(l.zip_code, g.zip_code)) IN (SELECT (state, zip_code) FROM asked WHERE zip_code IS NOT NULL)
     OR (l.state, city_key(l.city)) IN (SELECT (state, city_key) FROM asked WHERE zip_code IS NULL))
-QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY l.fetched_at DESC, g.latitude NULLS LAST, l.page) = 1;
+-- the Census Bureau's point before a home record's, which is sometimes half a mile off
+QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY l.fetched_at DESC, g.latitude IS NULL, g.placed_by IS NOT DISTINCT FROM 'records', l.page) = 1;
 CREATE OR REPLACE MACRO listings_in(p_city, p_state, p_zip) AS TABLE FROM listings_among([area(p_city, p_state, p_zip)]);
 
 -- What rent is typical in a ZIP code (Census Bureau, all sizes of home together), to see a rent that cannot be for the whole home.
@@ -200,25 +201,35 @@ CREATE OR REPLACE MACRO areas_of(p_ids) AS TABLE
 SELECT DISTINCT city, state, zip_code FROM listings WHERE list_contains(p_ids, home_id)
 UNION SELECT DISTINCT city, state, zip_code FROM records WHERE list_contains(p_ids, concat('record:', record_id));
 
--- Listings nobody has placed yet: their site gives no location, and none was looked up or is being looked up (a row in
--- geocodes with no looked_up_at is an address somebody is asking about right now).
+-- Listings the Census Bureau has not been asked about: their site gives no location, and none was looked up or is being
+-- looked up (a row in geocodes with no looked_up_at is an address somebody is asking about right now). A home record's
+-- point does not count: it shows the home at once, and the Census Bureau is still asked.
 CREATE OR REPLACE VIEW lost_addresses AS
 SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked, regexp_replace(address, ',.*', '') AS street, city, state, zip_code
 FROM listings WHERE address IS NOT NULL AND city IS NOT NULL AND latitude IS NULL AND fetched_at > now() - INTERVAL 2 DAYS
   -- a quotation mark never reaches the Census Bureau (plugin/src/fetch.ts), so its answer is filed without it
-  AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL);
+  AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL AND placed_by IS DISTINCT FROM 'records');
+
+-- Where each ZIP code's middle is and how far it reaches from there, as a circle of its size would. A small table made when
+-- the database is set up, since every page that lands asks it and the map itself is a large file.
+CREATE OR REPLACE TABLE zip_middles AS SELECT zip_code, any_value(latitude) AS latitude, any_value(longitude) AS longitude, sqrt(coalesce(any_value(land_sq_miles), 0) / pi()) AS reach FROM static_zips GROUP BY zip_code;
 
 -- The ones a home record already places: the record at that address in its ZIP code, or with no ZIP code, in its city when
 -- only one ZIP code of the city has such an address. Nobody needs to be asked about these.
 -- The keys are worked out before the join: inside its condition, street_key makes DuckDB pair every address with every record.
 CREATE OR REPLACE VIEW placed_by_records AS
-WITH lost AS MATERIALIZED (SELECT asked, state, city_key(city) AS city_key, zip_code, street_key(street) AS street_key FROM lost_addresses)
-SELECT asked, avg(latitude) AS latitude, avg(longitude) AS longitude, min(zip_code) AS zip_code, now() AS looked_up_at FROM (
+WITH lost AS MATERIALIZED (SELECT asked, state, city_key(city) AS city_key, zip_code, street_key(street) AS street_key FROM lost_addresses WHERE asked NOT IN (SELECT asked FROM geocodes WHERE placed_by = 'records'))
+SELECT p.*, 'records' AS placed_by FROM (SELECT asked, avg(latitude) AS latitude, avg(longitude) AS longitude, min(zip_code) AS zip_code, now() AS looked_up_at FROM (
   SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (SELECT asked, concat(street_key, '|', zip_code) AS address_key FROM lost) a JOIN records r USING (address_key)
   WHERE r.latitude IS NOT NULL
   UNION ALL
   SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (FROM lost WHERE zip_code IS NULL) a JOIN (SELECT *, split_part(address_key, '|', 1) AS street_key FROM records WHERE latitude IS NOT NULL) r USING (state, city_key, street_key))
-GROUP BY asked HAVING count(DISTINCT zip_code) = 1;
+-- A record's point is not always its home's: one for 3211 Tom Green St lay two miles off, on the river. A point that is not
+-- about where its ZIP code is places nothing, and the address is asked of the Census Bureau like any other.
+GROUP BY asked HAVING count(DISTINCT zip_code) = 1) p LEFT JOIN zip_middles z USING (zip_code)
+-- about where its ZIP code is: within one and a half times as far from its middle as a circle of its size reaches, and a
+-- quarter mile. A ZIP code the map does not know says nothing against the point.
+WHERE z.zip_code IS NULL OR static_miles(p.latitude, p.longitude, z.latitude, z.longitude) <= 1.5 * z.reach + 0.25;
 
 -- A number that changes whenever the homes of some areas would come out differently: a listing or a record of theirs
 -- landed, changed or was placed. Landings anywhere else leave it alone. plugin/src/homes.ts merges again only when it moves.

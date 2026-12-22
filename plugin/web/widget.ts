@@ -156,6 +156,7 @@ function tell() {
   const line = (h: Home) => `${tag(h.home_id)}. ${words.name(h)} (${h.home_id}), ${[words.price(h), h.price_note].filter(Boolean).join(", ")}, ${words.facts(h)}`;
   const list = current(), text = [
     area ? `In the view the person asked for the homes in ${words.areaName(area)}, out of the areas you showed.` : "",
+    shown === "list" && list.ids.length > 1 ? "To compare some of these, call compare_homes with their ids; do not search the web." : "",
     gaveUp.length ? `In the view the person gave up: ${gaveUp.join("; ")}. Leave ${gaveUp.length > 1 ? "them" : "it"} out of any later search.` : "",
     `${list.like ? `The person asked the view for homes like ${words.name(home(list.like)!)}. ` : ""}On screen now, by the ${shown === "compare" ? "letter" : "number"} the person sees: ${list.total === null ? "" : `${list.total} homes fit${list.done ? "" : " so far"}.`}${list.done && list.short ? ` This is not everything there is, so tell the person: ${list.short}` : ""}`,
     ...get(inOrder(list)).map(line),
@@ -290,11 +291,11 @@ const map = new HomesMap({
 });
 let places: MapPlace[] = [], placesFor = "";
 async function loadPlaces() {
-  const at = map.bounds(), kinds = [...layers], key = JSON.stringify([kinds, ...Object.values(at).map((n) => n.toFixed(3))]);
+  const at = map.bounds(), kinds = [...layers], key = JSON.stringify([kinds, input.nearby, ...Object.values(at).map((n) => n.toFixed(3))]);
   if (key === placesFor || shown === "waiting") return;
   placesFor = key;
   try {
-    const { extra } = kinds.length ? await call<object>("map_places", { box: at, kinds }) : { extra: {} };
+    const { extra } = kinds.length ? await call<object>("map_places", { box: at, kinds, ...(input.nearby ? { nearby: input.nearby } : {}) }) : { extra: {} };
     if (key !== placesFor) return;
     places = (extra as { places?: MapPlace[] }).places ?? [];
   } catch { if (key === placesFor) placesFor = ""; return; }
@@ -520,7 +521,12 @@ function mapBox(size: "small" | "large") {
   return el("div", `mapbox ${size}${shown === "areas" ? " tall" : ""}`, map.element, tools, size === "small" && (shown === "areas" || get(main.ids).length > 0) && openMap(), size === "large" && el("div", "zoom",
     keyed("in", label(button("round", () => map.zoom(1), icon("plus", 20)), "Zoom in")), keyed("out", label(button("round", () => map.zoom(-1), icon("minus", 20)), "Zoom out"))));
 }
-const layerNames = () => [...new Set([...(input.nearby ?? []).map((n) => n.kind as string), ...Object.keys(LAYERS)])].slice(0, 6).map((kind) => [kind, LAYERS[kind] ?? words.KIND[kind] ?? kind] as const);
+const layerNames = () => [...new Set([...(input.nearby ?? []).map((n) => n.kind as string), ...Object.keys(LAYERS)])].slice(0, 6).map((kind) => [kind, layerName(kind)] as const);
+// "High schools" when that is what was asked for: the map marks no others.
+function layerName(kind: string) {
+  const plain = LAYERS[kind] ?? words.KIND[kind] ?? kind, asked = (input.nearby ?? []).filter((n) => n.kind === kind);
+  return asked.length === 1 && asked[0]!.detail ? `${words.capital(asked[0]!.detail)} ${plain.toLowerCase()}` : plain;
+}
 
 function nothing(): Child[] {
   const place = where(), failed = words.unanswered(main.sites, main.failed);
@@ -642,6 +648,7 @@ function draw() {
   if (map.element.isConnected) {
     map.interactive(full);
     drawMarks();
+    if (wentTo && !(full && open)) fitted = fittedPage = ""; // back from one home: the whole list again
     fitMap(); // after the marks: areas are given more of the map than homes
     const h = full && open ? home(chosen!) : undefined, walk = outside(), to = h ? `${chosen} ${walk !== null}` : null;
     if (h && h.latitude !== null && to !== wentTo) map.goTo({ latitude: h.latitude, longitude: h.longitude! }, walk?.steps);

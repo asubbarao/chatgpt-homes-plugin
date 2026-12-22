@@ -133,6 +133,22 @@ test("a search answers at the first landing that brings homes, and says what is 
   expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: [{ home_id: "z:1" }], still_loading: ["home records for 1 ZIP code", "Rentable (1 page)"] });
 });
 
+test("homes in new ZIP codes that land while the first answer is made do not hold it back", async () => {
+  const { homes, lists, started } = await city(), query = homes.query;
+  await lists("z:1", 1000);
+  let answers = 0;
+  homes.query = (async (sql: string, values?: never[]) => {
+    if (sql.startsWith("WITH candidates")) { // a page of another ZIP code lands each time
+      const zip_code = `0001${++answers}`;
+      await query(`INSERT INTO listings BY NAME SELECT * REPLACE ('z:' || ? AS home_id, ? AS zip_code) FROM listings WHERE home_id = 'z:1'`, [zip_code, zip_code]);
+    }
+    return query(sql, values);
+  }) as typeof query;
+  expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: [{ home_id: "z:1" }] });
+  expect(answers).toBe(1);
+  await started(4); // both sites, and the records of both ZIP codes: the late one's were asked for as well
+});
+
 test("a search that finds nothing answers when all of its tasks have ended", async () => {
   const { homes, started, running, end } = await city();
   const answer = homes.search(RENT, {}, 10);
@@ -304,6 +320,8 @@ test("a big city's home records place its addresses at once, and one that could 
     await db.run(`INSERT INTO records (record_id, street, city, state, zip_code, latitude, longitude, address_key, city_key)
       SELECT i::VARCHAR, i || ' Oak St', 'Austin', 'TX', (78700 + i % 50)::VARCHAR, 30, -97, concat(street_key(i || ' Oak St'), '|', 78700 + i % 50), city_key('Austin') FROM range(200000) t(i)
       UNION ALL SELECT 'twice', '1 Oak St', 'Austin', 'TX', '78749', 30, -97, concat(street_key('1 Oak St'), '|78749'), city_key('Austin')`);
+    // each record lies in its ZIP code, where the map knows it: a point far from there places nothing
+    await db.run("UPDATE records SET latitude = z.latitude, longitude = z.longitude FROM static_zips z WHERE z.zip_code = records.zip_code");
     await db.run(`INSERT INTO listings (page, home_id, source, source_url, fetched_at, address, city, state, zip_code)
       SELECT 'p', i::VARCHAR, 's', 'u', now(), i || ' Oak Street', 'Austin', 'TX', CASE WHEN i % 2 = 0 THEN (78700 + i % 50)::VARCHAR END FROM range(1300) t(i)`);
     const placed = await reader(db)<{ asked: string; zip_code: string }>("SELECT asked, zip_code FROM placed_by_records");

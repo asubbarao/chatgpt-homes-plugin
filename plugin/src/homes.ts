@@ -411,7 +411,7 @@ export class Homes {
 
   static async open(path: string, live = false): Promise<Homes> {
     // A question gone wrong fails when it has filled this much of the disk, not when it has filled the disk.
-    const instance = await DuckDBInstance.create(path, live ? { memory_limit: process.env.HOMES_MEMORY ?? "3GB", max_temp_directory_size: "2GB" } : {});
+    const instance = await DuckDBInstance.create(path, live ? { memory_limit: process.env.HOMES_MEMORY ?? "3GB", max_temp_directory_size: "2GB", temp_directory: "data/landed.duckdb.tmp", ...(process.env.HOMES_THREADS ? { threads: process.env.HOMES_THREADS } : {}) } : {}); // on a shared host DuckDB may count processors that are not ours
     return new Homes(instance, live ? await liveRunner(instance) : undefined);
   }
 
@@ -555,6 +555,7 @@ export class Homes {
     const listed = areas[0]!.looking_to !== "any";
     const began = performance.now();
     const table = await this.merged(JSON.stringify(areas.map((a) => ({ city: a.city, state: a.state, zip_code: a.zip_code ?? null }))), listed);
+    const made = performance.now();
     const near = await this.withNearest(table, JSON.stringify(asks));
     const merged = performance.now();
     const values: DuckDBValue[] = [near];
@@ -581,7 +582,7 @@ export class Homes {
        FROM counts`, [...checked.values, JSON.stringify(shown), JSON.stringify(shown)]);
     const total_matches = Number(totals!.total_matches);
     // For whoever looks after the server: where a search's time went. Nothing in the search reads a clock to decide anything.
-    log("search.rank", { areas: areas.length, merge_ms: Math.round(merged - began), rank_ms: Math.round(performance.now() - merged), homes: Number(totals!.homes_in_area), matches: total_matches });
+    log("search.rank", { areas: areas.length, merge_ms: Math.round(made - began), nearest_ms: Math.round(merged - made), rank_ms: Math.round(performance.now() - merged), homes: Number(totals!.homes_in_area), matches: total_matches });
     return {
       homes: ((totals!.found ?? []) as Record<string, any>[]).map((row) => this.toHome(row, criteria)),
       replaced: Object.fromEntries(((totals!.replaced ?? []) as { was: string; now: string }[]).map(({ was, now }) => [was, now])),
@@ -630,10 +631,11 @@ export class Homes {
       try {
         const records = async () => (where.looking_to === "any" ? 0 : this.askRecords(areas, planned));
         await records();
-        const answer = await enough(await this.look(place, planned, city!.addresses), areas);
+        const loading = await this.look(place, planned, city!.addresses), answer = await enough(loading, areas);
         // A listing that landed since the records were asked for is in the answer: its ZIP code's records are asked for before
-        // it leaves, and the answer is made again so that it says they are loading.
-        if (answer !== undefined) { if (await records()) continue; return answer; }
+        // it leaves. An answer that says something is loading leaves as it is: made again each time, it would wait until a whole
+        // city had landed. Only one that says all is here is made again, to say that records are loading.
+        if (answer !== undefined) { if (await records() && loading.done) continue; return answer; }
         await landing.heard;
       } finally { landing.stop(); }
     }
