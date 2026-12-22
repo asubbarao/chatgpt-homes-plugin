@@ -1,4 +1,5 @@
 // HTTP front door: POST to one address. A fresh server per request, so nothing about a conversation is kept.
+import { availableParallelism } from "node:os";
 import { existsSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
@@ -58,7 +59,9 @@ const listening = app.listen(port, host, (error?: Error) => {
     return end(1);
   }
   console.log(`http://${host}:${port}`); // not the path: it may be a secret
-  log("server.start", { duration_ms: Math.round(performance.now()) });
+  // How many threads the homes are worked out on: many more than there are processors, and they only get in each other's way.
+  void homes.query<{ threads: number }>("SELECT current_setting('threads')::INTEGER AS threads").catch(() => []).then(([set]) =>
+    log("server.start", { duration_ms: Math.round(performance.now()), threads: set?.threads ?? null, processors: availableParallelism() }));
 });
 function end(code: number) {
   places?.close();

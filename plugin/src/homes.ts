@@ -411,7 +411,7 @@ export class Homes {
 
   static async open(path: string, live = false): Promise<Homes> {
     // A question gone wrong fails when it has filled this much of the disk, not when it has filled the disk.
-    const instance = await DuckDBInstance.create(path, live ? { memory_limit: process.env.HOMES_MEMORY ?? "3GB", max_temp_directory_size: "2GB" } : {});
+    const instance = await DuckDBInstance.create(path, live ? { memory_limit: process.env.HOMES_MEMORY ?? "3GB", max_temp_directory_size: "2GB", temp_directory: "data/landed.duckdb.tmp", ...(process.env.HOMES_THREADS ? { threads: process.env.HOMES_THREADS } : {}) } : {}); // on a shared host DuckDB may count processors that are not ours
     return new Homes(instance, live ? await liveRunner(instance) : undefined);
   }
 
