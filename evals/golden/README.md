@@ -8,8 +8,8 @@ How to run the prompts through a model: `docs/evaluation/README.md`. Nothing run
 | File | A row is | Rows |
 |---|---|---|
 | `prompts.jsonl` | a conversation, and which tools should be called with what | 64 |
-| `places.jsonl` | a question about places, and the ZIP codes that `find_areas` must or must not give | 59, of which 8 `not_yet` |
-| `same_home.jsonl` | two addresses, and whether they are one home | 90 |
+| `places.jsonl` | a question about places, and the ZIP codes that `find_areas` must or must not give | 58 |
+| `same_home.jsonl` | two addresses, and whether they are one home | 94 |
 | `random_homes.jsonl` | a ZIP code to pick a home from | 102, two for each state and DC |
 
 ## prompts.jsonl
@@ -52,8 +52,8 @@ WHERE z.kind = 'zip' AND z.zip_code = '89502' AND (p.zip_code = z.zip_code OR 39
   + cos(radians(z.latitude)) * cos(radians(p.latitude)) * cos(radians(p.longitude - z.longitude)))) <= 1);
 ```
 
-`not_yet: true`: the map holds no school sizes, districts, flood zones or incomes. The test only checks that the arguments are
-valid and counts these rows apart. When the map learns one, put the new field in `args`, fill in `expect` and take the mark off.
+`not_yet: true`: the map cannot answer this yet. No row has the mark today. The test only checks that the arguments are
+valid and counts these rows apart. When the map learns it, put the new field in `args`, fill in `expect` and take the mark off.
 
 ## same_home.jsonl
 
