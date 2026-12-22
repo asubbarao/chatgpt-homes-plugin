@@ -70,9 +70,9 @@ CREATE OR REPLACE MACRO is_share(words) AS coalesce(regexp_matches(words, '(?i)\
 CREATE OR REPLACE MACRO building_key(street) AS regexp_replace(street_key(street), ' [^ ]+$', ' -');
 
 -- 'St. Louis' and 'Saint Louis' are both 'st louis'; 'New York City' and 'New York (Manhattan)' are 'new york', 'Montclair Twp.' is 'montclair',
--- 'Winston-Salem' is 'winston salem'. db/static/data holds keys made with this: after a change run db/static/4_build.sql again.
-CREATE OR REPLACE MACRO city_key(name) AS regexp_replace(regexp_replace(regexp_replace(trim(regexp_replace(regexp_replace(lower(name), '[.'']', '', 'g'), '[\s-]+', ' ', 'g')),
-  '( twp| \(.*\))$', ''), '^saint ', 'st '), '^new york city$', 'new york');
+-- 'Winston-Salem' is 'winston salem', 'Ft. Worth' is 'fort worth', 'Mt Vernon' is 'mount vernon', 'Cañon City' is 'canon city'. db/static/data holds keys made with this: after a change run db/static/4_build.sql again.
+CREATE OR REPLACE MACRO city_key(name) AS regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(trim(regexp_replace(regexp_replace(strip_accents(lower(name)), '[.'']', '', 'g'), '[\s-]+', ' ', 'g')),
+  '( twp| \(.*\))$', ''), '\bsaint\b', 'st', 'g'), '\bft\b', 'fort', 'g'), '\bmt\b', 'mount', 'g'), '^new york city$', 'new york');
 
 -- The same names as sites write them in an address: 'st-louis' and 'mo'.
 CREATE OR REPLACE MACRO city_slug(name) AS trim(regexp_replace(city_key(name), '[^a-z0-9]+', '-', 'g'), '-');
