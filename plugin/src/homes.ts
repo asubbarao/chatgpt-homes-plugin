@@ -402,7 +402,7 @@ const AREAS = "?::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[]"
 const ASKS = "?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[]";
 
 // The merged homes kept for each open database (Homes.merged): attached once, however many first searches come together.
-type Store = { attached: Promise<unknown>; kept: Map<string, { stamp: string; table: Promise<string> }>; tables: number };
+type Store = { attached: Promise<unknown>; kept: Map<string, { areas: string; listed: boolean; stamp: string; table: Promise<string> }>; tables: number };
 const STORES = new WeakMap<DuckDBInstance, Store>();
 
 export class Homes {
@@ -434,12 +434,24 @@ export class Homes {
     const name = `merged.homes_${++store.tables}`;
     const table = this.query(`CREATE TABLE ${name} AS FROM homes_among(${AREAS}, ${listed})`, [areas]).then(() => name);
     kept.delete(key); // so that the newest is last
-    kept.set(key, { stamp, table });
+    kept.set(key, { areas, listed, stamp, table });
     table.catch(() => { if (kept.get(key)?.table === table) kept.delete(key); });
     // The table it replaces, and the oldest beyond a few areas, go once nobody can still be reading them.
     const old = [...(held ? [held.table] : []), ...[...kept.entries()].slice(0, -12).map(([k, v]) => (kept.delete(k), v.table))];
     for (const gone of old) void gone.then((was) => setTimeout(() => void this.query(`DROP TABLE IF EXISTS ${was}`).catch(() => undefined), 60_000).unref(), () => undefined);
     return table;
+  }
+
+  // Where homes named by id are read from. They nearly always come from a search somebody just made, whose merge has them all:
+  // everybody opening that list shares it. Otherwise the areas they are in are merged.
+  private async mergedWith(ids: string): Promise<string | undefined> {
+    for (const { areas, listed, table } of [...STORES.get(this.instance)?.kept.values() ?? []].reverse()) {
+      const name = await table.catch(() => undefined);
+      const [has] = name ? await this.query<{ all: boolean }>(`SELECT count(*) = len(?::JSON::VARCHAR[]) AS "all" FROM ${name} WHERE list_contains(?::JSON::VARCHAR[], home_id)`, [ids, ids]) : [];
+      if (has?.all) return this.merged(areas, listed);
+    }
+    const areas = await this.query("FROM areas_of(?::JSON::VARCHAR[])", [ids]);
+    return areas.length ? this.merged(JSON.stringify(areas), false) : undefined;
   }
 
   query = <T = Record<string, any>>(sql: string, values: DuckDBValue[] = []) => withConnection(this.instance, (db) => reader(db)<T>(sql, values));
@@ -661,12 +673,12 @@ export class Homes {
   // The homes asked for, in the order asked. An id we do not hold is simply absent.
   async byIds(ids: string[], wants: Wants = {}): Promise<Home[]> {
     const asked = await this.settle(wants);
-    const criteria = criteriaFor(asked), wanted = JSON.stringify(ids), mine = nearbyAsks(asked);
+    const criteria = criteriaFor(asked), wanted = JSON.stringify([...new Set(ids)]), mine = nearbyAsks(asked);
     const asks = [...mine, ...HOME_KINDS.filter((kind) => !mine.some((a) => a.kind === kind && !a.detail && !a.name && !a.min_students && !a.max_students)).map((kind) => ({ kind, detail: null, name: null, min_students: null, max_students: null }))];
-    const areas = await this.query<{ city: string; state: string; zip_code: string | null }>("FROM areas_of(?::JSON::VARCHAR[])", [wanted]);
-    // All their areas in one question.
-    const checked = checkedHomes(criteria, asked, `homes_near_among(${AREAS}, ${ASKS}, ?::JSON::VARCHAR[], false)`, [JSON.stringify(areas), JSON.stringify(asks), wanted]);
-    const found = new Map((areas.length ? await this.query(checked.sql, checked.values) : []).map((row) => [row.home_id, this.toHome(row, criteria)]));
+    const table = await this.mergedWith(wanted);
+    if (!table) return [];
+    const checked = checkedHomes(criteria, asked, `homes_near_from(?::VARCHAR, ${ASKS}, ?::JSON::VARCHAR[])`, [table, JSON.stringify(asks), wanted]);
+    const found = new Map((await this.query(checked.sql, checked.values)).map((row) => [row.home_id, this.toHome(row, criteria)]));
     return ids.flatMap((id) => found.get(id) ?? []);
   }
 }

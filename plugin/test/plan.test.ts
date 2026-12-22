@@ -63,6 +63,10 @@ built("S8 people who look at the same areas share one merge, and a landing makes
   expect(one.total_matches).toBeGreaterThan(100);
   await ask();
   expect(await merges()).toBe(1);
+  // opening the list, however many do it at once, reads the same table
+  const ids = one.homes.map((h) => h.home_id), opened = await Promise.all([1, 2, 3, 4].map(() => load.byIds(ids, PARK)));
+  for (const homes of opened) expect(homes.map((h) => [h.home_id, h.price_usd, h.criteria])).toEqual(one.homes.map((h) => [h.home_id, h.price_usd, h.criteria]));
+  expect(await merges()).toBe(1);
   // a landing somewhere else is nothing to these areas
   await list(load, [{ home_id: "rentable:elsewhere", address: "1 Far Street", city: "Dallas", zip_code: "75201" }]);
   await ask();
