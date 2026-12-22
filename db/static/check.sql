@@ -73,6 +73,12 @@ FROM (SELECT unnest([count(school_rank), count(fine_particles), count(disasters)
 SELECT must('metro areas are known: New York is the biggest, Austin has five counties of Texas', (SELECT arg_max(name, people) FROM static_areas WHERE kind = 'metro') LIKE 'New York%' AND (SELECT count(*) FROM static_areas WHERE kind = 'county' AND metro LIKE 'Austin-%') = 5);
 SELECT must('levels add up: the counties of a metro area have its people', max(abs(m.people - c.people) / m.people) < 0.001) FROM static_areas m JOIN (SELECT metro, sum(people) AS people FROM static_areas WHERE kind = 'county' GROUP BY metro) c ON c.metro = m.name WHERE m.kind = 'metro';
 
+-- The five sources added last.
+SELECT must('fair rents and mortgage limits are known for nearly every ZIP code', count(fair_rent_2_bedrooms) > 0.95 * count(*) AND count(loan_limit) > 0.95 * count(*) AND min(loan_limit) >= 500000 AND min(fair_rent_2_bedrooms) >= 300) FROM 'db/static/data/ask/areas.parquet' WHERE kind = 'zip' AND people > 0;
+SELECT must('Manhattan gets no rural loan and rural Montana does', bool_and(rural_loan_share = CASE name WHEN '10001' THEN 0 ELSE 1 END) AND count(*) = 2) FROM 'db/static/data/ask/areas.parquet' WHERE kind = 'zip' AND name IN ('10001', '59001');
+SELECT must('railway crossings are in the 50 states and some are quiet zones', count(*) > 80000 AND count(*) FILTER (detail LIKE '%quiet zone%') > 2000 AND min(latitude) > 17 AND max(longitude) < -64) FROM 'db/static/data/ask/places.parquet' WHERE kind = 'railway_crossing';
+SELECT must('four hospitals in ten with stars have them here', count(*) FILTER (detail LIKE '%rated%') > 2500) FROM 'db/static/data/ask/places.parquet' WHERE kind = 'hospital';
+
 -- What can be searched.
 SELECT must('every fact on the list is known for many ZIP codes', (SELECT count(*) FROM static_facts WHERE zip_codes > 7000) = (SELECT count(*) FROM static_fact_names));
 SELECT must('income and college share are not searchable', count(*) = 0) FROM static_fact_names WHERE name IN ('household_income', 'college_share');

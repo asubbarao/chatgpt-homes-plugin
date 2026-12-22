@@ -19,14 +19,25 @@ get() {  # get <file> <url>; the transit and store hubs answer 202 while they pr
 CENSUS=https://www2.census.gov/geo
 NCES=https://nces.ed.gov
 TRANSIT=https://ngda-transportation-geoplatform.hub.arcgis.com/api/download/v1/items
-layer() {  # layer <file> <address of an ArcGIS layer> <fields>: all of a map layer, a page of 1,000 at a time, into <file>_<n>.geojson
+newest() {  # newest <file> <url with YYYY or YY in it>...: the newest year that is there, up to next year; the first address that works
+  [ -s "$1" ] && return 0
+  local file=$1 year url; shift
+  for year in $(seq $(($(date +%Y) + 1)) -1 $(($(date +%Y) - 3))); do
+    for url in "$@"; do
+      url=${url//YYYY/$year}; url=${url//YY/${year:2}}
+      if curl -sSfL --retry 2 --max-time 900 -o "$file.part" "$url" 2>/dev/null; then mv "$file.part" "$file"; echo "$file ($year)"; return 0; fi
+    done
+  done
+  echo "FAILED $file: no year of it found" >&2; return 1
+}
+layer() {  # layer <file> <address of an ArcGIS layer> <fields> [json]: all of a map layer or table, a page of 1,000 at a time, into <file>_<n>.geojson
   [ -e "$1.done" ] && return 0
   local n=0 page
   while :; do
     page=$1_$n.geojson
-    curl -sSfG --retry 5 --retry-all-errors --max-time 600 -o "$page" "$2/query" --data-urlencode "where=1=1" -d "outFields=$3" -d "outSR=4326&geometryPrecision=5&maxAllowableOffset=0.0002&orderByFields=OBJECTID&resultOffset=$((n * 1000))&resultRecordCount=1000&f=geojson" || { echo "FAILED $page" >&2; return 1; }
+    curl -sSfG --retry 5 --retry-all-errors --max-time 600 -o "$page" "$2/query" --data-urlencode "where=1=1" -d "outFields=$3" -d "outSR=4326&geometryPrecision=5&maxAllowableOffset=0.0002&orderByFields=OBJECTID&resultOffset=$((n * 1000))&resultRecordCount=1000&f=${4:-geojson}" || { echo "FAILED $page" >&2; return 1; }
     grep -q '"error"' "$page" && { echo "FAILED $page: $(head -c 200 "$page")" >&2; return 1; }
-    grep -q '"Feature"' "$page" || { rm -f "$page"; break; }
+    grep -q '"Feature"\|"attributes"' "$page" || { rm -f "$page"; break; }
     n=$((n + 1))
   done
   [ $n -gt 0 ] && touch "$1.done" && echo "$1, $n pages"
@@ -115,10 +126,19 @@ mkdir -p drive_times
 for fips in 01 02 04 05 06 08 09 10 11 12 13 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 44 45 46 47 48 49 50 51 53 54 55 56; do
   fetch drive_times/$fips.parquet "https://data.opentimes.org/times/version=0.0.1/mode=car/year=2024/geography=zcta/state=$fips/times-0.0.1-car-2024-zcta-$fips-0.parquet"
 done
+# HUD: what a modest home rents for in each ZIP code with heat and power, by bedrooms. FHFA: the largest ordinary mortgage in each county
+layer fair_market_rents https://services.arcgis.com/VTyQ9soqVukalItT/ArcGIS/rest/services/HUD_PDR_Small_Area_Fair_Market_Rents/FeatureServer/1 ID,SAFMR_0BR,SAFMR_1BR,SAFMR_2BR,SAFMR_3BR,SAFMR_4BR json & pids+=($!)
+newest loan_limits.csv https://www.fhfa.gov/document/d/cll/fullcountyloanlimitlistYYYY_hera-based_final_flat.csv & pids+=($!)
+# Federal Railroad Administration: where roads cross railways, with the trains a day and where they may not whistle
+fetch railway_crossings.csv "https://data.transportation.gov/resource/m2f8-22s6.csv?\$select=crossingid,latitude,longitude,statename,crossingclosed,crossingtype,crossingpurpose,crossingposition,totaldaylightthrutrains,totalnighttimethrutrains,totalswitchingtrains,whistleban,revisiondate&\$limit=1000000"
+# US Department of Agriculture: the towns where its loans without a down payment are NOT given
+layer rural_ineligible https://rdgdwe.sc.egov.usda.gov/arcgis/rest/services/Eligibility/Eligibility/MapServer/4 OBJECTID & pids+=($!)
+# Medicare: the stars it gives each hospital. The file's address changes with each release and stands in the catalogue
+[ -s hospital_ratings.csv ] || fetch hospital_ratings.csv "$(curl -sS https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/xubh-q36u | grep -o 'https:[^"]*Hospital_General_Information[^"]*\.csv' | tr -d '\\' | head -1)"
 failed=0
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
 
-for file in superfund.json crime_table8.xlsx crime_table10.xlsx pm25_tract_2022.csv fars_accident_{2022,2023,2024}.csv school_results_all_students_{2018,2020}.csv historic_points.done historic_outlines.done; do
+for file in superfund.json crime_table8.xlsx crime_table10.xlsx pm25_tract_2022.csv fars_accident_{2022,2023,2024}.csv school_results_all_students_{2018,2020}.csv historic_points.done historic_outlines.done rural_ineligible.done fair_market_rents.done; do
   [ -e "$file" ] && { [ -s "$file" ] || [[ $file == *.done ]]; } || { echo "FAILED $file is missing" >&2; failed=1; }
 done
 

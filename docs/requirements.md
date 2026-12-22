@@ -25,10 +25,10 @@ IDs such as B5 are items of [the plan](plan.md). When something changes, change 
 | 10 | Raw pages by source and day; landed whole in a VARIANT; one clean shape; one row per home with every source's facts | Done | `db/1_raw.sql`, `db/2_landed.sql`, `db/3_homes.sql` |
 | 11 | Our own reader of many sites, "every source" | Partial: five listing sites and the home records. Zillow, Redfin and 20 others refuse, and are not worked around | `db/sources/` |
 | 12 | One adapter per site, joined by a plain UNION ALL | Done | `db/sources/pages.sql` |
-| 13 | A rich static dataset of the US, many sources in one transformation | Done: questions about places right 86 of 92 times and the other 6 in no open data | `db/static/` |
+| 13 | A rich static dataset of the US, many sources in one transformation | Done: questions about places right 90 of 96 times and the other 6 in no open data | `db/static/` |
 | 14 | It alone answers hard questions about places; tables with aggregates at several levels, distances and tags, asked by ChatGPT | Done | `query_places`, `db/static/5_derive.sql` |
 | 15 | It is "always being included, upgraded", and refreshes by itself | Partial: a weekly job rebuilds it, checks it and keeps it only if every check passes. It has not run yet: it needs a Modal token or alok's Mac. The server does not pick its result up yet, and a new year of a yearly source is found by the loop but taken in by hand | `deploy/refresh_map.py` |
-| 16 | More public datasets for what people ask | Partial: the next ones are ranked, not yet added: rents by ZIP code, railway crossings, loan limits, rural loan areas, hospital ratings | [home-seekers.md](research/home-seekers.md) |
+| 16 | More public datasets for what people ask | Done for the five ranked first: fair rents by ZIP code, railway crossings with quiet zones, mortgage limits, rural loan areas, hospital stars. More are ranked in the research note | [home-seekers.md](research/home-seekers.md) |
 | 17 | `us_address_standardizer` | Partial: set up and tested; matching one home across sites uses our own key | `db/static/standardize.sql`, `db/addresses.sql` |
 | 18 | Never `OR` for either/or: `list_has_any` | Partial: choices among tags and kinds use lists. Other conditions, such as "or not known", still use `OR` in 37 lines | `db/` |
 | 19 | Know how many homes there should be, and say when an answer is short | Done | `db/5_coverage.sql` |

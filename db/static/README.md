@@ -209,6 +209,11 @@ government's noise map if it could be downloaded.
 | OpenFEMA, disaster declarations | disasters by county | Public domain. This product uses the Federal Emergency Management Agency's OpenFEMA API, but is not endorsed by FEMA |
 | US Census Bureau, metro areas 2023, building permits 2025 and state tax collections 2025 | new homes, state taxes | Public domain |
 | US Department of Education, EDFacts 2018-19 and 2019-20, through the Urban Institute's Education Data Portal | school test results, graduation | ODC-By 1.0. Credit: Education Data Portal, Urban Institute |
+| HUD, small area fair market rents, fiscal 2026 | fair rents by bedrooms | Public domain |
+| Federal Housing Finance Agency, conforming loan limits 2027 | largest ordinary mortgage | Public domain |
+| Federal Railroad Administration, crossing inventory | railway crossings, trains a day, quiet zones | Public domain |
+| USDA Rural Development, ineligible areas | where its no-down-payment loans are given | Public domain |
+| Centers for Medicare & Medicaid Services, hospital ratings | stars in a hospital's `detail` | Public domain |
 | OpenTimes 2024 (Dan Snow, from OpenStreetMap; credit required) | drive times between ZIP codes | MIT; roads ODbL |
 | Overture Maps, newest release (2026-12-16 here), places and addresses | restaurants, shops, gyms, daycare and the other places not named above; addresses per ZIP code | CDLA Permissive 2.0 and the address sources' own terms. Credit: Overture Maps Foundation |
 | Overture Maps, newest release (2026-12-16 here), base (OpenStreetMap) | parks, playgrounds, highways, railways, lakes, beaches, buildings, stops the feeds miss | ODbL. Credit: © OpenStreetMap contributors, Overture Maps Foundation |
