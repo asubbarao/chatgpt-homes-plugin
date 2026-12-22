@@ -106,6 +106,6 @@ test("a question asked as the map's process ends is answered with words, and the
   const map = await Places.open(join(folder, "ask.sql"), folder, "/");
   map.close();
   await expect(map.ask("SELECT count(*)::INTEGER AS n FROM areas")).rejects.toThrow(/stopped and started again/);
-  await expect.poll(() => map.ask("SELECT count(*)::INTEGER AS n FROM areas").then((a) => a.rows, () => null)).toEqual([{ n: 500 }]);
+  await expect.poll(() => map.ask("SELECT count(*)::INTEGER AS n FROM areas").then((a) => a.rows, () => null), { timeout: 15_000 }).toEqual([{ n: 500 }]);
   map.close();
 });

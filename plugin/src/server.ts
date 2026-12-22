@@ -21,7 +21,7 @@ function widget() {
   }
   return built;
 }
-const INSTRUCTIONS = `Finds US homes to rent or buy, or with looking_to any, every home on record. Order: when the person names only a city or a ZIP code, search_homes. When they describe a place by what is there or what it is like, or name a whole state, find_areas first, then search_homes with its zip_codes. When they are still choosing where to live, show_areas draws the areas and its button finds the homes. After a search, show_homes with the ids that fit best; the person sees the list, so do not repeat it. Never present not_known as met. Never call the list everything there is. When they change anything, search again with all of it.
+const INSTRUCTIONS = `Finds US homes to rent or buy, or with looking_to any, every home on record. Order: when the person names only a city or a ZIP code, search_homes. When they describe a place by what is there or what it is like, or name a whole state, find_areas first, then search_homes with its zip_codes. When they are still choosing where to live, show_areas draws the areas and its button finds the homes. After a search, show_homes with the ids that fit best and the same search; the person sees the list, so do not repeat it. Never present not_known as met. Never call the list everything there is. When they change anything, search again with all of it.
 find_areas answers from a map of the country and fetches no home, so only homes that can fit are fetched. places: what is close by, such as a public high school of a certain size, several parks, a grocery and a station. facts: the ZIP code as a whole, such as typical rent or home value, property tax, commute, walkability, reported crime, flood and other risks, climate. school_district: a district by name. Say that a fact is typical of the ZIP code, not measured at a home: a low flood figure never makes a home safe, and crime is one figure per police force, so it cannot tell parts of a city apart. Repeat the same places in search_homes as nearby, so that each home's own distance is measured; nearby works for every home with a location, even when no listing mentions the place.
 query_places asks the same map in SQL, for what find_areas cannot put: the most or the least, comparing or counting places, somewhere like one place but cheaper, or cities, counties and neighborhoods in place of ZIP codes. Call describe_places first. When homes are wanted next, have it return zip_code and pass those to search_homes; when the choice of place is the question, pass the best few to show_areas. If find_areas can answer, use find_areas. In its SQL, several wishes at once are list_has_all(tags, [...]) and one or the other is list_has_any(tags, [...]), never OR. Areas also come by metro. Drive times are without traffic. School ranks are from 2018-19 and compare schools within one state only.
 The first answer comes while more homes are loading: show it right away, passing search with the marker to show_homes, and the list fills itself in. Do not search again just to wait. When coverage says partial and nothing is still loading, say in a sentence what is missing.
@@ -173,10 +173,12 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const unknown = result.homes_in_area === 0 && !named, hood = named?.kind === "neighborhood" ? named.found[0]! : undefined;
     const found = unknown ? `The map has no city called ${city} in ${state}, so nothing can be said about homes there. If it is a neighborhood the map has no name for, ask which city it is in and search that city, or call find_areas around a spot in it and search the ZIP codes it returns. If it is a county, call find_areas with county.`
       : result.homes_in_area === 0 && hood ? `The sites list nothing ${asked_for} in those ZIP codes.`
+      : result.homes_in_area === 0 && needsOf(asked).some((n) => n.must_have) && !result.could_not_read.length
+      ? `No home ${asked_for} in ${place} fits${result.still_loading.length ? " so far" : ""}. The sites were asked only for homes that can fit, so there are more without one of the requirements. Say which one you would give up first, most often the price, and offer to search without it; show_homes with no home_ids gives the person a button for each.`
       : result.homes_in_area === 0
       ? `No homes ${asked_for} found in ${place}${looking_to === "any" ? "" : ". Try looking_to any to see every home on record there"}.`
       : result.total_matches === 0
-        ? `None of the ${result.homes_in_area} places read in ${place} fit everything${result.still_loading.length ? " so far" : ""}. if_you_drop lists how many of them fit without each requirement. The sites were asked only for homes that can fit, so there are more without it: search again to see them.`
+        ? `None of the ${result.homes_in_area} places read in ${place} fit everything${result.still_loading.length ? " so far" : ""}. if_you_drop lists how many of them fit without each requirement. The sites were asked only for homes that can fit, so there are more without it: search again to see them.${result.if_you_drop.length ? "" : " Nothing read fits even with one requirement less, so say which one you would give up first, most often the price, and offer to search without it."}`
         : `${result.total_matches} of the ${result.homes_in_area} places read in ${place} fit. Returned the best ${result.homes.length}. A home with a price range is a whole building: say the price depends on the unit. A not_listed home is not on the market as far as we know.`;
     const text = [hood ? `${hood.name} is a neighborhood of ${hood.city}; its ZIP codes ${hood.zip_codes.slice(0, 12).join(", ")} were searched, so some homes lie just outside it.${hood.outline ? "" : " Only its middle is on the map, so these are the ZIP codes within about half a mile of it: say so."}` : "", found,
       result.still_loading.length ? `Still loading: ${result.still_loading.join("; ")}. Pass search with marker ${result.marker} to show_homes and the list adds them as they arrive.` : "",
@@ -228,31 +230,30 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
 
   registerAppTool(server, "show_homes", {
     title: "Show homes",
-    description: "Use this after search_homes, once you have chosen which homes to show. Draws a list with a map in the chat. Pass the same requirements as the search so each home shows how it did, and search if anything was still loading. When nothing fits, call it with no home_ids and with search: it then shows which requirement rules out the most homes. The person can already see the list, so do not repeat it in text; refer to homes by the numbers returned.",
+    description: "Use this after search_homes, once you have chosen which homes to show. Draws a list with a map in the chat. Pass the same requirements as the search so each home shows how it did, and search always: without it the list stops at the homes you name. When nothing fits, call it with no home_ids: it then shows which requirement rules out the most homes. The person can already see the list, so do not repeat it in text; refer to homes by the numbers returned.",
     inputSchema: z.object({
       ...wantsShape, home_ids: z.array(z.string()).max(12).default([]).describe("home_id values from search_homes, best first. Empty only when the search found nothing."),
-      search: z.object({ ...areaShape, marker: z.number() }).optional().describe("The area and looking_to of the search, and the marker it returned. With it the list goes on adding homes while they load."),
+      search: z.object({ ...areaShape, marker: z.number() }).describe("The area and looking_to of the search, exactly as you passed them to search_homes, and the marker it returned. The list goes on adding homes with it."),
     }),
     outputSchema: z.object({ view: z.literal("list"), homes: z.array(line) }),
     annotations: { ...readOnly, openWorldHint: true }, // with no home_ids it searches, and a search reads the listing sites
     _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Drawing the list…", "openai/toolInvocation/invoked": "Homes shown" },
   }, somewhere(async ({ home_ids, search, ...asked }, ctx) => {
-    if (!home_ids.length && !search) return problem("Pass home_ids from search_homes, or search when it found nothing.");
-    const { marker: _, ...where } = search ?? { marker: 0 };
-    const fresh = !home_ids.length && search ? await homes.search(where as Omit<typeof search, "marker">, asked, 12, { signal: ctx.mcpReq.signal }) : null;
+    const { marker: _, ...where } = search;
+    const fresh = !home_ids.length ? await homes.search(where, asked, 12, { signal: ctx.mcpReq.signal }) : null;
     const found = fresh?.homes ?? await homes.byIds(home_ids, asked);
     if (!found.length && !fresh) return problem("Those homes are not on file. Use home_id values from search_homes.");
     const extra = await beside(door, found), missing = Math.max(0, home_ids.length - found.length);
     return {
       structuredContent: { view: "list" as const, homes: lines(found, extra.walks) },
-      _meta: { homes: found, ...extra, needs: needsOf(asked), box: search ? await boxOf(homes, where) : null, if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
+      _meta: { homes: found, ...extra, needs: needsOf(asked), box: await boxOf(homes, where), if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
       content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}. ${words.unpriced(found)}${missing ? ` ${words.count(missing, "id was", "ids were")} not on file.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
     };
   }));
 
   registerAppTool(server, "compare_homes", {
     title: "Compare homes",
-    description: "Use this when someone is choosing between 2 to 4 homes from the results. Draws them side by side on the person's own requirements, what differs first. Pass the same requirements as the search. The person can already see the table, so do not repeat it: say which one you would pick and why.",
+    description: "Use this whenever someone asks to compare homes you have already found, or is choosing between 2 to 4 of them, as in 'compare the first and third': the numbers are those on screen, so take the home_ids from the last show_homes or from what the view says is on screen. Do not search again and do not look on the web first: everything on file is in this answer. Draws them side by side on the person's own requirements, what differs first. Pass the same requirements as the search. The person can already see the table, so do not repeat it: say which one you would pick and why.",
     inputSchema: z.object({ home_ids: homeIds(2, 4), ...wantsShape }),
     outputSchema: z.object({ view: z.literal("compare"), homes: z.array(compared) }),
     annotations: readOnly,
