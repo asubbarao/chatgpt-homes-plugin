@@ -60,3 +60,8 @@ test("the reason of a failure quotes no address", () => {
   expect(reason(new Error("IO Error: could not open https://site.example/austin-tx"))).toBe("IO Error");
   expect(reason(new TypeError("no 78704"))).toBe("TypeError");
 });
+
+test("a call to a tool that does not exist is a failed call, with the code the caller got", async () => {
+  const [line] = await ask({ name: "buy_home", arguments: {} });
+  expect(line).toMatchObject({ event_name: "mcp.tool_call", severity_text: "WARN", "gen_ai.tool.name": "buy_home", outcome: "tool_error", "error.type": expect.stringMatching(/^-32\d{3}$/) });
+});

@@ -34,6 +34,7 @@ There are two kinds of question. **Engineering**: do the data, the tools and the
 | Reliability | What happens when a site fails, refuses or the server restarts? | Other sites carry on; nothing is fetched twice | `plugin/test/engine.test.ts` | Every push |
 | Load | How many people at once before it slows? | p95 and errors at 1, 10 and 50 searches at once, on made-up sites | To build | Before release |
 | Deploy | Is the new version up and answering? | `/health` answers, tools are listed, one saved search works | `contract.test.ts` against the live address, in `ci.yml`. One saved search: `live.mts` | After each deploy; every morning |
+| MCP rules | Is the live server a correct MCP server, and does its page work in ChatGPT? | Checks passed of [MCPJam](https://github.com/MCPJam/inspector): protocol, MCP Apps, ChatGPT on the web and the desktop | the `conformance` job of `evals.yml` | Every morning |
 
 ## Agentic
 
