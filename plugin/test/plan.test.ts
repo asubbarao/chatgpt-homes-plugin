@@ -253,6 +253,25 @@ built("B5 a place given as an address is looked up once, and an address nobody k
   await expect(near("1 Nowhere Road, Austin, TX")).rejects.toThrow(/has no address/);
 });
 
+built("B5 every tool takes a place given as an address, and the view hears where it is", async () => {
+  const load = new Homes(await database(true)), on = await connect(load);
+  await load.query("CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE SELECT 30.2672 AS latitude, -97.7431 AS longitude, p_address AS matched WHERE p_address LIKE '%Congress%'");
+  await list(load, [{ home_id: "rentable:close", latitude: 30.2672, longitude: -97.7431, zip_code: "78701" }, { home_id: "rentable:near", latitude: 30.27, longitude: -97.7431, zip_code: "78701" }]);
+  const home_ids = ["rentable:close", "rentable:near"], where = { city: "Austin", state: "TX", looking_to: "rent" }, near = { address: "600 Congress Ave, Austin, TX", max_miles: 2 }, spot = { latitude: 30.2672, longitude: -97.7431 };
+  const calls = (near: object) => [["search_homes", { ...where, near }], ["show_homes", { home_ids, near, search: { ...where, marker: 0 } }], ["compare_homes", { home_ids, near }]] as const;
+  for (const [name, args] of calls(near)) {
+    const answer = await call(name, args, on);
+    expect(answer.isError, `${name}: ${answer.said}`).toBeFalsy();
+    if (name !== "search_homes") expect(answer._meta, name).toMatchObject({ near: spot });
+  }
+  for (const [name, args] of calls({ ...near, address: "1 Nowhere Road, Austin, TX" })) {
+    const answer = await call(name, args, on);
+    expect(answer.isError, name).toBe(true);
+    expect(answer.said, name).toMatch(/has no address/);
+  }
+  await on.close();
+});
+
 built("B6 minutes become a distance at an ordinary pace, and the answer says that it is an estimate", async () => {
   const load = new Homes(await database(true));
   // 25 minutes by bike is 3.2 miles in a straight line: one home is 2 miles north of the spot, the other 5
@@ -260,6 +279,9 @@ built("B6 minutes become a distance at an ordinary pace, and the answer says tha
   const found = await load.search({ city: "Austin", state: "TX", looking_to: "rent" }, { near: { label: "work", latitude: 30.2672, longitude: -97.7431, max_minutes: 25, by: "bike" } }, 12);
   expect(found.homes.map((h) => h.home_id)).toEqual(["rentable:close"]);
   expect(found.homes[0]!.criteria[0]!.ask).toBe("about 25 min by bike from work (3.2 mi in a straight line)");
+  expect(found.homes[0]!.criteria[0]!.detail).toBe("About 16 min by bike to work");
+  const [far] = await load.byIds(["rentable:far"], { near: { label: "work", latitude: 30.2672, longitude: -97.7431, max_minutes: 25, by: "bike" } });
+  expect(far!.criteria[0]).toMatchObject({ result: "missed", detail: "About 39 min by bike to work" });
 });
 
 built("B3 either feature is enough, and a home that names neither is not known", async () => {

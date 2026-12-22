@@ -72,6 +72,23 @@ test("the list sorts by price, by size and by what was asked to be near, and Cha
   await expect(chat.rows().first()).toContainText(/closest to Downtown/);
 });
 
+test("a place given only as an address is drawn on the map, and homes sort by it", async ({ chat }) => {
+  await chat.open("scene=list&full=1&address");
+  await chat.landed();
+  await expect(chat.view.locator(".target")).toContainText("600 Congress Ave");
+  await chat.view.getByRole("combobox", { name: "Sort" }).selectOption("Nearest to 600 Congress Ave, Austin, TX");
+  await expect(chat.rows().first()).toContainText("Red River Lofts");
+});
+
+test("each home says how long the way to work is, and the open one is joined to it on the map", async ({ chat }) => {
+  await chat.open("scene=list&full=1&minutes");
+  await chat.landed();
+  await expect(chat.rows().first()).toContainText(/About \d+ min by bike to work/);
+  await expect(chat.view.locator(".way line")).toBeHidden();
+  await chat.rows().first().getByRole("button").first().click();
+  await expect(chat.view.locator(".way line")).toBeVisible();
+});
+
 test("anything asked can be given up with a tap, and put back", async ({ chat }) => {
   await chat.open("scene=list");
   await chat.landed();
