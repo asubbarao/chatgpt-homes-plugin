@@ -4,8 +4,7 @@
 CREATE OR REPLACE MACRO xome_homes(p_file) AS TABLE
 WITH pages AS (
   SELECT fetched_at,
-         array_to_string(list_transform(
-           regexp_extract_all(body, 'self\.__next_f\.push\((\[1,"(?:[^"\\]|\\.)*"\])\)', 1), lambda c: c::JSON->>'$[1]'), '') AS stream
+         next_stream(body) AS stream
   FROM read_parquet(p_file)
 ), listings AS (
   SELECT fetched_at, unnest(from_json(regexp_extract(stream,
