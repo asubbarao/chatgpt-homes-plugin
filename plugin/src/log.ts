@@ -57,7 +57,7 @@ export function watch(body: unknown, transport: Transport, client: string | unde
     log("mcp.tool_call", {
       ...about, "gen_ai.tool.name": short(asked.params?.name), outcome: how,
       // The SDK's own refusals, such as input that does not match the schema, are the code they stand for; ours are _OTHER.
-      "error.type": how === "exception" ? kindOf(threw.get(id)) : how === "tool_error" ? (result?.content?.[0]?.text?.startsWith("Input validation error") ? "-32602" : "_OTHER") : undefined,
+      "error.type": how === "exception" ? kindOf(threw.get(id)) : how === "tool_error" ? (answer?.error ? String(answer.error.code) : result?.content?.[0]?.text?.startsWith("Input validation error") ? "-32602" : "_OTHER") : undefined,
       "homes.asked": Object.keys(asked.params?.arguments ?? {}).filter((field) => /^[a-z_]{1,30}$/.test(field)),
       ...(how === "ok" ? numbers(result?.structuredContent) : {}),
     }, how === "exception" ? "ERROR" : how === "tool_error" ? "WARN" : "INFO");
