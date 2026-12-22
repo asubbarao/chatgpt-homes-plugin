@@ -64,7 +64,7 @@ IDs such as B5 are items of [the plan](plan.md). When something changes, change 
 | 34 | Telemetry on every part | Partial: every tool call and every fetch. Missing: the steps inside a search, how many homes a fetch gave, how big an answer was, whether the view drew | [telemetry.md](evaluation/telemetry.md) |
 | 35 | CI/CD, thorough but minimal, industry standard | Partial: every push runs types, lint, tests, the view in a browser, a real server, an audit of dependencies and a scan for secrets. Deploying, daily live checks and the loop start once this is on `main` with a Modal token | `.github/workflows/` |
 | 36 | A review agent and review skills, chosen from gstack, pstack, thermo-nuclear, ponytail and others | Done | `.claude/`, [code-review-tools.md](research/code-review-tools.md) |
-| 37 | All code audited with them; SQL audited; TypeScript and Node "pristine" | Partial: audited, 22 findings; 10 are fixed, among them the four worst in search and the ways the server could crash or hang | [third review](reviews/2026-12-22-third.md) |
+| 37 | All code audited with them; SQL audited; TypeScript and Node "pristine" | Partial: audited, 22 findings; 16 are fixed, among them every one in search and the ways the server could crash or hang | [third review](reviews/2026-12-22-third.md) |
 | 38 | Self-improving: "you should be able to just continually be improving it" | Partial: built, starts once on `main` | [improvement-loop.md](improvement-loop.md) |
 | 39 | Research: OpenAI's pages, MCP Apps and SDK, DuckDB extensions, what people look for, who to follow | Done, renewed 2026-12-22 | [research](research/) |
 | 40 | OpenAI's and Anthropic's skills installed, so that every session is a plugin specialist | Partial: in pull request 1, not merged | |
