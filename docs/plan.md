@@ -178,7 +178,7 @@ Owners are the threads that own the files. "Search" is "Build homes search and f
 | U3 | Check that ChatGPT passes on the view's calls | ChatGPT testing, View | Step 2 of `docs/evaluation/in-chatgpt.md`; test U3 if it doesn't |
 | A2, B1 | Neighborhoods and counties are found, or it says it doesn't know the place | Map, Search | Tests A2, B1, L3 |
 | A1, A7 | The right city for every ZIP code, and its own rent | Map | Tests A1, A7 |
-| D1 | New README, old prototype removed | View | A new reader can say what it is and run it |
+| D1 (built) | New README, old prototype removed | View | A new reader can say what it is and run it |
 
 ### Then: the wow
 
@@ -186,11 +186,11 @@ Owners are the threads that own the files. "Search" is "Build homes search and f
 |---|---|---|---|
 | U4 | Areas drawn on the map | View | Browser check, and a run in ChatGPT |
 | U10, U5, U6 | Photo-led rows, a list that settles, sort and filter | View | Browser checks |
-| U1, U2, U7, U8 | "More like this", numbers, focus, compare | View | Tests U1, U2 and browser checks |
+| U1, U2, U7, U8 (built) | "More like this", numbers, focus, compare | View | Tests U1, U2 and browser checks |
 | B5, B6, U11 | An address, minutes, and both on screen | Search, View | Tests B5, B6 and a browser check |
 | B2, B3, B4, B7 | More kinds of place, either/or, more features | Search | Tests B2, B3, B4, B7 |
 | A3, A4, A5, A6, A8, A9, A10 | Right answers for the cases above | Search | Tests A3 to A10 |
-| L1, L2, L3 | A name of its own, starter prompts that work, neighborhood rule | View | Tests L1, L2, L3 |
+| L1, L2, L3 (built) | A name of its own, starter prompts that work, neighborhood rule | View | Tests L1, L2, L3 |
 | S4, S5, S6 | Planning, fewer tokens, chats that survive sleep | Search, View | Tests S4, S5, S6 |
 
 ### If there is time, or after December 27

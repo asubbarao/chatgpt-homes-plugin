@@ -8,7 +8,7 @@ Everything alok has asked for, in their words where short, with where it stands 
 | # | Requirement | State | Where |
 |---|---|---|---|
 | 1 | A ChatGPT plugin: an MCP server whose tools do the work, skills that tell ChatGPT how to use them, and an app UI shown in the chat | Done, not yet run inside ChatGPT (see 30) | `plugin/src/server.ts`, `plugins/homes/skills/find-homes/SKILL.md`, `plugin/web/widget.ts` |
-| 2 | Packaged like the official examples (openai/plugins figma and notion) | Partial: `.app.json` is missing and `.mcp.json` points at a local address until the server has a public one | `plugins/homes/` |
+| 2 | Packaged like the official examples (openai/plugins figma and notion) | Partial: `.app.json` is missing, as its id comes from registering the app | `plugins/homes/` |
 | 3 | Official TypeScript MCP SDK, DuckDB behind it | Done | `plugin/package.json`, `plugin/src/` |
 | 4 | Finds US homes by any criteria the person needs; not only homes for sale | Done: rent, buy, or every home on record; price, beds, baths, size, year, type, features, near a named place, near kinds of place, and free-text wishes reported as not known rather than dropped | `plugin/src/homes.ts` |
 | 5 | Works in all 50 states | Done: 52 of 52 searches (50 states and DC) returned homes on the live sites | `plugin/test/states.mts` |

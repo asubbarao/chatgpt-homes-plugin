@@ -4,7 +4,7 @@ This is the package ChatGPT installs. It follows the layout of the official exam
 [openai/plugins](https://github.com/openai/plugins) (`plugins/figma`, `plugins/notion`).
 
 - `.codex-plugin/plugin.json`: the manifest. Name, descriptions, starter prompts and icons, and where the skills and the MCP server are.
-- `.mcp.json`: where the plugin's MCP server is. It points at a server on this machine for now; it becomes the public address once the server is hosted. The server needs no sign-in, so there is no `oauth_resource`.
+- `.mcp.json`: where the plugin's MCP server is. It is the hosted server; to work on one of your own, put `http://127.0.0.1:3000/mcp` there. The server needs no sign-in, so there is no `oauth_resource`.
 - `agents/openai.yaml`: how the plugin is named and introduced.
 - `skills/find-homes/`: the skill that tells ChatGPT how to use the tools well.
 - `assets/`: icons.
