@@ -7,3 +7,4 @@ INSTALL shellfs FROM query_farm; LOAD shellfs FROM query_farm;  -- read_blob('cu
 INSTALL tera FROM query_farm;    LOAD tera FROM query_farm;     -- tera_render
 INSTALL httpfs;                  LOAD httpfs;                   -- read_parquet('https://...')
 INSTALL inet;                    LOAD inet;                     -- html_unescape
+INSTALL webbed FROM community;   LOAD webbed;                   -- html_extract_text

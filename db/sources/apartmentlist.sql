@@ -5,8 +5,7 @@
 CREATE OR REPLACE MACRO apartmentlist_homes(p_file) AS TABLE
 WITH pages AS (
   SELECT url, fetched_at, body,
-         array_to_string(list_transform(
-           regexp_extract_all(body, 'self\.__next_f\.push\((\[1,"(?:[^"\\]|\\.)*"\])\)', 1), lambda c: c::JSON->>'$[1]'), '') AS stream
+         next_stream(body) AS stream
   FROM read_parquet(p_file)
 ), units AS (
   SELECT url, fetched_at, e.key AS rental_id, unnest(from_json(e.value, '["JSON"]')) AS u
@@ -20,21 +19,18 @@ WITH pages AS (
         WHERE start <> '')
   ORDER BY rental_id, length(listing::VARCHAR) DESC
 ), cards AS (
-  -- A card starts at its <h3> title. Its amenities may be streamed later, in a hidden <div>, where only
-  -- a script could tell whose they are; so stop at the end of the card's own markup and leave those NULL.
-  SELECT url, regexp_extract(piece, '^[^>]*><a[^>]*href="([^"]+)"', 1) AS path,
-         plain_text(regexp_replace(regexp_extract(piece, '(?s)<a[^>]*>(.*?)</a>', 1), '(?s)<.*', '')) AS building_name,
-         regexp_extract(plain_text(regexp_extract(piece, '<address[^>]*>([^<]*)</address>', 1)),
-           '^(.*), ([^,]+), ([A-Z]{2}) (\d{5})$', ['address', 'city', 'state', 'zip_code']) AS a,
-         plain_text(regexp_extract(regexp_extract(piece, '(?s)^(.*?)(?:<div hidden="" id="S:|<div hidden id="S:|</article>|<article|$)', 1),
-           'Amenities</div><div[^>]*>(?:<div[^>]*>)*([^<]*)', 1)) AS amenities
-  FROM (SELECT url, unnest(string_split(body, '<h3')[2:]) AS piece FROM pages)
-  WHERE path <> ''
-  QUALIFY row_number() OVER (PARTITION BY url, path ORDER BY length(amenities) DESC) = 1
+  SELECT DISTINCT ON (url, path) url, first_text(card, '//h3/a/@href') AS path, plain_text(array_to_string(html_extract_text(card, '//h3/a/text()'), '')) AS building_name,
+         regexp_extract(plain_text(first_text(card, '//address')), '^(.*), ([^,]+), ([A-Z]{2}) (\d{5})$', ['address', 'city', 'state', 'zip_code']) AS a,
+         plain_text(first_text(card, '//div[.="Amenities"]/following-sibling::div[1]')) AS amenities
+  FROM (SELECT url, with_parts(unnest(pieces), parts) AS card
+        FROM (SELECT url, xml_extract_elements(page, '//*[contains(@class, "group/card")]')::VARCHAR[] AS pieces,
+                     list_filter(late_parts(page), lambda p: NOT contains(p, 'group/card')) AS parts  -- not those that hold whole cards, which are pieces already
+              FROM (SELECT url, parse_html(body) AS page FROM pages)))
+  WHERE path <> '' ORDER BY url, path, length(amenities) DESC
 ), photos AS (
   SELECT DISTINCT ON (path) p->>'$.url' AS path, p->>'$.image.url' AS photo_url
   FROM (SELECT unnest(from_json(j, '["JSON"]')) AS p
-        FROM (SELECT unnest(regexp_extract_all(body, '(?s)<script[^>]*application/ld\+json[^>]*>(\[.*?\])</script>', 1)) AS j FROM pages))
+        FROM (SELECT unnest(html_extract_text(body, '//script[@type="application/ld+json"][starts-with(., "[")]')) AS j FROM pages))
 ), landed AS (  -- step one: the unit, its building, its card and its photo, all as the site gives them
   SELECT fetched_at, without_contacts({'unit': u, 'listing': b.listing, 'summary': b.summary, 'photo': ph.photo_url, 'card': {'building_name': c.building_name,
            'address': c.a.address, 'city': c.a.city, 'state': c.a.state, 'zip_code': c.a.zip_code, 'amenities': c.amenities}}::JSON) AS facts
