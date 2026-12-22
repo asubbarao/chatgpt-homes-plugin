@@ -41,7 +41,10 @@ for (const state of states) {
     const said = `${looking_to}, ${target.bedrooms} bd${target.year_built ? `, built ${target.year_built}+` : ""}, near ${near.map((p) => `${p.name} (${p.kind}, ${p.miles} mi)`).join(" and ")}`;
     if (!areas.length) { console.log(`MISS ${state} ${zip.zip_code} | ${said} | find_areas gave no ZIP code`); continue; }
     const { last } = await follow(client, { state, zip_codes: areas, looking_to, must_have, nearby, limit: 25 });
-    const place = last.homes.findIndex((h) => h.home_id === target.home_id || (h.address !== null && h.address === target.address && h.zip_code === target.zip_code));
+    // The same place may be shown by its listing on another site, which writes "1406 East 11th Street" for "1406 E 11th St".
+    const keys = await map.query<{ key: string | null }>("SELECT street_key(a) AS key FROM (SELECT unnest(?::JSON::VARCHAR[]) AS a, generate_subscripts(?::JSON::VARCHAR[], 1) AS n) ORDER BY n",
+      Array(2).fill(JSON.stringify([target.address, ...last.homes.map((h) => h.address)])));
+    const place = last.homes.findIndex((h, i) => h.home_id === target.home_id || (h.address !== null && keys[0]!.key !== null && keys[i + 1]!.key === keys[0]!.key && h.zip_code === target.zip_code));
     if (place >= 0) found += 1;
     console.log(`${place >= 0 ? "HIT " : "MISS"} ${state} ${zip.zip_code} | ${said} | ZIP codes ${areas.join(",")}${inZips ? "" : " (not the home's)"} | ${last.total_matches} fit, ${place >= 0 ? `found at ${place + 1}` : "not in the best 25"} | ${target.address}`);
   } catch (error) { console.log(`FAIL ${state} | ${error}`); }

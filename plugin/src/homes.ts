@@ -53,6 +53,8 @@ export const wantsShape = {
   }).optional().describe("One named place the home should be close to. Straight-line distance. Use a place the person named, never their own location."),
   nearby: z.array(z.object({
     kind: z.enum(KINDS),
+    detail: z.string().optional().describe("As in find_areas: a word its description must contain, e.g. 'high', 'public', 'elementary'."),
+    name: z.string().optional().describe("Words its name must contain, e.g. 'whole foods'."),
     max_miles: z.number().positive().max(5).default(1),
   })).optional().describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance. school is where a school is, not which one a home is assigned to; having no bus_stop on file is weaker evidence than having one."),
   other_wishes: z.array(z.string()).max(10).optional().describe("Anything else they asked for that no other field covers, in their words, e.g. 'quiet street'. Reported as not_known, so nothing they asked for is lost."),
@@ -112,7 +114,7 @@ export const home = z.object({
 });
 export type Home = z.infer<typeof home>;
 
-type Criterion = { ask: string; must_have: boolean; sql: string; values: DuckDBValue[]; nearby?: string };
+type Criterion = { ask: string; must_have: boolean; sql: string; values: DuckDBValue[]; nearby?: number };
 
 const money = (n: number) => `$${n.toLocaleString("en-US")}`;
 
@@ -172,6 +174,10 @@ export function filtersFor(where: Where, { must_have: must }: Wants): Filters {
 
 const MILES = "miles_between(latitude, longitude, ?::DOUBLE, ?::DOUBLE)";
 
+// "public high school", and the asks as db/3_homes.sql numbers them.
+const called = ({ kind, detail, name }: { kind: string; detail?: string; name?: string }) => [name, detail, kind.replaceAll("_", " ")].filter(Boolean).join(" ");
+const nearbyAsks = (asked: Wants) => (asked.nearby ?? []).map(({ kind, detail, name }) => ({ kind: kind as string, detail: detail ?? null, name: name ?? null }));
+
 function criteriaFor(asked: Wants): Criterion[] {
   const near = asked.near;
   return [
@@ -180,9 +186,9 @@ function criteriaFor(asked: Wants): Criterion[] {
       ask: `within ${near.max_miles} mi of ${near.label}`, must_have: true,
       sql: `${MILES} <= ?`, values: [near.latitude, near.longitude, near.max_miles],
     }] : []),
-    ...(asked.nearby ?? []).map(({ kind, max_miles }) => ({
-      ask: `${kind.replaceAll("_", " ")} within ${max_miles} mi`, must_have: true, nearby: kind,
-      sql: "CASE WHEN map_known THEN coalesce(list_filter(nearby, lambda n: n.kind = ?)[1].miles <= ?, false) END", values: [kind, max_miles],
+    ...(asked.nearby ?? []).map((place, i) => ({
+      ask: `${called(place)} within ${place.max_miles} mi`, must_have: true, nearby: i + 1,
+      sql: "CASE WHEN map_known THEN coalesce(list_filter(nearby, lambda n: n.ask = ?)[1].miles <= ?, false) END", values: [i + 1, place.max_miles],
     })),
     ...requirementCriteria(asked.nice_to_have, false),
     ...(asked.other_wishes ?? []).map((ask) => ({ ask, must_have: false, sql: "NULL::BOOLEAN", values: [] })),
@@ -214,7 +220,7 @@ const passes = (criteria: Criterion[], skip?: number) =>
   criteria.flatMap((c, i) => (c.must_have && i !== skip ? [`checks[${i + 1}] IS DISTINCT FROM false`] : [])).join(" AND ") || "true";
 
 function detail(criterion: Criterion, row: Record<string, any>): string | null {
-  const nearest = criterion.nearby && row.nearby.find((n: { kind: string }) => n.kind === criterion.nearby);
+  const nearest = criterion.nearby && row.nearby.find((n: { ask: number }) => n.ask === criterion.nearby);
   return nearest ? `${nearest.name ?? "unnamed"}, ${nearest.miles} mi` : null;
 }
 
@@ -223,7 +229,7 @@ export const placeAsk = z.object({
   kind: z.enum(KINDS),
   detail: z.string().optional().describe("A word the place's description must contain. Schools say public, private or public charter; elementary, middle or high; and their grades, e.g. 'high', 'charter', 'grades 9-12'. Hospitals say general, critical access, children, women, or military or veterans."),
   name: z.string().optional().describe("Words the place's name must contain, e.g. 'montessori', 'whole foods'."),
-  max_miles: z.number().positive().max(5).default(1).describe("How far from where the ZIP code's addresses are the place may be, if it is not in the ZIP code itself."),
+  max_miles: z.number().positive().max(5).default(1).describe("How far from the ZIP code's homes the place may be, if it is not in the ZIP code itself."),
   min_count: z.number().int().min(1).max(50).default(1).describe("How many such places there must be, e.g. 3 for 'several parks'."),
 });
 export type PlaceAsk = z.input<typeof placeAsk>;
@@ -288,7 +294,7 @@ export type Update = Omit<Loading, "first_round"> & {
 // A short stamp of what a home says, so that a list on screen is only sent what changed.
 export const versionOf = (h: Home) => createHash("md5").update(JSON.stringify(h)).digest("base64url").slice(0, 8);
 
-const HOMES_NEAR = "homes_near(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ?::JSON::VARCHAR[], ?::JSON::VARCHAR[])";
+const HOMES_NEAR = "homes_near(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR)[], ?::JSON::VARCHAR[])";
 
 export class Homes {
   // Without a runner, only the homes already in the file are searched.
@@ -312,26 +318,27 @@ export class Homes {
     });
   }
 
-  // The areas a search names: the city or ZIP code itself, or one for each ZIP code find_areas chose, in the city and
-  // state the static layer says it is in.
+  // The areas a search names: the city, or one for each ZIP code, in the city and state the static layer says it is in. A
+  // city the person named with their ZIP code stands.
   private async areas(where: Where): Promise<Area[]> {
-    const { zip_codes, looking_to } = where, city = where.city ?? "";
-    if (!zip_codes?.length) return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
+    const { looking_to } = where, city = where.city ?? "", zip_codes = where.zip_codes?.length ? where.zip_codes : where.zip_code && !city ? [where.zip_code] : [];
+    if (!zip_codes.length) return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
     const known = new Map((await this.query<{ zip_code: string; city: string; state: string }>("FROM zip_places(?::JSON::VARCHAR[])", [JSON.stringify(zip_codes)])).map((z) => [z.zip_code, z]));
     return [...new Set(zip_codes)].map((zip_code) => ({ city: known.get(zip_code)?.city ?? city, state: known.get(zip_code)?.state ?? where.state, zip_code, looking_to }));
   }
 
   // Every home in the areas, best first: the best `limit`, and any already on screen.
   private async rank(areas: Area[], asked: Wants, limit: number, shown: string[] = []) {
-    const criteria = criteriaFor(asked), kinds = [...new Set((asked.nearby ?? []).map((n) => n.kind))];
-    const values: DuckDBValue[] = areas.flatMap((a) => [a.city, a.state, a.zip_code ?? null, JSON.stringify(kinds), null]);
+    const criteria = criteriaFor(asked), asks = nearbyAsks(asked);
+    const values: DuckDBValue[] = areas.flatMap((a) => [a.city, a.state, a.zip_code ?? null, JSON.stringify(asks), null]);
     const status = areas[0]!.looking_to === "any" ? "" : `WHERE status = '${areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale"}'`;
     const checked = checkedHomes(criteria, asked, `(${areas.map(() => `FROM ${HOMES_NEAR} ${status}`).join(" UNION ALL BY NAME ")})`, values);
     const count = (condition: string) => `count(DISTINCT place_id) FILTER (WHERE ${condition})::INTEGER`;
     const musts = criteria.flatMap((c, i) => (c.must_have ? [i] : []));
-    // On the market first, then fewest unknowns, most wishes met, nearest, cheapest. A place shows its best home.
+    // On the market first, then fewest unknowns, most wishes met, nearest, cheapest, and among homes without a price
+    // the closest to the places asked for. A place shows its best home.
     const order = `NOT fits, status = 'not_listed', len(list_filter([${musts.map((i) => `checks[${i + 1}]`).join(", ")}]::BOOLEAN[], lambda c: c IS NULL)),
-      len(list_filter(checks, lambda c: c)) DESC, miles_away NULLS LAST, price_usd NULLS LAST, home_id`;
+      len(list_filter(checks, lambda c: c)) DESC, miles_away NULLS LAST, price_usd NULLS LAST, list_sum(list_transform(nearby, lambda n: n.miles)) NULLS LAST, home_id`;
     // One statement, so the counts and the homes agree even while more homes are landing.
     const [totals] = await this.query(
       `WITH candidates AS MATERIALIZED (SELECT *, ${passes(criteria)} AS fits FROM (${checked.sql})), best AS (
@@ -430,7 +437,7 @@ export class Homes {
     const asks = places.map((p) => ({ kind: p.kind, detail: p.detail ?? null, name: p.name ?? null, max_miles: p.max_miles ?? 1, min_count: p.min_count ?? 1 }));
     const found = await this.query(`FROM areas_for(?::VARCHAR, ?::VARCHAR, ?::DOUBLE, ?::DOUBLE, ?::DOUBLE, ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, max_miles DOUBLE, min_count INTEGER)[]) LIMIT ${limit}`,
       [scope.state ?? null, scope.city ?? null, scope.around?.latitude ?? null, scope.around?.longitude ?? null, scope.around?.within_miles ?? null, JSON.stringify(asks)]);
-    const said = (p: PlaceAsk) => `${p.min_count && p.min_count > 1 ? `${p.min_count}+ ` : ""}${[p.name, p.detail, p.kind.replaceAll("_", " ")].filter(Boolean).join(" ")} in it or within ${p.max_miles ?? 1} mi`;
+    const said = (p: PlaceAsk) => `${p.min_count && p.min_count > 1 ? `${p.min_count}+ ` : ""}${called(p)} in it or within ${p.max_miles ?? 1} mi of it`;
     return {
       zip_codes_fitting: Number(found[0]?.fitting ?? 0), zip_codes_looked_at: Number(found[0]?.looked_at ?? 0),
       areas: found.map(({ fitting: _, looked_at: __, why, ...area }) => area_.parse({ ...area, why: (why as { ask: number }[]).map(({ ask, ...w }) => ({ ...w, ask: said(places[ask - 1]!) })) })),
@@ -439,10 +446,11 @@ export class Homes {
 
   // The homes asked for, in the order asked. An id we do not hold is simply absent.
   async byIds(ids: string[], asked: Wants = {}): Promise<Home[]> {
-    const criteria = criteriaFor(asked), wanted = JSON.stringify(ids);
+    const criteria = criteriaFor(asked), wanted = JSON.stringify(ids), mine = nearbyAsks(asked);
+    const asks = [...mine, ...KINDS.filter((kind) => !mine.some((a) => a.kind === kind && !a.detail && !a.name)).map((kind) => ({ kind, detail: null, name: null }))];
     const areas = await this.query<{ city: string; state: string; zip_code: string | null }>("FROM areas_of(?::JSON::VARCHAR[])", [wanted]);
     const found = new Map((await Promise.all(areas.map(async (a) => {
-      const checked = checkedHomes(criteria, asked, HOMES_NEAR, [a.city, a.state, a.zip_code, JSON.stringify(KINDS), wanted]);
+      const checked = checkedHomes(criteria, asked, HOMES_NEAR, [a.city, a.state, a.zip_code, JSON.stringify(asks), wanted]);
       return this.query(checked.sql, checked.values);
     }))).flat().map((row) => [row.home_id, this.toHome(row, criteria)]));
     return ids.flatMap((id) => found.get(id) ?? []);

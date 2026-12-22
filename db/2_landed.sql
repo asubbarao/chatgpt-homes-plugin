@@ -15,8 +15,10 @@ CREATE TABLE IF NOT EXISTS listings (
   price_usd INTEGER, price_max_usd INTEGER, price_kind VARCHAR CHECK (price_kind IN ('list', 'rent_monthly')),
   price_includes_fees BOOLEAN,  -- true: rent plus required monthly fees; false: base rent
   photo_url VARCHAR, features VARCHAR[],
+  from_nearby BOOLEAN,  -- true: the site showed it under the homes asked for, as one from elsewhere; not in the site's total
   facts VARIANT);  -- all the site said about it, as it said it, but for contacts (db/sources/facts.sql); the columns above are read from it
 ALTER TABLE listings ADD COLUMN IF NOT EXISTS facts VARIANT;  -- a database made before there was one
+ALTER TABLE listings ADD COLUMN IF NOT EXISTS from_nearby BOOLEAN;
 DELETE FROM listings WHERE source NOT IN (SELECT source FROM fetch_sources);  -- of a site that is no longer read
 
 -- Home records, listed or not, one row per address. Filled from db/sources/records.sql, one ZIP code at a time.
