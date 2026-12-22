@@ -8,6 +8,7 @@ description: Use when reviewing DuckDB SQL, macros, views, site adapters in db/s
 Run `cd plugin && npm run review -- sql`, then read for these. Try each suspicion on `database()` from `plugin/test/database.ts`, which has every table and macro without the network. Report as in `review-branch`.
 
 - **NULL.** It means "the source did not say". Look for `NOT IN` over a column that can be NULL, a comparison that turns unknown into false, `concat` hiding a missing part of a key, and a filter in WHERE that undoes a LEFT JOIN.
+- **Either/or.** No `OR` in a query. One of several labels is `list_has_any(tags, [...])`, all of them `list_has_all`, one of several values `IN (...)`. Look also at what tool descriptions and `db/static` dictionary lines teach ChatGPT to write.
 - **Rows multiply.** For every join, what makes the right side unique? Check counts and sums after it.
 - **Same rows, same answer.** Picks (`first`, `any_value`, `LIMIT`) need an ORDER BY that ends in something unique.
 - **Keys.** `street_key`, `city_key`, `building_key` must give one spelling for one place and must not join two different ones. Try an empty string, and one key inside another.

@@ -5,6 +5,7 @@
 // (len(range(100000000))): the worker ends itself when it grows too large, is ended when a question runs too long, and is
 // started again, and the server that holds the homes never notices.
 import { fork, type ChildProcess } from "node:child_process";
+import { existsSync, readFileSync, writeFile } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DuckDBInstance } from "@duckdb/node-api";
@@ -87,29 +88,39 @@ export class Engine {
 
 type Reply = { id: number; answer?: Answer; bad?: string; error?: string } | { ready: Column[] } | { failed: string };
 const MEMORY_MB = Number(process.env.PLACES_PROCESS_MB ?? 1200); // the worker's whole size; DuckDB's own limit is well under it
+const PAGE = 4096;
 
-// The map as the server sees it: the same two things, answered by the worker.
-export class Places {
-  private worker!: ChildProcess;
+// One worker process and the questions waiting on it. It is watched from here, because while DuckDB plans a question the
+// worker's own JavaScript does not run: its size is read from /proc every 25 ms and it is killed past the limit. Where
+// there is no /proc (a Mac in development) only the worker's own check and the deadline remain.
+class Worker {
+  private child!: ChildProcess;
   private starting?: Promise<void>;
   private asked = 0;
   private readonly waiting = new Map<number, { answer: (a: Answer) => void; fail: (e: Error) => void }>();
   dictionary: Column[] = [];
-  private constructor(private readonly args: string[]) {}
+  peak = 0; // the largest any worker of this one has been seen, in bytes
+  constructor(private readonly args: string[]) {}
 
-  static async open(ask = "db/static/ask.sql", folder = "db/static/data/ask", root = "."): Promise<Places> {
-    const places = new Places([ask, folder, root]);
-    await places.start();
-    return places;
-  }
-
-  private start(): Promise<void> {
+  start(): Promise<void> {
     return this.starting ??= new Promise<void>((ready, failed) => {
       const here = fileURLToPath(import.meta.url), file = here.replace(/query\.(ts|js)$/, "query-worker.$1");
       // Under tsx the worker inherits its loader; anything else that runs TypeScript directly (the tests) is given it.
       const execArgv = here.endsWith(".ts") && !process.execArgv.some((a) => a.includes("tsx")) ? ["--import", "tsx"] : process.execArgv;
-      const worker = this.worker = fork(file, this.args, { execArgv, env: { ...process.env, PLACES_PROCESS_MB: String(MEMORY_MB) }, stdio: ["ignore", "inherit", "inherit", "ipc"] });
-      worker.on("message", (reply: Reply) => {
+      const child = this.child = fork(file, this.args, { execArgv, env: { ...process.env, PLACES_PROCESS_MB: String(MEMORY_MB) }, stdio: ["ignore", "inherit", "inherit", "ipc"] });
+      const proc = `/proc/${child.pid}`;
+      if (existsSync(proc)) {
+        writeFile(`${proc}/oom_score_adj`, "1000", () => {}); // if the system runs short all the same, this is what it ends first
+        const watch = setInterval(() => {
+          try {
+            const size = Number(readFileSync(`${proc}/statm`, "utf8").split(" ")[1]) * PAGE;
+            this.peak = Math.max(this.peak, size);
+            if (size > MEMORY_MB * 1e6) child.kill("SIGKILL");
+          } catch { clearInterval(watch); }
+        }, 25);
+        child.once("exit", () => clearInterval(watch));
+      }
+      child.on("message", (reply: Reply) => {
         if ("ready" in reply) { this.dictionary = reply.ready; return ready(); }
         if ("failed" in reply) return failed(new Error(reply.failed));
         const asker = this.waiting.get(reply.id);
@@ -117,9 +128,9 @@ export class Places {
         if (reply.answer) asker?.answer(reply.answer);
         else asker?.fail(reply.bad !== undefined ? new BadQuery(reply.bad) : new Error(reply.error));
       });
-      worker.once("exit", (code) => {
-        if (this.worker === worker) this.starting = undefined; // the next question starts another
-        failed(new Error(`the map's process ended (${code}) before it was ready`));
+      child.once("exit", (code, signal) => {
+        if (this.child === child) this.starting = undefined; // the next question starts another
+        failed(new Error(`the map's process ended (${code ?? signal}) before it was ready`));
         for (const [id, asker] of this.waiting) {
           this.waiting.delete(id);
           asker.fail(new BadQuery("The map was stopped and started again, because a question needed more memory or time than it allows. Ask again; select fewer rows or columns, or aggregate."));
@@ -130,14 +141,31 @@ export class Places {
 
   async ask(sql: string): Promise<Answer> {
     await this.start();
-    const id = ++this.asked, worker = this.worker;
+    const id = ++this.asked, child = this.child;
     return new Promise<Answer>((answer, fail) => {
       // The worker stops a long question itself; if it cannot even do that, it is ended from here.
-      const late = setTimeout(() => worker.kill("SIGKILL"), (SECONDS + 5) * 1000);
+      const late = setTimeout(() => child.kill("SIGKILL"), (SECONDS + 5) * 1000);
       this.waiting.set(id, { answer: (a) => { clearTimeout(late); answer(a); }, fail: (e) => { clearTimeout(late); fail(e); } });
-      worker.send({ id, sql });
+      child.send({ id, sql });
     });
   }
 
-  close() { this.worker.kill(); }
+  close() { this.child.kill(); }
+}
+
+// The map as the server sees it. It may be opened more than once: each opening is a process of its own with its own limit,
+// which is how the server keeps its own fixed questions (what is a walk from a home) apart from the ones ChatGPT writes.
+export class Places {
+  private constructor(private readonly worker: Worker) {}
+
+  static async open(ask = "db/static/ask.sql", folder = "db/static/data/ask", root = "."): Promise<Places> {
+    const places = new Places(new Worker([ask, folder, root]));
+    await places.worker.start();
+    return places;
+  }
+
+  get dictionary(): Column[] { return this.worker.dictionary; }
+  get peak(): number { return this.worker.peak; }
+  ask(sql: string): Promise<Answer> { return this.worker.ask(sql); }
+  close() { this.worker.close(); }
 }
