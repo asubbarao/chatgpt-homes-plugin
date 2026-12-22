@@ -21,7 +21,8 @@ if (!process.env.UV_THREADPOOL_SIZE) console.warn("UV_THREADPOOL_SIZE is not set
 // READ_SITES=no answers from the homes already saved, for work without the network.
 const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", process.env.READ_SITES !== "no");
 // The map's own tables, for ChatGPT to query: there once the static data has been derived (db/static/ask.sql).
-const places = existsSync("db/static/ask.sql") ? await Places.open() : undefined;
+// Opened twice, each a process of its own: what is outside a home's door never waits behind ChatGPT's questions, nor ends with one.
+const [places, door] = existsSync("db/static/ask.sql") ? await Promise.all([Places.open(), Places.open()]) : [];
 
 const app = createMcpExpressApp({ host, allowedHosts, allowedOrigins });
 // MCP_PATH makes the address hard to guess while the server runs on somebody's own computer: it has no sign-in.
@@ -29,7 +30,7 @@ const path = process.env.MCP_PATH ?? "/mcp";
 app.post(path, async (req, res) => {
   const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   const watched = watch(req.body, transport, req.get("user-agent")?.split(/[/ ]/)[0]);
-  const server = createServer(homes, watched.threw, places);
+  const server = createServer(homes, watched.threw, places, door);
   res.on("close", () => { watched.left(); void transport.close(); void server.close(); });
   try {
     await server.connect(transport);
