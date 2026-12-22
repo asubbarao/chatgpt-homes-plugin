@@ -93,6 +93,19 @@ export function fit(h: Home, leaveOut: string[] = []) {
   const telling = checks.filter((c) => !(h.price_note && isBudget(c)) && (c.result !== "met" || c.detail || c.ask.startsWith("within "))).sort((a, b) => ORDER[a.result] - ORDER[b.result]);
   return { telling, all: every, text: !checks.length ? "" : every && met > 1 ? `Fits all ${met}` : `Fits ${met} of ${checks.length}` };
 }
+// What a home is ahead in among those on the list, at most two things: the one line on why to look at it first.
+export function why(h: Home, homes: Home[], near?: string): string {
+  if (homes.length < 3) return "";
+  const alone = (of: (h: Home) => number | null) => { const mine = of(h); return mine !== null && homes.every((o) => o === h || (of(o) ?? Infinity) > mine); };
+  const one = homes.every((o) => o.price_kind === h.price_kind), sure = (h.price_max_usd ?? h.price_usd) === h.price_usd && !h.price_note;
+  const plain = (o: Home) => (one && sure && !o.price_note ? o.price_usd : null); // a building counts from its cheapest home
+  const full = (o: Home) => o.criteria.length > 1 && o.criteria.every((c) => c.result === "met"), measured = (i: number) => (o: Home) => { const far = / ([\d.]+) mi$/.exec(o.criteria[i]?.detail ?? ""); return far ? Number(far[1]) : null; };
+  const kinds = h.criteria.flatMap((c, i) => { const what = /^(.+) within [\d.]+ mi$/.exec(c.ask)?.[1]; return what && alone(measured(i)) ? [`the closest to a ${what}`] : []; });
+  return list([
+    full(h) && homes.filter(full).length === 1 && "the only one that fits everything", alone(plain) && "the lowest price here", near && alone((o) => o.miles_away) && `the closest to ${near}`, ...kinds,
+    alone((o) => (o.sqft === null || (o.sqft_max ?? o.sqft) !== o.sqft ? null : -o.sqft)) && "the largest", alone((o) => (o.year_built === null ? null : -o.year_built)) && "the newest building",
+  ].filter((s): s is string => Boolean(s)).slice(0, 2));
+}
 export const list = (words: string[]) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 
 // ---- areas

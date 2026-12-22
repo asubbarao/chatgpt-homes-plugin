@@ -223,20 +223,23 @@ function criteriaFor(asked: Wants): Criterion[] {
   ];
 }
 
-// The same search with one requirement given up, for the view to run when the person says so.
-export function without(asked: Wants, ask: string): Wants | undefined {
-  const must = asked.must_have ?? {}, nearby = asked.nearby ?? [];
-  const fewer: Wants[] = [
-    ...Object.entries(must).flatMap(([key, value]) => [
-      ...(Array.isArray(value) && value.length > 1 ? value.map((one) => ({ ...must, [key]: value.filter((other) => other !== one) })) : []),
-      Object.fromEntries(Object.entries(must).filter(([other]) => other !== key)),
-    ]).map((must_have) => ({ ...asked, must_have }) as Wants),
+// The same search with one thing given up, for the view to run when the person says so.
+export function without(asked: Wants, ask: string, must_have = true): Wants | undefined {
+  const { must_have: must = {}, nice_to_have: nice = {}, nearby = [], other_wishes: wishes = [] } = asked;
+  const fewerOf = (of: Record<string, unknown>) => Object.entries(of).flatMap(([key, value]) => [
+    ...(Array.isArray(value) && value.length > 1 ? value.map((one) => ({ ...of, [key]: value.filter((other) => other !== one) })) : []),
+    Object.fromEntries(Object.entries(of).filter(([other]) => other !== key)),
+  ]);
+  const fewer = [
+    ...fewerOf(must).map((must_have) => ({ ...asked, must_have })), ...fewerOf(nice).map((nice_to_have) => ({ ...asked, nice_to_have })),
     { ...asked, near: undefined },
-    ...nearby.map((_, i) => ({ ...asked, nearby: nearby.filter((_, other) => other !== i) })),
-  ];
-  const asks = (wants: Wants) => criteriaFor(wants).filter((c) => c.must_have).map((c) => c.ask), all = asks(asked);
-  return fewer.find((wants) => { const left = asks(wants); return left.length === all.length - 1 && left.filter((a) => a === ask).length < all.filter((a) => a === ask).length; });
+    ...nearby.map((_, i) => ({ ...asked, nearby: nearby.filter((_, other) => other !== i) })), ...wishes.map((_, i) => ({ ...asked, other_wishes: wishes.filter((_, other) => other !== i) })),
+  ] as Wants[];
+  const asks = (wants: Wants) => criteriaFor(wants).map((c) => `${c.must_have} ${c.ask}`), all = asks(asked), one = `${must_have} ${ask}`;
+  return fewer.find((wants) => { const left = asks(wants); return left.length === all.length - 1 && left.filter((a) => a === one).length < all.filter((a) => a === one).length; });
 }
+// Everything asked, each with the search that is left without it.
+export const needsOf = (asked: Wants) => criteriaFor(asked).map((c) => ({ ask: c.ask, must_have: c.must_have, wants: without(asked, c.ask, c.must_have) }));
 
 // One row per home with `checks`, a list of true / false / NULL in the order of `criteria`.
 function checkedHomes(criteria: Criterion[], asked: Wants, from: string, fromValues: DuckDBValue[]) {

@@ -616,3 +616,12 @@ test("what is outside a door comes from the map, nearest first, and is said in a
   expect(words.outside([step("grocery", 0.8)])).toBe("Not much on foot: the nearest is groceries, within a mile.");
   expect(words.outside([])).toBe("");
 });
+
+test("each thing asked comes with the search that is left without it, wishes too", () => {
+  const asked = { must_have: { min_bedrooms: 2, features: ["pets_allowed", "garage"] }, nice_to_have: { features: ["garage"] }, nearby: [{ kind: "park", max_miles: 1 }], other_wishes: ["quiet"] } as Wants;
+  const left = Object.fromEntries(needsOf(asked).map((n) => [`${n.must_have ? "must" : "nice"} ${n.ask}`, n.wants]));
+  expect(Object.keys(left)).toHaveLength(6);
+  expect(left["must garage"]).toEqual({ ...asked, must_have: { min_bedrooms: 2, features: ["pets_allowed"] } });
+  expect(left["nice garage"]).toEqual({ ...asked, nice_to_have: {} });
+  expect(left["nice quiet"]).toEqual({ ...asked, other_wishes: [] });
+});

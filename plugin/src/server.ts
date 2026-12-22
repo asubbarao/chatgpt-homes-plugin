@@ -8,7 +8,7 @@ import { areasOf, type Area } from "./areas.js";
 import { boxOf, box, placesIn } from "./places.js";
 import { noteThrows } from "./log.js";
 import * as words from "./words.js";
-import { NoPlace, areaFound, areaShape, coverageShape, factAsk, home, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
+import { NoPlace, areaFound, areaShape, coverageShape, factAsk, home, needsOf, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
 import { BadQuery, MOST_ROWS, type Places } from "./query.js";
 import { walks, type Step } from "./walk.js";
 
@@ -179,7 +179,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       result.could_not_read.length ? `Could not read: ${result.could_not_read.join("; ")}.` : "",
       "Home records: RealEstateDataset.com, CC BY-NC 4.0.",
       asked.nearby?.length ? "Nearby places: © OpenStreetMap contributors, Overture Maps Foundation, and US public data." : ""].filter(Boolean).join(" ");
-    return { structuredContent: result, _meta: { if_you_drop: drops(result.if_you_drop, asked), walks: await walks(door, result.homes) }, content: [{ type: "text", text }] };
+    return { structuredContent: result, _meta: { needs: needsOf(asked), if_you_drop: drops(result.if_you_drop, asked), walks: await walks(door, result.homes) }, content: [{ type: "text", text }] };
   }));
 
   server.registerTool("find_areas", {
@@ -239,7 +239,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const extra = await beside(door, found), missing = Math.max(0, home_ids.length - found.length);
     return {
       structuredContent: { view: "list" as const, homes: lines(found, extra.walks) },
-      _meta: { homes: found, ...extra, box: search ? await boxOf(homes, where) : null, if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
+      _meta: { homes: found, ...extra, needs: needsOf(asked), box: search ? await boxOf(homes, where) : null, if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
       content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}. ${words.unpriced(found)}${missing ? ` ${words.count(missing, "id was", "ids were")} not on file.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
     };
   }));

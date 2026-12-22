@@ -185,7 +185,7 @@ Owners are the threads that own the files. "Search" is "Build homes search and f
 | Item | Work | Owner | Built when |
 |---|---|---|---|
 | U4 (built) | Areas drawn on the map | View | Browser check, and a run in ChatGPT |
-| U10, U5, U6 | Photo-led rows, a list that settles, sort and filter | View | Browser checks |
+| U10, U5, U6 (built) | Photo-led rows, a list that settles, sort and filter | View | Browser checks |
 | U1, U2, U7, U8 (built) | "More like this", numbers, focus, compare | View | Tests U1, U2 and browser checks |
 | B5, B6, U11 | An address, minutes, and both on screen | Search, View | Tests B5, B6 and a browser check |
 | B2, B3, B4, B7 | More kinds of place, either/or, more features | Search | Tests B2, B3, B4, B7 |

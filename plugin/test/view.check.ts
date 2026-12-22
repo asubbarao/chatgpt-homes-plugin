@@ -45,6 +45,44 @@ test("the list fills itself in, and a home keeps its number and place while othe
   expect(numbers).toEqual(numbers.map((_, i) => `Home ${i + 1}`));
 });
 
+test("better homes that land later wait below until the person sorts again, and every home keeps its number", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  const names = () => chat.rows().locator(".name").allTextContents(), before = await names();
+  await expect(chat.view.getByText(/^\d+ better match(es)? arrived below\.$/)).toBeVisible();
+  await chat.button("Sort again").click();
+  await expect(chat.button("Sort again")).toHaveCount(0);
+  const after = await names(), numbers = await chat.rows().locator(".num").allTextContents();
+  expect(after).not.toEqual(before);
+  expect(numbers).toEqual(after.map((name) => `Home ${before.indexOf(name) + 1}`));
+});
+
+test("the list sorts by price, by size and by what was asked to be near, and ChatGPT is told the order", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  const sort = chat.view.getByRole("combobox", { name: "Sort" }), prices = async () => (await chat.rows().locator(".price").allTextContents()).map((t) => Number(/\$([\d,]+)/.exec(t)![1]!.replace(",", "")));
+  await sort.selectOption("Lowest price");
+  const cheapest = await prices();
+  expect(cheapest).toEqual(cheapest.toSorted((a, b) => a - b));
+  await sort.selectOption("Nearest to Downtown");
+  await expect(chat.rows().first()).toContainText("Red River Lofts");
+  await expect.poll(() => chat.onScreen()).toMatch(/fit\.[^\n]*\n\d+\. Red River Lofts/);
+  await expect(chat.rows().first()).toContainText(/closest to Downtown/);
+});
+
+test("anything asked can be given up with a tap, and put back", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await chat.view.getByText("What you asked for").click();
+  await chat.button(/^Pets allowed: give it up/).click();
+  await expect(chat.view.getByText("Searched without: pets allowed.")).toBeVisible();
+  await expect.poll(() => chat.onScreen()).toContain("the person gave up: pets allowed.");
+  await chat.button(/^Pets allowed: put it back/).click();
+  await chat.landed();
+  await expect(chat.view.getByText("Searched without: pets allowed.")).toHaveCount(0);
+  await expect(chat.button(/^Pets allowed: give it up/)).toBeVisible();
+});
+
 test("areas are drawn on a map, each leads to its homes with everything asked, and back", async ({ chat }) => {
   await chat.open("scene=areas&rent");
   await expect(chat.heading("5 areas to look at")).toBeVisible();
