@@ -31,8 +31,9 @@ WITH pages AS (
          city_key(array_to_string(city_part, ' ')) = city_key(asked_city) AS in_asked_city, in_asked_city AND len(words) = city_words AS no_street,
          no_street AND regexp_matches(name, '^\d+(-\d+)?[A-Za-z]?\s+\S') AS name_is_street,
          rent_per_room OR is_room(name) AS per_room
-  FROM (SELECT *, regexp_extract(full_address, ', ([A-Z]{2})$', 1) AS st, len(string_split(asked_city, ' ')) AS city_words,
-               string_split(regexp_replace(full_address, ', [A-Z]{2}$', ''), ' ') AS words
+  FROM (SELECT *, regexp_extract(full_address, ', ([A-Z]{2})$', 1) AS st, string_split(regexp_replace(full_address, ', [A-Z]{2}$', ''), ' ') AS words,
+               -- as many last words as make the city, however it is spelled: asked for 'New York City' the card says 'New York', for 'Winston Salem' 'Winston-Salem'
+               coalesce(list_first(list_filter(range(1, 6), lambda n: n <= len(words) AND city_key(array_to_string(words[-n:], ' ')) = city_key(asked_city))), len(string_split(asked_city, ' '))) AS city_words
         FROM (SELECT *, facts->>'$.listing_id' AS listing_id, {'path': facts->>'$.link.path', 'name': facts->>'$.link.name'} AS n, facts->>'$.full_address' AS full_address,
                      {'low': facts->>'$.rent.low', 'high': facts->>'$.rent.high'} AS p, (facts->>'$.rent_per_room')::BOOLEAN AS rent_per_room, facts->>'$.beds' AS beds, facts->>'$.photo' AS photo,
                      from_json(facts->'$.keywords', '["VARCHAR"]') AS keywords FROM landed))
