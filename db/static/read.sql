@@ -30,8 +30,9 @@ CREATE OR REPLACE VIEW static_named_neighborhoods AS SELECT name, city_key AS na
 -- The neighborhoods of a name in a state, and in a city if that is known: neighborhoods_called('Capitol Hill', 'WA', NULL).
 -- More than one row: several cities have one of that name, so ask which.
 CREATE OR REPLACE MACRO neighborhoods_called(p_name, p_state, p_city) AS TABLE
-SELECT * FROM static_named_neighborhoods WHERE state = upper(p_state) AND (name_key = city_key(p_name) OR list_contains(also_called, city_key(p_name)))
-  AND (p_city IS NULL OR city_key(city) = city_key(p_city) OR list_contains([city_key(p) FOR p IN parts], city_key(p_city)));
+SELECT * FROM static_named_neighborhoods
+WHERE state = upper(p_state) AND list_contains(list_prepend(name_key, also_called), city_key(p_name))
+  AND CASE WHEN p_city IS NULL THEN true ELSE list_contains([city_key(p) FOR p IN list_prepend(city, parts)], city_key(p_city)) END;
 -- These have a shape column (GEOMETRY). Turning it into a map needs the spatial extension: ST_AsGeoJSON(shape).
 CREATE OR REPLACE VIEW static_zip_shapes AS SELECT zip_code, state, shape FROM static_us WHERE kind = 'zip' AND shape IS NOT NULL;
 CREATE OR REPLACE VIEW static_places AS SELECT geo_id[10:] AS place_id, name AS city, city_key, state, latitude, longitude, homes, shape FROM static_us WHERE kind = 'city';

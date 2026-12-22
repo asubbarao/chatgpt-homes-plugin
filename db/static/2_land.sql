@@ -88,12 +88,14 @@ CREATE OR REPLACE TEMP TABLE flood AS SELECT * REPLACE (ST_ReducePrecision(CASE 
 COPY (SELECT FLD_ZONE, ZONE_SUBTY, geom FROM flood WHERE NOT ST_IsEmpty(geom)) TO 'data/static/landed/flood' (FORMAT parquet, COMPRESSION zstd, PER_THREAD_OUTPUT, OVERWRITE_OR_IGNORE);
 DROP TABLE areas; DROP TABLE simple; DROP TABLE flood;
 
--- Crimes reported to the police in 2025. The digits behind some names are the numbers of footnotes.
+-- Crimes reported to the police in the newest year there is, which stands in the title. The digits behind some names are the numbers of footnotes.
 INSTALL excel; LOAD excel;
-COPY (SELECT regexp_replace(A, '\d+$', '') AS state, regexp_replace(B, '\d+$', '') AS city, 2025 AS year, C::DOUBLE::BIGINT AS population, D::DOUBLE::BIGINT AS violent_crime, E::DOUBLE::BIGINT AS murder, F::DOUBLE::BIGINT AS rape, G::DOUBLE::BIGINT AS robbery,
+CREATE OR REPLACE TEMP MACRO crime_year(file) AS (SELECT coalesce(max(TRY_CAST(regexp_extract(A, '\b(20\d\d)\b', 1) AS INTEGER)), error('no year in the title of ' || file)) FROM read_xlsx(getvariable('raw') || file, header = false, all_varchar = true, range = 'A1:A4', stop_at_empty = false));
+SELECT CASE WHEN crime_year('crime_table8.xlsx') <> crime_year('crime_table10.xlsx') THEN error('the crimes of cities and counties are of two different years') END;
+COPY (SELECT regexp_replace(A, '\d+$', '') AS state, regexp_replace(B, '\d+$', '') AS city, crime_year('crime_table8.xlsx') AS year, C::DOUBLE::BIGINT AS population, D::DOUBLE::BIGINT AS violent_crime, E::DOUBLE::BIGINT AS murder, F::DOUBLE::BIGINT AS rape, G::DOUBLE::BIGINT AS robbery,
         H::DOUBLE::BIGINT AS aggravated_assault, I::DOUBLE::BIGINT AS property_crime, J::DOUBLE::BIGINT AS burglary, K::DOUBLE::BIGINT AS larceny_theft, L::DOUBLE::BIGINT AS motor_vehicle_theft, M::DOUBLE::BIGINT AS arson
       FROM read_xlsx(getvariable('raw') || 'crime_table8.xlsx', header = false, all_varchar = true, range = 'A5:M9000', stop_at_empty = false) WHERE B IS NOT NULL) TO 'data/static/landed/crime_city.parquet' (FORMAT parquet, COMPRESSION zstd);
-COPY (SELECT regexp_replace(A, '\d+$', '') AS state, B AS county_type, regexp_replace(C, '\d+$', '') AS county, 2025 AS year, D::DOUBLE::BIGINT AS violent_crime, E::DOUBLE::BIGINT AS murder, F::DOUBLE::BIGINT AS rape, G::DOUBLE::BIGINT AS robbery,
+COPY (SELECT regexp_replace(A, '\d+$', '') AS state, B AS county_type, regexp_replace(C, '\d+$', '') AS county, crime_year('crime_table10.xlsx') AS year, D::DOUBLE::BIGINT AS violent_crime, E::DOUBLE::BIGINT AS murder, F::DOUBLE::BIGINT AS rape, G::DOUBLE::BIGINT AS robbery,
         H::DOUBLE::BIGINT AS aggravated_assault, I::DOUBLE::BIGINT AS property_crime, J::DOUBLE::BIGINT AS burglary, K::DOUBLE::BIGINT AS larceny_theft, L::DOUBLE::BIGINT AS motor_vehicle_theft, M::DOUBLE::BIGINT AS arson
       FROM read_xlsx(getvariable('raw') || 'crime_table10.xlsx', header = false, all_varchar = true, range = 'A6:M2560', stop_at_empty = false) WHERE C IS NOT NULL) TO 'data/static/landed/crime_county.parquet' (FORMAT parquet, COMPRESSION zstd);
 
@@ -159,3 +161,14 @@ COPY (SELECT lpad(ncessch, 12, '0') AS NCESSCH, year::INTEGER AS year, read_test
 -- Of those who began a high school, how many percent finished in four years (2019-20).
 COPY (SELECT lpad(ncessch, 12, '0') AS NCESSCH, any_value(round(grad_rate_midpt::DOUBLE))::UTINYINT AS graduation_percent FROM read_csv(getvariable('raw') || 'school_graduation_2019.csv', header = true, all_varchar = true)
       WHERE race = '99' AND lep = '99' AND homeless = '99' AND disability = '99' AND econ_disadvantaged = '99' AND foster_care = '99' AND grad_rate_midpt::DOUBLE >= 0 GROUP BY ALL) TO 'data/static/landed/school_graduation.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- The National Register of Historic Places, one row for each number: districts by their middle, and everything else.
+CREATE OR REPLACE TEMP TABLE historic AS
+SELECT NRIS_Refnum AS reference_number, any_value(RESNAME) AS name, any_value(lower(ResType)) AS category, avg(ST_Y(ST_Centroid(geom))) AS latitude, avg(ST_X(ST_Centroid(geom))) AS longitude
+FROM (SELECT unnest(f.properties), ST_GeomFromGeoJSON(f.geometry) AS geom
+      FROM (SELECT unnest(features) AS f FROM read_json(getvariable('raw') || 'historic_*.geojson', columns = {'features': 'STRUCT(geometry JSON, properties STRUCT(NRIS_Refnum VARCHAR, RESNAME VARCHAR, ResType VARCHAR))[]'}, format = 'unstructured', maximum_object_size = 500000000)) WHERE f.geometry IS NOT NULL)
+WHERE geom IS NOT NULL AND NRIS_Refnum IS NOT NULL GROUP BY NRIS_Refnum;
+COPY (SELECT name, reference_number, category, latitude, longitude FROM historic WHERE category IS DISTINCT FROM 'district') TO 'data/static/landed/historic_places.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT name, reference_number, latitude, longitude FROM historic WHERE category = 'district') TO 'data/static/landed/historic_districts.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- Minutes by car between ZIP codes, up to an hour and a half.
+COPY (SELECT origin_id AS origin, destination_id AS destination, round(min(duration_sec) / 60)::USMALLINT AS minutes FROM read_parquet(getvariable('raw') || 'drive_times/*.parquet') WHERE duration_sec <= 5400 GROUP BY ALL) TO 'data/static/landed/drive_times.parquet' (FORMAT parquet, COMPRESSION zstd);

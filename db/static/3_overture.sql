@@ -2,7 +2,10 @@
 -- features and columns the later steps read. About ten minutes on a fast line. Run from the repo folder.
 .read db/static/0_setup.sql
 SET threads = 24;  -- the scans wait for many small reads over the network, not for the processor
-SET VARIABLE overture = 's3://overturemaps-us-west-2/release/2026-12-16.0/';  -- a release stays online for about two months
+-- The newest release: one stays online for about two months.
+SET VARIABLE overture = (SELECT 's3://overturemaps-us-west-2/release/' || max(release) || '/' FROM (
+  SELECT unnest(regexp_extract_all(content, 'release/([0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+)/', 1)) AS release FROM read_text('https://overturemaps-us-west-2.s3.amazonaws.com/?delimiter=/&prefix=release/')));
+SELECT coalesce(getvariable('overture'), error('Overture Maps lists no release')) AS taken_from;
 -- A box around the 50 states. It also holds parts of Canada, Mexico and the Caribbean; step 4 drops what is in no US county.
 CREATE OR REPLACE TEMP MACRO us_box(b) AS b.xmin BETWEEN -180 AND -66 AND b.ymin BETWEEN 18 AND 72;
 
