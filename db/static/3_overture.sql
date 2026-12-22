@@ -6,12 +6,17 @@ SET VARIABLE overture = 's3://overturemaps-us-west-2/release/2026-12-16.0/';  --
 -- A box around the 50 states. It also holds parts of Canada, Mexico and the Caribbean; step 4 drops what is in no US county.
 CREATE OR REPLACE TEMP MACRO us_box(b) AS b.xmin BETWEEN -180 AND -66 AND b.ymin BETWEEN 18 AND 72;
 
--- Pharmacies and libraries.
+-- Pharmacies, libraries and the other places people like to have near. Not places of worship: which ones are near a home
+-- is not something to choose homes by on a person's behalf.
 COPY (
   SELECT id, taxonomy."primary" AS category, names."primary" AS name, confidence, (bbox.xmin + bbox.xmax) / 2 AS longitude, (bbox.ymin + bbox.ymax) / 2 AS latitude
   FROM read_parquet(getvariable('overture') || 'theme=places/type=place/*.parquet')
   WHERE us_box(bbox) AND addresses[1].country = 'US' AND confidence >= 0.7 AND operating_status IS DISTINCT FROM 'permanently_closed'
-    AND taxonomy."primary" IN ('pharmacy', 'library')
+    AND (taxonomy."primary" IN ('pharmacy', 'library', 'coffee_shop', 'cafe', 'bakery', 'bar', 'pub', 'gastropub', 'brewery', 'cocktail_bar', 'gym', 'sport_or_fitness_facility', 'yoga_studio', 'rock_climbing_gym',
+                                 'preschool', 'day_care_preschool', 'child_care_and_day_care', 'urgent_care_clinic', 'emergency_department', 'emergency_or_urgent_care_facility', 'veterinarian', 'farmers_market',
+                                 'movie_theater', 'theatre_venue', 'music_venue', 'museum', 'history_museum', 'art_museum', 'science_museum', 'childrens_museum', 'zoo', 'aquarium', 'stadium_arena', 'golf_course', 'ski_resort', 'marina', 'hiking_trail',
+                                 'community_center', 'swimming_pool', 'hardware_store', 'warehouse_club_store', 'department_store', 'shopping_mall', 'post_office', 'fire_station', 'police_station', 'ev_charging_station')
+         OR taxonomy."primary" LIKE '%\_restaurant' ESCAPE '\' OR taxonomy."primary" = 'restaurant')
 ) TO 'data/static/landed/overture_places.parquet' (FORMAT parquet, COMPRESSION zstd);
 
 -- Stops, stations, ferry terminals and airports (from OpenStreetMap).
@@ -28,6 +33,21 @@ COPY (
   WHERE us_box(bbox) AND class IN ('park', 'state_park', 'national_park', 'nature_reserve', 'dog_park', 'playground')
 ) TO 'data/static/landed/overture_land.parquet' (FORMAT parquet, COMPRESSION zstd);
 
+-- Highways, other main roads and railways as lines: what one hears from a home, and what one drives to work on.
+COPY (
+  SELECT id, subtype, class, names."primary" AS name, [{'network': r.network, 'ref': r."ref"} FOR r IN routes IF r."ref" IS NOT NULL] AS routes, list_contains(flatten([f."values" FOR f IN coalesce(road_flags, rail_flags)]), 'is_tunnel') AS tunnel, geometry
+  FROM read_parquet(getvariable('overture') || 'theme=transportation/type=segment/*.parquet')
+  WHERE us_box(bbox) AND ((subtype = 'road' AND class IN ('motorway', 'trunk', 'primary') AND subclass IS DISTINCT FROM 'link') OR (subtype = 'rail' AND class = 'standard_gauge'))
+) TO 'data/static/landed/overture_roads.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- The sea, the bigger lakes and beaches.
+COPY (
+  SELECT id, class, names."primary" AS name, geometry FROM read_parquet(getvariable('overture') || 'theme=base/type=water/*.parquet')
+  WHERE us_box(bbox) AND (subtype = 'ocean' OR (subtype IN ('lake', 'reservoir') AND class IN ('lake', 'reservoir') AND names."primary" IS NOT NULL AND (bbox.xmax - bbox.xmin) * (bbox.ymax - bbox.ymin) > 0.0001))
+  UNION ALL
+  SELECT id, class, names."primary", geometry FROM read_parquet(getvariable('overture') || 'theme=base/type=land/*.parquet') WHERE us_box(bbox) AND class = 'beach'
+) TO 'data/static/landed/overture_shore.parquet' (FORMAT parquet, COMPRESSION zstd);
+
 -- Which ZIP code and city 117 million street addresses give, as counts on a grid of about 100 metres: where in a ZIP code
 -- people live, and what its post office calls the town.
 COPY (
@@ -37,3 +57,9 @@ COPY (
   WHERE country = 'US' AND regexp_matches(postcode, '^\d{5}')
   GROUP BY ALL
 ) TO 'data/static/landed/overture_addresses.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- Where the country's buildings are, as counts on the same grid: which places near a river or a coast are lived in.
+COPY (
+  SELECT round((bbox.xmin + bbox.xmax) / 2, 3) AS longitude, round((bbox.ymin + bbox.ymax) / 2, 3) AS latitude, count(*) AS buildings
+  FROM read_parquet(getvariable('overture') || 'theme=buildings/type=building/*.parquet') WHERE us_box(bbox) GROUP BY ALL
+) TO 'data/static/landed/overture_buildings.parquet' (FORMAT parquet, COMPRESSION zstd);
