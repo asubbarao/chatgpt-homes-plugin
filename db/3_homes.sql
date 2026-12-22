@@ -175,3 +175,21 @@ CREATE OR REPLACE MACRO homes_near(p_city, p_state, p_zip, p_asks, p_ids) AS TAB
 CREATE OR REPLACE MACRO areas_of(p_ids) AS TABLE
 SELECT DISTINCT city, state, zip_code FROM listings WHERE list_contains(p_ids, home_id)
 UNION SELECT DISTINCT city, state, zip_code FROM records WHERE list_contains(p_ids, concat('record:', record_id));
+
+-- Listings nobody has placed yet: their site gives no location, and none was looked up or is being looked up (a row in
+-- geocodes with no looked_up_at is an address somebody is asking about right now).
+CREATE OR REPLACE VIEW lost_addresses AS
+SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked, regexp_replace(address, ',.*', '') AS street, city, state, zip_code
+FROM listings WHERE address IS NOT NULL AND city IS NOT NULL AND latitude IS NULL AND fetched_at > now() - INTERVAL 2 DAYS
+  AND geocode_key(address, city, state, zip_code) NOT IN (SELECT asked FROM geocodes);
+
+-- The ones a home record already places: the record at that address in its ZIP code, or with no ZIP code, in its city when
+-- only one ZIP code of the city has such an address. Nobody needs to be asked about these.
+CREATE OR REPLACE VIEW placed_by_records AS
+SELECT asked, avg(latitude) AS latitude, avg(longitude) AS longitude, min(zip_code) AS zip_code, now() AS looked_up_at FROM (
+  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM lost_addresses a JOIN records r ON r.address_key = concat(street_key(a.street), '|', a.zip_code)
+  WHERE r.latitude IS NOT NULL
+  UNION ALL
+  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM lost_addresses a JOIN records r ON r.state = a.state AND r.city_key = city_key(a.city) AND split_part(r.address_key, '|', 1) = street_key(a.street)
+  WHERE a.zip_code IS NULL AND r.latitude IS NOT NULL)
+GROUP BY asked HAVING count(DISTINCT zip_code) = 1;

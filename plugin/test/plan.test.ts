@@ -71,7 +71,7 @@ built("S2 home records that are not on the market do not slow a search for ones 
   expect((await quickest(ask)) / without).toBeLessThan(1.6);
 }, 90_000);
 
-todo("S3 an address that a home record already places is not looked up again", async () => {
+built("S3 an address that a home record already places is not looked up again", async () => {
   const instance = await database(), load = new Homes(instance), file = `${mkdtempSync(join(tmpdir(), "page-"))}/one.parquet`, url = "https://www.rentable.co/testville-tx/zip-codes/00001";
   const body = `<div>1 - 1 of 1 Results</div><div id="serp-item-property-id-7"><div class="property-name "> <a href="/testville-tx/one">One</a></div><div class="property-address">7 Test St Testville, TX</div><div class="rent-range-item"> $950 </div></div>`;
   await load.query(`COPY (SELECT '${url}' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [body]);
