@@ -605,7 +605,7 @@ test("a home is measured to a school of the size asked for, not to the nearest s
 
 test("a rent that looks like one bedroom's is kept, says so, and does not meet a budget", async () => {
   const load = new Homes(await database());
-  await load.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00005' AS zip_code, 'TX' AS state, 'Test' AS county, {'total': 500} AS homes, {'rent': 1500.0, 'home_value': 300000.0} AS living");
+  await load.query("INSERT INTO zip_rents VALUES ('00005', 1500, 300000)");
   const listing = (id: string, bedrooms: number, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source, 'https://r/${id}' AS source_url, now() AS fetched_at,
     'for_rent' AS status, 'building' AS listing_level, '${id.split("#")[0]} Campus St' AS address, 'Rentville' AS city, 'TX' AS state, '00005' AS zip_code, ${bedrooms} AS bedrooms, ${price} AS price_usd, 'rent_monthly' AS price_kind`);
   await listing("10#4", 4, 650); await listing("20#2", 2, 1400); await listing("30#1", 1, 1300); await listing("30#3", 3, 1150); await listing("40#1", 1, 600);
@@ -628,7 +628,7 @@ test("a rent that looks like one bedroom's is kept, says so, and does not meet a
   const tight = await load.search({ city: "Rentville", state: "TX", looking_to: "rent" }, { must_have: { max_price_usd: 600 } }, 10);
   expect(tight.homes.map((h) => h.home_id)).toEqual(["40#1"]);
   // for sale at a twentieth of what homes there are worth: kept, said, and never first
-  await load.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00005' AS zip_code, 'TX' AS state, 'Test' AS county, {'total': 500} AS homes, {'rent': 1500.0, 'home_value': 300000.0} AS living");
+  await load.query("INSERT INTO zip_rents VALUES ('00005', 1500, 300000)");
   const sale = (id: string, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'xome' AS source, 'https://x/${id}' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level,
     '${id} Sale St' AS address, 'Rentville' AS city, 'TX' AS state, '00005' AS zip_code, 4 AS bedrooms, 'single-family' AS property_type, ${price} AS price_usd, 'list' AS price_kind`);
   await sale("61", 15000); await sale("62", 280000); await sale("63", 45000);
