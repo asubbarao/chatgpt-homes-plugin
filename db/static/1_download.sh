@@ -41,6 +41,9 @@ fetch transit_routes.gpkg   "$TRANSIT/985bf490e9fa462f80b1cb8ad5f6e139/geoPackag
 fetch transit_agencies.gpkg "$TRANSIT/ad6b0823f7364cac86c5421834eaba84/geoPackage?layers=0"
 # US Department of Agriculture: every store that takes SNAP, with its type
 fetch food_stores.csv "https://usda-snap-retailers-usda-fns.hub.arcgis.com/api/download/v1/items/8b260f9a10b0459aa441ad8588c2251c/csv?layers=0"
+# US Census Bureau, American Community Survey 2020-2024: how many homes there are, who lives in them and why they are empty
+ACS=https://www2.census.gov/programs-surveys/acs/summary_file/2024/table-based-SF/data/5YRData
+for table in b25001 b25003 b25004; do fetch acs_$table.dat $ACS/acsdt5y2024-$table.dat; done
 failed=0
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
 

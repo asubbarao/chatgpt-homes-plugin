@@ -26,3 +26,16 @@ COPY (FROM ST_Read(getvariable('raw') || 'transit_routes.gpkg')) TO 'data/static
 COPY (FROM ST_Read(getvariable('raw') || 'transit_agencies.gpkg')) TO 'data/static/landed/transit_agencies.parquet' (FORMAT parquet, COMPRESSION zstd);
 COPY (SELECT * REPLACE (Latitude::DOUBLE AS Latitude, Longitude::DOUBLE AS Longitude)
       FROM read_csv(getvariable('raw') || 'food_stores.csv', header = true, all_varchar = true)) TO 'data/static/landed/food_stores.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- How many homes there are, for every area the survey covers: E columns are the estimates, M columns their margins of error.
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT, COLUMNS('_M\d+$')::BIGINT
+      FROM read_csv(getvariable('raw') || 'acs_b25001.dat', delim = '|', header = true, quote = '', all_varchar = true)) TO 'data/static/landed/acs_b25001.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT, COLUMNS('_M\d+$')::BIGINT
+      FROM read_csv(getvariable('raw') || 'acs_b25003.dat', delim = '|', header = true, quote = '', all_varchar = true)) TO 'data/static/landed/acs_b25003.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT, COLUMNS('_M\d+$')::BIGINT
+      FROM read_csv(getvariable('raw') || 'acs_b25004.dat', delim = '|', header = true, quote = '', all_varchar = true)) TO 'data/static/landed/acs_b25004.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- Two government layers that the opendata extension reads by itself. The hospitals' date columns are garbled, and -999 means unknown.
+INSTALL opendata FROM community; LOAD opendata;
+COPY (SELECT * EXCLUDE (TELEPHONE) FROM hifld_hospitals()) TO 'data/static/landed/hospitals.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (FROM bts_amtrak_stations('-180,15,-60,72')) TO 'data/static/landed/amtrak_stations.parquet' (FORMAT parquet, COMPRESSION zstd);
