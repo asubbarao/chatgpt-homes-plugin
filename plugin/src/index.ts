@@ -1,9 +1,10 @@
 // HTTP front door: POST to one address. A fresh server per request, so nothing about a conversation is kept.
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { Homes } from "./homes.js";
+import { Places } from "./query.js";
 import { log, reason, watch } from "./log.js";
 import { createServer } from "./server.js";
 
@@ -17,6 +18,8 @@ mkdirSync("data", { recursive: true });
 if (!process.env.UV_THREADPOOL_SIZE) console.warn("UV_THREADPOOL_SIZE is not set: only four fetches can run at once. Use npm start.");
 // READ_SITES=no answers from the homes already saved, for work without the network.
 const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", process.env.READ_SITES !== "no");
+// The map's own tables, for ChatGPT to query: there once the static data has been derived (db/static/ask.sql).
+const places = existsSync("db/static/ask.sql") ? await Places.open() : undefined;
 
 const app = createMcpExpressApp({ host, allowedHosts });
 // MCP_PATH makes the address hard to guess while the server runs on somebody's own computer: it has no sign-in.
@@ -24,7 +27,7 @@ const path = process.env.MCP_PATH ?? "/mcp";
 app.post(path, async (req, res) => {
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   const watched = watch(req.body, transport, req.get("user-agent")?.split(/[/ ]/)[0]);
-  const server = createServer(homes, watched.threw);
+  const server = createServer(homes, watched.threw, places);
   res.on("close", () => { watched.left(); void transport.close(); void server.close(); });
   try {
     await server.connect(transport);

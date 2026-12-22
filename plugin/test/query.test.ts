@@ -1,0 +1,59 @@
+// ChatGPT's own questions to the map: what it may ask, and what it may not. Uses a made-up map in a folder of its own.
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeAll, expect, test } from "vitest";
+import { DuckDBInstance } from "@duckdb/node-api";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Homes } from "../src/homes.js";
+import { BadQuery, MOST_ROWS, Places } from "../src/query.js";
+import { createServer } from "../src/server.js";
+import { database } from "./database.js";
+
+let places: Places, outside: string;
+beforeAll(async () => {
+  const folder = mkdtempSync(join(tmpdir(), "map-")), db = await (await DuckDBInstance.create(":memory:")).connect();
+  outside = join(mkdtempSync(join(tmpdir(), "secret-")), "secret.csv");
+  writeFileSync(outside, "a\n1\n");
+  await db.run(`COPY (SELECT lpad(n::VARCHAR, 5, '0') AS zip_code, CASE WHEN n < 300 THEN 'TX' ELSE 'OH' END AS state, 1000 + n AS rent FROM range(500) t(n)) TO '${folder}/areas.parquet' (FORMAT parquet)`);
+  await db.run(`COPY (SELECT * FROM (VALUES ('areas', '*', 'One row per ZIP code.', NULL), ('areas', 'zip_code', 'The ZIP code.', NULL), ('areas', 'state', 'Two-letter state.', NULL),
+    ('areas', 'rent', 'Typical rent.', 'dollars a month')) t(table_name, column_name, meaning, unit)) TO '${folder}/dictionary.parquet' (FORMAT parquet)`);
+  writeFileSync(join(folder, "ask.sql"), `CREATE VIEW areas AS FROM read_parquet('${folder}/areas.parquet');\nCREATE VIEW dictionary AS FROM read_parquet('${folder}/dictionary.parquet');\n`);
+  places = await Places.open(join(folder, "ask.sql"), folder);
+});
+
+test("a SELECT over the map is answered, with its columns, and never more than the most rows", async () => {
+  expect(await places.ask("SELECT state, count(*)::INTEGER AS zip_codes, min(rent) AS lowest FROM areas GROUP BY state ORDER BY state;")).toEqual({
+    columns: [{ name: "state", type: "VARCHAR" }, { name: "zip_codes", type: "INTEGER" }, { name: "lowest", type: "BIGINT" }],
+    rows: [{ state: "OH", zip_codes: 200, lowest: "1300" }, { state: "TX", zip_codes: 300, lowest: "1000" }], more: false,
+  });
+  const all = await places.ask("WITH cheap AS (SELECT * FROM areas) SELECT zip_code FROM cheap ORDER BY rent LIMIT 100000");
+  expect(all.rows).toHaveLength(MOST_ROWS);
+  expect(all.more).toBe(true);
+});
+
+test("anything but one SELECT is refused, and so is every file and setting outside the map", async () => {
+  for (const sql of ["DROP VIEW areas", "CREATE TABLE t AS SELECT 1", "SELECT 1; SELECT 2", "COPY areas TO '/tmp/out.csv'", "SET enable_external_access = true", "ATTACH '/tmp/other.db' AS o",
+    "INSTALL httpfs", "PRAGMA database_list", "SELEC 1", "SELECT 1) UNION ALL (SELECT 2", `SELECT * FROM read_csv('${outside}')`, "SELECT * FROM read_text('/etc/passwd')", "SELECT * FROM glob('/etc/*')",
+    "SELECT * FROM read_parquet('https://example.com/x.parquet')", "SELECT * FROM '/etc/hostname'"])
+    await expect(places.ask(sql), sql).rejects.toBeInstanceOf(BadQuery);
+  expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]); // and the map is as it was
+});
+
+test("a wrong name comes back with the nearest names in the dictionary, and the tools say the same to ChatGPT", async () => {
+  await expect(places.ask("SELECT rent_usd FROM areas")).rejects.toThrow(/areas\.rent/);
+  await expect(places.ask("SELECT * FROM zips")).rejects.toThrow(/Tables: areas/);
+  const [near, far] = InMemoryTransport.createLinkedPair(), client = new Client({ name: "test", version: "0" });
+  await createServer(new Homes(await database()), undefined, places).connect(far);
+  await client.connect(near);
+  const tools = (await client.listTools()).tools;
+  expect(tools.find((t) => t.name === "query_places")!.description).toContain("areas: One row per ZIP code.");
+  const described = await client.callTool({ name: "describe_places", arguments: { tables: ["areas"] } });
+  expect((described.structuredContent as { columns: { column_name: string; unit: string | null }[] }).columns).toContainEqual(expect.objectContaining({ column_name: "rent", unit: "dollars a month" }));
+  const answer = await client.callTool({ name: "query_places", arguments: { sql: "SELECT zip_code FROM areas WHERE state = 'OH' ORDER BY rent LIMIT 2", why: "the cheapest in Ohio" } });
+  expect(answer.structuredContent).toMatchObject({ rows: [{ zip_code: "00300" }, { zip_code: "00301" }], more: false });
+  const refused = await client.callTool({ name: "query_places", arguments: { sql: "DELETE FROM areas", why: "x" } });
+  expect(refused).toMatchObject({ isError: true, content: [{ text: "Only a SELECT is allowed here." }] });
+  await client.close();
+});

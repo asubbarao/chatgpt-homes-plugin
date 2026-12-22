@@ -7,6 +7,7 @@ import { z } from "zod";
 import { boxOf, box, placesIn } from "./places.js";
 import { noteThrows } from "./log.js";
 import * as words from "./words.js";
+import { BadQuery, MOST_ROWS, type Places } from "./query.js";
 import { areaFound, areaShape, coverageShape, factAsk, home, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
 
 // ChatGPT keeps a page by its address, so the address is made from the page: a changed page is always a new address.
@@ -38,6 +39,43 @@ const versions = (homes: Home[]) => ({ versions: Object.fromEntries(homes.map((h
 // What the view needs to search again without one requirement.
 const drops = (found: { ask: string; homes: number }[], asked: Wants) => found.map((d) => ({ ...d, wants: without(asked, d.ask) }));
 
+// ChatGPT's own questions to the map (plugin/src/query.ts): the dictionary of its tables, and one SELECT at a time.
+function registerPlaces(server: McpServer, places: Places) {
+  const tables = Map.groupBy(places.dictionary, (c) => c.table_name);
+  const about = [...tables].map(([table, columns]) => `${table}: ${columns.find((c) => c.column_name === "*")?.meaning ?? `${columns.length} columns`}`).join(" ");
+  server.registerTool("describe_places", {
+    title: "Describe the map's tables",
+    description: `Use this before the first query_places on a table: it returns that table's columns, what each means and its unit. Tables: ${about}`,
+    inputSchema: { tables: z.array(z.string()).min(1).max(8).describe("Table names, as listed in this tool's description.") },
+    outputSchema: { columns: z.array(z.object({ table_name: z.string(), column_name: z.string(), meaning: z.string().nullable(), unit: z.string().nullable() })) },
+    annotations: readOnly,
+    _meta: { "openai/toolInvocation/invoking": "Reading the map's dictionary…", "openai/toolInvocation/invoked": "Dictionary read" },
+  }, async ({ tables: wanted }) => {
+    const columns = places.dictionary.filter((c) => wanted.includes(c.table_name));
+    if (!columns.length) return problem(`No such table. Tables: ${[...tables.keys()].join(", ")}.`);
+    return { structuredContent: { columns }, content: [{ type: "text", text: `${columns.length} columns of ${[...new Set(columns.map((c) => c.table_name))].join(", ")}.` }] };
+  });
+  server.registerTool("query_places", {
+    title: "Query the map",
+    description: `Use this for any question about places that find_areas cannot put: rankings, comparisons, counts, "the ten ZIP codes in Ohio with the lowest property tax and a hospital within 5 miles", "how does 78704 compare with the rest of Texas". Runs one read-only DuckDB SELECT over the map of the country that ships with the plugin; it holds no homes and fetches nothing. Call describe_places for a table before the first query on it, and never guess a column. Returns at most ${MOST_ROWS} rows, so aggregate or filter (a state, a ZIP code). Select zip_code when homes are wanted next, and pass those to search_homes as zip_codes. The numbers are typical of an area, not measured at a home: say so. Do not rank or choose areas by who lives there. Tables: ${about}`,
+    inputSchema: {
+      sql: z.string().min(8).max(4000).describe("One SELECT in DuckDB's SQL. No semicolon-separated statements."),
+      why: z.string().max(200).describe("In a few words, what the person wants to know. Shown to them while it runs."),
+    },
+    outputSchema: { columns: z.array(z.object({ name: z.string(), type: z.string() })), rows: z.array(z.record(z.string(), z.unknown())), more: z.boolean().describe("There were more rows than returned.") },
+    annotations: readOnly,
+    _meta: { "openai/toolInvocation/invoking": "Asking the map…", "openai/toolInvocation/invoked": "Map answered" },
+  }, async ({ sql }) => {
+    try {
+      const answer = await places.ask(sql);
+      return { structuredContent: answer, content: [{ type: "text", text: `${answer.rows.length} row${answer.rows.length === 1 ? "" : "s"}${answer.more ? `, the first ${MOST_ROWS} of more: narrow it or aggregate` : ""}.` }] };
+    } catch (error) {
+      if (error instanceof BadQuery) return problem(error.message);
+      throw error;
+    }
+  });
+}
+
 function problem(text: string) {
   return { isError: true, content: [{ type: "text" as const, text }] };
 }
@@ -52,9 +90,11 @@ const lines = (homes: Home[]) => homes.map((h, i) => {
   return { number: i + 1, home_id: h.home_id, name: words.name(h), price: words.price(h), facts: words.facts(h), met: asks("met"), missed: asks("missed"), not_known: asks("not_known") };
 });
 
-export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>[1]): McpServer {
+export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>[1], places?: Places): McpServer {
   const server = new McpServer({ name: "homes", version: "0.2.0" }, { instructions: INSTRUCTIONS }), { uri: WIDGET_URI, html } = widget();
   if (threw) noteThrows(server, threw);
+
+  if (places) registerPlaces(server, places);
 
   server.registerTool("search_homes", {
     title: "Search homes",
