@@ -63,6 +63,7 @@ export class HomesMap {
           streets.setPaintProperty(layer.id, "text-color", "#c9c9c4");
           streets.setPaintProperty(layer.id, "text-halo-color", "#1a1a1a");
         }
+        this.cities();
       });
       streets.on("error", () => { if (!styled) this.plain(); });
       this.interactive(false);
@@ -77,6 +78,12 @@ export class HomesMap {
     this.place();
   }
   setTheme(theme: "light" | "dark") { if (theme !== this.theme) { this.theme = theme; this.streets?.setStyle(STYLES[theme] as string | StyleSpecification); } }
+
+  // The map writes the city's name at its middle, where the place asked for often is: then only ours is written.
+  private cities() {
+    const style: StyleSpecification | undefined = this.streets?.getStyle(); // none until the style has come
+    for (const { id, type } of style?.layers ?? []) if (type === "symbol" && /city|capital/.test(id)) this.streets!.setLayoutProperty(id, "visibility", this.spot ? "none" : "visible");
+  }
 
   // In the chat the page must scroll past the map, so only full screen can be dragged.
   interactive(on: boolean) {
@@ -119,6 +126,7 @@ export class HomesMap {
 
   show({ pins, places, spot, chosen, walk = null }: { walk?: Walk | null; pins?: Pin[]; places?: MapPlace[]; spot?: (Spot & { label: string }) | null; chosen?: string | null }) {
     this.pins = pins ?? this.pins; this.places = places ?? this.places;
+    if (spot !== undefined && Boolean(spot) !== Boolean(this.spot)) { this.spot = spot; this.cities(); }
     if (spot !== undefined) this.spot = spot;
     if (chosen !== undefined) this.chosen = chosen;
     const now = new Map<string, { node: HTMLElement; at: Spot }>();
