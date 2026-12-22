@@ -31,6 +31,7 @@ const NOT_A_FEATURE = "^\\s*(no|not)\\b|:\\s*(no|none|n/?a|false)\\s*$|\\bpool t
 export const featureTest = (feature: string): [string, string] => [FEATURES[feature as keyof typeof FEATURES], NOT_A_FEATURE];
 // What was asked cannot be searched as it stands: an ordinary answer to the person, not a fault of the server.
 export class NoPlace extends Error {}
+export type Neighborhood = { name: string; city: string; zip_codes: string[]; outline: boolean };
 
 // The kinds of place in the static layer (db/static) a home can be asked to be near.
 const KINDS = ["school", "college", "grocery", "small_grocery", "pharmacy", "hospital", "library", "park", "nature_reserve", "playground", "dog_park",
@@ -377,24 +378,33 @@ export class Homes {
     });
   }
 
-  // What the map knows a name in a state to be. Nothing: it may be a neighborhood, which the map has no names for yet.
-  async placeNamed(name: string, state: string): Promise<"city" | "county" | undefined> {
+  // What the map knows a name in a state to be: a city first, then a county, then a neighborhood of one city or of several.
+  async placeNamed(name: string, state: string): Promise<{ kind: "city" | "county" } | { kind: "neighborhood"; found: Neighborhood[] } | undefined> {
     const [known] = await this.query<{ city: boolean; county: boolean }>(`SELECT (SELECT count(*) > 0 FROM zips_of(?::VARCHAR, ?::VARCHAR)) AS city,
       (SELECT count(*) > 0 FROM static_zips WHERE state = upper(?::VARCHAR) AND county_key(county) = county_key(?::VARCHAR)) AS county`, [name, state, state, name]);
-    return known!.city ? "city" : known!.county ? "county" : undefined;
+    if (known!.city) return { kind: "city" };
+    if (known!.county) return { kind: "county" };
+    const found = await this.query<Neighborhood>("SELECT name, city, zip_codes, outline FROM neighborhoods_called(?::VARCHAR, ?::VARCHAR, NULL) WHERE len(zip_codes) > 0 ORDER BY city", [name, state]);
+    return found.length ? { kind: "neighborhood", found } : undefined;
   }
 
   // The areas a search names: the city, or one for each ZIP code, in the city and state the static layer says it is in. A
   // city the person named with their ZIP code stands.
   private async areas(where: Where): Promise<Area[]> {
-    const { looking_to } = where, city = where.city ?? "", zip_codes = where.zip_codes?.length ? where.zip_codes : where.zip_code && !city ? [where.zip_code] : [];
+    const { looking_to } = where, city = where.city ?? "";
+    let zip_codes = where.zip_codes?.length ? where.zip_codes : where.zip_code && !city ? [where.zip_code] : [];
     if (!zip_codes.length && !city.trim()) throw new NoPlace("Name a city or a ZIP code: a state alone is too wide to search for homes. find_areas narrows a state to ZIP codes.");
-    if (!zip_codes.length) {
+    if (!zip_codes.length && !where.zip_code) {
       // A county is not a city: no site has a page for it, and the map knows its ZIP codes.
       const place = await this.placeNamed(city, where.state);
-      if (place === "county") throw new NoPlace(`${city} is a county, not a city. Call find_areas with state ${where.state} and county "${city.replace(/\s+county$/i, "")}" for its ZIP codes, then search_homes with those zip_codes.`);
-      return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
+      if (place?.kind === "county") throw new NoPlace(`${city} is a county, not a city. Call find_areas with state ${where.state} and county "${city.replace(/\s+county$/i, "")}" for its ZIP codes, then search_homes with those zip_codes.`);
+      // A neighborhood is searched by the ZIP codes it stands in; one name in several cities is a question for the person.
+      if (place?.kind === "neighborhood") {
+        if (place.found.length > 1) throw new NoPlace(`${city} is a neighborhood of several cities in ${where.state}: ${place.found.map((n) => n.city).join(", ")}. Ask which one, then search with that city's name and the neighborhood's ZIP codes: ${place.found.map((n) => `${n.city} ${n.zip_codes.join(" ")}`).join("; ")}.`);
+        zip_codes = place.found[0]!.zip_codes.slice(0, 12);
+      } else return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
     }
+    if (!zip_codes.length) return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
     const known = new Map((await this.query<{ zip_code: string; city: string; state: string }>("FROM zip_places(?::JSON::VARCHAR[])", [JSON.stringify(zip_codes)])).map((z) => [z.zip_code, z]));
     // A ZIP code nobody knows, with no city beside it, would be asked of the sites as a whole state.
     const unknown = zip_codes.filter((zip_code) => !known.has(zip_code) && !city.trim());

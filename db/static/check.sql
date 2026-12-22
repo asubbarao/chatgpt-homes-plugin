@@ -43,6 +43,14 @@ SELECT must('New York City and Los Angeles are the biggest school districts', li
 SELECT must('there is every kind of area', bool_and(n BETWEEN low AND high) AND count(*) = 7)
 FROM (SELECT kind, count(*) AS n FROM static_areas GROUP BY kind)
 JOIN (VALUES ('neighborhood', 83000, 86000), ('zip', 33000, 36000), ('city', 31000, 33000), ('county', 3140, 3150), ('school_district', 13000, 13600), ('state', 51, 51), ('metro', 900, 940)) t(kind, low, high) USING (kind);
+SELECT must('every ZIP code has the name of a town', count(*) = 0) FROM static_zips WHERE coalesce(post_city, place) IS NULL;
+SELECT must('cities are found by nickname and by the name on the envelope', count(DISTINCT city) = 6) FROM static_city_zips
+WHERE (state, city, zip_code) IN (('DC', 'washington dc', '20001'), ('NY', 'nyc', '10001'), ('NY', 'new york', '10001'), ('CA', 'canoga park', '91303'), ('CA', 'sf', '94110'), ('NY', 'the bronx', '10451'));
+SELECT must('neighborhoods are found by name, in the right ZIP code', count(*) = 8)
+FROM (VALUES ('Capitol Hill', 'WA', 'Seattle', '98102'), ('Hyde Park', 'IL', 'Chicago', '60615'), ('Astoria', 'NY', 'Queens', '11102'), ('SoHo', 'NY', 'New York', '10012'), ('Hyde Park', 'TX', 'Austin', '78751'), ('Wicker Park', 'IL', 'Chicago', '60622'), ('Capitol Hill', 'DC', 'Washington', '20003'), ('Midtown', 'GA', 'Atlanta', '30308')) t(n, s, c, z)
+WHERE EXISTS (FROM static_named_neighborhoods h WHERE h.state = s AND name_key = city_key(n) AND (city = c OR list_contains(parts, c)) AND list_contains(h.zip_codes, z));
+SELECT must('there are neighborhoods by name, once for each city, and all with a ZIP code', count(*) BETWEEN 50000 AND 65000 AND count(*) = count(DISTINCT (state, city, name_key)) AND bool_and(len(zip_codes) > 0) AND bool_and(shape IS NOT NULL)) FROM static_named_neighborhoods;
+SELECT must('no name has &amp; in it', count(*) = 0) FROM static_us WHERE name LIKE '%&amp;%';
 SELECT must('areas are listed once', count(*) = count(DISTINCT geo_id)) FROM static_areas;
 SELECT must('nearly every neighborhood with people knows what it is like', bool_and(share > 0.97))
 FROM (SELECT unnest([count(walkability), count(flood_risk), count(winter_low), count(miles_to), count(school_district)]) / count(*) AS share FROM static_areas WHERE kind = 'neighborhood' AND people > 100);

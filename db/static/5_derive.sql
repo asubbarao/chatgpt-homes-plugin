@@ -20,12 +20,25 @@ SELECT a.geo_id AS id, kind, name, city, zip_code, county, metro, state, round(l
 FROM static_areas a LEFT JOIN far USING (geo_id) LEFT JOIN near USING (geo_id) LEFT JOIN (SELECT geo_id, shape FROM static_us WHERE shape IS NOT NULL AND geo_id IS NOT NULL) u USING (geo_id)
 LEFT JOIN (SELECT '860Z200US' || zip_code AS geo_id, land_sq_miles FROM static_zips) z USING (geo_id);
 
+-- Neighborhoods by name (Capitol Hill): what their tracts are like, each counted by how many of its people live in the
+-- neighborhood. People and homes are added up, everything else is averaged.
+CREATE OR REPLACE TEMP TABLE pieces AS SELECT id AS hood_id, outline, unnest(tracts, recursive := true) FROM static_named_neighborhoods;
+CREATE OR REPLACE TEMP TABLE hood_facts AS
+SELECT hood_id AS id, round(sum(p.people * part))::INTEGER AS people, round(sum(p.homes * part))::INTEGER AS homes, round(sum(p.homes_for_rent * part))::INTEGER AS homes_for_rent, round(sum(p.homes_for_sale * part))::INTEGER AS homes_for_sale, arg_max(p.school_district, w) AS school_district, arg_max(p.crime_reported_by, w) AS crime_reported_by,
+       sum(COLUMNS(* EXCLUDE (hood_id, w, part, id, kind, name, city, zip_code, county, metro, state, latitude, longitude, school_district, crime_reported_by, people, homes, homes_for_rent, homes_for_sale, district_students, district_students_per_teacher)) * w) / sum(CASE WHEN COLUMNS(* EXCLUDE (hood_id, w, part, id, kind, name, city, zip_code, county, metro, state, latitude, longitude, school_district, crime_reported_by, people, homes, homes_for_rent, homes_for_sale, district_students, district_students_per_teacher)) IS NOT NULL THEN w END)
+FROM (SELECT hood_id, part, (part * people)::DOUBLE AS w, flat.* FROM pieces JOIN flat ON flat.id = '1400000US' || tract WHERE people > 0) p GROUP BY hood_id;
+INSERT INTO flat BY NAME SELECT f.*, 'named_neighborhood' AS kind, name, city, zip_code, county, metro, state, round(latitude, 5) AS latitude, round(longitude, 5) AS longitude FROM hood_facts f JOIN static_named_neighborhoods USING (id);
+-- And the names of a tract or ZIP code: the neighborhoods that hold a third of its buildings or more (six in ten where only a middle is known), the closest fit first.
+CREATE OR REPLACE TEMP TABLE names AS
+SELECT '1400000US' || tract AS id, list(name ORDER BY part DESC, name) AS known_as FROM pieces JOIN static_named_neighborhoods ON id = hood_id WHERE part >= CASE WHEN pieces.outline THEN 0.33 ELSE 0.6 END GROUP BY tract
+UNION ALL SELECT '860Z200US' || zip, list(DISTINCT name ORDER BY name) FROM (SELECT name, unnest(zip_codes) AS zip FROM static_named_neighborhoods) GROUP BY zip;
+
 -- 2. FACTS, one row for each area and number, with its place among areas of its kind: 0 the lowest, 100 the highest.
 CREATE OR REPLACE TEMP TABLE facts AS
 SELECT id, kind, state, fact, round(value, 4) AS value,
        round(100 * percent_rank() OVER (PARTITION BY kind, fact ORDER BY value))::UTINYINT AS percent_in_country,
        round(100 * percent_rank() OVER (PARTITION BY kind, state, fact ORDER BY value))::UTINYINT AS percent_in_state
-FROM (UNPIVOT (SELECT id, kind, state, (COLUMNS(* EXCLUDE (id, kind, name, city, zip_code, county, metro, state, latitude, longitude, school_district, crime_reported_by)))::DOUBLE FROM flat WHERE kind IN ('neighborhood', 'zip', 'city', 'county', 'metro', 'school_district') AND coalesce(people, 0) >= 100)
+FROM (UNPIVOT (SELECT id, kind, state, (COLUMNS(* EXCLUDE (id, kind, name, city, zip_code, county, metro, state, latitude, longitude, school_district, crime_reported_by)))::DOUBLE FROM flat WHERE kind IN ('neighborhood', 'named_neighborhood', 'zip', 'city', 'county', 'metro', 'school_district') AND coalesce(people, 0) >= 100)
       ON COLUMNS(* EXCLUDE (id, kind, state)) INTO NAME fact VALUE value);
 CREATE OR REPLACE TEMP TABLE ranges AS
 SELECT kind, coalesce(state, 'US') AS state, fact, count(*)::INTEGER AS areas, min(value) AS lowest,
@@ -106,9 +119,9 @@ INSERT INTO tags VALUES
   ('rural', 'Under 100 people a square mile', 'people_per_sq_mile < 100'),
   ('dense', '10,000 people a square mile or more', 'people_per_sq_mile >= 10000');
 CREATE OR REPLACE TEMP TABLE placed AS
-SELECT flat.*, home_value_percent_in_state, rent_percent_in_state
-FROM flat LEFT JOIN (SELECT id, any_value(percent_in_state) FILTER (fact = 'home_value') AS home_value_percent_in_state, any_value(percent_in_state) FILTER (fact = 'rent') AS rent_percent_in_state FROM facts WHERE fact IN ('home_value', 'rent') GROUP BY id) USING (id);
-SET VARIABLE label = (SELECT 'SELECT id, list_filter([' || string_agg('CASE WHEN ' || rule || ' THEN ''' || tag || ''' END', ', ') || '], lambda t: t IS NOT NULL) AS tags FROM placed WHERE kind IN (''neighborhood'', ''zip'', ''city'', ''county'', ''metro'', ''school_district'')' FROM tags);
+SELECT flat.*, home_value_percent_in_state, rent_percent_in_state, known_as
+FROM flat LEFT JOIN names USING (id) LEFT JOIN (SELECT id, any_value(percent_in_state) FILTER (fact = 'home_value') AS home_value_percent_in_state, any_value(percent_in_state) FILTER (fact = 'rent') AS rent_percent_in_state FROM facts WHERE fact IN ('home_value', 'rent') GROUP BY id) USING (id);
+SET VARIABLE label = (SELECT 'SELECT id, list_filter([' || string_agg('CASE WHEN ' || rule || ' THEN ''' || tag || ''' END', ', ') || '], lambda t: t IS NOT NULL) AS tags FROM placed WHERE kind IN (''neighborhood'', ''named_neighborhood'', ''zip'', ''city'', ''county'', ''metro'', ''school_district'')' FROM tags);
 CREATE OR REPLACE TEMP TABLE labels AS FROM query(getvariable('label'));
 
 -- 4. LIKE THIS ONE: for each ZIP code the ten most like it by price, homes, density, walkability, food, way to work and weather.
@@ -151,8 +164,10 @@ LEFT JOIN chains ON p.kind <> 'restaurant' AND key = rtrim(lower(brand(p.name)),
 SET VARIABLE plain = (SELECT 'SELECT ' || string_agg(CASE WHEN data_type LIKE 'DECIMAL%' THEN column_name || '::DOUBLE AS ' || column_name WHEN data_type IN ('BIGINT', 'HUGEINT') THEN column_name || '::INTEGER AS ' || column_name ELSE column_name END, ', ' ORDER BY column_index) || ', tags, within_half_mile, within_1_mile, within_3_miles, within_5_miles, chains_within_5_miles, kitchens_within_3_miles FROM placed LEFT JOIN labels USING (id) LEFT JOIN around USING (id) LEFT JOIN shops USING (id)' FROM duckdb_columns() WHERE table_name = 'placed');
 COPY (FROM query(getvariable('plain')) ORDER BY kind, state, id)
 TO 'db/static/data/ask/areas.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2, ROW_GROUP_SIZE 20480);
-COPY (SELECT id, kind, CASE WHEN kind = 'zip' THEN id[10:] END AS zip_code, state, fact, value, percent_in_state, percent_in_country FROM facts WHERE kind <> 'neighborhood' ORDER BY kind, fact, state, id)
+COPY (SELECT id, kind, CASE WHEN kind = 'zip' THEN id[10:] END AS zip_code, state, fact, value, percent_in_state, percent_in_country FROM facts WHERE kind NOT IN ('neighborhood', 'named_neighborhood') ORDER BY kind, fact, state, id)
 TO 'db/static/data/ask/ranks.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2);
+COPY (SELECT n.name, also_called, n.city, parts, n.county, n.metro, n.state, zip_codes, outline, round(n.latitude, 5) AS latitude, round(n.longitude, 5) AS longitude, f.id AS area_id, people, homes FROM static_named_neighborhoods n LEFT JOIN flat f USING (id) ORDER BY n.state, n.city, n.name)
+TO 'db/static/data/ask/neighborhoods.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2, ROW_GROUP_SIZE 20480);
 COPY (FROM ranges ORDER BY kind, fact, state) TO 'db/static/data/ask/ranges.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2);
 COPY (SELECT tag, meaning, rule, count(l.id) FILTER (id LIKE '860%')::INTEGER AS zip_codes FROM tags LEFT JOIN (SELECT id, unnest(tags) AS tag FROM labels) l USING (tag) GROUP BY ALL ORDER BY tag) TO 'db/static/data/ask/tags.parquet' (FORMAT parquet);
 COPY (FROM alike ORDER BY zip_code, difference) TO 'db/static/data/ask/alike.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2);
@@ -172,8 +187,18 @@ CREATE OR REPLACE TEMP TABLE said (table_name VARCHAR, column_name VARCHAR, mean
 INSERT INTO said VALUES
   ('areas', '*', 'What a place is like. One row for each ZIP code, neighborhood, city, town, county, metro area, school district and state, so always filter on kind. Start here; every fact, distance and tag is a column.', NULL),
   ('areas', 'id', 'Key of the area, also in ranks.', NULL),
-  ('areas', 'kind', 'The level: neighborhood (a Census tract, about 4,000 people), zip, city, town, county, metro (a big town with its suburbs), school_district, state or country. Everything is already added up at each level, so read the level you need: never add up or average rows yourself, as areas of different kinds overlap.', NULL),
-  ('areas', 'name', 'ZIP code, or name of the area. Neighborhoods have numbers, not everyday names such as Wicker Park.', NULL),
+  ('areas', 'kind', 'The level: neighborhood (a Census tract, about 4,000 people, in every corner of the country), named_neighborhood (one with an everyday name, such as Capitol Hill, averaged from its tracts; they overlap, and neighborhoods.outline says whether its outline is known), zip, city, town, county, metro (a big town with its suburbs), school_district, state or country. Everything is already added up at each level, so read the level you need: never add up or average rows yourself, as areas of different kinds overlap.', NULL),
+  ('areas', 'name', 'ZIP code, or name of the area. A neighborhood has a number here and its everyday names in known_as; a named_neighborhood has its name, such as Wicker Park.', NULL),
+  ('areas', 'known_as', 'For a neighborhood or ZIP code: the everyday names of the neighborhoods it is in or holds, such as [Wicker Park, West Town]. Ask list_contains(known_as, ''Wicker Park'') with the city. NULL where none is known.', NULL),
+  ('neighborhoods', '*', 'Every neighborhood with a name, 60,000 of them, and the ZIP codes it stands in. Start here when somebody names one: find it with name ILIKE and the city or state, then pass zip_codes to search_homes, or read what it is like in areas under area_id. Several cities can have one of the same name: ask which. None found: the name is not known here, which does not mean that there are no homes.', NULL),
+  ('neighborhoods', 'name', 'The everyday name.', NULL), ('neighborhoods', 'also_called', 'Other names, in small letters.', NULL),
+  ('neighborhoods', 'city', 'The city it is in; its county where it is in no city.', NULL), ('neighborhoods', 'parts', 'The larger parts it lies in, the biggest first, such as [New York, Queens].', NULL),
+  ('neighborhoods', 'county', 'Its county.', NULL), ('neighborhoods', 'metro', 'Its metro area.', NULL), ('neighborhoods', 'state', 'Two letters.', NULL),
+  ('neighborhoods', 'zip_codes', 'The ZIP codes it stands in, the one with most of it first. They reach beyond it: say so.', NULL),
+  ('neighborhoods', 'outline', 'true: its outline is known. false: only its middle is, and the ZIP codes are those within half a mile (a mile for a big part of a city). Say so.', NULL),
+  ('neighborhoods', 'latitude', 'Its middle.', 'degrees'), ('neighborhoods', 'longitude', 'Its middle.', 'degrees'),
+  ('neighborhoods', 'area_id', 'Its row in areas (areas.id), with every fact and tag. NULL where nobody is counted in it: read its first ZIP code instead.', NULL),
+  ('neighborhoods', 'people', 'People, about: in its outline, or in the circle.', 'people'), ('neighborhoods', 'homes', 'Homes of every kind, about.', 'homes'),
   ('areas', 'city', 'City: for a ZIP code as on an envelope, for a neighborhood the one most of its people live in.', NULL),
   ('areas', 'zip_code', 'ZIP code: for a neighborhood the one most of its people live in. Pass these to search_homes.', NULL),
   ('areas', 'county', 'County most of its people live in.', NULL),
@@ -236,7 +261,7 @@ INSERT INTO said VALUES
   ('ranks', 'percent_in_state', '0 the lowest among areas of its kind in the state, 100 the highest. High is not always good.', '0 to 100'),
   ('ranks', 'percent_in_country', 'The same in the country.', '0 to 100'),
   ('ranges', '*', 'How each number is spread, by kind of area, for each state and the country (state = US). Look here first to know what is cheap, cold or walkable in a place.', NULL),
-  ('ranges', 'kind', 'zip, neighborhood, city, county, metro or school_district.', NULL),
+  ('ranges', 'kind', 'zip, neighborhood, named_neighborhood, city, county, metro or school_district.', NULL),
   ('ranges', 'state', 'Two letters, or US for the whole country.', NULL),
   ('ranges', 'fact', 'Name of the number: a column of areas.', NULL),
   ('ranges', 'areas', 'How many areas it is known for.', 'areas'),
@@ -256,5 +281,5 @@ FROM (DESCRIBE placed) WHERE (column_name LIKE 'miles_to_%' OR column_name LIKE 
 SELECT CASE WHEN count(*) > 0 THEN error('no line in the dictionary for ' || string_agg(table_name || '.' || column_name, ', ')) END
 FROM (SELECT 'areas' AS table_name, column_name FROM (DESCRIBE FROM 'db/static/data/ask/areas.parquet') UNION ALL SELECT 'nearby', column_name FROM (DESCRIBE FROM 'db/static/data/ask/nearby.parquet')
       UNION ALL SELECT 'places', column_name FROM (DESCRIBE FROM 'db/static/data/ask/places.parquet') UNION ALL SELECT 'ranks', column_name FROM (DESCRIBE FROM 'db/static/data/ask/ranks.parquet')
-      UNION ALL SELECT 'ranges', column_name FROM (DESCRIBE FROM 'db/static/data/ask/ranges.parquet') UNION ALL SELECT 'alike', column_name FROM (DESCRIBE FROM 'db/static/data/ask/alike.parquet') UNION ALL SELECT 'drive_times', column_name FROM (DESCRIBE FROM 'db/static/data/ask/drive_times.parquet')) ANTI JOIN said USING (table_name, column_name);
+      UNION ALL SELECT 'neighborhoods', column_name FROM (DESCRIBE FROM 'db/static/data/ask/neighborhoods.parquet') UNION ALL SELECT 'ranges', column_name FROM (DESCRIBE FROM 'db/static/data/ask/ranges.parquet') UNION ALL SELECT 'alike', column_name FROM (DESCRIBE FROM 'db/static/data/ask/alike.parquet') UNION ALL SELECT 'drive_times', column_name FROM (DESCRIBE FROM 'db/static/data/ask/drive_times.parquet')) ANTI JOIN said USING (table_name, column_name);
 COPY (FROM said ORDER BY table_name, column_name <> '*', column_name) TO 'db/static/data/ask/dictionary.parquet' (FORMAT parquet);

@@ -23,6 +23,15 @@ SELECT kind, name, CASE WHEN kind = 'zip' THEN coalesce(zip_facts.post_city, zip
        within_mile.restaurant AS restaurants_within_mile, within_mile.coffee_shop AS coffee_shops_within_mile, within_mile.bar AS bars_within_mile, within_mile.park AS parks_within_mile, within_mile.grocery AS groceries_within_mile, within_mile.ev_charger AS ev_chargers_within_mile, within_mile.historic_place AS historic_places_within_mile, within_mile.fatal_crash AS fatal_crashes_within_mile
 FROM static_us WHERE geo_id IS NOT NULL;
 CREATE OR REPLACE VIEW static_city_zips AS SELECT state, city_key AS city, rank, unnest(zip_codes) AS zip_code, generate_subscripts(zip_codes, 1) AS turn FROM static_us WHERE kind = 'city_name';
+-- Neighborhoods by the names people use: Capitol Hill in Seattle. zip_codes: the ZIP codes it stands in, the one with most
+-- of it first. outline: false where only its middle is known, and it is taken as a circle of half a mile (a mile for a big
+-- part of a city): say so. parts: what it lies in, such as New York and Queens. city is the county where there is no city.
+CREATE OR REPLACE VIEW static_named_neighborhoods AS SELECT name, city_key AS name_key, also_called, in_city AS city, parts, in_county AS county, in_metro AS metro, state, zip_code, zip_codes, outline, latitude, longitude, shape, tracts, 'overture:' || detail AS id FROM static_us WHERE kind = 'named_neighborhood';
+-- The neighborhoods of a name in a state, and in a city if that is known: neighborhoods_called('Capitol Hill', 'WA', NULL).
+-- More than one row: several cities have one of that name, so ask which.
+CREATE OR REPLACE MACRO neighborhoods_called(p_name, p_state, p_city) AS TABLE
+SELECT * FROM static_named_neighborhoods WHERE state = upper(p_state) AND (name_key = city_key(p_name) OR list_contains(also_called, city_key(p_name)))
+  AND (p_city IS NULL OR city_key(city) = city_key(p_city) OR list_contains([city_key(p) FOR p IN parts], city_key(p_city)));
 -- These have a shape column (GEOMETRY). Turning it into a map needs the spatial extension: ST_AsGeoJSON(shape).
 CREATE OR REPLACE VIEW static_zip_shapes AS SELECT zip_code, state, shape FROM static_us WHERE kind = 'zip' AND shape IS NOT NULL;
 CREATE OR REPLACE VIEW static_places AS SELECT geo_id[10:] AS place_id, name AS city, city_key, state, latitude, longitude, homes, shape FROM static_us WHERE kind = 'city';

@@ -30,8 +30,8 @@ CREATE OR REPLACE MACRO listings_in(p_city, p_state, p_zip) AS TABLE FROM listin
 
 -- What rent is typical in a ZIP code (Census Bureau, all sizes of home together), to see a rent that cannot be for the whole home.
 CREATE OR REPLACE VIEW typical_rents AS SELECT zip_code, living.rent::DOUBLE AS rent FROM static_zips WHERE living.rent > 0;
--- The same for a city, for a listing whose ZIP code nobody gives.
-CREATE OR REPLACE VIEW typical_city_rents AS SELECT city_key, state, max(living.rent)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town') AND living.rent > 0 GROUP BY city_key, state;
+-- The same for a city, for a listing whose ZIP code nobody gives. Of two towns with one name in a state, the bigger.
+CREATE OR REPLACE VIEW typical_city_rents AS SELECT city_key, state, arg_max(living.rent, people)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town') AND living.rent > 0 GROUP BY city_key, state;
 
 -- The areas' homes on the market, one row per listing. Listings that are the same place on different sites share a
 -- place_id and each other's facts; what is still missing comes from the home's public record.

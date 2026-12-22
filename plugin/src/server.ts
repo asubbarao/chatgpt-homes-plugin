@@ -169,14 +169,16 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const place = zip_codes?.length ? `ZIP code${zip_codes.length === 1 ? "" : "s"} ${zip_codes.join(", ")}` : `${city ? `${city}, ` : ""}${state}${zip_code ? ` ${zip_code}` : ""}`;
     const asked_for = looking_to === "any" ? "on record" : `to ${looking_to}`;
     // A name the map has no city for is most often a neighborhood: saying "no homes" there would be wrong.
-    const unknown = result.homes_in_area === 0 && city && !zip_code && !zip_codes?.length && !(await homes.placeNamed(city, state));
-    const found = unknown ? `The map has no city called ${city} in ${state}, so nothing can be said about homes there. If it is a neighborhood, ask which city it is in and search that city, or call find_areas around a spot in it and search the ZIP codes it returns. If it is a county, call find_areas with county.`
+    const named = city && !zip_code && !zip_codes?.length ? await homes.placeNamed(city, state) : { kind: "city" as const };
+    const unknown = result.homes_in_area === 0 && !named, hood = named?.kind === "neighborhood" ? named.found[0]! : undefined;
+    const found = unknown ? `The map has no city called ${city} in ${state}, so nothing can be said about homes there. If it is a neighborhood the map has no name for, ask which city it is in and search that city, or call find_areas around a spot in it and search the ZIP codes it returns. If it is a county, call find_areas with county.`
+      : result.homes_in_area === 0 && hood ? `The sites list nothing ${asked_for} in those ZIP codes.`
       : result.homes_in_area === 0
       ? `No homes ${asked_for} found in ${place}${looking_to === "any" ? "" : ". Try looking_to any to see every home on record there"}.`
       : result.total_matches === 0
         ? `None of the ${result.homes_in_area} places read in ${place} fit everything${result.still_loading.length ? " so far" : ""}. if_you_drop lists how many of them fit without each requirement. The sites were asked only for homes that can fit, so there are more without it: search again to see them.`
         : `${result.total_matches} of the ${result.homes_in_area} places read in ${place} fit. Returned the best ${result.homes.length}. A home with a price range is a whole building: say the price depends on the unit. A not_listed home is not on the market as far as we know.`;
-    const text = [found,
+    const text = [hood ? `${hood.name} is a neighborhood of ${hood.city}; its ZIP codes ${hood.zip_codes.slice(0, 12).join(", ")} were searched, so some homes lie just outside it.${hood.outline ? "" : " Only its middle is on the map, so these are the ZIP codes within about half a mile of it: say so."}` : "", found,
       result.still_loading.length ? `Still loading: ${result.still_loading.join("; ")}. Pass search with marker ${result.marker} to show_homes and the list adds them as they arrive.` : "",
       result.still_loading.length ? `So far ${result.coverage.summary}` : result.coverage.partial ? `This is not everything there is, so tell the person: ${result.coverage.summary}` : result.coverage.summary,
       result.could_not_read.length ? `Could not read: ${result.could_not_read.join("; ")}.` : "",
