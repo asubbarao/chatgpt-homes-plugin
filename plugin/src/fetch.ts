@@ -131,6 +131,8 @@ export async function liveRunner(instance: DuckDBInstance): Promise<Runner> {
   await withConnection(instance, async (db) => {
     await db.run(script("db/load.sql"));
     await db.run("DELETE FROM geocodes WHERE looked_up_at IS NULL"); // addresses a stopped server was asking about: nobody is now
+    // Points taken before a match on another street, or a record's point far from its ZIP code, was refused: looked up again.
+    await db.run("DELETE FROM geocodes WHERE looked_up_at < TIMESTAMPTZ '2026-12-22 21:30:00+00'");
     // Sources that refuse this host (HOMES_CLOSED_SOURCES=apartmentlist,...): asked for nothing from here, and every answer says they are missing.
     const closed = (process.env.HOMES_CLOSED_SOURCES ?? "").split(",").map((source) => source.trim()).filter(Boolean);
     await reader(db)("UPDATE fetch_sources SET closed_until = NULL, closed_because = NULL WHERE closed_because = 'not read from this host'"); // taken off the list since: open again
