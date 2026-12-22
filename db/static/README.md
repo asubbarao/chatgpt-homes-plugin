@@ -154,8 +154,8 @@ bash db/static/1_download.sh                      # about 6 GB into data/static/
 duckdb -bail -c ".read db/static/2_land.sql"      # every file as Parquet, untouched, into data/static/landed
 duckdb -bail -c ".read db/static/3_overture.sql"  # the US part of Overture Maps, the same way
 duckdb -bail -c ".read db/static/4_build.sql"     # the transformation: all of it into one dataset
-duckdb -bail -c ".read db/static/check.sql"       # stops if anything is off
 duckdb -bail -c ".read db/static/5_derive.sql"    # the tables ChatGPT asks
+duckdb -bail -c ".read db/static/check.sql"       # stops if anything is off
 ```
 
 The first three steps take a while on a home connection (Overture is read over the network); the transformation takes

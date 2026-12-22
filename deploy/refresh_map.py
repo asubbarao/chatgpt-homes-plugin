@@ -36,7 +36,7 @@ REFUSED = {"risk_index.zip"}
 THREADS, MEMORY = 4, "12GB"  # of the 16 GB asked for; the spatial extension takes some outside this limit
 SAME_RUN = 2 * 86400  # seconds: younger downloads are from a run that failed, not from last week's
 
-STEPS = ["2_land", "3_overture", "4_build", "check", "5_derive"]
+STEPS = ["2_land", "3_overture", "4_build", "5_derive", "check"]  # the check reads what 5_derive makes, too
 WRONG = """SELECT CASE WHEN count(*) > 0 THEN error('wrong answers to questions ' || string_agg(n::VARCHAR, ', ')) END
 FROM answers WHERE NOT passes AND coalesce(answer NOT LIKE 'not in the data%', true)"""
 
