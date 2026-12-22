@@ -30,6 +30,11 @@ if modal.is_local():
 app = modal.App("homes-map", image=image)
 volume = modal.Volume.from_name("homes-map", create_if_missing=True)
 
+# Sites that refuse a cloud machine are not asked from one. Their files were fetched once from a computer at home and put in the
+# volume under raw/. This one has its version in its address, so it never changes; newer.sh does not see a new version.
+REFUSED = {"risk_index.zip"}
+SAME_RUN = 2 * 86400  # seconds: younger downloads are from a run that failed, not from last week's
+
 STEPS = ["2_land", "3_overture", "4_build", "check", "5_derive"]
 WRONG = """SELECT CASE WHEN count(*) > 0 THEN error('wrong answers to questions ' || string_agg(n::VARCHAR, ', ')) END
 FROM answers WHERE NOT passes AND coalesce(answer NOT LIKE 'not in the data%', true)"""
@@ -50,26 +55,39 @@ def duckdb(*commands: str):
 
 
 def downloads(folder: Path) -> set[str]:
-    """What the script fetched, without what it unpacked or left half done."""
-    return {str(f.relative_to(folder)) for f in [*folder.glob("*"), *folder.glob("drive_times/*")] if f.is_file() and f.suffix != ".part"}
+    """What the script fetched in full, without what it unpacked or left half done."""
+    files = [f for f in [*folder.glob("*"), *folder.glob("drive_times/*")] if f.is_file() and f.suffix != ".part"]
+    # A map layer comes as many pages, <layer>_<n>.geojson, and is whole once <layer>.done is there.
+    whole = lambda f: (folder / f"{f.stem.rpartition('_')[0]}.done").exists() if f.suffix == ".geojson" else f.suffix == ".done" or f.stat().st_size > 0
+    return {str(f.relative_to(folder)) for f in files if whole(f)}
 
 
 def copy(names: set[str], source: Path, target: Path):
     for name in names:
         (target / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(source / name, target / name)
+        part = target / f"{name}.part"  # so that a copy cut short is never taken for a whole file
+        shutil.copy(source / name, part)
+        part.rename(target / name)
 
 
 def download():
-    """Every source fresh. What cannot be had today is taken from the last run that could."""
+    """Every source fresh. What cannot be had today is taken from the last run that could, and what a run stopped halfway had
+    already fetched is not fetched again."""
     raw, kept = Path(REPO, "data/static/raw"), KEPT / "raw"
     script = ["bash", "db/static/1_download.sh"]
-    if subprocess.run(script, cwd=REPO).returncode:
+    kept.mkdir(parents=True, exist_ok=True)
+    started = {name for name in downloads(kept) if time.time() - (kept / name).stat().st_mtime < SAME_RUN}
+    ready = started | (REFUSED & downloads(kept))
+    copy(ready, kept, raw)
+    failed = subprocess.run(script, cwd=REPO).returncode
+    copy(downloads(raw) - ready, raw, kept)  # at once, so that a failure further on loses none of it
+    volume.commit()
+    if failed:
         old = downloads(kept) - downloads(raw)
         note(event_name="map.source_down", severity_text="WARN", files=sorted(old))
         copy(old, kept, raw)
         subprocess.run(script, cwd=REPO, check=True)  # skips what is there, and unpacks it
-    copy(downloads(raw), raw, kept)
+        copy(downloads(raw) - ready - old, raw, kept)
 
 
 @app.function(schedule=modal.Cron("0 8 * * 1"), volumes={str(KEPT): volume}, cpu=4.0, memory=16384, timeout=6 * 3600, max_containers=1)
