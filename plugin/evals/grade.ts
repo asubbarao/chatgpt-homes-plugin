@@ -3,7 +3,7 @@
 export type Call = { tool: string; args: Record<string, unknown>; error: boolean; answer: Record<string, any> | null };
 export type Turn = { say: string; calls: Call[]; text: string };
 type Way = { tools: string[]; args?: Record<string, Record<string, unknown>> };
-export type Expect = Way & { never: string[]; answer: string[]; or?: Way[]; zip_codes_from?: "find_areas"; numbers?: number[] };
+export type Expect = Way & { never: string[]; answer: string[]; or?: Way[]; zip_codes_from?: "map"; numbers?: number[] };
 export type Check = { what: "tools" | "never" | "args" | "zip_codes" | "numbers"; pass: boolean; reason: string };
 
 export function matches(want: unknown, got: unknown): boolean {
@@ -35,9 +35,9 @@ export function grade(expect: Expect, turn: Turn, before: Turn[]): Check[] {
   if (other) return [...checks, ...other.checks];
   checks.push(...way(expect, calls));
   if (expect.zip_codes_from) {
-    const offered = new Set([...before, turn].flatMap((t) => t.calls).filter((c) => c.tool === "find_areas").flatMap((c) => (c.answer?.areas ?? []).map((a: { zip_code: string }) => a.zip_code)));
+    const offered = new Set([...before, turn].flatMap((t) => t.calls).flatMap((c) => (c.tool === "find_areas" ? c.answer?.areas : c.tool === "query_places" ? c.answer?.rows : null) ?? []).map((a: { zip_code?: string }) => a.zip_code));
     const used = calls.filter((c) => c.tool === "search_homes").flatMap((c) => (c.args.zip_codes ?? []) as string[]), strange = used.filter((zip) => !offered.has(zip));
-    checks.push({ what: "zip_codes", pass: used.length > 0 && !strange.length, reason: !used.length ? "searched without zip_codes" : strange.length ? `${strange.join(", ")} did not come from find_areas` : "all from find_areas" });
+    checks.push({ what: "zip_codes", pass: used.length > 0 && !strange.length, reason: !used.length ? "searched without zip_codes" : strange.length ? `${strange.join(", ")} did not come from the map` : "all from the map" });
   }
   if (expect.numbers) {
     const list = before.flatMap((t) => t.calls).findLast((c) => c.tool === "show_homes" && !c.error)?.answer?.homes as { number: number; home_id: string }[] | undefined;

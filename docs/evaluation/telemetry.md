@@ -74,6 +74,8 @@ A number is left out when the tool's answer has no such number.
 
 A site that is already closed to us is not asked, so it leaves no line; `homes.could_not_read` counts it. The control table `fetch_tasks` holds the same facts, but only the latest try of each task: asking again overwrites the row. The log keeps the history.
 
+**`places.walk`**: only when what is outside the homes' doors could not be looked up, always a `WARN`.
+
 **`server.start`**: `duration_ms`, how long until the server could answer. **`control_table`**: only when the control table itself fails, always an `ERROR`.
 
 ## Never log

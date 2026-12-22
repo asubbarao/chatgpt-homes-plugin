@@ -2,14 +2,16 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import { converse, type Ask } from "../evals/chat.js";
 import { grade, matches, type Call, type Expect } from "../evals/grade.js";
+import { Places } from "../src/query.js";
 import { MadeUpHomes } from "../evals/homes.js";
 import { report } from "../evals/report.js";
 
-let homes: MadeUpHomes;
-beforeAll(async () => { homes = await MadeUpHomes.create(); });
+let homes: MadeUpHomes, places: Places;
+beforeAll(async () => { [homes, places] = await Promise.all([MadeUpHomes.create(), Places.open(undefined, undefined, "..")]); });
+afterAll(() => places.close());
 const call = (tool: string, args: Record<string, unknown> = {}, answer: Call["answer"] = null): Call => ({ tool, args, error: false, answer });
 const expecting = (more: Partial<Expect>): Expect => ({ tools: [], never: [], answer: [], ...more });
 const failed = (expect: Expect, calls: Call[], before: Call[] = []) => grade(expect, { say: "", text: "", calls }, [{ say: "", text: "", calls: before }]).filter((c) => !c.pass).map((c) => c.what);
@@ -23,11 +25,13 @@ test("a conversation calls the plugin's tools, hands their answers back and keep
     if (heard?.includes("total_matches")) ids = JSON.parse(heard).structuredContent.homes.map((h: { home_id: string }) => h.home_id);
     return { id: `r${asked.length}`, output: [typeof step === "string" ? { type: "message", content: [{ type: "output_text", text: step }] } : { type: "function_call", call_id: "c", name: step[0], arguments: JSON.stringify(step[1] ?? { home_ids: ids.slice(0, 2) }) }], usage: { input_tokens: 10, output_tokens: 1 } };
   };
-  const { turns, usage } = await converse(["3 bed in boise under 450k", "compare those"], homes, "m", model);
+  const { turns, usage } = await converse(["3 bed in boise under 450k", "compare those"], homes, places, "m", model);
   expect(turns.map((t) => [t.calls.map((c) => [c.tool, c.error]), t.text])).toEqual([[[["search_homes", false], ["show_homes", false]], "Here they are."], [[["compare_homes", false]], "The first."]]);
   expect(ids.length).toBeGreaterThan(1);
   expect(asked.map((a) => a.previous_response_id)).toEqual([undefined, "r1", "r2", "r3", "r4"]);
   expect(asked[0]!.tools.map((t) => t.name)).not.toContain("homes_updates");
+  expect(asked[0]!.tools.map((t) => t.name)).toEqual(expect.arrayContaining(["find_areas", "describe_places", "query_places"]));
+  expect((turns[0]!.calls[1]!.answer as { homes: { outside: string[] }[] }).homes.some((h) => h.outside.length > 0), "homes come with what is outside the door").toBe(true);
   expect(usage).toEqual({ prompt: 50, completion: 5 });
 });
 
@@ -51,8 +55,9 @@ test("order, forbidden tools, ZIP codes and the numbers on screen are marked", (
   expect(failed(expecting({ never: ["search_homes"] }), [call("search_homes")])).toEqual(["never"]);
   expect(failed(expecting({ tools: ["search_homes"], or: [{ tools: [] }] }), [])).toEqual([]);
   expect(failed(expecting({ tools: ["show_homes"], or: [{ tools: [] }] }), [call("search_homes")])).toEqual(["tools"]);
-  expect(failed(expecting({ zip_codes_from: "find_areas" }), [areas, call("search_homes", { zip_codes: ["78704"] })])).toEqual([]);
-  expect(failed(expecting({ zip_codes_from: "find_areas" }), [areas, call("search_homes", { zip_codes: ["10001"] })])).toEqual(["zip_codes"]);
+  expect(failed(expecting({ zip_codes_from: "map" }), [areas, call("search_homes", { zip_codes: ["78704"] })])).toEqual([]);
+  expect(failed(expecting({ zip_codes_from: "map" }), [call("query_places", {}, { rows: [{ zip_code: "78704", rent: 1801 }] }), call("search_homes", { zip_codes: ["78704"] })])).toEqual([]);
+  expect(failed(expecting({ zip_codes_from: "map" }), [areas, call("search_homes", { zip_codes: ["10001"] })])).toEqual(["zip_codes"]);
   expect(failed(expecting({ numbers: [2] }), [call("get_home", { home_id: "b" })], [shown])).toEqual([]);
   expect(failed(expecting({ numbers: [1, 2] }), [call("compare_homes", { home_ids: ["a", "c"] })], [shown])).toEqual(["numbers"]);
 });

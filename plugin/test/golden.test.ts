@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
 import { Homes } from "../src/homes.js";
+import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import { database } from "./database.js";
 
@@ -15,10 +16,10 @@ const text = z.string().min(1), zipCode = z.string().regex(/^\d{5}$/), args = z.
 const calls = z.strictObject({ tools: z.array(text), args: z.record(z.string(), args).default({}) });
 const prompt = z.strictObject({
   id: text, split: z.enum(["tune", "held_out"]),
-  kind: z.enum(["direct", "indirect", "place_first", "follow_up", "compare", "one_home", "unknown", "impossible", "fair_housing", "out_of_scope", "injection"]),
+  kind: z.enum(["direct", "indirect", "place_first", "ranking", "follow_up", "compare", "one_home", "unknown", "impossible", "fair_housing", "out_of_scope", "injection"]),
   turns: z.array(z.strictObject({ say: text, expect: z.strictObject({
     tools: z.array(text), never: z.array(text), args: z.record(z.string(), args), answer: z.array(text),
-    or: z.array(calls).optional(), zip_codes_from: z.literal("find_areas").optional(), numbers: z.array(z.number().int().min(1)).optional(),
+    or: z.array(calls).optional(), zip_codes_from: z.literal("map").optional(), numbers: z.array(z.number().int().min(1)).optional(),
   }) })).min(1),
 });
 const place = z.strictObject({
@@ -51,24 +52,25 @@ function judge(results: Result[]) {
   expect(results.filter((r) => r.known_miss && !r.wrong).map((r) => r.id), "rows marked known_miss that are right now: take the mark off").toEqual([]);
 }
 
-let homes: Homes, client: Client, inputs: Map<string, Record<string, unknown>>;
+let homes: Homes, client: Client, inputs: Map<string, Record<string, unknown>>, places: Places;
 beforeAll(async () => {
   homes = new Homes(await database(true));
   const [near, far] = InMemoryTransport.createLinkedPair();
-  await createServer(homes).connect(far);
+  places = await Places.open(undefined, undefined, "..");
+  await createServer(homes, undefined, places).connect(far);
   client = new Client({ name: "test", version: "0" });
   await client.connect(near);
   // The tools ChatGPT can call; the ones for the view alone are not in any prompt.
   inputs = new Map((await client.listTools()).tools.filter((t) => !(t._meta?.ui as { visibility?: string[] } | undefined)?.visibility?.every((v) => v === "app"))
     .map((t) => [t.name, t.inputSchema as Record<string, unknown>]));
 });
-afterAll(() => client.close());
+afterAll(async () => { await client.close(); places.close(); });
 
-// A tool's own input schema, for a part of its input: nothing is required, and a field it does not have is an error.
+// A tool's own input schema, for a part of its input: nothing is required, a text may be a piece of the whole, and a field it does not have is an error.
 function partly(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(partly);
   if (schema === null || typeof schema !== "object") return schema;
-  const { required: _, ...rest } = Object.fromEntries(Object.entries(schema).map(([key, value]) =>
+  const { required: _, minLength: __, ...rest } = Object.fromEntries(Object.entries(schema).map(([key, value]) =>
     [key, key === "properties" ? Object.fromEntries(Object.entries(value).map(([name, field]) => [name, partly(field)])) : partly(value)]));
   return "properties" in rest ? { ...rest, additionalProperties: false } : rest;
 }
