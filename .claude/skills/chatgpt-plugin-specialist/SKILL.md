@@ -63,6 +63,12 @@ Docs are at https://developers.openai.com/plugins/. Some networks block that sit
 - For a vague request, ask 1 or 2 clarifying questions, then show concrete results. For a specific request, return results right away and offer refinements.
 - Say plainly what the plugin can't do, and say where the data comes from and how fresh it is.
 
+## Recent changes (checked 2026-12-21)
+- ChatGPT-only features live in OpenAI MCP Extensions (https://github.com/openai/mcp-extensions, `@openai/mcp-extensions`, 0.3.0 on Dec 15). Read its `docs/spec.md` support table before using one: sidebar entrypoints, composer @-mentions, extended forms, `openai/occludingRects`, deep links, annotations, WebMCP (`document.modelContext`, desktop only), structured settings.
+- Display modes go on the UI resource: `_meta["openai/ui"].availableDisplayModes` and `preferredDisplayMode` (standard spelling `_meta.ui.*` in ext-apps 2.2.0). If both `inline` and `fullscreen` are listed with no preference, ChatGPT opens fullscreen. Picture-in-picture was removed.
+- `@modelcontextprotocol/ext-apps` 2.2.0 adds `ui/set-view-state` for persisted view state and needs the v2 MCP TypeScript SDK (2.6.0 adds Events, Tasks, OpenTelemetry). Use `mcp-typescript-sdk-upgrade-to-v2` to move.
+- Test with MCPJam Inspector (`npx @mcpjam/inspector@latest`): it emulates ChatGPT's widget rendering and runs tool-choice evals in CI. The official Inspector 2.20 also renders MCP App views.
+
 ## Test loop
 1. Run MCP Inspector (`npx @modelcontextprotocol/inspector@latest`, Streamable HTTP, `http://localhost:3000/mcp`). Check normal, edge, missing-ID, empty and invalid inputs.
 2. Connect in ChatGPT: chatgpt.com/plugins → + → Add custom MCP server → server URL with `/mcp` (public HTTPS or a tunnel) → auth → Create as a plugin → install. Start a new chat and type `@` to pick it. Older docs say "developer mode → Connectors", which is outdated.
