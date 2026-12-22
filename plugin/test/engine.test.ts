@@ -165,6 +165,18 @@ test("the list on screen is told at each landing, only what changed, until every
   expect(await final).toMatchObject({ homes: [], done: true, still_loading: [] });
 });
 
+test("a better listing of a home on screen says which one it replaces", async () => {
+  const { homes, lists, started, end } = await city();
+  await lists("z:1", 1000);
+  const first = await homes.search(RENT, {}, 10);
+  await started(3);
+  await homes.query("UPDATE listings SET address = '1 Same Street' WHERE home_id = 'z:1'");
+  await lists("z:2", 900);
+  await homes.query("UPDATE listings SET address = '1 Same St' WHERE home_id = 'z:2'");
+  end(APARTMENTLIST);
+  expect(await homes.updates(RENT, {}, 10, first.marker, { "z:1": "" })).toMatchObject({ order: ["z:2"], replaced: { "z:1": "z:2" } });
+});
+
 test("a list that is closed stops waiting", async () => {
   const { homes, lists, started } = await city();
   await lists("z:1", 1000);

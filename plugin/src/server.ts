@@ -195,7 +195,7 @@ export function createServer(homes: Homes): McpServer {
       ...wantsShape, search: z.object({ ...areaShape, marker: z.number() }),
       shown: z.record(z.string(), z.string()).describe("home_id to version, for every home on screen."), limit: z.number().int().min(1).max(25).default(12),
     },
-    outputSchema: { homes: z.array(home), order: z.array(z.string()), total_matches: z.number(), done: z.boolean(), ...loadingShape },
+    outputSchema: { homes: z.array(home), order: z.array(z.string()), replaced: z.record(z.string(), z.string()), total_matches: z.number(), done: z.boolean(), ...loadingShape },
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { ui: { resourceUri: WIDGET_URI, visibility: ["app"] } },
   }, async ({ search: { marker, ...where }, shown, limit, ...asked }, extra) => {
