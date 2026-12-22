@@ -64,7 +64,7 @@ export class HomesMap {
     this.theme = theme;
     if (this.streets) return void this.streets.setStyle(STYLES[theme]);
     const lib = library();
-    if (!lib) return void addEventListener("streets", () => { if (!this.streets) this.start(this.theme); }, { once: true });
+    if (!lib) { addEventListener("streets", () => { if (!this.streets) this.start(this.theme); }, { once: true }); return; }
     try {
       const { south, west, north, east } = this.view;
       const streets = new lib.StreetMap({ container: this.ground, style: STYLES[theme], bounds: [west, south, east, north], attributionControl: false, interactive: true, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 18, fadeDuration: 0 });
