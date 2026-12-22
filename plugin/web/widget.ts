@@ -415,11 +415,13 @@ const rings = (steps: Step[]) => RINGS.flatMap(([title, to], i) => {
 });
 const under = (h: Home) => [h.building_name ? words.street(h) : null, h.status === "not_listed" ? words.sold(h) : null].filter(Boolean).join(". ");
 
+// Said once everything has landed: until then its place may still be looked up.
+const noPin = (h: Home, l: Listing) => l.done && h.latitude === null && hasMap() && el("p", "s", "Not on the map: its exact place is not known.");
 const whyLine = (h: Home, list: Home[], l: Listing) => { const why = words.why(h, list, l === main ? input.near?.label : undefined); return why && el("p", "why", `${words.capital(why)}.`); };
 function cardRow(h: Home, leaveOut: string[], list: Home[]) {
   const { telling, all: every, text } = words.fit(h, leaveOut), picture = photo(h, "lead");
   return el("li", `row${picture ? " led" : ""}`, picture && el("div", "frame", picture), num(h),
-    el("div", "about", money(h), doubt(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h)), whyLine(h, list, main),
+    el("div", "about", money(h), doubt(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h)), whyLine(h, list, main), noPin(h, main),
       text && el("div", "checks", el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h)))), doorstep(walks.get(h.home_id)));
 }
 function sideRow(h: Home, leaveOut: string[], list: Home[]) {
@@ -430,7 +432,7 @@ function sideRow(h: Home, leaveOut: string[], list: Home[]) {
   const more = button("quiet", () => void moreLike(h), "More like this", hidden(` ${words.name(h)}`));
   more.dataset.key = `like ${id}`;
   return el("li", `siderow${id === chosen ? " on" : ""}${picture ? " led" : ""}`, picture && el("div", "frame", picture), num(h),
-    el("div", "about", money(h), doubt(h), nameButton(h, () => { chosen = id; open = true; draw(); void lookCloser(id); void tell(); }), el("p", "s", words.facts(h)), whyLine(h, list, current()),
+    el("div", "about", money(h), doubt(h), nameButton(h, () => { chosen = id; open = true; draw(); void lookCloser(id); void tell(); }), el("p", "s", words.facts(h)), whyLine(h, list, current()), noPin(h, current()),
       el("div", "checks", text && el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h))),
       words.outside(walks.get(id) ?? []) && el("p", "outside", words.outside(walks.get(id) ?? [])), el("div", "tools", el("label", "tick", box, "Compare", hidden(` ${words.name(h)}`)), more)));
 }
@@ -488,7 +490,7 @@ const bones = (n: number) => Array.from({ length: n }, () => { const li = el("li
 
 function card(): Child[] {
   const list = get(inOrder(main)), visible = all ? list : list.slice(0, first()), left = list.length - visible.length, unsaid = words.unsaid(list);
-  const best = main.total !== null && main.total > list.length && main.done ? `The ${list.length} best are here. ` : "";
+  const best = main.total !== null && main.total > list.length && main.done ? `This list holds the ${list.length} best. ` : "";
   return [
     hasMap() && mapBox("small"),
     el("div", "pad", backToAreas(),

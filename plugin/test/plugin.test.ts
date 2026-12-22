@@ -231,6 +231,14 @@ test("a row counts plain matches and spells out what is missed, not known or mea
 });
 
 // Home records arrive as one file per ZIP code. These stand in for the real ones.
+test("a home is called the largest only when most of the list give a size, and a name comes without its asterisks", () => {
+  const at = (sqft: number | null) => ({ price_usd: null, price_kind: null, miles_away: null, year_built: null, sqft, sqft_max: null, criteria: [] }) as unknown as Home;
+  const big = at(901);
+  expect(words.why(big, [big, at(700), at(650), at(null)])).toBe("the largest");
+  expect(words.why(big, [big, at(700), at(null), at(null), at(null)])).toBe("");
+  expect(words.name({ building_name: "**stylish Modern Loft" } as Home)).toBe("stylish Modern Loft");
+});
+
 test("records land whole, whatever fields a file has, and merge with the listings", async () => {
   const folder = mkdtempSync(`${tmpdir()}/records-`), instance = await database(), load = new Homes(instance);
   // The first file has a field nobody has seen before and lacks the sale fields; the second is the usual shape.
