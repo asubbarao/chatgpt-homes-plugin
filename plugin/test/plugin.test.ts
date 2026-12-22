@@ -7,6 +7,7 @@ import { Homes, type Home, type SearchResult } from "../src/homes.js";
 import { boxOf } from "../src/places.js";
 import { refusedUntil, zip } from "../src/fetch.js";
 import { withConnection } from "../src/runner.js";
+import * as words from "../src/words.js";
 import { createServer } from "../src/server.js";
 import { database } from "./database.js";
 
@@ -162,8 +163,19 @@ test("every tool declares all three hints, and only show and compare draw the wi
   expect(forModel.filter((t) => ui(t)?.resourceUri).map((t) => t.name).sort()).toEqual(["compare_homes", "show_homes"]);
   expect(ui(tools.find((t) => t.name === "homes_updates")!)?.visibility).toEqual(["app"]);
   expect(tools.filter((t) => !forModel.includes(t)).map((t) => t.name).sort()).toEqual(["home_details", "homes_updates", "map_places"]);
-  const { contents } = await client.readResource({ uri: "ui://homes/v2.html" });
+  const uri = ui(tools.find((t) => t.name === "show_homes")!)!.resourceUri!, { contents } = await client.readResource({ uri });
   expect(contents[0]!.mimeType).toBe("text/html;profile=mcp-app");
+  // The address is made from the page, and a chat that still holds an older one gets today's page.
+  expect(uri).toMatch(/^ui:\/\/homes\/[0-9a-f]{12}\.html$/);
+  const { contents: [old] } = await client.readResource({ uri: "ui://homes/v2.html" });
+  expect(old).toEqual({ ...contents[0], uri: "ui://homes/v2.html" });
+});
+
+test("a row counts plain matches and spells out what is missed, not known or measured, in that order", () => {
+  const c = (ask: string, result: Home["criteria"][number]["result"], detail: string | null = null, must_have = true) => ({ ask, result, detail, must_have });
+  const h = { price_usd: 2000, miles_away: 1.5, criteria: [c("2+ bedrooms", "met"), c("train station within 2 mi", "met", "Plaza, 0.7 mi"), c("pets allowed", "not_known"), c("in unit laundry", "missed", null, false)] } as Home;
+  expect(words.fit(h)).toMatchObject({ all: false, text: "Fits 2 of 4", telling: [{ ask: "in unit laundry" }, { ask: "pets allowed" }, { ask: "train station within 2 mi" }] });
+  expect(words.checkedFor([h], ["pets allowed"])).toBe("2+ bedrooms, train station within 2 mi and in-unit laundry");
 });
 
 // Home records arrive as one file per ZIP code. These stand in for the real ones.

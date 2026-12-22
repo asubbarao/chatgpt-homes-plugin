@@ -1,14 +1,22 @@
 // The tools ChatGPT sees. Search returns data only; show and compare draw it.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
 import { boxOf, box, placesIn } from "./places.js";
 import * as words from "./words.js";
 import { areaFound, areaShape, coverageShape, home, placeAsk, versionOf, wantsShape, type Home, type Homes } from "./homes.js";
 
-// ChatGPT keeps a page by this address: give it a new one whenever the page changes in a way an old chat could not use.
-const WIDGET_URI = "ui://homes/v2.html";
+// ChatGPT keeps a page by its address, so the address is made from the page: a changed page is always a new address.
+let built: { uri: string; html: string } | undefined;
+function widget() {
+  if (!built) {
+    const html = readFileSync(new URL("../dist/widget.html", import.meta.url), "utf8");
+    built = { html, uri: `ui://homes/${createHash("sha256").update(html).digest("hex").slice(0, 12)}.html` };
+  }
+  return built;
+}
 const INSTRUCTIONS = `Finds US homes anywhere in the country: ones to rent or buy, and with looking_to any, every home on record whether or not it is on the market. Work in this order, so that only the homes that can fit are ever fetched. First the place: when the person names a city or a ZIP code and nothing about what is around, go straight to search_homes. When they describe where by what is there (near a public high school, several parks, a grocery and a station close by, within ten miles of somewhere) or name a whole state, call find_areas first: it answers from a map of the whole country that ships with the plugin, fetches no home, and returns the few ZIP codes that fit and why. Then the homes: call search_homes with those zip_codes and the same nearby asks, so that each home's own distance is measured, choose the homes that best fit, then call show_homes with their ids. When the person changes anything, call search_homes again with the full set of requirements, not only the change. Use nearby for schools, colleges, groceries, pharmacies, hospitals, libraries, parks, playgrounds, dog parks, train stations, bus stops, ferries and airports: it works for every home with a location, even when no listing mentions them. The first answer comes as soon as there are homes, while more are still loading: show those right away, passing search with the marker to show_homes, and the list on screen then fills itself in. Do not search again just to wait. Tell them what is not_known; never present it as met. Read coverage too: when partial is true and nothing is still loading, tell them in a sentence what is missing, and never call the list everything there is. Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
@@ -38,7 +46,7 @@ const lines = (homes: Home[]) => homes.map((h, i) => {
 });
 
 export function createServer(homes: Homes): McpServer {
-  const server = new McpServer({ name: "homes", version: "0.2.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "homes", version: "0.2.0" }, { instructions: INSTRUCTIONS }), { uri: WIDGET_URI, html } = widget();
 
   server.registerTool("search_homes", {
     title: "Search homes",
@@ -192,17 +200,19 @@ export function createServer(homes: Homes): McpServer {
     return { structuredContent: update, _meta: versions(update.homes), content: [{ type: "text", text: `${update.homes.length} homes are new or changed.` }] };
   });
 
-  registerAppResource(server, "Homes", WIDGET_URI, { mimeType: RESOURCE_MIME_TYPE }, async () => ({
+  const page = (uri: string) => ({
     contents: [{
-      uri: WIDGET_URI, mimeType: RESOURCE_MIME_TYPE,
-      text: readFileSync(new URL("../dist/widget.html", import.meta.url), "utf8"),
+      uri, mimeType: RESOURCE_MIME_TYPE, text: html,
       _meta: {
         ui: { prefersBorder: true, csp: { connectDomains: [STREETS], resourceDomains: [STREETS, ...PHOTO_DOMAINS] }, ...(process.env.PUBLIC_HOST ? { domain: `https://${process.env.PUBLIC_HOST}` } : {}) },
         "openai/widgetDescription": "A numbered list of homes with a map, each requirement marked met, missed or not known. In full screen, the map beside the list or one home. The person can already see all of it.",
         "openai/ui": { availableDisplayModes: ["inline", "fullscreen"] },
       },
     }],
-  }));
+  });
+  registerAppResource(server, "Homes", WIDGET_URI, { mimeType: RESOURCE_MIME_TYPE }, async () => page(WIDGET_URI));
+  // A chat from before the last change still asks for the address it was given then. It gets today's page.
+  server.registerResource("Homes, earlier addresses", new ResourceTemplate("ui://homes/{page}", { list: undefined }), { mimeType: RESOURCE_MIME_TYPE }, async (uri) => page(uri.href));
 
   return server;
 }
