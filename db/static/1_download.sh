@@ -78,14 +78,14 @@ fetch school_students.zip  $NCES/ccd/Data/zip/ccd_sch_052_2526_l_1a_072926.zip
 fetch school_teachers.zip  $NCES/ccd/Data/zip/ccd_sch_059_2526_l_1a_072926.zip
 # Environmental Protection Agency: the walkability index with jobs in reach, and the Superfund sites
 fetch walkability.csv      https://edg.epa.gov/EPADataCommons/public/OA/EPA_SmartLocationDatabase_V3_Jan_2021_Final.csv
-[ -s superfund.json ] || curl -g -sSf -o superfund.json "https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/Superfund_National_Priorities_List_(NPL)_Sites_with_Status_Information/FeatureServer/0/query?where=1%3D1&outFields=*&returnGeometry=false&orderByFields=ObjectId2&resultRecordCount=2000&f=json"
-# FEMA: natural hazards by tract, and the flood zones of the country (2.5 GB, put into one file by the boettiger lab)
+[ -s superfund.json ] || curl -g -sSf -o superfund.json "https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/Superfund_National_Priorities_List_(NPL)_Sites_with_Status_Information/FeatureServer/0/query?where=1%3D1&outFields=*&returnGeometry=false&orderByFields=ObjectId2&resultRecordCount=2000&f=json" || rm -f superfund.json
+# FEMA: natural hazards by tract (its site refuses cloud machines: deploy/refresh_map.py keeps a copy), and the flood zones of the country (2.5 GB, put into one file by the boettiger lab)
 fetch risk_index.zip       https://www.fema.gov/about/reports-and-data/openfema/nri/v120/NRI_Table_CensusTracts.zip
 fetch flood_zones.parquet  https://s3-west.nrp-nautilus.io/public-hazard/flood-hazard.parquet
 # FBI: crimes the city police (table 8) and the county police (table 10) reported. The address gives a link that works for a
 # few minutes, and always the newest year, which 2_land.sql reads from the title.
 for table in 8 10; do
-  [ -s crime_table$table.xlsx ] || curl -sSf -o crime_table$table.xlsx "$(curl -sS "https://cde.ucr.cjis.gov/LATEST/s3/signedurl?key=_all/Table$table.xlsx" | grep -o 'https://[^"]*' | head -1)"
+  [ -s crime_table$table.xlsx ] || curl -sSf -o crime_table$table.xlsx "$(curl -sS "https://cde.ucr.cjis.gov/LATEST/s3/signedurl?key=_all/Table$table.xlsx" | grep -o 'https://[^"]*' | head -1)" || rm -f crime_table$table.xlsx
 done
 # FAA: the airports with airline flights and their passengers in 2025. The year is in the name: the newest is linked from
 # https://www.faa.gov/airports/planning_capacity/passenger_allcargo_stats/passenger
@@ -101,7 +101,7 @@ fetch hpi_zip5.xlsx        https://www.fhfa.gov/hpi/download/annual/hpi_at_zip5.
 fetch homeowners_insurance.xlsx "https://home.treasury.gov/system/files/311/Supporting_Underlying_Metrics_and_Disclaimer_for_Analyses_of_US_Homeowners_Insurance_Markets_2018-2022.xlsx"
 fetch power_rates_iou.csv     https://data.openei.org/files/8563/iou_zipcodes_2024.csv
 fetch power_rates_non_iou.csv https://data.openei.org/files/8563/non_iou_zipcodes_2024.csv
-[ -s pm25_tract_2022.csv ] || curl -sSfG -o pm25_tract_2022.csv https://data.cdc.gov/resource/vpk8-vfhm.csv --data-urlencode "\$select=ctfips,avg(ds_pm_pred) as pm25_avg,count(*) as days" --data-urlencode "\$where=year='2022'" --data-urlencode "\$group=ctfips" --data-urlencode "\$order=ctfips" --data-urlencode "\$limit=100000"
+[ -s pm25_tract_2022.csv ] || curl -sSfG -o pm25_tract_2022.csv https://data.cdc.gov/resource/vpk8-vfhm.csv --data-urlencode "\$select=ctfips,avg(ds_pm_pred) as pm25_avg,count(*) as days" --data-urlencode "\$where=year='2022'" --data-urlencode "\$group=ctfips" --data-urlencode "\$order=ctfips" --data-urlencode "\$limit=100000" || rm -f pm25_tract_2022.csv
 fetch ev_chargers.csv      "https://developer.nlr.gov/api/alt-fuel-stations/v1.csv?api_key=DEMO_KEY&fuel_type=ELEC&status=E&access=public"
 cp ../../../db/static/radon_zones.csv . # the EPA has them only as an old .xls: https://www.epa.gov/system/files/documents/2024-05/radon_zones-spreadsheet.xls
 # Fatal crashes, declared disasters, building permits, state taxes
@@ -111,9 +111,10 @@ done
 fetch disasters.csv        https://www.fema.gov/api/open/v2/DisasterDeclarationsSummaries.csv
 fetch permits_county_2025.txt https://www2.census.gov/econ/bps/County/co2025a.txt
 fetch state_taxes_2025.xlsx   https://www2.census.gov/programs-surveys/stc/tables/2025/FY2025-STC-Detailed-Table-Transposed.xlsx
+# The quote character is said, because DuckDB guesses it from the first rows, and the first name with a comma in it comes 84,000 rows in.
 # School results of 2018-19 and 2020-21, all students together (1.2 GB, of which 110 MB are kept)
 for year in 2018 2020; do
-  [ -s school_results_all_students_$year.csv ] || { curl -sSf -o results.csv https://educationdata.urban.org/csv/edfacts/schools_edfacts_assessments_$year.csv && duckdb -c "COPY (FROM read_csv('results.csv', all_varchar = true) WHERE race = '99' AND sex = '99' AND lep = '99' AND homeless = '99' AND migrant = '99' AND disability = '99' AND econ_disadvantaged = '99' AND foster_care = '99' AND military_connected = '99') TO 'school_results_all_students_$year.csv'"; rm -f results.csv; }
+  [ -s school_results_all_students_$year.csv ] || { curl -sSf -o results.csv https://educationdata.urban.org/csv/edfacts/schools_edfacts_assessments_$year.csv && duckdb -c "COPY (FROM read_csv('results.csv', all_varchar = true, quote = '\"', escape = '\"') WHERE race = '99' AND sex = '99' AND lep = '99' AND homeless = '99' AND migrant = '99' AND disability = '99' AND econ_disadvantaged = '99' AND foster_care = '99' AND military_connected = '99') TO 'school_results_all_students_$year.csv'"; rm -f results.csv; }
 done
 # Of those who began a high school in 2015-16, how many finished in four years (the last year there is)
 fetch school_graduation_2019.csv https://educationdata.urban.org/csv/edfacts/schools_edfacts_grad_rates_2019.csv

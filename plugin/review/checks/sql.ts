@@ -44,7 +44,7 @@ export function unreached(scope: Scope, server: string): Lead[] {
   return [
     ...definitions.filter((d) => !used.has(d.name)).map((d) => lead(d.file, d.line, d.name, "The server never gets here. Does it belong with whatever does use it, or nowhere?")),
     ...[...setup.matchAll(/^INSTALL (\w+)[^\n]*-- (.+)$/gm)].filter(([, , says]) => !(says!.replace(/\([^)]*\)/g, "").match(/\w+/g) ?? []).some((word) => used.has(word)))
-      .map((m) => lead("db/setup.sql", lineOf(setup, m.index), m[1]!, "The server downloads and loads this extension and seems to call nothing in it. What breaks without it?")),
+      .map((m) => lead("db/setup.sql", lineOf(setup, m.index), m[1]!, "The server loads this extension and seems to call nothing in it. If docs/stack.md names it, put it to its job; if not, what breaks without it?")),
   ];
 }
 const SERVER = ["extensions", "fetch", "homes", "places", "plan", "runner"].map((name) => `plugin/src/${name}.ts`);
