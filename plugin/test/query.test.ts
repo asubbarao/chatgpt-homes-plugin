@@ -32,6 +32,13 @@ test("a SELECT over the map is answered, with its columns, and never more than t
   expect(all.more).toBe(true);
 });
 
+test("an answer too large to send is refused inside the map, and a question may end in a comment", async () => {
+  await expect(places.ask("SELECT repeat('x', 2000000) AS big FROM range(200)")).rejects.toThrow(/thousand characters/);
+  await expect(places.ask("SELECT repeat('x', 500000000) AS huge FROM range(5)")).rejects.toBeInstanceOf(BadQuery);
+  expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas -- how many")).rows).toEqual([{ n: 500 }]);
+  expect((await places.ask("SELECT 1 AS answer")).rows).toEqual([{ answer: 1 }]); // a column may be called as our own table is
+}, 60_000);
+
 test("anything but one SELECT is refused, and so is every file and setting outside the map", async () => {
   for (const sql of ["DROP VIEW areas", "CREATE TABLE t AS SELECT 1", "SELECT 1; SELECT 2", "COPY areas TO '/tmp/out.csv'", "SET enable_external_access = true", "ATTACH '/tmp/other.db' AS o",
     "INSTALL httpfs", "PRAGMA database_list", "SELEC 1", "SELECT 1) UNION ALL (SELECT 2", `SELECT * FROM read_csv('${outside}')`, "SELECT * FROM read_text('/etc/passwd')", "SELECT * FROM glob('/etc/*')",
