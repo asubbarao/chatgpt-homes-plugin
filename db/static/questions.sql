@@ -194,6 +194,15 @@ INSERT INTO answers VALUES (59, 'risk and quiet', 'How loud is it at this addres
 INSERT INTO answers VALUES (60, 'safety', 'How much crime is there on this street?', 'not in the data: police forces report by city or county only', false);
 INSERT INTO answers VALUES (61, 'homes', 'What are the dues of the homeowners association here?', 'not in the data: only listings have them', false);
 .maxrows 100
+INSERT INTO answers SELECT 93, 'cost', 'What does the government count as a fair rent for two bedrooms in ZIP code 60614, and what is the largest ordinary mortgage there?', a::VARCHAR, coalesce(rent BETWEEN 1500 AND 4500 AND loan >= 800000, false) FROM (SELECT 1) LEFT JOIN (
+  SELECT fair_rent_2_bedrooms || ' dollars a month; ' || loan_limit || ' dollars' AS a, fair_rent_2_bedrooms AS rent, loan_limit AS loan FROM 'db/static/data/ask/areas.parquet' WHERE kind = 'zip' AND name = '60614') ON true;
+INSERT INTO answers SELECT 94, 'cost', 'Which towns in Texas with good schools qualify for a rural home loan without a down payment?', a::VARCHAR, coalesce(n BETWEEN 5 AND 1500, false) FROM (SELECT 1) LEFT JOIN (
+  SELECT first(list(name ORDER BY school_rank DESC, name), 4) AS a, count(*) AS n FROM 'db/static/data/ask/areas.parquet' WHERE kind = 'city' AND state = 'TX' AND people >= 2000 AND list_has_all(tags, ['rural_loans', 'good_schools'])) ON true;
+INSERT INTO answers SELECT 95, 'risk and quiet', 'Which railway crossings within a mile of downtown Naperville are in a quiet zone, where trains do not blow the horn?', a::VARCHAR, coalesce(n >= 1, false) FROM (SELECT 1) LEFT JOIN (
+  SELECT first(list(detail ORDER BY miles), 3) AS a, count(*) AS n FROM places_within(41.7797, -88.1456, 'railway_crossing', 1) WHERE detail LIKE '%quiet zone%') ON true;
+INSERT INTO answers SELECT 96, 'health', 'Which hospitals within 10 miles of downtown Dallas does Medicare rate 4 or 5 of 5?', a::VARCHAR, coalesce(n BETWEEN 1 AND 40, false) FROM (SELECT 1) LEFT JOIN (
+  SELECT first(list(name ORDER BY miles), 3) AS a, count(*) AS n FROM places_within(32.7767, -96.797, 'hospital', 10) WHERE regexp_matches(detail, 'rated [45] of 5')) ON true;
+
 .maxwidth 250
 SELECT n, question, passes, answer FROM answers ORDER BY n;
 SELECT topic, count(*) FILTER (passes) AS answered, count(*) AS asked FROM answers GROUP BY ROLLUP (topic) ORDER BY topic;
