@@ -56,7 +56,8 @@ built("S1 twelve ZIP codes are one question, not twelve", async () => {
 
 built("S8 people who look at the same areas share one merge, and a landing makes a new one", async () => {
   const load = new Homes(await database(true)), ask = () => load.search({ state: "TX", zip_codes: ZIPS, looking_to: "rent" }, PARK, 12);
-  const merges = async () => Number((await load.query("SELECT count(*) AS n FROM duckdb_tables() WHERE database_name = 'merged'"))[0]!.n);
+  const tables = async (like: string) => Number((await load.query("SELECT count(*) AS n FROM duckdb_tables() WHERE database_name = 'merged' AND table_name LIKE ?", [like]))[0]!.n);
+  const merges = () => tables("homes_%"), nearest = () => tables("near_%");
   await list(load, crowd(120));
   const [one, other] = await Promise.all([ask(), ask()]);
   expect([other.total_matches, await merges()]).toEqual([one.total_matches, 1]);
@@ -67,6 +68,8 @@ built("S8 people who look at the same areas share one merge, and a landing makes
   const ids = one.homes.map((h) => h.home_id), opened = await Promise.all([1, 2, 3, 4].map(() => load.byIds(ids, PARK)));
   for (const homes of opened) expect(homes.map((h) => [h.home_id, h.price_usd, h.criteria])).toEqual(one.homes.map((h) => [h.home_id, h.price_usd, h.criteria]));
   expect(await merges()).toBe(1);
+  // and the nearest park of every home was worked out once for all of them
+  expect(await nearest()).toBe(1);
   // a landing somewhere else is nothing to these areas
   await list(load, [{ home_id: "rentable:elsewhere", address: "1 Far Street", city: "Dallas", zip_code: "75201" }]);
   await ask();

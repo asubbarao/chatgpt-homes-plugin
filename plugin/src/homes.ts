@@ -402,7 +402,7 @@ const AREAS = "?::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[]"
 const ASKS = "?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[]";
 
 // The merged homes kept for each open database (Homes.merged): attached once, however many first searches come together.
-type Store = { attached: Promise<unknown>; kept: Map<string, { areas: string; listed: boolean; stamp: string; table: Promise<string> }>; tables: number };
+type Store = { attached: Promise<unknown>; kept: Map<string, { areas: string; listed: boolean; stamp: string; table: Promise<string> }>; near: Map<string, { of: string; table: Promise<string> }>; tables: number };
 const STORES = new WeakMap<DuckDBInstance, Store>();
 
 export class Homes {
@@ -420,7 +420,7 @@ export class Homes {
   private async merged(areas: string, listed: boolean): Promise<string> {
     let store = STORES.get(this.instance);
     if (!store) {
-      const made = store = { attached: this.query("ATTACH IF NOT EXISTS ':memory:' AS merged"), kept: new Map(), tables: 0 };
+      const made = store = { attached: this.query("ATTACH IF NOT EXISTS ':memory:' AS merged"), kept: new Map(), near: new Map(), tables: 0 };
       STORES.set(this.instance, made);
       made.attached.catch(() => { if (STORES.get(this.instance) === made) STORES.delete(this.instance); }); // the next search tries again
     }
@@ -438,8 +438,28 @@ export class Homes {
     table.catch(() => { if (kept.get(key)?.table === table) kept.delete(key); });
     // The table it replaces, and the oldest beyond a few areas, go once nobody can still be reading them.
     const old = [...(held ? [held.table] : []), ...[...kept.entries()].slice(0, -12).map(([k, v]) => (kept.delete(k), v.table))];
-    for (const gone of old) void gone.then((was) => setTimeout(() => void this.query(`DROP TABLE IF EXISTS ${was}`).catch(() => undefined), 60_000).unref(), () => undefined);
+    for (const gone of old) void gone.then((was) => this.drop(was), () => undefined);
     return table;
+  }
+
+  // A table nobody is given any more goes once nobody can still be reading it, and with it what was worked out from it.
+  private drop(table: string) {
+    const { near } = STORES.get(this.instance)!;
+    for (const [key, made] of near) if (made.of === table) { near.delete(key); void made.table.then((was) => this.drop(was), () => undefined); }
+    setTimeout(() => void this.query(`DROP TABLE IF EXISTS ${table}`).catch(() => undefined), 60_000).unref();
+  }
+
+  // A merge with the nearest of each place asked for beside every home: worked out once for everybody who asks the same of
+  // the same homes, as people looking at one list do each time something lands.
+  private async withNearest(table: string, asks: string): Promise<string> {
+    const store = STORES.get(this.instance)!, key = `${table}|${asks}`, held = store.near.get(key);
+    if (held) return held.table;
+    const name = `merged.near_${++store.tables}`;
+    const made = this.query(`CREATE TABLE ${name} AS FROM homes_near_from(?::VARCHAR, ${ASKS}, NULL)`, [table, asks]).then(() => name);
+    store.near.set(key, { of: table, table: made });
+    made.catch(() => { if (store.near.get(key)?.table === made) store.near.delete(key); });
+    for (const [old, was] of [...store.near.entries()].slice(0, -24)) { store.near.delete(old); void was.table.then((gone) => this.drop(gone), () => undefined); }
+    return made;
   }
 
   // Where homes named by id are read from. They nearly always come from a search somebody just made, whose merge has them all:
@@ -535,10 +555,11 @@ export class Homes {
     const listed = areas[0]!.looking_to !== "any";
     const began = performance.now();
     const table = await this.merged(JSON.stringify(areas.map((a) => ({ city: a.city, state: a.state, zip_code: a.zip_code ?? null }))), listed);
+    const near = await this.withNearest(table, JSON.stringify(asks));
     const merged = performance.now();
-    const values: DuckDBValue[] = [table, JSON.stringify(asks)];
+    const values: DuckDBValue[] = [near];
     const status = listed ? `WHERE status = '${areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale"}'` : "";
-    const checked = checkedHomes(criteria, asked, `(FROM homes_near_from(?::VARCHAR, ${ASKS}, NULL) ${status})`, values);
+    const checked = checkedHomes(criteria, asked, `(FROM query_table(?::VARCHAR) ${status})`, values);
     const count = (condition: string) => `count(DISTINCT place_id) FILTER (WHERE ${condition})::INTEGER`;
     const musts = criteria.flatMap((c, i) => (c.must_have ? [i] : []));
     // On the market first, a price that may not be the home's after the ones that are, then fewest unknowns, most wishes met, nearest, cheapest, and among homes without a price
