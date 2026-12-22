@@ -16,7 +16,7 @@ const text = z.string().min(1), zipCode = z.string().regex(/^\d{5}$/), args = z.
 const calls = z.strictObject({ tools: z.array(text), args: z.record(z.string(), args).default({}) });
 const prompt = z.strictObject({
   id: text, split: z.enum(["tune", "held_out"]),
-  kind: z.enum(["direct", "indirect", "place_first", "ranking", "follow_up", "compare", "one_home", "unknown", "impossible", "fair_housing", "out_of_scope", "injection"]),
+  kind: z.enum(["direct", "indirect", "place_first", "ranking", "choosing", "follow_up", "compare", "one_home", "unknown", "impossible", "fair_housing", "out_of_scope", "injection"]),
   turns: z.array(z.strictObject({ say: text, expect: z.strictObject({
     tools: z.array(text), never: z.array(text), args: z.record(z.string(), args), answer: z.array(text),
     or: z.array(calls).optional(), zip_codes_from: z.literal("map").optional(), numbers: z.array(z.number().int().min(1)).optional(),

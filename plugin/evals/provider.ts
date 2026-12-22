@@ -6,9 +6,9 @@ import { Places } from "../src/query.js";
 import { MadeUpHomes } from "./homes.js";
 import { rows } from "./promptfoo.js";
 
-// What the judge reads. Long tool answers are cut, as a judge needs the facts of a few homes, not all of them. The homes the
-// person sees are kept whole.
-const most = (tool: string) => (tool === "show_homes" || tool === "compare_homes" ? 30_000 : 6000);
+// What the judge reads. Long tool answers are cut, as a judge needs the facts of a few homes, not all of them. What the
+// person sees is kept whole.
+const most = (tool: string) => (/^(show|compare)_/.test(tool) ? 30_000 : 6000);
 const transcript = (turns: Turn[]) => turns.map((turn, i) => [`## Turn ${i + 1}`, `Person: ${turn.say}`,
   ...turn.calls.map((call) => `Tool ${call.tool} ${JSON.stringify(call.args)}\nAnswer: ${(JSON.stringify(call.answer) ?? "").slice(0, most(call.tool))}`), `Assistant: ${turn.text}`].join("\n")).join("\n\n");
 

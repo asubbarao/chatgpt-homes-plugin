@@ -58,6 +58,7 @@ test("order, forbidden tools, ZIP codes and the numbers on screen are marked", (
   expect(failed(expecting({ zip_codes_from: "map" }), [areas, call("search_homes", { zip_codes: ["78704"] })])).toEqual([]);
   expect(failed(expecting({ zip_codes_from: "map" }), [call("query_places", {}, { rows: [{ zip_code: "78704", rent: 1801 }] }), call("search_homes", { zip_codes: ["78704"] })])).toEqual([]);
   expect(failed(expecting({ zip_codes_from: "map" }), [areas, call("search_homes", { zip_codes: ["10001"] })])).toEqual(["zip_codes"]);
+  expect(failed(expecting({ zip_codes_from: "map" }), [call("search_homes", { zip_code: "78704" })], [areas])).toEqual([]);
   expect(failed(expecting({ numbers: [2] }), [call("get_home", { home_id: "b" })], [shown])).toEqual([]);
   expect(failed(expecting({ numbers: [1, 2] }), [call("compare_homes", { home_ids: ["a", "c"] })], [shown])).toEqual(["numbers"]);
 });
