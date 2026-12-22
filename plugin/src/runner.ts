@@ -2,6 +2,7 @@
 // limit is how many requests one source may have open at once. Nothing here waits, sleeps or looks at a clock.
 import { EventEmitter } from "node:events";
 import type { DuckDBConnection, DuckDBInstance, DuckDBValue } from "@duckdb/node-api";
+import { log, reason } from "./log.js";
 
 export type Rows = <T = Record<string, any>>(sql: string, values?: DuckDBValue[]) => Promise<T[]>;
 export const reader = (db: DuckDBConnection): Rows => async <T>(sql: string, values: DuckDBValue[] = []) =>
@@ -47,7 +48,6 @@ export async function taskRunner(instance: DuckDBInstance, work: Work) {
   };
 
   const end = async (task: string, source: string, error?: unknown) => {
-    if (error !== undefined) console.error(`${task}: ${message(error)}`);
     const state = error === undefined ? "done" : "failed";
     const ended = await rows<Landed>(`UPDATE fetch_tasks SET state = ?, finished_at = now(), landed = nextval('landings'), error = ?,
         due_again = now() + (SELECT CASE WHEN ? = 'failed' THEN retry_after_failure ELSE fresh_for END FROM fetch_sources WHERE source = ?)
@@ -60,7 +60,12 @@ export async function taskRunner(instance: DuckDBInstance, work: Work) {
     }
     tell(ended);
     start();
+    // Written after everyone waiting has been told. The task's name holds what was asked for, so the line leaves it out; fetch_tasks has it, with the whole error.
+    const [took] = await rows<{ waited_ms: number; duration_ms: number }>("SELECT date_diff('millisecond', asked_at, started_at)::INTEGER AS waited_ms, date_diff('millisecond', started_at, finished_at)::INTEGER AS duration_ms FROM fetch_tasks WHERE task = ?", [task]);
+    log("fetch.task", { source, kind: task.split("|")[0], state, ...took, refused: error instanceof Refused, ...(error === undefined ? {} : { error: reason(error) }) }, error === undefined ? "INFO" : "WARN");
   };
+
+  const broke = (error: unknown) => log("control_table", { error: reason(error) }, "ERROR");
 
   // One statement both picks and claims, so nothing is ever started twice.
   const start = () => {
@@ -69,9 +74,9 @@ export async function taskRunner(instance: DuckDBInstance, work: Work) {
     ).then((claimed) => {
       for (const { detail, ...task } of claimed) {
         void work({ ...task, detail: JSON.parse(detail) }, ask).then(() => end(task.task, task.source), (error) => end(task.task, task.source, error ?? "failed"))
-          .catch((error) => console.error(`${task.task}: ${message(error)}`));
+          .catch(broke);
       }
-    }).catch((error) => console.error(`control table: ${message(error)}`));
+    }).catch(broke);
   };
 
   // Listens, from the moment it is called, for the next task to land that `mine` wants to hear about.

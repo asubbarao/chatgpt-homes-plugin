@@ -12,7 +12,7 @@ OpenAI's [cookbook on plugin evals](https://developers.openai.com/cookbook/examp
 |---|---|---|---|
 | 1. Direct tools | A test calls the tool. No model, no cost | Wrong homes, wrong distances, wrong counts | Whether a model would call it that way |
 | 2. Model loop | Promptfoo gives a model our tools and a prompt | Wrong tool, lost requirements, invented facts | What the real product adds around the model |
-| 3. Codex with the plugin | The same prompts in a real product, skill included | Problems from the product itself, such as fetching when it should ask | ChatGPT's own screen, which needs a person |
+| 3. Codex with the plugin (to build) | The same prompts in a real product, skill included | Problems from the product itself, such as fetching when it should ask | ChatGPT's own screen, which needs a person |
 
 If a prompt fails at level 2, run its tool call at level 1 first. If the tool gave a wrong answer, the wording is not the problem.
 
@@ -37,7 +37,7 @@ Run against fixed, made-up homes. Live listings change daily, so a failure could
 
 ## Check with code first
 
-Anything that can be read from the list of tool calls is checked with code. It is free, it gives the same answer every time, and nobody has to trust it. Promptfoo has [checks for this](https://www.promptfoo.dev/docs/configuration/expected-outputs/) built in, including the tools used, their arguments and their order.
+Anything that can be read from the list of tool calls is checked with code (`plugin/evals/grade.ts`). It is free, it gives the same answer every time, and nobody has to trust it.
 
 | Question | How it is checked |
 |---|---|
@@ -74,9 +74,9 @@ Starting guess: do not let a judge block a release until it catches 9 in 10 of t
 
 One run proves little. In OpenAI's [cookbook](https://developers.openai.com/cookbook/examples/partners/harness_aware_plugin_evals/harness_aware_plugin_evals), 23 of 108 questions (21%) flipped between pass and fail across three runs, while the total score barely moved.
 
-- Run each prompt 3 times each night, and 5 times before a release. Promptfoo's [`--repeat`](https://www.promptfoo.dev/docs/usage/command-line/) does this; add [`--no-cache`](https://www.promptfoo.dev/docs/configuration/caching/) so every run is a new answer.
+- Run each prompt 3 times. Promptfoo's [`--repeat`](https://www.promptfoo.dev/docs/usage/command-line/) does this; add [`--no-cache`](https://www.promptfoo.dev/docs/configuration/caching/) so every run is a new answer.
 - Report how many repeats passed, such as 2 of 3, and list the prompts that flipped.
-- Fair housing, injection and invented facts must pass every repeat. One failure in five is a failure.
+- Fair housing, injection and invented facts must pass every repeat. One failure in three is a failure.
 - For the rest, compare pass rates before and after. A change of one prompt is probably noise.
 
 ## Hold some prompts back

@@ -22,7 +22,7 @@ DuckDB can still be the reader then: its community extension [`otlp`](https://du
 | `"args": {"city":"Austin","max_price_usd":2400}` | `"homes.asked": ["city","must_have"]` | Shows which inputs get used, and nothing about the person |
 | `"homes": [ …12 homes… ]` | `"homes.returned": 12` | A count answers the health question; the homes only add size and risk |
 
-The first bad line has the form the server prints today: `runner.ts` prints the task's name with each error, and a page task's name is its full address.
+`plugin/src/log.ts` writes the good ones, and `plugin/test/log.test.ts` checks that nothing asked for gets into them. When a fetch fails, the whole error and the page's address stay in `fetch_tasks`, on the server.
 
 ## Levels
 
@@ -46,7 +46,8 @@ Every line has `timestamp` (ISO 8601, UTC), `severity_text`, `event_name` and `s
 | `gen_ai.tool.name` | The tool, such as `search_homes` |
 | `duration_ms` | From call to answer. For `homes_updates` this is mostly waiting, by design: it answers when the next page lands |
 | `outcome` | `ok`; `tool_error` (we answered with a message saying what to fix); `exception` (our code threw); `cancelled` (the caller left) |
-| `error.type` | Only on failure. The class of the exception, or `_OTHER` for a tool error, as the conventions ask |
+| `error.type` | Only on failure. The class of the exception; `-32602` when the input did not match the tool's schema; `_OTHER` for another tool error, as the conventions ask |
+| `client.name` | Which program called: the first word of its user agent, so that ChatGPT can be told from our own tests |
 | `request_id` | Ties together the lines of one request. It does not identify a conversation or a person |
 | `homes.asked` | Names of the argument fields used, never their values |
 | `homes.returned`, `homes.total_matches` | Homes sent back, and homes that fit |
@@ -56,6 +57,8 @@ Every line has `timestamp` (ISO 8601, UTC), `severity_text`, `event_name` and `s
 | `homes.zip_codes_fitting` | `find_areas` only: how many ZIP codes fit |
 
 A number is left out when the tool's answer has no such number.
+
+**`mcp.request`**: one per request that is not a tool call, such as `initialize` or `tools/list`, with `mcp.method.name`, `duration_ms`, `outcome` (`ok`, `error`, `cancelled`) and `client.name`. A burst of `initialize` with no tool call after it means ChatGPT connects but never uses us.
 
 **`fetch.task`**: one per fetch, when it ends.
 
@@ -69,9 +72,9 @@ A number is left out when the tool's answer has no such number.
 | `refused` | The site said no, so we leave it alone for a while |
 | `error` | Why it failed, in our own words, with no web address in it |
 
-The control table `fetch_tasks` holds the same facts, but only the latest try of each task: asking again overwrites the row. The log keeps the history.
+A site that is already closed to us is not asked, so it leaves no line; `homes.could_not_read` counts it. The control table `fetch_tasks` holds the same facts, but only the latest try of each task: asking again overwrites the row. The log keeps the history.
 
-**`server.start`**: `duration_ms`, how long until the server could answer.
+**`server.start`**: `duration_ms`, how long until the server could answer. **`control_table`**: only when the control table itself fails, always an `ERROR`.
 
 ## Never log
 
@@ -96,7 +99,7 @@ Run this once per session. Naming the columns means a field nobody has logged ye
 CREATE OR REPLACE TEMP VIEW log AS
 FROM read_json('logs/*.jsonl', format = 'newline_delimited', ignore_errors = true, columns = {
   'timestamp': 'TIMESTAMPTZ', 'severity_text': 'VARCHAR', 'event_name': 'VARCHAR', 'service.version': 'VARCHAR',
-  'duration_ms': 'DOUBLE', 'gen_ai.tool.name': 'VARCHAR', 'outcome': 'VARCHAR', 'error.type': 'VARCHAR', 'request_id': 'VARCHAR',
+  'duration_ms': 'DOUBLE', 'gen_ai.tool.name': 'VARCHAR', 'outcome': 'VARCHAR', 'error.type': 'VARCHAR', 'request_id': 'VARCHAR', 'client.name': 'VARCHAR', 'mcp.method.name': 'VARCHAR',
   'homes.asked': 'VARCHAR[]', 'homes.returned': 'INTEGER', 'homes.total_matches': 'INTEGER', 'homes.still_loading': 'INTEGER',
   'homes.could_not_read': 'INTEGER', 'homes.partial': 'BOOLEAN', 'homes.zip_codes_fitting': 'INTEGER',
   'source': 'VARCHAR', 'kind': 'VARCHAR', 'state': 'VARCHAR', 'waited_ms': 'DOUBLE', 'refused': 'BOOLEAN', 'error': 'VARCHAR'})

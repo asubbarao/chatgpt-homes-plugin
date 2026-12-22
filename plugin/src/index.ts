@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { Homes } from "./homes.js";
+import { log, reason, watch } from "./log.js";
 import { createServer } from "./server.js";
 
 const port = Number(process.env.PORT ?? 3000);
@@ -17,26 +18,25 @@ if (!process.env.UV_THREADPOOL_SIZE) console.warn("UV_THREADPOOL_SIZE is not set
 // READ_SITES=no answers from the homes already saved, for work without the network.
 const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", process.env.READ_SITES !== "no");
 
-// One line per request says which tool was called and how long it took, never what was asked for.
-const called = (message: { method?: string; params?: { name?: string; clientInfo?: { name?: string } } } | undefined) =>
-  JSON.stringify([message?.method, message?.params?.name ?? message?.params?.clientInfo?.name].filter(Boolean).join(" ").slice(0, 80));
-
 const app = createMcpExpressApp({ host, allowedHosts });
 // MCP_PATH makes the address hard to guess while the server runs on somebody's own computer: it has no sign-in.
 const path = process.env.MCP_PATH ?? "/mcp";
 app.post(path, async (req, res) => {
-  const server = createServer(homes);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-  const began = Date.now(), asked = [req.body].flat().map(called).join(", ");
-  res.on("close", () => { console.log(`${asked} ${res.statusCode} ${Date.now() - began} ms`); void transport.close(); void server.close(); });
+  const watched = watch(req.body, transport, req.get("user-agent")?.split(/[/ ]/)[0]);
+  const server = createServer(homes, watched.threw);
+  res.on("close", () => { watched.left(); void transport.close(); void server.close(); });
   try {
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
   } catch (error) {
-    console.error(error);
+    log("mcp.request", { "mcp.method.name": "unknown", outcome: "error", "error.type": reason(error) }, "ERROR");
     if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "The server could not answer." }, id: null });
   }
 });
 app.all(path, (_req, res) => { res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }); });
 app.get("/health", (_req, res) => { res.type("text").send("ok"); });
-app.listen(port, host, () => console.log(`http://${host}:${port}${path}`));
+app.listen(port, host, () => {
+  console.log(`http://${host}:${port}`); // not the path: it may be a secret
+  log("server.start", { duration_ms: Math.round(performance.now()) });
+});

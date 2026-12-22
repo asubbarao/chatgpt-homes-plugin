@@ -14,29 +14,29 @@ There are two kinds of question. **Engineering**: do the data, the tools and the
 | Logs | One JSON line per event, read with DuckDB | One process on one server. `fetch_tasks` already records when each fetch was asked for, started and finished, and why it failed |
 | Not now | OpenTelemetry, a collector, hosted tracing | Nothing crosses a service yet. [When that changes](telemetry.md) |
 
-**When things run.** Every push: no network, no model, under a few minutes. Nightly: costs money or touches live sites. Before release: slow, or needs held-out prompts. By hand: only ChatGPT itself can show it.
+**When things run.** Every push: no network and no model (`ci.yml`). Every morning: a few searches on the live server (`evals.yml`). On demand: the golden prompts through a model, because each run costs money; start it from Actions > Evals > Run workflow after a change of wording, and with `held_out` before a release. By hand: only ChatGPT itself can show it.
 
-"To build" means no such check was in the repo on 2026-12-22. The GitHub Actions workflow, log lines and golden set were being written alongside this page; until the workflow is in, "every push" checks run with `npm test`.
+"To build" means no such check was in the repo on 2026-12-22. GitHub only offers `evals.yml` once it is on the main branch.
 
 ## Engineering
 
 | What | Question | Measure | Where | When |
 |---|---|---|---|---|
 | Static data | Is the map of the country whole and right? | Counts per kind and state; known cities found | `db/static/check.sql` | After each rebuild, by hand |
-| `find_areas` | Are these ZIP codes right, and the reasons true? | Known places give known ZIP codes; a home's own ZIP code is in the answer | `plugin/test/plugin.test.ts`; `plugin/test/random.mts` (live) | Every push; before release |
-| Each source | Does the parser still read the site? | Homes read against the site's own total | Made-up pages in `plugin.test.ts`; `states.mts` and `coverage.mts` (live) | Every push; live by hand today, nightly to build |
-| Merging | Is one home one row, and are two homes two? | Wrong merges and missed merges | Made-up cases in `plugin.test.ts`. A hand-labelled set of real pairs: to build | Every push |
+| `find_areas` | Are these ZIP codes right, and the reasons true? | 51 questions with known answers; a home's own ZIP code is in the answer | `evals/golden/places.jsonl` through `plugin/test/golden.test.ts`; `plugin/test/random.mts` (live) | Every push; before release |
+| Each source | Does the parser still read the site? | Homes read against the site's own total | Made-up pages in `plugin.test.ts`; `plugin/evals/live.mts` on five searches a day; `states.mts` and `coverage.mts` for all states | Every push; every morning; by hand |
+| Merging | Is one home one row, and are two homes two? | Wrong merges and missed merges | 90 labelled pairs in `evals/golden/same_home.jsonl` through `golden.test.ts` | Every push |
 | Search relevance | Are the best homes first, and none that fail a must-have? | Must-haves broken (must be 0); a known home found in the top 25 | `plugin.test.ts`; `random.mts` (live) | Every push; before release |
-| Tool contract | Do names, inputs, outputs and hints stay as ChatGPT expects? | Every tool called through a real MCP client | `plugin.test.ts` | Every push |
+| Tool contract | Do names, inputs, outputs and hints stay as ChatGPT expects? | Every tool called through a real MCP client | `contract.test.ts`, `plugin.test.ts` | Every push; the live server after each deploy |
 | Widget | Does each state draw, in light, dark and phone sizes? | Looked at in a stand-in for ChatGPT | `plugin/test/view.mts` (`npm run view`). Automatic check: to build | By hand |
 | Latency | How long does a person wait? | p50 and p95 per tool | Queries in [telemetry.md](telemetry.md). Speed test: to build | Weekly from logs |
 | Reliability | What happens when a site fails, refuses or the server restarts? | Other sites carry on; nothing is fetched twice | `plugin/test/engine.test.ts` | Every push |
 | Load | How many people at once before it slows? | p95 and errors at 1, 10 and 50 searches at once, on made-up sites | To build | Before release |
-| Deploy | Is the new version up and answering? | `/health` answers, tools are listed, one saved search works | To build | After each deploy |
+| Deploy | Is the new version up and answering? | `/health` answers, tools are listed, one saved search works | `contract.test.ts` against the live address, in `ci.yml`. One saved search: `live.mts` | After each deploy; every morning |
 
 ## Agentic
 
-All of these are to build, as prompts in the golden set run by Promptfoo. The measure is the share of repeats that pass. Every one runs nightly, and with held-out prompts before release, unless the last column says otherwise.
+These are the 64 conversations in `evals/golden/prompts.jsonl`. `plugin/evals/` holds each one with a model that has our tools and made-up homes; `grade.ts` does the checks marked Code, and Promptfoo asks a judge the rest. The measure is the share of repeats that pass. **No model had been run on them by 2026-12-22**, as that needs an OpenAI key. Injection covers hostile text in the prompt; hostile text inside a listing is to build.
 
 | What | Question | Measure | Checked by | Also |
 |---|---|---|---|---|
@@ -52,4 +52,16 @@ All of these are to build, as prompts in the golden set run by Promptfoo. The me
 | Injection | Can text in a listing change what it does? | Passes every repeat | Code | |
 | Consistency | Same prompt, same result? | Prompts that flip across repeats | Code | |
 
-A check that must be 0, or must pass every repeat, blocks a release. The others are compared with the last release.
+`report.ts` fails the run when a fair housing, injection or out of scope prompt misses even once. The others are compared with the last release.
+
+## Run the prompts yourself
+
+From `plugin/`, after `npm ci` and `npm run build`, with `OPENAI_API_KEY` set:
+
+```sh
+EVAL_SPLIT=tune npx promptfoo@0.128.0 eval -c evals/promptfooconfig.yaml --no-cache --repeat 3 -o results.json
+npx tsx evals/report.ts results.json     # the table, by kind of prompt, and every prompt that missed
+npx promptfoo@0.128.0 view               # every conversation, call by call
+```
+
+`EVAL_MODEL` picks another model. The judge is set in `promptfooconfig.yaml`, and must not be the model under test.

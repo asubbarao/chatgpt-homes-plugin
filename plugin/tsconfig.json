@@ -4,5 +4,5 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"], "types": ["node"],
     "strict": true, "noUncheckedIndexedAccess": true, "skipLibCheck": true, "noEmit": true
   },
-  "include": ["src", "web", "test"]
+  "include": ["src", "web", "test", "evals"]
 }
