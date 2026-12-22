@@ -169,6 +169,25 @@ SELECT area.* EXCLUDE (square),  -- the distance is each home's own, not its squ
        coalesce(list_transform(spots, lambda s: {'ask': s.ask, 'kind': s.kind, 'name': s.name, 'miles': round(miles_between(latitude, longitude, s.lat, s.lon), 2)}), []) AS nearby,
        squares.square IS NOT NULL AS map_known
 FROM area LEFT JOIN squares USING (square) LEFT JOIN nearby USING (square);
+-- The same over homes that were merged before and kept in a table (plugin/src/homes.ts keeps one for each search's areas, so
+-- that people looking at the same city do not each merge it again). Keep the two alike.
+CREATE OR REPLACE MACRO homes_near_from(p_table, p_asks, p_ids) AS TABLE
+WITH area AS MATERIALIZED (
+  SELECT *, map_square(latitude, longitude) AS square FROM query_table(p_table) WHERE p_ids IS NULL OR list_contains(p_ids, home_id)
+), asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS ask)
+), squares AS (  -- homes within about 100 metres of each other share the search for the nearest place
+  SELECT square, avg(latitude) AS lat, avg(longitude) AS lon FROM area
+  WHERE len(p_asks) > 0 AND latitude IS NOT NULL GROUP BY square
+), nearest AS (
+  SELECT square, a.ask, t.kind, arg_min({'name': t.name, 'lat': t.latitude, 'lon': t.longitude}, miles_between(lat, lon, t.latitude, t.longitude)) AS spot, min(miles_between(lat, lon, t.latitude, t.longitude)) AS miles
+  FROM (SELECT square, lat, lon, tile_x(lon) + dx AS x, tile_y(lat) + dy AS y FROM squares, around) s JOIN static_points t USING (x, y) JOIN asks a ON a.kind = t.kind
+  WHERE (a.detail IS NULL OR contains(lower(t.detail), a.detail)) AND (a.name IS NULL OR contains(lower(t.name), a.name))
+    AND (a.min_students IS NULL OR t.students >= a.min_students) AND (a.max_students IS NULL OR t.students BETWEEN 1 AND a.max_students) GROUP BY square, a.ask, t.kind HAVING miles <= 5
+), nearby AS (SELECT square, list({'ask': ask, 'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind, ask) AS spots FROM nearest GROUP BY square)
+SELECT area.* EXCLUDE (square),  -- the distance is each home's own, not its square's: "within half a mile" is held to
+       coalesce(list_transform(spots, lambda s: {'ask': s.ask, 'kind': s.kind, 'name': s.name, 'miles': round(miles_between(latitude, longitude, s.lat, s.lon), 2)}), []) AS nearby,
+       squares.square IS NOT NULL AS map_known
+FROM area LEFT JOIN squares USING (square) LEFT JOIN nearby USING (square);
 CREATE OR REPLACE MACRO homes_near(p_city, p_state, p_zip, p_asks, p_ids) AS TABLE FROM homes_near_among([area(p_city, p_state, p_zip)], p_asks, p_ids, false);
 
 -- Where to look for homes named by id: their ZIP code, or their city if the site gives no ZIP code.
