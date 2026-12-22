@@ -470,7 +470,7 @@ export class Homes {
       return found;
     }));
     const found = await this.spots.get(address)!.catch((error: unknown) => { this.spots.delete(address); throw error; });
-    return { ...asked, near: { ...near, ...found } };
+    return { ...asked, near: { ...near, latitude: Number(found.latitude), longitude: Number(found.longitude) } };
   }
 
   // A search near a spot in a city also takes the ZIP codes around the spot, in whichever city: at most twelve, or none.

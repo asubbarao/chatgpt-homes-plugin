@@ -18,7 +18,7 @@ type Input = Asked & { home_ids?: string[]; search?: Search; areas?: string[]; t
 type Listing = { ids: string[]; total: number | null; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; broken: boolean; best: string[]; first: Set<string>; like?: string; homes: Map<string, Home>; versions: Map<string, string> };
 type Drop = { ask: string; homes: number; wants?: Asked }; // wants: the search again without that ask
 type Need = { ask: string; must_have: boolean; wants?: Asked };
-type Extra = { needs?: Need[]; homes?: Home[]; versions?: Record<string, string>; box?: Box | null; if_you_drop?: Drop[]; walks?: Record<string, Step[]>; areas?: Area[]; tags?: string[] };
+type Extra = { near?: { latitude?: number; longitude?: number } | null; needs?: Need[]; homes?: Home[]; versions?: Record<string, string>; box?: Box | null; if_you_drop?: Drop[]; walks?: Record<string, Step[]>; areas?: Area[]; tags?: string[] };
 
 const LIMIT = 12, TRIES = 3;
 const LAYERS: Record<string, string> = { train_station: "Trains", park: "Parks", grocery: "Groceries", school: "Schools" };
@@ -87,7 +87,7 @@ function better(l: Listing): string | null {
 // The orders a person can choose. Each home keeps its number: it is the home's name in the chat, not its rank.
 type Order = { key: string; text: string; of: (h: Home) => number | null };
 function orders(l: Listing): Order[] {
-  const near = l === main && input.near?.label, kinds = l === main ? [...new Set((input.nearby ?? []).map((n) => n.kind as string))] : [];
+  const near = l === main && nearName(), kinds = l === main ? [...new Set((input.nearby ?? []).map((n) => n.kind as string))] : [];
   return [
     { key: "price", text: "Lowest price", of: (h) => h.price_usd }, { key: "size", text: "Largest", of: (h) => (h.sqft === null ? null : -(h.sqft_max ?? h.sqft)) },
     ...(near ? [{ key: "near", text: `Nearest to ${near}`, of: (h: Home) => h.miles_away }] : []),
@@ -301,6 +301,7 @@ async function loadPlaces() {
   drawMarks();
 }
 // The place asked to be near, when ChatGPT gave where it is: one given as an address alone is not drawn.
+const nearName = () => input.near?.label ?? input.near?.address;
 const nearSpot = () => { const n = input.near; return n && n.latitude !== undefined && n.longitude !== undefined ? { label: n.label ?? n.address ?? "", latitude: n.latitude, longitude: n.longitude } : null; };
 function drawMarks() {
   const ids = inOrder(current()).slice(0, full || all ? undefined : first());
@@ -423,7 +424,7 @@ const under = (h: Home) => [h.building_name ? words.street(h) : null, h.status =
 
 // Said once everything has landed: until then its place may still be looked up.
 const noPin = (h: Home, l: Listing) => l.done && h.latitude === null && hasMap() && el("p", "s", "Not on the map: its exact place is not known.");
-const whyLine = (h: Home, list: Home[], l: Listing) => { const why = words.why(h, list, l === main ? input.near?.label : undefined); return why && el("p", "why", `${words.capital(why)}.`); };
+const whyLine = (h: Home, list: Home[], l: Listing) => { const why = words.why(h, list, l === main ? nearName() : undefined); return why && el("p", "why", `${words.capital(why)}.`); };
 function cardRow(h: Home, leaveOut: string[], list: Home[]) {
   const { telling, all: every, text } = words.fit(h, leaveOut), picture = photo(h, "lead");
   return el("li", `row${picture ? " led" : ""}`, picture && el("div", "frame", picture), num(h),
@@ -608,7 +609,7 @@ function asking() {
   const { must_have: must, near, nearby } = input;
   const span = (min: number | undefined, max: number | undefined, of: string) => !min && !max ? "" : `${min === max ? words.number(min!) : !max ? `${words.number(min!)}+` : !min ? `up to ${words.number(max)}` : `${words.number(min)} to ${words.number(max)}`} ${of}`;
   return words.list([span(must?.min_bedrooms, must?.max_bedrooms, "bedrooms"), span(must?.min_bathrooms, must?.max_bathrooms, "bathrooms"), span(must?.min_sqft, must?.max_sqft, "sq ft"), must?.street ? `on ${must.street}` : "", must?.max_price_usd ? `up to ${words.usd(must.max_price_usd)}` : "",
-    ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")), near?.label ? `near ${near.label}` : "", ...(nearby ?? []).map((n) => {
+    ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")), near?.label ?? near?.address ? `near ${near?.label ?? near?.address}` : "", ...(nearby ?? []).map((n) => {
       const what = n?.kind ? [n.name, n.detail, n.kind.replaceAll("_", " ")].filter(Boolean).join(" ") : "";
       return what && `near ${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
     })].filter(Boolean));
@@ -680,6 +681,7 @@ app.ontoolresult = async (result) => {
     shown = "problem";
     return draw();
   }
+  if (input.near && extra.near) input = { ...input, near: { ...input.near, ...extra.near } };
   if (!layers.size) layers.add("train_station");
   if (said.view === "areas") {
     areas = extra.areas ?? [];

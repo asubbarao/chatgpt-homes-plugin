@@ -9,6 +9,7 @@ export const KIND: Record<string, string> = {
   school: "School", college: "College", grocery: "Grocery", small_grocery: "Small grocery", pharmacy: "Pharmacy", hospital: "Hospital", library: "Library", park: "Park",
   nature_reserve: "Nature reserve", playground: "Playground", dog_park: "Dog park", train_station: "Train station", bus_stop: "Bus stop", ferry_terminal: "Ferry", airport: "Airport",
   restaurant: "Restaurant", coffee_shop: "Coffee shop", farmers_market: "Farmers market", museum: "Museum", movie_theater: "Cinema", live_venue: "Live music",
+  bar: "Bar", gym: "Gym", beach: "Beach", lake: "Lake", daycare: "Daycare", urgent_care: "Urgent care", emergency_room: "Emergency room", veterinarian: "Vet", golf_course: "Golf course", hiking_trail: "Hiking trail", swimming_pool: "Swimming pool", community_center: "Community center",
 };
 export const TYPE: Record<string, string> = { "single-family": "House", condo: "Condo", townhouse: "Townhouse", "multi-family": "Multi-family home", apartment: "Apartment" };
 

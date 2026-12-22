@@ -43,6 +43,9 @@ const versions = (homes: Home[]) => ({ versions: Object.fromEntries(homes.map((h
 // The same with what is outside each door, for the line drawn under a home.
 const beside = async (door: Places | undefined, homes: Home[]) => ({ ...versions(homes), walks: await walks(door, homes) });
 
+// Where the place to be near is, when ChatGPT gave only its address: the view draws it and passes it on.
+const spotOf = ({ near }: Wants) => (near ? { latitude: near.latitude, longitude: near.longitude } : null);
+
 // What the view needs to search again without one requirement.
 const drops = (found: { ask: string; homes: number }[], asked: Wants) => found.map((d) => ({ ...d, wants: without(asked, d.ask) }));
 
@@ -156,7 +159,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     }),
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { "openai/toolInvocation/invoking": "Searching homes…", "openai/toolInvocation/invoked": "Homes searched" },
-  }, somewhere(async ({ city, state, zip_code, zip_codes, looking_to, limit, ...asked }, ctx) => {
+  }, somewhere(async ({ city, state, zip_code, zip_codes, looking_to, limit, ...wants }, ctx) => {
+    const asked = await homes.settle(wants); // where an address is, once, for everything below
     if (!city && !zip_code && !zip_codes?.length) return problem("Say where: a city, a zip_code, or the zip_codes from find_areas.");
     // Says what is still on its way each time something lands, to hosts that asked to be told.
     const progressToken = ctx.mcpReq._meta?.progressToken;
@@ -181,7 +185,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
         ? `None of the ${result.homes_in_area} places read in ${place} fit everything${result.still_loading.length ? " so far" : ""}. if_you_drop lists how many of them fit without each requirement. The sites were asked only for homes that can fit, so there are more without it: search again to see them.${result.if_you_drop.length ? "" : " Nothing read fits even with one requirement less, so say which one you would give up first, most often the price, and offer to search without it."}`
         : `${result.total_matches} of the ${result.homes_in_area} places read in ${place} fit. Returned the best ${result.homes.length}. A home with a price range is a whole building: say the price depends on the unit. A not_listed home is not on the market as far as we know.`;
     // A search near a spot in a city is a search of the ZIP codes around the spot, whichever city each is in.
-    const around = city && !zip_code && !zip_codes?.length && asked.near ? await homes.zipsNear(await homes.settle(asked)) : [];
+    const around = city && !zip_code && !zip_codes?.length && asked.near ? await homes.zipsNear(asked) : [];
     const acrossLine = around.length ? `Homes near ${asked.near!.label ?? asked.near!.address} were looked for in ${city} and in the ZIP codes around it, across the city line too: ${around.join(", ")}.`
       : city && !zip_code && !zip_codes?.length && asked.near ? `The distance takes in more than twelve ZIP codes, so only homes in ${city} were looked for: homes outside ${city} were not.` : "";
     const text = [acrossLine, hood ? `${hood.name} is a neighborhood of ${hood.city}; its ZIP codes ${hood.zip_codes.slice(0, 12).join(", ")} were searched, so some homes lie just outside it.${hood.outline ? "" : " Only its middle is on the map, so these are the ZIP codes within about half a mile of it: say so."}` : "", found,
@@ -242,12 +246,13 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     outputSchema: z.object({ view: z.literal("list"), homes: z.array(line) }),
     annotations: { ...readOnly, openWorldHint: true }, // with no home_ids it searches, and a search reads the listing sites
     _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Drawing the list…", "openai/toolInvocation/invoked": "Homes shown" },
-  }, somewhere(async ({ home_ids, search, ...asked }, ctx) => {
+  }, somewhere(async ({ home_ids, search, ...wants }, ctx) => {
+    const asked = await homes.settle(wants);
     const { marker: _, ...where } = search;
     const fresh = !home_ids.length ? await homes.search(where, asked, 12, { signal: ctx.mcpReq.signal }) : null;
     const found = fresh?.homes ?? await homes.byIds(home_ids, asked);
     if (!found.length && !fresh) return problem("Those homes are not on file. Use home_id values from search_homes.");
-    const extra = await beside(door, found), missing = Math.max(0, home_ids.length - found.length);
+    const extra = { ...await beside(door, found), near: spotOf(asked) }, missing = Math.max(0, home_ids.length - found.length);
     return {
       structuredContent: { view: "list" as const, homes: lines(found, extra.walks) },
       _meta: { homes: found, ...extra, needs: needsOf(asked), box: await boxOf(homes, where), if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
@@ -262,12 +267,13 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     outputSchema: z.object({ view: z.literal("compare"), homes: z.array(compared) }),
     annotations: readOnly,
     _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Comparing homes…", "openai/toolInvocation/invoked": "Homes compared" },
-  }, async ({ home_ids, ...asked }) => {
+  }, somewhere(async ({ home_ids, ...wants }) => {
+    const asked = await homes.settle(wants);
     const found = await homes.byIds(home_ids, asked);
     if (found.length < 2) return problem("Fewer than two of those homes are on file. Use home_id values from search_homes.");
-    const extra = await beside(door, found);
+    const extra = { ...await beside(door, found), near: spotOf(asked) };
     return { structuredContent: { view: "compare" as const, homes: lines(found, extra.walks).map(({ number: _, ...rest }) => rest) }, _meta: { homes: found, ...extra }, content: [{ type: "text" as const, text: `Comparing ${found.length} homes. On screen they are lettered in this order: ${found.map((h, i) => `${words.letter(i)} is ${words.name(h)}`).join(", ")}. A number still means the home in the list.` }] };
-  });
+  }));
 
   // The rest is for the view, not for the model.
   registerAppTool(server, "home_details", {

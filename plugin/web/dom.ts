@@ -24,7 +24,7 @@ const PATH = {
   grocery: "M4 5h2l2 10h9l2-7H7M10 19h.01M16 19h.01", school: "M12 5l9 4-9 4-9-4zM7 11v5c3 2 7 2 10 0v-5", place: "M12 21c4-4.5 6-7.8 6-11a6 6 0 1 0-12 0c0 3.2 2 6.5 6 11zM12 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4",
 } as const;
 export type Icon = keyof typeof PATH;
-const SAME: Record<string, Icon> = { small_grocery: "grocery", college: "school", nature_reserve: "park", playground: "park", dog_park: "park", bus_stop: "train_station" };
+const SAME: Record<string, Icon> = { small_grocery: "grocery", college: "school", nature_reserve: "park", playground: "park", dog_park: "park", bus_stop: "train_station", bar: "restaurant", urgent_care: "pharmacy", emergency_room: "pharmacy", hospital: "pharmacy", daycare: "school", hiking_trail: "park" };
 export const iconOf = (kind: string): Icon => (kind in PATH ? kind as Icon : SAME[kind] ?? "place");
 // A kind of place as a filled dot, in the colour of what it is for.
 const TONE: Record<string, string> = { train_station: "train", park: "park", playground: "park", grocery: "shop", farmers_market: "shop", pharmacy: "shop", library: "school", school: "school", museum: "school" };
