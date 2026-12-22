@@ -63,3 +63,15 @@ COPY (
   SELECT round((bbox.xmin + bbox.xmax) / 2, 3) AS longitude, round((bbox.ymin + bbox.ymax) / 2, 3) AS latitude, count(*) AS buildings
   FROM read_parquet(getvariable('overture') || 'theme=buildings/type=building/*.parquet') WHERE us_box(bbox) GROUP BY ALL
 ) TO 'data/static/landed/overture_buildings.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- Neighborhoods by the names people use, and every town and hamlet. Overture has an outline for four in ten neighborhoods,
+-- for the rest a point (shape is NULL). parts: what a neighborhood lies in, the biggest first, such as ['New York', 'Queens'].
+COPY (
+  SELECT id, d.subtype, d.class, names."primary" AS name, list_distinct([r."value" FOR r IN names.rules IF r."value" <> names."primary"]) AS also_called, region[4:] AS state,
+         [h."name" FOR h IN hierarchies[1] IF h.subtype NOT IN ('country', 'region', 'county') AND h.division_id <> id] AS parts, population, cartography.prominence AS prominence,
+         ST_X(geometry) AS longitude, ST_Y(geometry) AS latitude, shape
+  FROM read_parquet(getvariable('overture') || 'theme=divisions/type=division/*.parquet') d
+  LEFT JOIN (SELECT division_id AS id, ST_Union_Agg(geometry) AS shape FROM read_parquet(getvariable('overture') || 'theme=divisions/type=division_area/*.parquet')
+             WHERE country = 'US' AND class = 'land' AND subtype IN ('macrohood', 'neighborhood', 'microhood') GROUP BY division_id) USING (id)
+  WHERE country = 'US' AND d.subtype IN ('macrohood', 'neighborhood', 'microhood', 'locality')
+) TO 'data/static/landed/overture_divisions.parquet' (FORMAT parquet, COMPRESSION zstd);

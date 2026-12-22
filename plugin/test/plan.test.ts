@@ -113,7 +113,7 @@ todo("S6 a chat from before the server slept can still show its homes", async ()
 
 // ---- Right answers ----
 
-todo("A1 every ZIP code with homes in it has a city, so none is asked of the sites as a whole state", async () => {
+built("A1 every ZIP code with homes in it has a city, so none is asked of the sites as a whole state", async () => {
   expect(await homes.query("SELECT count(*)::INTEGER AS zip_codes, sum(homes.total)::INTEGER AS homes FROM static_zips WHERE homes.total > 0 AND coalesce(post_city, place) IS NULL")).toEqual([{ zip_codes: 0, homes: null }]);
 });
 
@@ -125,7 +125,7 @@ for (const [city, state] of [["Capitol Hill", "WA"], ["Hyde Park", "IL"], ["Trav
   });
 
 for (const [city, state, zip] of [["Washington DC", "DC", "20001"], ["NYC", "NY", "10001"]] as const)
-  todo(`A2 a city is found by the name people use: ${city}`, async () => { expect((await homes.query("FROM zips_of(?, ?)", [city, state])).map((r) => r.zip_code)).toContain(zip); });
+  built(`A2 a city is found by the name people use: ${city}`, async () => { expect((await homes.query("FROM zips_of(?, ?)", [city, state])).map((r) => r.zip_code)).toContain(zip); });
 
 todo("A3 a building whose three-bedrooms are over the budget does not fit, whatever its studios cost", async () => {
   const load = new Homes(await database());
@@ -149,7 +149,7 @@ for (const [feature, line] of [["pets_allowed", "Pet policy: no pets allowed"], 
 for (const [feature, line] of [["pets_allowed", "Dog Friendly"], ["pets_allowed", "Dogs Welcome"], ["in_unit_laundry", "Washer/Dryer In Unit"], ["in_unit_laundry", "W/D in unit"], ["furnished", "Fully furnished"]] as const)
   todo(`A6 "${line}" is ${feature}`, async () => { expect(await says(feature, line)).toBe(true); });
 
-todo("A7 a city's typical rent is that city's, not another town's of the same name", async () => {
+built("A7 a city's typical rent is that city's, not another town's of the same name", async () => {
   expect(await homes.query("SELECT round(rent)::INTEGER AS rent FROM typical_city_rents WHERE city_key = 'hamilton' AND state = 'OH'"))
     .toEqual(await homes.query("SELECT round(arg_max(living.rent, people))::INTEGER AS rent FROM static_us WHERE kind IN ('city', 'town') AND city_key = 'hamilton' AND state = 'OH' AND living.rent > 0"));
 });

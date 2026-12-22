@@ -2,6 +2,7 @@
 -- the view dictionary says what every column means. Run from the repo folder. Needs no extension and no network, and may be
 -- locked to db/static/data/ask afterwards.
 CREATE OR REPLACE VIEW areas AS FROM 'db/static/data/ask/areas.parquet';
+CREATE OR REPLACE VIEW neighborhoods AS FROM 'db/static/data/ask/neighborhoods.parquet';
 CREATE OR REPLACE VIEW nearby AS FROM 'db/static/data/ask/nearby.parquet';
 CREATE OR REPLACE VIEW places AS FROM 'db/static/data/ask/places.parquet';
 CREATE OR REPLACE VIEW ranks AS FROM 'db/static/data/ask/ranks.parquet';

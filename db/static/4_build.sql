@@ -11,7 +11,7 @@
 .read db/addresses.sql
 CREATE OR REPLACE TEMP MACRO tile_x(lon) AS floor(lon / 0.15)::INTEGER;  -- the map tiles of db/4_map.sql
 CREATE OR REPLACE TEMP MACRO tile_y(lat) AS floor(lat / 0.075)::INTEGER;
-CREATE OR REPLACE TEMP MACRO tidy(name) AS nullif(trim(regexp_replace(name, '\s+', ' ', 'g')), '');
+CREATE OR REPLACE TEMP MACRO tidy(name) AS nullif(trim(regexp_replace(regexp_replace(name, '&(amp;)+', '&', 'gi'), '\s+', ' ', 'g')), '');  -- '&amp;amp;' too
 -- 'FOOD LION 100' is 'Food Lion': some lists shout, and number the branches of a chain
 CREATE OR REPLACE TEMP MACRO calm(name) AS CASE WHEN name = upper(name) THEN array_to_string(list_transform(string_split(lower(name), ' '), lambda w: CASE WHEN w IN ('cvs', 'ihop', 'ymca', 'ywca', 'ii', 'iii', 'iga', 'heb') THEN upper(w) ELSE upper(w[1]) || w[2:] END), ' ') ELSE name END;
 CREATE OR REPLACE TEMP MACRO branch(name) AS coalesce(tidy(regexp_replace(name, '(\s+(#|no\.?|store|t-)?\s*[a-z]{0,2}-?\d+)+$', '', 'i')), tidy(name));
@@ -221,8 +221,9 @@ CREATE OR REPLACE TEMP TABLE campus AS  -- the squares of about 100 metres with 
 SELECT DISTINCT floor(latitude / 0.0009)::INTEGER + dy AS cy, floor(longitude / 0.0011)::INTEGER + dx AS cx FROM found, (VALUES (-1), (0), (1)) i(dx), (VALUES (-1), (0), (1)) j(dy) WHERE kind IN ('school', 'college');
 DELETE FROM found WHERE source = 'overture' AND NOT outline AND (
   regexp_matches(name, '^www|\.(com|net|org)\b|online', 'i')
-  OR kind = 'pharmacy' AND (NOT regexp_matches(name, 'pharm|drug|\brx|rx\b|apothec|farmacia|botica|prescription|medicine|chemist|cvs|walgreen|rite.?aid|duane|bartell|kroger|walmart|target|costco|sam''s club|h-?e-?b\b|safeway|publix|kaiser|albertson|kinney|hy-?vee|meijer|giant|fred meyer|longs|wegmans|winn-?dixie|health mart|city market|shop .?n save', 'i') OR regexp_matches(name, 'animal|\bpet|\bvet|surgical|cannabis|dispensar|consult|college|school|staffing|benefit', 'i'))
-  OR kind = 'coffee_shop' AND regexp_matches(name, 'sausage|herbalife|nutrition|hookah|vending|wholesale|equipment|roasting supply|gaming|internet', 'i')
+  OR kind = 'pharmacy' AND (NOT regexp_matches(name, 'pharm|drug|\brx|rx\b|apothec|farmacia|botica|prescription|medicine|chemist|cvs|walgreen|rite.?aid|duane|bartell|kroger|walmart|target|costco|sam''s club|h-?e-?b\b|safeway|publix|kaiser|albertson|kinney|hy-?vee|meijer|giant|fred meyer|longs|wegmans|winn-?dixie|health mart|city market|shop .?n save', 'i') OR regexp_matches(name, 'animal|\bpet|\bvet|surgical|cannabis|dispensar|consult|college|school|staffing|benefit|home delivery', 'i'))
+  OR kind = 'coffee_shop' AND regexp_matches(name, 'sausage|herbalife|nutrition|hookah|vending|wholesale|equipment|roasting supply|gaming|internet|mcdonald|burger king', 'i')
+  OR kind = 'live_venue' AND regexp_matches(name, '\bshop\b|ensemble|orchestra$|\bband$|\bbooking|entertainment (llc|inc)|\bDJ\b', 'i')
   OR kind = 'movie_theater' AND regexp_matches(name, 'funflicks|rental|outdoor movie|inflatable|production|home theat|party|studios?$|office|imax film', 'i')
   OR kind = 'library' AND NOT regexp_matches(name, 'public|branch|county|city of|town of|township|regional', 'i') AND (regexp_matches(name, 'school|elementary|academy|universit|college|seminary|institute|planning|medical|health|\blaw\b|libraries of|society|digital|tool librar|toy librar|church|temple|genealog|corporate|\b[A-Z]?HS\b|presidential|archive|research', 'i')
     OR NOT regexp_matches(name, 'memorial|free library|community', 'i') AND (floor(latitude / 0.0009)::INTEGER, floor(longitude / 0.0011)::INTEGER) IN (SELECT (cy, cx) FROM campus)));
@@ -270,6 +271,19 @@ QUALIFY row_number() OVER (PARTITION BY zip_code ORDER BY n DESC, city) = 1;
 CREATE OR REPLACE TEMP TABLE place_cities AS  -- the Census place that holds most of the ZIP code area
 SELECT GEOID_ZCTA5_20 AS zip_code, NAME AS city FROM 'data/static/landed/zcta_place.parquet' JOIN (SELECT GEOID, NAME FROM 'data/static/landed/place_shapes.parquet') ON GEOID = GEOID_PLACE_20
 QUALIFY row_number() OVER (PARTITION BY GEOID_ZCTA5_20 ORDER BY AREALAND_PART DESC) = 1;
+-- A ZIP code in no such place, and whose addresses don't say: the biggest town or hamlet inside it on OpenStreetMap, else
+-- the township that holds most of it, else the nearest town. So every ZIP code has the name of a town to ask for.
+CREATE OR REPLACE TEMP TABLE hamlets AS
+SELECT name, state, latitude, longitude, {'size': CASE class WHEN 'city' THEN 4 WHEN 'town' THEN 3 WHEN 'village' THEN 2 ELSE 1 END, 'people': coalesce(population, 0), 'prominence': prominence} AS weight
+FROM 'data/static/landed/overture_divisions.parquet' WHERE subtype = 'locality';
+CREATE OR REPLACE TEMP TABLE hamlet_cities AS
+WITH spots AS MATERIALIZED (SELECT *, ST_Point(longitude, latitude) AS spot FROM hamlets),
+shapes AS (SELECT ZCTA5CE20 AS zip_code, geom::GEOMETRY AS shape FROM 'data/static/landed/zcta_shapes.parquet')
+SELECT zip_code, arg_max(name, weight) AS city FROM spots JOIN shapes ON ST_Intersects(shape, spot) GROUP BY zip_code;
+CREATE OR REPLACE TEMP TABLE town_cities AS
+SELECT GEOID_ZCTA5_20 AS zip_code, regexp_replace(NAMELSAD_COUSUB_20, ' [a-z]+$', '') AS city FROM 'data/static/landed/zcta_cousub.parquet'
+WHERE regexp_matches(NAMELSAD_COUSUB_20, ' (town|township|borough|village|city)$')
+QUALIFY row_number() OVER (PARTITION BY GEOID_ZCTA5_20 ORDER BY AREALAND_PART DESC) = 1;
 -- How many homes there should be: the American Community Survey's count of housing units, and how many of them were empty
 -- and waiting for a tenant or a buyer. A search that finds 37 homes in a city of 480,000 has missed nearly everything.
 CREATE OR REPLACE TEMP TABLE housing AS
@@ -280,15 +294,20 @@ CREATE OR REPLACE TEMP TABLE zips AS
 SELECT zip_code, coalesce(c.state, a.state) AS state,
        -- 'Bozeman' on an envelope, 'Four Corners' on the map: people use both
        array_to_string(list_transform(string_split(lower(CASE WHEN length(o.city) = 3 AND starts_with(lower(p.city), lower(o.city)) THEN p.city ELSE o.city END), ' '), lambda w: upper(w[1]) || w[2:]), ' ') AS post_city,  -- 'Atl' is Atlanta
-        regexp_replace(p.city, '^Urban ', '') AS place, c.county,
+        coalesce(regexp_replace(p.city, '^Urban ', ''), h.city, t.city) AS place, c.county,
        round(coalesce(a.latitude, z.INTPTLAT), 5) AS latitude, round(coalesce(a.longitude, z.INTPTLONG), 5) AS longitude,
        round(z.ALAND_SQMI, 2) AS land_sq_miles, coalesce(a.addresses, 0) AS addresses, z.INTPTLAT IS NOT NULL AS has_shape
 FROM (SELECT GEOID AS zip_code, INTPTLAT, INTPTLONG, ALAND_SQMI FROM 'data/static/landed/zcta_points.parquet' SEMI JOIN zip_county ON zip_code = GEOID) z
-FULL JOIN address_zips a USING (zip_code) LEFT JOIN zip_county c USING (zip_code) LEFT JOIN place_cities p USING (zip_code) LEFT JOIN (SELECT zip_code, o.city FROM post_cities o LEFT JOIN housing ON geo_id = '860Z200US' || zip_code WHERE n >= 0.05 * coalesce(homes, 0)) o USING (zip_code)  -- not one stray address in downtown Denver
+FULL JOIN address_zips a USING (zip_code) LEFT JOIN zip_county c USING (zip_code) LEFT JOIN place_cities p USING (zip_code) LEFT JOIN hamlet_cities h USING (zip_code) LEFT JOIN town_cities t USING (zip_code) LEFT JOIN (SELECT zip_code, o.city FROM post_cities o LEFT JOIN housing ON geo_id = '860Z200US' || zip_code WHERE n >= 0.05 * coalesce(homes, 0)) o USING (zip_code)  -- not one stray address in downtown Denver
 WHERE coalesce(c.state, a.state) IN (SELECT state FROM states) AND (z.INTPTLAT IS NOT NULL OR a.addresses >= 50);  -- fewer, without an outline: typing mistakes
+UPDATE zips SET place = near.name FROM (
+  SELECT zip_code, arg_min(h.name, (h.latitude - z.latitude) ** 2 + (0.8 * (h.longitude - z.longitude)) ** 2) AS name
+  FROM zips z JOIN hamlets h ON h.state = z.state AND abs(h.latitude - z.latitude) < 0.5 AND abs(h.longitude - z.longitude) < 0.7 WHERE post_city IS NULL AND place IS NULL GROUP BY zip_code) near
+WHERE near.zip_code = zips.zip_code AND post_city IS NULL AND place IS NULL;
 
 -- 3. NAMES: which ZIP codes a city has, from the Census Bureau's lists of how ZIP code areas and places overlap.
--- rank 1: cities and other places; rank 2: towns, townships and New York's boroughs, asked only when no place has the name.
+-- rank 1: cities and other places, also by their nicknames; rank 2: towns, townships and New York's boroughs, asked only when
+-- no place has the name; rank 3: names that are only on envelopes or in the table above, such as Flushing and Canoga Park.
 -- The everyday names of a Census place: 'Boise City city' is 'boise city' and 'boise', 'Nashville-Davidson
 -- metropolitan government (balance)' is 'nashville-davidson' and 'nashville'.
 CREATE OR REPLACE TEMP MACRO census_names(name) AS list_distinct(list_transform([
@@ -312,6 +331,18 @@ WITH shared AS (
 -- in the order worth reading them: mostly inside the city first, then built-up (small) before rural
 SELECT state, city, rank, list(zip_code ORDER BY share >= 0.5 DESC, land >= 2600000 DESC, land, zip_code) AS zip_codes
 FROM (SELECT state, city, rank, zip_code, max(share) AS share, max(land) AS land FROM named GROUP BY ALL) GROUP BY ALL;
+INSERT INTO city_names
+SELECT state, nickname, rank, zip_codes FROM city_names JOIN (VALUES
+  ('DC', 'washington', 'washington dc'), ('DC', 'washington', 'dc'), ('NY', 'new york', 'nyc'), ('NY', 'bronx', 'the bronx'), ('CA', 'los angeles', 'la'), ('CA', 'san francisco', 'sf'), ('PA', 'philadelphia', 'philly'), ('NV', 'las vegas', 'vegas'),
+  ('LA', 'new orleans', 'nola'), ('UT', 'salt lake city', 'slc'), ('UT', 'salt lake city', 'salt lake'), ('GA', 'atlanta', 'atl'), ('OK', 'oklahoma city', 'okc'), ('MO', 'kansas city', 'kc'), ('MO', 'st louis', 'stl'), ('IN', 'indianapolis', 'indy'), ('FL', 'jacksonville', 'jax')
+) n(state, city, nickname) USING (state, city) WHERE (state, nickname) NOT IN (SELECT (state, city) FROM city_names);
+INSERT INTO city_names
+WITH envelope AS (SELECT state, city_key(city) AS city, zip_code, sum(addresses) AS n FROM 'data/static/landed/overture_addresses.parquet' WHERE length(city) > 2 AND NOT regexp_matches(city, '^(un)?incorporated| county$|\d', 'i') GROUP BY ALL),
+other AS (
+  SELECT state, city, zip_code, n FROM envelope SEMI JOIN zips USING (zip_code, state) WHERE n >= 100 QUALIFY n >= 0.1 * sum(n) OVER (PARTITION BY zip_code)
+  UNION ALL SELECT state, city_key(name), zip_code, 0 FROM (SELECT state, unnest([post_city, place]) AS name, zip_code FROM zips) WHERE name IS NOT NULL
+)
+SELECT state, city, 3, list(zip_code ORDER BY n DESC, zip_code) FROM (SELECT state, city, zip_code, max(n) AS n FROM other GROUP BY ALL) WHERE (state, city) NOT IN (SELECT (state, city) FROM city_names) GROUP BY ALL;
 
 -- 4. LINES: one row per train or ferry route. The feeds draw a route once per variant and direction; here they are one drawing.
 CREATE OR REPLACE TEMP TABLE transit_lines AS
@@ -368,6 +399,24 @@ z AS (SELECT dot, min(zip_code) AS zip_code FROM d JOIN zip_shapes ON ST_Interse
 c AS (SELECT dot, min(place) AS place FROM d JOIN cities ON ST_Intersects(shape, spot) GROUP BY dot),
 s AS (SELECT dot, min(district) FILTER (kind = 'unsd') AS unified, min(district) FILTER (kind = 'scsd') AS secondary, min(district) FILTER (kind = 'elsd') AS elementary FROM d JOIN districts ON ST_Intersects(shape, spot) GROUP BY dot)
 FROM t LEFT JOIN z USING (dot) LEFT JOIN c USING (dot) LEFT JOIN s USING (dot);
+-- Neighborhoods by name: the outline, or where only a point is known a circle of half a mile (a mile for a big part of a
+-- city), and the ZIP codes and tracts its buildings stand in. One of a name for each city.
+CREATE OR REPLACE TEMP TABLE hoods AS
+SELECT row_number() OVER (ORDER BY id) AS hood, id, tidy(name) AS name, also_called, state, parts, subtype, latitude, longitude, shape IS NOT NULL AS outline,
+       coalesce(shape, ST_MakePolygon(ST_MakeLine(list_transform(range(25), lambda i: ST_Point(longitude + miles / 69.17 / cos(radians(latitude)) * cos(radians(15 * (i % 24))), latitude + miles / 69.0 * sin(radians(15 * (i % 24)))))))) AS shape
+FROM (SELECT *, CASE WHEN subtype = 'macrohood' THEN 1 ELSE 0.5 END AS miles FROM 'data/static/landed/overture_divisions.parquet' WHERE subtype <> 'locality' AND length(name) > 1 AND state IN (SELECT state FROM states));
+CREATE OR REPLACE TEMP TABLE hood_dots AS
+WITH d AS MATERIALIZED (SELECT dot, buildings, ST_Point(longitude, latitude) AS spot FROM dots WHERE of = 'floods')
+SELECT hood, tract, zip_code, place, sum(buildings) AS buildings FROM (SELECT hood, dot, buildings FROM d JOIN hoods ON ST_Intersects(shape, spot)) JOIN dot_areas USING (dot) GROUP BY ALL;
+CREATE OR REPLACE TEMP TABLE hood_zips AS  -- where it has a tenth of its buildings or half of the ZIP code's; one too small to have any: where its middle is
+WITH counted AS (SELECT hood, zip_code, sum(buildings) AS n FROM hood_dots WHERE zip_code IS NOT NULL GROUP BY ALL),
+whole AS (SELECT zip_code, sum(buildings) AS whole FROM dots JOIN dot_areas USING (dot) WHERE of = 'floods' GROUP BY zip_code),
+middle AS (SELECT hood, zip_code, 1 AS n FROM (SELECT hood, ST_Point(longitude, latitude) AS spot FROM hoods ANTI JOIN counted USING (hood)) JOIN zip_shapes z ON ST_Intersects(z.shape, spot)),
+kept AS (SELECT hood, zip_code, n FROM counted JOIN whole USING (zip_code) QUALIFY n >= 0.1 * sum(n) OVER (PARTITION BY hood) OR n >= 0.5 * whole)
+SELECT hood, list(zip_code ORDER BY n DESC, zip_code) AS zip_codes FROM (FROM kept UNION ALL FROM middle) GROUP BY hood;
+-- Manhattan is a part of a city and has a point there, but its ZIP codes are known: as of the borough.
+UPDATE hood_zips SET zip_codes = known.zip_codes FROM (SELECT hood, any_value(c.zip_codes) AS zip_codes FROM hoods h JOIN hood_zips z USING (hood) JOIN city_names c ON c.state = h.state AND c.city = city_key(h.name) AND c.rank <= 2 AND list_contains(c.zip_codes, z.zip_codes[1]) WHERE NOT h.outline AND subtype = 'macrohood' GROUP BY hood) known WHERE known.hood = hood_zips.hood;
+
 -- Risk (FEMA National Risk Index, by tract): of 100 tracts in the country, how many lose less of the worth of their
 -- buildings and of life to this hazard in a typical year. 0 or NULL: the hazard is not known there.
 CREATE OR REPLACE TEMP TABLE hazards AS
@@ -619,6 +668,16 @@ district_rows AS (
              FROM (SELECT NCESSCH, LEAID, STUDENT_COUNT FROM 'data/static/landed/school_students.parquet') LEFT JOIN (SELECT LEAID, any_value(LEA_NAME) AS LEA_NAME FROM 'data/static/landed/school_grades.parquet' GROUP BY LEAID) USING (LEAID)
              LEFT JOIN (SELECT NCESSCH, TEACHERS FROM 'data/static/landed/school_teachers.parquet') USING (NCESSCH) GROUP BY ALL) n ON n.LEAID = d.district
 ),
+hood_rows AS (  -- tracts: each with the share of its buildings that stand in the neighborhood
+  SELECT 'named_neighborhood' AS kind, h.id AS detail, h.name, city_key(h.name) AS city_key, list_distinct(list_filter([city_key(n) FOR n IN h.also_called IF regexp_matches(strip_accents(n), '^[ -~]+$')], lambda n: n <> city_key(h.name))) AS also_called,
+         h.state, h.latitude, h.longitude, h.outline, 'overture' AS source, coalesce(c.name, h.parts[1], y.county) AS in_city, y.county AS in_county, m.metro AS in_metro, h.parts, z.zip_codes, z.zip_codes[1] AS zip_code, t.tracts, map_shape(h.shape) AS shape
+  FROM hoods h JOIN hood_zips z USING (hood)
+  LEFT JOIN (SELECT hood, arg_max(place, n) AS place FROM (SELECT hood, place, sum(buildings) AS n FROM hood_dots GROUP BY ALL) GROUP BY hood) p USING (hood) LEFT JOIN cities c USING (place)
+  LEFT JOIN (SELECT hood, arg_max(tract, n)[1:5] AS county_id, sum(n) AS buildings, list({'tract': tract, 'part': round(least(n / whole, 1), 3)::DECIMAL(4, 3)} ORDER BY n DESC) FILTER (n / whole >= 0.005) AS tracts
+             FROM (SELECT hood, tract, sum(buildings)::DOUBLE AS n FROM hood_dots WHERE tract IS NOT NULL GROUP BY ALL) JOIN (SELECT tract, sum(buildings) AS whole FROM dots JOIN dot_areas USING (dot) WHERE of = 'floods' GROUP BY tract) USING (tract) GROUP BY hood) t USING (hood)
+  LEFT JOIN counties y USING (county_id) LEFT JOIN metros m USING (county_id)
+  QUALIFY row_number() OVER (PARTITION BY h.state, coalesce(c.name, h.parts[1], y.county), city_key(h.name) ORDER BY h.outline DESC, t.buildings DESC NULLS LAST, h.id) = 1
+),
 state_rows AS (SELECT 'state' AS kind, state_name AS name, state, 'census' AS source, '0400000US' || fips AS geo_id FROM states),
 everything AS (
   SELECT kind, name, detail, state, tile_x(longitude) AS x, tile_y(latitude) AS y, latitude, longitude, outline, zip_code, source, level, low_grade, high_grade, students, students_per_teacher, run_by, test_rank, reading_percent, math_percent, graduation_percent FROM located
@@ -626,6 +685,7 @@ everything AS (
   UNION ALL BY NAME FROM city_rows
   UNION ALL BY NAME FROM towns
   UNION ALL BY NAME FROM neighborhood_rows
+  UNION ALL BY NAME FROM hood_rows
   UNION ALL BY NAME FROM county_rows
   UNION ALL BY NAME FROM metro_rows
   UNION ALL BY NAME FROM district_rows
@@ -644,7 +704,7 @@ SELECT e.kind, e.name, e.detail, e.state, zip_code, e.latitude, e.longitude, x, 
        round(l.school_rank)::UTINYINT AS school_rank, test_rank, reading_percent, math_percent, graduation_percent,
        level, low_grade, high_grade, students, students_per_teacher, run_by,
        CASE WHEN shape IS NOT NULL AND kind <> 'transit_line' THEN {'west': ST_XMin(shape)::FLOAT, 'south': ST_YMin(shape)::FLOAT, 'east': ST_XMax(shape)::FLOAT, 'north': ST_YMax(shape)::FLOAT} END AS box,
-       in_city, in_county, in_metro, zip_facts, city_key, also_called, rank, zip_codes, agency, short_name, color, shape
+       in_city, coalesce(e.in_county, belongs.in_county) AS in_county, coalesce(e.in_metro, belongs.in_metro) AS in_metro, zip_facts, city_key, also_called, rank, zip_codes, parts, tracts, agency, short_name, color, shape
 FROM everything e LEFT JOIN housing USING (geo_id) LEFT JOIN survey USING (geo_id) LEFT JOIN crime USING (geo_id) LEFT JOIN nearest USING (geo_id) LEFT JOIN likeness l USING (geo_id) LEFT JOIN belongs USING (geo_id) LEFT JOIN state_taxes ON state_taxes.state = e.state
 LEFT JOIN of_district o USING (geo_id) LEFT JOIN (SELECT district, any_value(name) AS district_name FROM districts GROUP BY district) d USING (district);
 

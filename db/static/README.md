@@ -26,8 +26,8 @@ each, so empty land counts for nothing. Distances of an area are from where its 
 
 ## What it can answer
 
-`questions.sql` asks it 89 things people want to know about a place, with no home and no listing site involved, and
-compares each answer with something known to be true. It answers 83:
+`questions.sql` asks it 92 things people want to know about a place, with no home and no listing site involved, and
+compares each answer with something known to be true. It answers 86:
 
 | About | For example |
 |---|---|
@@ -56,7 +56,8 @@ flat tables with the work already done, and `ask.sql` opens them:
 
 | Table | One row per | For |
 |---|---|---|
-| `areas` | neighborhood, ZIP code, city, county, metro area, school district, state | what a place is like, added up at each level: every fact, distance and count in a column; `tags` such as `walkable`, `near_beach`, `good_schools`; and lists of what is around: `within_half_mile`, `within_1_mile`, `within_3_miles`, `within_5_miles`, `chains_within_5_miles`, `kitchens_within_3_miles` |
+| `neighborhoods` | neighborhood with an everyday name, such as Capitol Hill | its city, the ZIP codes it stands in, whether its outline is known, and `area_id`: its row in `areas` |
+| `areas` | neighborhood (Census tract), neighborhood by name, ZIP code, city, county, metro area, school district, state | what a place is like, added up at each level: every fact, distance and count in a column; `tags` such as `walkable`, `near_beach`, `good_schools`; and lists of what is around: `within_half_mile`, `within_1_mile`, `within_3_miles`, `within_5_miles`, `chains_within_5_miles`, `kitchens_within_3_miles` |
 | `nearby` | ZIP code and kind of place | the nearest five by name, and how many within 1, 3, 5 and 10 miles |
 | `places` | place | every school, station, restaurant, park and so on, with `tags` such as `top_results`, `subway`, `emergency_room`, `thai` |
 | `ranks` | area and number | its place in the state and in the country, 0 to 100 |
@@ -82,6 +83,7 @@ dataset. Its `kind` says what a row is, and columns that don't apply to a kind a
 | `static_points` | place to be near | `state`, `x`, `y` (the map tile, as `tile_x` and `tile_y` in `db/4_map.sql`), `kind`, `name`, `detail`, `latitude`, `longitude`, `outline`, `zip_code`, `source`, and for schools the columns of the next row |
 | `static_schools` | school | `name`, `level`, `low_grade`, `high_grade`, `students`, `students_per_teacher`, `run_by` (its district), `test_rank`, `reading_percent`, `math_percent` (2018-19), `graduation_percent` (2019-20), `public`, `charter`, and where it is |
 | `static_areas` | neighborhood (Census tract), ZIP code, city, town, county, metro area, school district, state, the country | every fact about what it is like, one column each; see below |
+| `static_named_neighborhoods`, `neighborhoods_called('Capitol Hill', 'WA', NULL)` | neighborhood with an everyday name | `name`, `also_called`, `city`, `parts` (New York, Queens), `zip_codes` (most of it first), `outline` (false: only its middle is known, so a circle of half a mile, or a mile for a big part of a city), `shape` |
 | `static_zips` | ZIP code | `zip_code`, `state`, `post_city` (on an envelope), `place` (on the map), `county`, `latitude`, `longitude` (where its people live, not the middle of its land), `land_sq_miles`, `addresses`, `homes`, how many schools, parks, groceries and so on it has, the nearest station, hospital and airport, and the facts of `static_areas` in groups: `living`, `crime`, `risk`, `climate`, `market`, `school_rank`, `getting_around`, `miles_to`, `within_mile` |
 | `static_city_zips` | ZIP code of a city | `state`, `city` (as `city_key` spells it), `rank`, `zip_code`, `turn` |
 | `static_zip_shapes` | ZIP code | `zip_code`, `state`, `shape` |
@@ -238,6 +240,11 @@ roads, railways, water, some stops) stay under the ODbL.
 - Playgrounds and small parks are often unnamed (`name` is `NULL`).
 - Neighborhoods are Census tracts of about 4,000 people. Their names are numbers; everyday names such as Wicker Park have no
   public source with borders.
+- Neighborhood names come from Overture Maps (mostly OpenStreetMap). About four in ten have an outline; for the others `outline`
+  is false and the ZIP codes are those around their middle. Many places have no named neighborhoods there, so a name that is
+  not found is unknown, not empty. What a named neighborhood is like is averaged from its Census tracts, so one smaller than a
+  tract has the numbers of the ground around it too.
+- A few names of towns are the nearest hamlet's: ZIP codes in no city, whose addresses do not give one.
 - Crime is what the police reported to the FBI for a whole city or county, not for a neighborhood. Cities count differently and
   some do not report, so it compares badly and says little about one street.
 - Walkability and jobs in reach are of 2021 or older. Flood zones are FEMA's, true to about 100 metres and only where there
