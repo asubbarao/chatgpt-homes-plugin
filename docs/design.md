@@ -213,7 +213,7 @@ The design is [here](https://claude.ai/artifact/LuWtZci5KaPRX9RAvUPHMz). Next fo
 | Other web pages calling the server | Only our own and ChatGPT's origins are answered |
 | Logs | One JSON line per call with counts and times; never what was asked, an address or a home |
 
-**To finish before `query_places` goes live:** some questions use far more memory than DuckDB's own limit. The map's process has to be stopped from outside when it grows too large; today it is meant to stop itself, and does so too late. This and the rest of the second review are in [reviews/2026-12-22-second.md](reviews/2026-12-22-second.md).
+Some questions use far more memory than DuckDB's own limit, so the server watches the map's process from outside, ends it above 1.2 GB and starts it again; the homes never notice. How this was tested, and what is still open, is in [reviews/2026-12-22-second.md](reviews/2026-12-22-second.md).
 
 ## 11. Checks, deploy, logs
 

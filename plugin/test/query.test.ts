@@ -1,5 +1,5 @@
 // ChatGPT's own questions to the map: what it may ask, and what it may not. Uses a made-up map in a folder of its own.
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -12,6 +12,7 @@ import { database } from "./database.js";
 
 let places: Places, outside: string, folder: string;
 beforeAll(async () => {
+  process.env.PLACES_PROCESS_MB = "800"; // a smaller limit than the server's, so that the test leaves room for the others
   folder = mkdtempSync(join(tmpdir(), "map-"));
   const db = await (await DuckDBInstance.create(":memory:")).connect();
   outside = join(mkdtempSync(join(tmpdir(), "secret-")), "secret.csv");
@@ -85,10 +86,10 @@ test("a question that takes more memory than DuckDB's limit holds back ends the 
   const before = process.memoryUsage.rss();
   await expect(places.ask("SELECT len(range(100000000)) AS n")).rejects.toThrow(/stopped and started again/);
   expect(process.memoryUsage.rss() - before).toBeLessThan(200e6);
-  expect(places.peak).toBeGreaterThan(0); // the worker itself was measured, and was ended close to its limit
-  expect(places.peak).toBeLessThan(1.6e9);
+  if (existsSync("/proc/self/statm")) expect(places.peak).toBeGreaterThan(0); // a Mac has no /proc to read it from; the worker itself was measured, and was ended close to its limit
+  expect(places.peak).toBeLessThan(1.1e9);
   await expect(places.ask("SELECT len(range(1000000000)) AS n")).rejects.toThrow(/stopped and started again/);
-  expect(places.peak).toBeLessThan(1.6e9);
+  expect(places.peak).toBeLessThan(1.1e9);
   // four slow questions to one opening of the map do not hold up another
   const other = await Places.open(join(folder, "ask.sql"), folder, "/");
   const slow = Array.from({ length: 4 }, () => places.ask("SELECT count(*) FROM range(100000000000) a, range(1000) b").catch(() => null));
@@ -96,6 +97,7 @@ test("a question that takes more memory than DuckDB's limit holds back ends the 
   expect((await other.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
   expect(performance.now() - began).toBeLessThan(2000);
   other.close();
+  places.close(); // ends the four
   await Promise.all(slow);
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
 }, 60_000);
