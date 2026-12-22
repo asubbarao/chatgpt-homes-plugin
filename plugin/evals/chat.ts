@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { Homes } from "../src/homes.js";
+import type { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import type { Call, Turn } from "./grade.js";
 
@@ -26,9 +27,9 @@ export const openai: Ask = async (request) => {
   }
 };
 
-export async function converse(says: string[], homes: Homes, model: string, ask: Ask = openai) {
+export async function converse(says: string[], homes: Homes, places: Places, model: string, ask: Ask = openai) {
   const [near, far] = InMemoryTransport.createLinkedPair(), client = new Client({ name: "evals", version: "0" });
-  await createServer(homes).connect(far);
+  await createServer(homes, undefined, places).connect(far);
   await client.connect(near);
   try {
     // Only the tools ChatGPT may call; the others are for the view.

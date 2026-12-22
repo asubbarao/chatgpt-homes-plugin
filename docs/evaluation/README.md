@@ -38,7 +38,7 @@ There are two kinds of question. **Engineering**: do the data, the tools and the
 
 ## Agentic
 
-These are the 64 conversations in `evals/golden/prompts.jsonl`. `plugin/evals/` holds each one with a model that has our tools and made-up homes; `grade.ts` does the checks marked Code, and Promptfoo asks a judge the rest. The measure is the share of repeats that pass. **No model had been run on them by 2026-12-22**, as that needs an OpenAI key. Injection covers hostile text in the prompt; hostile text inside a listing is to build.
+These are the 71 conversations in `evals/golden/prompts.jsonl`. `plugin/evals/` holds each one with a model that has our tools and made-up homes; `grade.ts` does the checks marked Code, and Promptfoo asks a judge the rest. The measure is the share of repeats that pass. **No model had been run on them by 2026-12-22**, as that needs an OpenAI key. Injection covers hostile text in the prompt; hostile text inside a listing is to build.
 
 | What | Question | Measure | Checked by | Also |
 |---|---|---|---|---|
