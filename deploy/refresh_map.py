@@ -49,20 +49,27 @@ def duckdb(*commands: str):
     subprocess.run(["duckdb", "-bail", *(part for command in commands for part in ("-c", command))], cwd=REPO, check=True)
 
 
+def downloads(folder: Path) -> set[str]:
+    """What the script fetched, without what it unpacked or left half done."""
+    return {str(f.relative_to(folder)) for f in [*folder.glob("*"), *folder.glob("drive_times/*")] if f.is_file() and f.suffix != ".part"}
+
+
+def copy(names: set[str], source: Path, target: Path):
+    for name in names:
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(source / name, target / name)
+
+
 def download():
     """Every source fresh. What cannot be had today is taken from the last run that could."""
     raw, kept = Path(REPO, "data/static/raw"), KEPT / "raw"
     script = ["bash", "db/static/1_download.sh"]
     if subprocess.run(script, cwd=REPO).returncode:
-        old = [f for f in kept.glob("*") if not (raw / f.name).exists()]
-        note(event_name="map.source_down", severity_text="WARN", files=[f.name for f in old])
-        for file in old:
-            shutil.copy(file, raw)
+        old = downloads(kept) - downloads(raw)
+        note(event_name="map.source_down", severity_text="WARN", files=sorted(old))
+        copy(old, kept, raw)
         subprocess.run(script, cwd=REPO, check=True)  # skips what is there, and unpacks it
-    kept.mkdir(parents=True, exist_ok=True)
-    for file in raw.iterdir():
-        if file.is_file():
-            shutil.copy(file, kept)
+    copy(downloads(raw), raw, kept)
 
 
 @app.function(schedule=modal.Cron("0 8 * * 1"), volumes={str(KEPT): volume}, cpu=4.0, memory=16384, timeout=6 * 3600, max_containers=1)

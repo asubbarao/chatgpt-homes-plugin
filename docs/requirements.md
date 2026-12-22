@@ -27,10 +27,10 @@ IDs such as B5 are items of [the plan](plan.md). When something changes, change 
 | 12 | One adapter per site, joined by a plain UNION ALL | Done | `db/sources/pages.sql` |
 | 13 | A rich static dataset of the US, many sources in one transformation | Done: questions about places right 86 of 92 times and the other 6 in no open data | `db/static/` |
 | 14 | It alone answers hard questions about places; tables with aggregates at several levels, distances and tags, asked by ChatGPT | Done | `query_places`, `db/static/5_derive.sql` |
-| 15 | It is "always being included, upgraded", and refreshes by itself | Partial: a weekly job rebuilds it, checks it and keeps it only if every check passes. It has not run: four of its source files have no download step yet, and the server does not pick its result up yet. Overture's release is typed in and is deleted after about two months | `deploy/refresh_map.py` |
+| 15 | It is "always being included, upgraded", and refreshes by itself | Partial: a weekly job rebuilds it, checks it and keeps it only if every check passes. It has not run yet: it needs a Modal token or alok's Mac. The server does not pick its result up yet, and a new year of a yearly source is found by the loop but taken in by hand | `deploy/refresh_map.py` |
 | 16 | More public datasets for what people ask | Partial: the next ones are ranked, not yet added: rents by ZIP code, railway crossings, loan limits, rural loan areas, hospital ratings | [home-seekers.md](research/home-seekers.md) |
 | 17 | `us_address_standardizer` | Partial: set up and tested; matching one home across sites uses our own key | `db/static/standardize.sql`, `db/addresses.sql` |
-| 18 | Never `OR` for either/or: `list_has_any` | Partial: one is left in `neighborhoods_called` | `db/static/read.sql` |
+| 18 | Never `OR` for either/or: `list_has_any` | Partial: choices among tags and kinds use lists. Other conditions, such as "or not known", still use `OR` in 37 lines | `db/` |
 | 19 | Know how many homes there should be, and say when an answer is short | Done | `db/5_coverage.sql` |
 
 ## Fetching and speed
@@ -64,7 +64,7 @@ IDs such as B5 are items of [the plan](plan.md). When something changes, change 
 | 34 | Telemetry on every part | Partial: every tool call and every fetch. Missing: the steps inside a search, how many homes a fetch gave, how big an answer was, whether the view drew | [telemetry.md](evaluation/telemetry.md) |
 | 35 | CI/CD, thorough but minimal, industry standard | Partial: every push runs types, lint, tests, the view in a browser, a real server, an audit of dependencies and a scan for secrets. Deploying, daily live checks and the loop start once this is on `main` with a Modal token | `.github/workflows/` |
 | 36 | A review agent and review skills, chosen from gstack, pstack, thermo-nuclear, ponytail and others | Done | `.claude/`, [code-review-tools.md](research/code-review-tools.md) |
-| 37 | All code audited with them; SQL audited; TypeScript and Node "pristine" | Partial: audited, 22 findings; 16 are fixed, among them every one in search and the ways the server could crash or hang | [third review](reviews/2026-12-22-third.md) |
+| 37 | All code audited with them; SQL audited; TypeScript and Node "pristine" | Partial: audited, 22 findings; 18 are fixed, among them every one in search and the map and the ways the server could crash or hang | [third review](reviews/2026-12-22-third.md) |
 | 38 | Self-improving: "you should be able to just continually be improving it" | Partial: built, starts once on `main` | [improvement-loop.md](improvement-loop.md) |
 | 39 | Research: OpenAI's pages, MCP Apps and SDK, DuckDB extensions, what people look for, who to follow | Done, renewed 2026-12-22 | [research](research/) |
 | 40 | OpenAI's and Anthropic's skills installed, so that every session is a plugin specialist | Partial: in pull request 1, not merged | |
