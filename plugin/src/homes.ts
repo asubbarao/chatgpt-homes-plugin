@@ -299,7 +299,7 @@ export const coverageShape = z.object({
     read: z.number(), complete: z.boolean().describe("Every page was read, and they held about as many homes as the site says."),
     why_not: z.string().nullable(), leaves_out: z.string().nullable().describe("Homes that could fit but that this site was not asked for."),
   })),
-  records: z.object({ expected: z.number().nullable(), read: z.number(), complete: z.boolean() }).nullable().describe("Home records read, against the homes the Census Bureau counts in the same ZIP codes."),
+  records: z.object({ expected: z.number().nullable(), read: z.number(), complete: z.boolean() }).nullable().describe("Home records read, against the homes the Census Bureau counts in the same ZIP codes. complete: every ZIP code's file was read, not that the two numbers agree; read is usually the lower, as an apartment building is often one record."),
   looks_wrong: z.array(z.string()).describe("Numbers that cannot be right, so part of this answer is probably missing."),
   partial: z.boolean().describe("True: this is not everything there is. Tell the person."),
   summary: z.string(),
