@@ -16,7 +16,7 @@ import modal
 PORT = 8000
 REPO = "/app"
 # npm start sets the same number; see plugin/src/index.ts for why.
-ENV = {"HOST": "0.0.0.0", "PORT": str(PORT), "PUBLIC_HOST": os.environ.get("PUBLIC_HOST", ""), "UV_THREADPOOL_SIZE": "128",
+ENV = {"HOST": "0.0.0.0", "PORT": str(PORT), "PUBLIC_HOST": os.environ.get("PUBLIC_HOST", ""), "SERVICE_VERSION": os.environ.get("GITHUB_SHA", "")[:7], "UV_THREADPOOL_SIZE": "128",
        "HOMES_CLOSED_SOURCES": "apartmentlist"}
 LOCAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
@@ -31,7 +31,7 @@ if modal.is_local():  # what to copy is only known on the machine that deploys
         .add_local_file(f"{LOCAL}/plugin/package-lock.json", f"{REPO}/plugin/package-lock.json", copy=True)
         .run_commands(f"cd {REPO}/plugin && npm ci --no-audit --no-fund")
         .add_local_dir(f"{LOCAL}/db", f"{REPO}/db", copy=True)
-        .add_local_dir(f"{LOCAL}/plugin", f"{REPO}/plugin", copy=True, ignore=["node_modules", "dist", "test"])
+        .add_local_dir(f"{LOCAL}/plugin", f"{REPO}/plugin", copy=True, ignore=["node_modules", "dist", "test", "evals"])
         # DuckDB's extensions are downloaded into the image, so that a cold start waits for none of them.
         .run_commands(f"cd {REPO}/plugin && node build.mjs && npm run --silent extensions")
         .env(ENV)

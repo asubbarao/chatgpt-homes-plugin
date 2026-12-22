@@ -1,0 +1,51 @@
+# What a push cannot check. Every morning: does the live server still find homes on the real sites. By hand (Actions > Evals >
+# Run workflow), after a tool's wording changed and before a release: the golden prompts through an OpenAI model, which costs
+# money and needs the secret OPENAI_API_KEY. How to read the results: docs/evaluation/README.md.
+name: Evals
+on:
+  schedule: [{ cron: "0 11 * * *" }]
+  workflow_dispatch:
+    inputs:
+      split: { description: "tune while changing wording, held_out before a release", type: choice, options: [tune, held_out, all], default: tune }
+      repeat: { description: "Times each prompt is tried", type: choice, options: ["1", "3"], default: "3" }
+      model: { description: "The model that uses the plugin", type: string, default: gpt-6.2-sol }
+permissions:
+  contents: read
+
+jobs:
+  live:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { working-directory: plugin } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
+      - run: npm ci --no-audit --no-fund
+      - run: MCP_URL=https://aloksubbarao--homes-web.us-east.modal.run/mcp npx tsx evals/live.mts
+
+  prompts:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults: { run: { working-directory: plugin } }
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      EVAL_SPLIT: ${{ inputs.split }}
+      EVAL_MODEL: ${{ inputs.model }}
+      EVAL_REPEAT: ${{ inputs.repeat }}
+      PROMPTFOO_DISABLE_TELEMETRY: "1"
+    steps:
+      - run: test -n "$OPENAI_API_KEY" || { echo "::error::Add the repository secret OPENAI_API_KEY first"; exit 1; }
+        working-directory: .
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
+      - run: npm ci --no-audit --no-fund && npm run build
+      # It ends with an error when any prompt fails; what counts as good enough is for the report to say.
+      - run: npx --yes promptfoo@0.128.0 eval -c evals/promptfooconfig.yaml --no-cache --no-table --repeat "$EVAL_REPEAT" -o results.json || test -s results.json
+      - run: npx tsx evals/report.ts results.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: results, path: plugin/results.json, if-no-files-found: ignore }

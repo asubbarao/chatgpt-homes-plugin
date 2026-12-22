@@ -5,6 +5,7 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
 import { boxOf, box, placesIn } from "./places.js";
+import { noteThrows } from "./log.js";
 import * as words from "./words.js";
 import { areaFound, areaShape, coverageShape, home, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
 
@@ -48,8 +49,9 @@ const lines = (homes: Home[]) => homes.map((h, i) => {
   return { number: i + 1, home_id: h.home_id, name: words.name(h), price: words.price(h), facts: words.facts(h), met: asks("met"), missed: asks("missed"), not_known: asks("not_known") };
 });
 
-export function createServer(homes: Homes): McpServer {
+export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>[1]): McpServer {
   const server = new McpServer({ name: "homes", version: "0.2.0" }, { instructions: INSTRUCTIONS }), { uri: WIDGET_URI, html } = widget();
+  if (threw) noteThrows(server, threw);
 
   server.registerTool("search_homes", {
     title: "Search homes",

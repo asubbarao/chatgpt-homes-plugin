@@ -3,6 +3,7 @@
 What the plugin should do, written down before asking it. One JSON object per line. `plugin/test/golden.test.ts` checks
 every file on each `npm test`, without a network. It runs `places.jsonl` and `same_home.jsonl` against the real code.
 `prompts.jsonl` and `random_homes.jsonl` need a model or the live sites, so there it checks only that the rows are sound.
+How to run the prompts through a model: `docs/evaluation/README.md`. Nothing runs `random_homes.jsonl` yet.
 
 | File | A row is | Rows |
 |---|---|---|
