@@ -34,7 +34,11 @@ SELECT fact.id::VARCHAR AS record_id, now() AS fetched_at,
                    lambda f: f IS NOT NULL) AS features,
        TRY_CAST(fact.last_sold_price AS INTEGER) AS last_sold_usd, TRY_CAST(fact.last_sold_date AS DATE) AS last_sold_date,
        -- the same spelling of an address that db/3_homes.sql gives a listing, so the two can meet
-       CASE WHEN fact.street IS NULL OR fact.zip IS NULL THEN fact.id ELSE concat(street_key(concat_ws(' ', fact.street, fact.unit)), '|', fact.zip) END AS address_key,
+       CASE WHEN fact.street IS NULL OR fact.zip IS NULL THEN fact.id ELSE concat(street_key(concat_ws(' # ', fact.street, fact.unit)), '|', fact.zip) END AS address_key,
        concat(building_key(fact.street), '|', fact.zip) AS building, city_key(fact.city) AS city_key
 FROM facts fact WHERE property_type IS DISTINCT FROM 'land'  -- an empty lot is not a home
 QUALIFY row_number() OVER (PARTITION BY address_key ORDER BY record_id) = 1;
+
+-- Records landed before the address key was written in parts: the same key as today's, so that they still meet their listings.
+UPDATE records SET address_key = concat(street_key(concat_ws(' # ', street, unit)), '|', zip_code), building = concat(building_key(street), '|', zip_code)
+WHERE street IS NOT NULL AND zip_code IS NOT NULL AND address_key NOT LIKE '% % % % %|%';
