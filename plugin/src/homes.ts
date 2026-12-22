@@ -402,7 +402,7 @@ const AREAS = "?::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[]"
 const ASKS = "?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[]";
 
 // The merged homes kept for each open database (Homes.merged): attached once, however many first searches come together.
-type Store = { attached: Promise<unknown>; kept: Map<string, { areas: string; listed: boolean; stamp: string; table: Promise<string> }>; near: Map<string, { of: string; table: Promise<string> }>; tables: number };
+type Store = { attached: Promise<unknown>; kept: Map<string, { areas: string; listed: boolean; stamp: string; table: Promise<string> }>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; tables: number };
 const STORES = new WeakMap<DuckDBInstance, Store>();
 
 export class Homes {
@@ -420,7 +420,7 @@ export class Homes {
   private async merged(areas: string, listed: boolean): Promise<string> {
     let store = STORES.get(this.instance);
     if (!store) {
-      const made = store = { attached: this.query("ATTACH IF NOT EXISTS ':memory:' AS merged"), kept: new Map(), near: new Map(), tables: 0 };
+      const made = store = { attached: this.query("ATTACH IF NOT EXISTS ':memory:' AS merged").then(() => this.query("CREATE TABLE IF NOT EXISTS merged.no_squares (square BIGINT, spots STRUCT(ask INTEGER, kind VARCHAR, \"name\" VARCHAR, lat DOUBLE, lon DOUBLE)[])")), kept: new Map(), near: new Map(), tables: 0 };
       STORES.set(this.instance, made);
       made.attached.catch(() => { if (STORES.get(this.instance) === made) STORES.delete(this.instance); }); // the next search tries again
     }
@@ -442,24 +442,32 @@ export class Homes {
     return table;
   }
 
-  // A table nobody is given any more goes once nobody can still be reading it, and with it what was worked out from it.
+  // A table nobody is given any more goes once nobody can still be reading it.
   private drop(table: string) {
-    const { near } = STORES.get(this.instance)!;
-    for (const [key, made] of near) if (made.of === table) { near.delete(key); void made.table.then((was) => this.drop(was), () => undefined); }
     setTimeout(() => void this.query(`DROP TABLE IF EXISTS ${table}`).catch(() => undefined), 60_000).unref();
   }
 
-  // A merge with the nearest of each place asked for beside every home: worked out once for everybody who asks the same of
-  // the same homes, as people looking at one list do each time something lands.
+  // The nearest of each place asked for, by square of the map: a school does not move, so a square is worked out once for
+  // everybody who asks the same, and a merge made again at a landing only adds the squares its new homes are in.
   private async withNearest(table: string, asks: string): Promise<string> {
-    const store = STORES.get(this.instance)!, key = `${table}|${asks}`, held = store.near.get(key);
-    if (held) return held.table;
-    const name = `merged.near_${++store.tables}`;
-    const made = this.query(`CREATE TABLE ${name} AS FROM homes_near_from(?::VARCHAR, ${ASKS}, NULL)`, [table, asks]).then(() => name);
-    store.near.set(key, { of: table, table: made });
-    made.catch(() => { if (store.near.get(key)?.table === made) store.near.delete(key); });
-    for (const [old, was] of [...store.near.entries()].slice(0, -24)) { store.near.delete(old); void was.table.then((gone) => this.drop(gone), () => undefined); }
-    return made;
+    const store = STORES.get(this.instance)!;
+    let held = store.near.get(asks);
+    if (!held) {
+      const name = `merged.squares_${++store.tables}`;
+      held = { name, has: new Set([table]), filled: this.query(`CREATE TABLE ${name} AS FROM squares_nearest(?::VARCHAR, ${ASKS}, 'merged.no_squares')`, [table, asks]) };
+      store.near.set(asks, held);
+      const made = held;
+      made.filled.catch(() => { if (store.near.get(asks) === made) store.near.delete(asks); });
+      for (const [old, was] of [...store.near.entries()].slice(0, -24)) { store.near.delete(old); void was.filled.then(() => this.drop(was.name), () => undefined); }
+    } else if (!held.has.has(table)) {
+      held.has.add(table);
+      // one at a time, so that two merges that bring the same new square do not both add it
+      const { name, filled } = held;
+      held.filled = filled.then(() => this.query(`INSERT INTO ${name} FROM squares_nearest(?::VARCHAR, ${ASKS}, ?::VARCHAR)`, [table, asks, name]));
+      held.filled.catch(() => { if (store.near.get(asks) === held) store.near.delete(asks); });
+    }
+    await held.filled;
+    return held.name;
   }
 
   // Where homes named by id are read from. They nearly always come from a search somebody just made, whose merge has them all:
@@ -556,11 +564,11 @@ export class Homes {
     const began = performance.now();
     const table = await this.merged(JSON.stringify(areas.map((a) => ({ city: a.city, state: a.state, zip_code: a.zip_code ?? null }))), listed);
     const made = performance.now();
-    const near = await this.withNearest(table, JSON.stringify(asks));
+    const squares = asks.length ? await this.withNearest(table, JSON.stringify(asks)) : "merged.no_squares";
     const merged = performance.now();
-    const values: DuckDBValue[] = [near];
+    const values: DuckDBValue[] = [table, squares];
     const status = listed ? `WHERE status = '${areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale"}'` : "";
-    const checked = checkedHomes(criteria, asked, `(FROM query_table(?::VARCHAR) ${status})`, values);
+    const checked = checkedHomes(criteria, asked, `(FROM homes_with_nearest(?::VARCHAR, ?::VARCHAR) ${status})`, values);
     const count = (condition: string) => `count(DISTINCT place_id) FILTER (WHERE ${condition})::INTEGER`;
     const musts = criteria.flatMap((c, i) => (c.must_have ? [i] : []));
     // On the market first, a price that may not be the home's after the ones that are, then fewest unknowns, most wishes met, nearest, cheapest, and among homes without a price
@@ -615,16 +623,36 @@ export class Homes {
     };
   }
 
+  // What a question needs read, worked out once: a list on screen asks again at every landing, and so does everybody who
+  // asks the same. Kept for ten minutes at most, as a merge is, since what is fresh enough not to be read again changes.
+  private readonly plans = new Map<string, Promise<{ areas: Area[]; place: string; planned: Plan; city: { addresses: number } | undefined }>>();
+  private planned(where: Where, asked: Wants) {
+    const filters = filtersFor(where, asked), near = spot(asked);
+    const key = JSON.stringify([where.city, where.state, where.zip_code, where.zip_codes, where.looking_to, filters, near && [near.latitude, near.longitude, near.max_miles], Math.floor(Date.now() / 600_000)]);
+    const held = this.plans.get(key);
+    if (held) return held;
+    const made = (async () => {
+      const areas = await this.areas(where, asked), place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
+      const planning = performance.now(), { rows } = this.runner!, planned = await planAll(rows, areas, filters);
+      log("search.plan", { areas: areas.length, plan_ms: Math.round(performance.now() - planning), readings: planned.readings.length });
+      const [city] = where.zip_codes?.length
+        ? await rows<{ addresses: number }>("SELECT coalesce(sum(homes.total), 0)::INTEGER AS addresses FROM static_zips WHERE list_contains(?::JSON::VARCHAR[], zip_code)", [JSON.stringify(where.zip_codes)])
+        : await rows<{ addresses: number }>("SELECT coalesce(sum(homes.total), 0)::INTEGER AS addresses FROM static_zips WHERE zip_code IN (FROM zips_of(?::VARCHAR, ?::VARCHAR))", [areas[0]!.city, where.state]);
+      return { areas, place, planned, city };
+    })();
+    this.plans.set(key, made);
+    made.catch(() => { if (this.plans.get(key) === made) this.plans.delete(key); });
+    for (const old of [...this.plans.keys()].slice(0, -50)) this.plans.delete(old);
+    return made;
+  }
+
   // Asks for everything the question needs, then reads again each time some of it lands, until `enough` says so.
   private async follow<T>(where: Where, asked: Wants, enough: (loading: Loading, areas: Area[]) => Promise<T | undefined>, signal?: AbortSignal): Promise<T> {
-    const areas = await this.areas(where, asked), place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
-    if (!this.runner) return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, coverage: judge([], null, 0, place, true) }, areas))!;
-    const planning = performance.now();
-    const { rows, ask } = this.runner, planned = await planAll(rows, areas, filtersFor(where, asked));
-    log("search.plan", { areas: areas.length, plan_ms: Math.round(performance.now() - planning), readings: planned.readings.length });
-    const [city] = where.zip_codes?.length
-      ? await rows<{ addresses: number }>("SELECT coalesce(sum(homes.total), 0)::INTEGER AS addresses FROM static_zips WHERE list_contains(?::JSON::VARCHAR[], zip_code)", [JSON.stringify(where.zip_codes)])
-      : await rows<{ addresses: number }>("SELECT coalesce(sum(homes.total), 0)::INTEGER AS addresses FROM static_zips WHERE zip_code IN (FROM zips_of(?::VARCHAR, ?::VARCHAR))", [areas[0]!.city, where.state]);
+    if (!this.runner) {
+      const areas = await this.areas(where, asked), place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
+      return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, coverage: judge([], null, 0, place, true) }, areas))!;
+    }
+    const { ask } = this.runner, { areas, place, planned, city } = await this.planned(where, asked);
     await ask(planned.tasks);
     for (;;) {
       const landing = this.runner.next(planned.mine, signal); // listens before looking, so nothing lands unheard in between
