@@ -87,7 +87,7 @@ jobs:
       - name: Check that what is live is this commit, and works
         working-directory: plugin
         run: |
-          timeout 180 bash -c 'until [ "$(curl -sf "https://$PUBLIC_HOST/health" | jq -r ".version")" = "${GITHUB_SHA::7}" ]; do sleep 5; done' ||
+          timeout 180 bash -c 'until [ "$(curl -sf "https://$PUBLIC_HOST/health" | jq -r ".[\"service.version\"]")" = "${GITHUB_SHA::7}" ]; do sleep 5; done' ||
             { echo "::error::/health does not name this commit"; exit 1; }
           MCP_URL=https://$PUBLIC_HOST/mcp npx vitest run test/contract.test.ts
       - name: Put the version before back

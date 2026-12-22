@@ -462,7 +462,7 @@ function headline(l: Listing) {
 }
 function sitesLine(l: Listing) {
   if (l.done) return null;
-  const rows: Child[] = l.sites.filter((s) => !l.loading.some((text) => text.startsWith(s.name))).map((s) => (l.failed.some((text) => text.startsWith(s.name)) && !s.read ? el("span", "site", icon("warn", 16), `${s.name}, could not be read`) : el("span", "site", icon("met", 16), `${s.name}, ${words.number(s.read)} read`)));
+  const rows: Child[] = l.sites.filter((s) => !l.loading.some((text) => text.startsWith(s.name))).map((s) => (words.silent(s, l.failed) ? el("span", "site", icon("warn", 16), `${s.name}, could not be read`) : el("span", "site", icon("met", 16), `${s.name}, ${words.number(s.read)} read`)));
   rows.push(...l.loading.map((text) => el("span", "site", icon("spin", 16, "spin"), text.replace(/ \(\d+ pages?\)$/, ""), hidden(" still loading"))));
   if (!rows.length) rows.push(el("span", "site", icon("spin", 16, "spin"), "Reading the listing sites"));
   return el("div", "sites s", ...rows);
@@ -519,7 +519,7 @@ function mapBox(size: "small" | "large") {
 const layerNames = () => [...new Set([...(input.nearby ?? []).map((n) => n.kind as string), ...Object.keys(LAYERS)])].slice(0, 6).map((kind) => [kind, LAYERS[kind] ?? words.KIND[kind] ?? kind] as const);
 
 function nothing(): Child[] {
-  const place = where(), failed = main.failed.length > 0 && main.sites.every((s) => s.read === 0);
+  const place = where(), failed = words.unanswered(main.sites, main.failed);
   if (failed || main.broken) return [el("div", "pad", backToAreas(), el("h2", "", "No listings could be read"), ...notes(main, []), el("div", "acts", button("pri", () => void say("Try that search again"), "Try again")))];
   // When not one home read would fit with one thing less, there is nothing to count, but giving something up is still the way on.
   const top = drops.length ? drops.slice(0, 2) : needs.flatMap((n) => (n.wants ? [{ ask: n.ask, homes: 0, wants: n.wants }] : [])).slice(0, 4);

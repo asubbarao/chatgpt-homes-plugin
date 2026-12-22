@@ -24,7 +24,7 @@ class Landing extends Homes {
   constructor(instance: ConstructorParameters<typeof Homes>[0], private readonly mode: string) { super(instance); }
   private coverage(step: number): Coverage {
     const partial = step >= 3;
-    return { sites: NAMES.map((name, i) => ({ name, kind: "rent", reported: 40, read: step > i && !(this.mode === "partial" && i === 1) ? 12 * step : 0, complete: false, why_not: null, leaves_out: null })), records: null, looks_wrong: [], partial, summary: partial ? "Apartment List says 40 homes to rent match and 36 were read (we stop at 40 pages of one list)." : "" };
+    return { sites: NAMES.map((name, i) => ({ name, kind: "rent", reported: 40, read: step > i && !(this.mode === "partial" && i === 1) && this.mode !== "nothing" ? 12 * step : 0, complete: false, why_not: null, leaves_out: null })), records: null, looks_wrong: [], partial, summary: partial ? "Apartment List says 40 homes to rent match and 36 were read (we stop at 40 pages of one list)." : "" };
   }
   override updates: Homes["updates"] = async (where, asked, limit, marker, shown) => {
     const step = Math.min(3, marker + 1);
@@ -34,7 +34,7 @@ class Landing extends Homes {
     const now = all.homes.filter((h) => this.mode !== "none" && ids.some((i) => i.home_id === h.home_id) && !(this.mode === "swap" && step >= 2 && h.home_id === "x:3")).slice(0, limit), done = step === 3;
     const replaced: Record<string, string> = this.mode === "swap" && step >= 2 ? { "x:3": "x:4" } : {}; // a better listing of the third home
     return { replaced, homes: now.filter((h) => shown[h.home_id] !== versionOf(h)), order: now.map((h) => h.home_id).reverse(), total_matches: now.length, marker: step, done,
-      still_loading: done ? [] : this.mode === "partial" && step === 2 ? [`${NAMES[0]} (2 pages)`] : [`${NAMES[1]} (3 pages)`, ...(step < 2 ? [`${NAMES[0]} (2 pages)`] : [])], could_not_read: step >= 2 && this.mode === "partial" ? ["Rentable (1 page)"] : [], coverage: this.coverage(step) };
+      still_loading: done ? [] : this.mode === "partial" && step === 2 ? [`${NAMES[0]} (2 pages)`] : [`${NAMES[1]} (3 pages)`, ...(step < 2 ? [`${NAMES[0]} (2 pages)`] : [])], could_not_read: step >= 2 && ["partial", "nothing"].includes(this.mode) ? ["Rentable (1 page)"] : [], coverage: this.coverage(step) };
   };
 }
 

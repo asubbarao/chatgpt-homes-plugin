@@ -173,7 +173,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const unknown = result.homes_in_area === 0 && !named, hood = named?.kind === "neighborhood" ? named.found[0]! : undefined;
     const found = unknown ? `The map has no city called ${city} in ${state}, so nothing can be said about homes there. If it is a neighborhood the map has no name for, ask which city it is in and search that city, or call find_areas around a spot in it and search the ZIP codes it returns. If it is a county, call find_areas with county.`
       : result.homes_in_area === 0 && hood ? `The sites list nothing ${asked_for} in those ZIP codes.`
-      : result.homes_in_area === 0 && needsOf(asked).some((n) => n.must_have) && !result.could_not_read.length
+      : result.homes_in_area === 0 && needsOf(asked).some((n) => n.must_have) && !words.unanswered(result.coverage.sites, result.could_not_read)
       ? `No home ${asked_for} in ${place} fits${result.still_loading.length ? " so far" : ""}. The sites were asked only for homes that can fit, so there are more without one of the requirements. Say which one you would give up first, most often the price, and offer to search without it; show_homes with no home_ids gives the person a button for each.`
       : result.homes_in_area === 0
       ? `No homes ${asked_for} found in ${place}${looking_to === "any" ? "" : ". Try looking_to any to see every home on record there"}.`

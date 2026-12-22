@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { featureTest, Homes, needsOf, type Home, type SearchResult, type Wants, wantsShape, without } from "../src/homes.js";
@@ -162,6 +162,18 @@ test("a search that found nothing is shown as what giving up each requirement wo
   expect((await call("show_homes", { home_ids: ["a:1"] })).isError).toBe(true); // without the search the list would stop at these
   const none = await call("search_homes", { city: "Nowhere", state: "TX", looking_to: "rent", must_have: { max_price_usd: 900 } });
   expect(JSON.stringify(none.content)).not.toMatch(/give up/); // a city nobody knows is another matter
+});
+
+test("when one site refuses and another answers with nothing, ChatGPT is told to say what to give up; when none answers, it is not", async () => {
+  const site = { kind: "rent" as const, reported: 0, read: 0, complete: true, why_not: null, leaves_out: null }, real = homes.search;
+  const nothing = await homes.search({ city: "Marfa", state: "TX", looking_to: "rent" }, {}, 1), sites = [{ ...site, name: "Rentable" }, { ...site, name: "Apartment List" }];
+  const said = async (could_not_read: string[]) => {
+    const stub = vi.spyOn(homes, "search").mockResolvedValue({ ...nothing, could_not_read, coverage: { ...nothing.coverage, sites } });
+    try { return JSON.stringify((await call("search_homes", { city: "Marfa", state: "TX", looking_to: "rent", must_have: { min_bedrooms: 5, max_price_usd: 900 } })).content); } finally { stub.mockRestore(); }
+  };
+  expect(await said(["Apartment List (1 page)"])).toMatch(/which one you would give up first/);
+  expect(await said(["Apartment List (1 page)", "Rentable (1 page)"])).not.toMatch(/give up/);
+  expect(homes.search).toBe(real);
 });
 
 test("the map in the view is given the places inside its edges, and starts where the search looks", async () => {

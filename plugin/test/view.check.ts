@@ -252,6 +252,7 @@ test("a comparison in the chat stays side by side when it is made larger", async
 test("when no home would fit even with one thing less, each thing can still be given up", async ({ chat }) => {
   await chat.open("scene=nothing&full=1");
   await expect(chat.heading("No home in Austin fits all of that")).toBeVisible();
+  await expect(chat.view.getByText("Could not read Rentable. Homes found only there are missing.")).toBeVisible(); // the other site answered, with nothing
   await expect(chat.view.getByText(/Even with one thing less, none of the homes read so far would fit/)).toBeVisible();
   await expect(chat.button("Drop “2+ bedrooms”")).toBeVisible();
   await chat.button("Drop “up to $500”").click();
