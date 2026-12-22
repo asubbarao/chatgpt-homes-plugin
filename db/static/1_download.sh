@@ -44,7 +44,7 @@ fetch food_stores.csv "https://usda-snap-retailers-usda-fns.hub.arcgis.com/api/d
 # US Census Bureau, American Community Survey 2020-2024: how many homes there are, who lives in them and why they are empty
 ACS=https://www2.census.gov/programs-surveys/acs/summary_file/2024/table-based-SF/data/5YRData
 # ... and what living there is like: people, income, home value, rent, property tax, schooling, commute, age and type of the homes
-for table in b25001 b25003 b25004 b01003 b19013 b25077 b25064 b25103 b15003 b08303 b08301 b25035 b25024; do fetch acs_$table.dat $ACS/acsdt5y2024-$table.dat; done
+for table in b25001 b25003 b25004 b01003 b19013 b25077 b25064 b25103 b15003 b08303 b08301 b25035 b25024 b25141 b25132 b25031 b28002 b25041; do fetch acs_$table.dat $ACS/acsdt5y2024-$table.dat; done
 # Census: neighborhoods (tracts), school districts, and where in each block group its people live
 fetch tract_shapes.zip     $CENSUS/tiger/GENZ2024/shp/cb_2024_us_tract_500k.zip
 for kind in unsd elsd scsd; do fetch district_$kind.zip $CENSUS/tiger/GENZ2025/shp/cb_2025_us_${kind}_500k.zip; done
@@ -68,7 +68,30 @@ done
 # https://www.faa.gov/airports/planning_capacity/passenger_allcargo_stats/passenger
 fetch airport_passengers.xlsx https://www.faa.gov/airports/planning_capacity/passenger_allcargo_stats/passenger/arp-cy2025-commercial-service-enplanements.xlsx
 # NOAA: the normals of 1991 to 2020, one small file for each weather station
+fetch climate_hourly.tar.gz https://www.ncei.noaa.gov/data/normals-hourly/1991-2020/archive/us-climate-normals_1991-2020_v1.0.0_hourly_multivariate_by-station_c20210423.tar.gz
 fetch climate.tar.gz       https://www.ncei.noaa.gov/data/normals-annualseasonal/1991-2020/archive/us-climate-normals_1991-2020_v1.0.1_annualseasonal_multivariate_by-station_c20230404.tar.gz
+# Which counties make a metro area
+fetch metros.xlsx https://www2.census.gov/programs-surveys/metro-micro/geographies/reference-files/2023/delineation-files/list1_2023.xlsx
+# Home prices by year, home insurance, power prices, fine particles, chargers for electric cars
+fetch hpi_tract.csv        https://www.fhfa.gov/hpi/download/annual/hpi_at_tract.csv
+fetch hpi_zip5.xlsx        https://www.fhfa.gov/hpi/download/annual/hpi_at_zip5.xlsx
+fetch homeowners_insurance.xlsx "https://home.treasury.gov/system/files/311/Supporting_Underlying_Metrics_and_Disclaimer_for_Analyses_of_US_Homeowners_Insurance_Markets_2018-2022.xlsx"
+fetch power_rates_iou.csv     https://data.openei.org/files/8563/iou_zipcodes_2024.csv
+fetch power_rates_non_iou.csv https://data.openei.org/files/8563/non_iou_zipcodes_2024.csv
+[ -s pm25_tract_2022.csv ] || curl -sSfG -o pm25_tract_2022.csv https://data.cdc.gov/resource/vpk8-vfhm.csv --data-urlencode "\$select=ctfips,avg(ds_pm_pred) as pm25_avg,count(*) as days" --data-urlencode "\$where=year='2022'" --data-urlencode "\$group=ctfips" --data-urlencode "\$order=ctfips" --data-urlencode "\$limit=100000"
+fetch ev_chargers.csv      "https://developer.nlr.gov/api/alt-fuel-stations/v1.csv?api_key=DEMO_KEY&fuel_type=ELEC&status=E&access=public"
+cp ../../../db/static/radon_zones.csv . # the EPA has them only as an old .xls: https://www.epa.gov/system/files/documents/2024-05/radon_zones-spreadsheet.xls
+# Fatal crashes, declared disasters, building permits, state taxes
+for year in 2022 2023 2024; do
+  [ -s fars_accident_$year.csv ] || { curl -sSf -o fars.zip https://static.nhtsa.gov/nhtsa/downloads/FARS/$year/National/FARS${year}NationalCSV.zip && unzip -p fars.zip '*[aA][cC][cC][iI][dD][eE][nN][tT].[cC][sS][vV]' > fars_accident_$year.csv; rm -f fars.zip; }
+done
+fetch disasters.csv        https://www.fema.gov/api/open/v2/DisasterDeclarationsSummaries.csv
+fetch permits_county_2025.txt https://www2.census.gov/econ/bps/County/co2025a.txt
+fetch state_taxes_2025.xlsx   https://www2.census.gov/programs-surveys/stc/tables/2025/FY2025-STC-Detailed-Table-Transposed.xlsx
+# School results of 2018-19 and 2020-21, all students together (1.2 GB, of which 110 MB are kept)
+for year in 2018 2020; do
+  [ -s school_results_all_students_$year.csv ] || { curl -sSf -o results.csv https://educationdata.urban.org/csv/edfacts/schools_edfacts_assessments_$year.csv && duckdb -c "COPY (FROM read_csv('results.csv', all_varchar = true) WHERE race = '99' AND sex = '99' AND lep = '99' AND homeless = '99' AND migrant = '99' AND disability = '99' AND econ_disadvantaged = '99' AND foster_care = '99' AND military_connected = '99') TO 'school_results_all_students_$year.csv'"; rm -f results.csv; }
+done
 failed=0
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
 
@@ -76,5 +99,5 @@ for zip in *.zip; do
   dir=${zip%.zip}; mkdir -p "$dir"; unzip -qn "$zip" -x '*.sas7bdat' -d "$dir"  # not the 2.7 GB copy for SAS
   find "$dir" -name 'Shapefile*.zip' -exec unzip -qnj {} -d "$dir" \;  # the school files hold a zip in a zip
 done
-mkdir -p climate && tar -xzf climate.tar.gz -C climate
+mkdir -p climate climate_hourly && tar -xzf climate.tar.gz -C climate && tar -xzf climate_hourly.tar.gz -C climate_hourly
 exit $failed

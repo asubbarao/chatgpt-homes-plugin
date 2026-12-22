@@ -7,6 +7,7 @@ CREATE OR REPLACE VIEW places AS FROM 'db/static/data/ask/places.parquet';
 CREATE OR REPLACE VIEW ranks AS FROM 'db/static/data/ask/ranks.parquet';
 CREATE OR REPLACE VIEW ranges AS FROM 'db/static/data/ask/ranges.parquet';
 CREATE OR REPLACE VIEW alike AS FROM 'db/static/data/ask/alike.parquet';
+CREATE OR REPLACE VIEW drive_times AS FROM 'db/static/data/ask/drive_times.parquet';
 CREATE OR REPLACE VIEW tags AS FROM 'db/static/data/ask/tags.parquet';
 CREATE OR REPLACE VIEW dictionary AS FROM 'db/static/data/ask/dictionary.parquet';
 -- Miles in a straight line between two spots.

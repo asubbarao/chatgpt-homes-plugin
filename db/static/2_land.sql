@@ -36,7 +36,7 @@ COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT, COLUMNS('_M\d+$')::BIGINT
       FROM read_csv(getvariable('raw') || 'acs_b25004.dat', delim = '|', header = true, quote = '', all_varchar = true)) TO 'data/static/landed/acs_b25004.parquet' (FORMAT parquet, COMPRESSION zstd);
 
 -- What living there is like, for the country, states, counties, towns, tracts, places, ZIP code areas and school districts.
-SET VARIABLE areas = '^(0100000US|0400000US|0500000US|0600000US|1400000US|1600000US|860Z200US|9700000US|9600000US|9500000US)';
+SET VARIABLE areas = '^(0100000US|0400000US|0500000US|0600000US|1400000US|1600000US|860Z200US|9700000US|9600000US|9500000US|310M700US)';
 COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b01003.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b01003.parquet' (FORMAT parquet, COMPRESSION zstd);
 COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b19013.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b19013.parquet' (FORMAT parquet, COMPRESSION zstd);
 COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b25077.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b25077.parquet' (FORMAT parquet, COMPRESSION zstd);
@@ -47,6 +47,12 @@ COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') 
 COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b08301.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b08301.parquet' (FORMAT parquet, COMPRESSION zstd);
 COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b25035.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b25035.parquet' (FORMAT parquet, COMPRESSION zstd);
 COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b25024.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b25024.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- Home insurance a year, electricity a month, rent by bedrooms, internet, bedrooms.
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b25141.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b25141.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b25132.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b25132.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b25031.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b25031.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b28002.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b28002.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b25041.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b25041.parquet' (FORMAT parquet, COMPRESSION zstd);
 
 -- Neighborhoods (tracts), school districts, and where people live.
 COPY (SELECT * REPLACE (ST_SetCRS(geom, 'OGC:CRS84') AS geom) FROM ST_Read(getvariable('raw') || 'tract_shapes/cb_2024_us_tract_500k.shp')) TO 'data/static/landed/tract_shapes.parquet' (FORMAT parquet, COMPRESSION zstd);
@@ -95,10 +101,12 @@ COPY (SELECT regexp_replace(A, '\d+$', '') AS state, B AS county_type, regexp_re
 COPY (SELECT Locid AS ARPT_ID, ST AS state, City AS city, "Airport Name" AS airport_name, "S/L" AS service_level, Hub AS hub, Rank::BIGINT AS rank, 2025 AS year, "CY 25 Enplanements"::BIGINT AS enplanements
       FROM read_xlsx(getvariable('raw') || 'airport_passengers.xlsx', header = true, all_varchar = true, stop_at_empty = false) WHERE Rank IS NOT NULL AND ST IS NOT NULL) TO 'data/static/landed/airport_passengers.parquet' (FORMAT parquet, COMPRESSION zstd);
 
--- Weather stations: the low of winter nights, the high of summer days (Fahrenheit), rain and snow in a year (inches).
+-- Weather stations: the low of winter nights, the high of summer days (Fahrenheit), rain and snow in a year (inches), and in a year
+-- the days above 90 F, the nights below freezing, the days with snow, and how much heating and cooling a home needs (degree days).
 -- Read as text, because read_csv would open all 15,616 files at once, which is more than a Mac allows.
 COPY (SELECT v['STATION'] AS STATION, v['LATITUDE']::DOUBLE AS LATITUDE, v['LONGITUDE']::DOUBLE AS LONGITUDE, v['ELEVATION']::DOUBLE AS ELEVATION, v['NAME'] AS NAME, trim(v['DJF-TMIN-NORMAL'])::DOUBLE AS "DJF-TMIN-NORMAL", trim(v['JJA-TMAX-NORMAL'])::DOUBLE AS "JJA-TMAX-NORMAL",
-             trim(v['ANN-PRCP-NORMAL'])::DOUBLE AS "ANN-PRCP-NORMAL", trim(v['ANN-SNOW-NORMAL'])::DOUBLE AS "ANN-SNOW-NORMAL"
+             trim(v['ANN-PRCP-NORMAL'])::DOUBLE AS "ANN-PRCP-NORMAL", trim(v['ANN-SNOW-NORMAL'])::DOUBLE AS "ANN-SNOW-NORMAL",
+             trim(v['ANN-TMAX-AVGNDS-GRTH090'])::DOUBLE AS "ANN-TMAX-AVGNDS-GRTH090", trim(v['ANN-TMIN-AVGNDS-LSTH032'])::DOUBLE AS "ANN-TMIN-AVGNDS-LSTH032", trim(v['ANN-SNOW-AVGNDS-GE001TI'])::DOUBLE AS "ANN-SNOW-AVGNDS-GE001TI", trim(v['ANN-HTDD-NORMAL'])::DOUBLE AS "ANN-HTDD-NORMAL", trim(v['ANN-CLDD-NORMAL'])::DOUBLE AS "ANN-CLDD-NORMAL"
       FROM (SELECT map(string_split(trim(split_part(content, chr(10), 1), '"' || chr(13)), '","'), string_split(trim(split_part(content, chr(10), 2), '"' || chr(13)), '","')) AS v
             FROM read_text(getvariable('raw') || 'climate/*.csv'))) TO 'data/static/landed/climate.parquet' (FORMAT parquet, COMPRESSION zstd);
 -- Superfund sites.
@@ -110,3 +118,44 @@ INSTALL opendata FROM community; LOAD opendata;
 COPY (SELECT * EXCLUDE (TELEPHONE) FROM hifld_hospitals()) TO 'data/static/landed/hospitals.parquet' (FORMAT parquet, COMPRESSION zstd);
 COPY (FROM bts_amtrak_stations('-180,15,-60,72')) TO 'data/static/landed/amtrak_stations.parquet' (FORMAT parquet, COMPRESSION zstd);
 COPY (SELECT * EXCLUDE (PHONE_NO, TOLL_FREE_NO, ALT_TOLL_FREE_NO) FROM bts_airports('-180,15,-60,72')) TO 'data/static/landed/airports.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- Metro areas: which counties belong to each (micro: a town of 10,000 to 50,000 with its surroundings).
+COPY (SELECT "CBSA Code" AS metro_id, "CBSA Title" AS metro, CASE WHEN "Metropolitan/Micropolitan Statistical Area" LIKE 'Metro%' THEN 'metro' ELSE 'micro' END AS size, lpad("FIPS State Code", 2, '0') || lpad("FIPS County Code", 3, '0') AS county_id
+      FROM read_xlsx(getvariable('raw') || 'metros.xlsx', header = true, all_varchar = true, range = 'A3:L3000') WHERE "FIPS County Code" IS NOT NULL AND "FIPS State Code" <> '72') TO 'data/static/landed/metros.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- WHAT ELSE A PLACE COSTS, HOLDS AND SUFFERS.
+-- How clear the sky and how sticky the air is, by the hour, at the 467 stations that measure it: here by season, from 8 to 18 o'clock.
+COPY (SELECT STATION, any_value(trim(LATITUDE))::DOUBLE AS LATITUDE, any_value(trim(LONGITUDE))::DOUBLE AS LONGITUDE,
+             avg(trim("HLY-CLOD-PCTCLR")::DOUBLE + trim("HLY-CLOD-PCTFEW")::DOUBLE) FILTER (trim("HLY-CLOD-PCTCLR")::DOUBLE >= 0 AND trim("HLY-CLOD-PCTFEW")::DOUBLE >= 0 AND hour::INTEGER BETWEEN 8 AND 18) AS clear_sky_percent,
+             avg(trim("HLY-DEWP-NORMAL")::DOUBLE) FILTER (trim("HLY-DEWP-NORMAL")::DOUBLE > -99 AND month::INTEGER IN (6, 7, 8)) AS summer_dew_point
+      FROM read_csv(getvariable('raw') || 'climate_hourly/*.csv', header = true, all_varchar = true, union_by_name = true) GROUP BY STATION) TO 'data/static/landed/climate_hourly.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- Home prices by year (Federal Housing Finance Agency, repeat sales of the same homes; 100 is the first year of each area).
+COPY (SELECT tract, year::INTEGER AS year, TRY_CAST(hpi AS DOUBLE) AS hpi FROM read_csv(getvariable('raw') || 'hpi_tract.csv', header = true, all_varchar = true) WHERE year::INTEGER >= 2013) TO 'data/static/landed/hpi_tract.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT lpad(#1, 5, '0') AS zip_code, TRY_CAST(#2 AS INTEGER) AS year, TRY_CAST(#4 AS DOUBLE) AS hpi FROM read_xlsx(getvariable('raw') || 'hpi_zip5.xlsx', header = true, all_varchar = true, range = 'A6:F1048576', stop_at_empty = true) WHERE TRY_CAST(#2 AS INTEGER) >= 2013) TO 'data/static/landed/hpi_zip5.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- Home insurance (US Treasury): the mean premium and how many policies insurers did not renew, by ZIP code.
+COPY (SELECT lpad("ZIP Code", 5, '0') AS zip_code, "Year"::INTEGER AS year, TRY_CAST("Premiums Per Policy" AS DOUBLE) AS premium, TRY_CAST("Nonrenewal Rate" AS DOUBLE) AS not_renewed FROM read_xlsx(getvariable('raw') || 'homeowners_insurance.xlsx', sheet = 'Supporting Underlying Metrics', header = true, all_varchar = true, stop_at_empty = true) WHERE TRY_CAST("Year" AS INTEGER) IS NOT NULL) TO 'data/static/landed/homeowners_insurance.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- What a kilowatt hour costs a home, by ZIP code and utility (OpenEI).
+COPY (SELECT lpad(zip, 5, '0') AS zip_code, utility_name, service_type, res_rate::DOUBLE AS res_rate FROM read_csv([getvariable('raw') || 'power_rates_iou.csv', getvariable('raw') || 'power_rates_non_iou.csv'], header = true, all_varchar = true)) TO 'data/static/landed/power_rates.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- Fine particles in the air by tract (CDC and EPA), and the EPA's radon zones by county (1 the highest).
+COPY (SELECT lpad(ctfips, 11, '0') AS tract, pm25_avg::DOUBLE AS pm25 FROM read_csv(getvariable('raw') || 'pm25_tract_2022.csv', header = true, all_varchar = true)) TO 'data/static/landed/pm25_tract.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (FROM read_csv(getvariable('raw') || 'radon_zones.csv', header = true, all_varchar = true)) TO 'data/static/landed/radon_zones.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- Chargers for electric cars that anybody may use (Department of Energy).
+COPY (SELECT "ID" AS id, "Station Name" AS name, "State" AS state, "ZIP" AS zip, TRY_CAST("EV Level2 EVSE Num" AS INTEGER) AS plugs, TRY_CAST("EV DC Fast Count" AS INTEGER) AS fast_plugs, "EV Network" AS network, "Latitude"::DOUBLE AS latitude, "Longitude"::DOUBLE AS longitude
+      FROM read_csv(getvariable('raw') || 'ev_chargers.csv', header = true, all_varchar = true)) TO 'data/static/landed/ev_chargers.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- Crashes that killed somebody, 2022 to 2024 (NHTSA), and the disasters declared since 1953, by county (FEMA).
+COPY (SELECT "YEAR"::INTEGER AS year, "FATALS"::INTEGER AS deaths, TRY_CAST("PEDS" AS INTEGER) AS on_foot, "LATITUDE"::DOUBLE AS latitude, "LONGITUD"::DOUBLE AS longitude
+      FROM read_csv(getvariable('raw') || 'fars_accident_*.csv', header = true, all_varchar = true, union_by_name = true, encoding = 'latin-1') WHERE "LATITUDE"::DOUBLE BETWEEN 15 AND 72 AND "LONGITUD"::DOUBLE BETWEEN -180 AND -60) TO 'data/static/landed/fatal_crashes.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT disasterNumber, state, declarationType, declarationDate::TIMESTAMP::DATE AS declared, incidentType, lpad(fipsStateCode, 2, '0') || lpad(fipsCountyCode, 3, '0') AS county_id
+      FROM read_csv(getvariable('raw') || 'disasters.csv', header = true, all_varchar = true)) TO 'data/static/landed/disasters.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- New homes allowed in 2025, by county (Census Bureau): the second to fourth groups of columns are homes in larger buildings.
+COPY (SELECT lpad(trim(column01), 2, '0') || lpad(trim(column02), 3, '0') AS county_id, TRY_CAST(column07 AS INTEGER) + TRY_CAST(column10 AS INTEGER) + TRY_CAST(column13 AS INTEGER) + TRY_CAST(column16 AS INTEGER) AS homes
+      FROM read_csv(getvariable('raw') || 'permits_county_2025.txt', header = false, skip = 3, all_varchar = true, null_padding = true) WHERE TRY_CAST(column02 AS INTEGER) IS NOT NULL) TO 'data/static/landed/permits_county.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- What each state collects, in thousands of dollars (Census Bureau, fiscal 2025): T40 is income tax of people, T09 general sales tax.
+COPY (SELECT * REPLACE (regexp_replace(state_name, '\s+', ' ', 'g') AS state_name) FROM (UNPIVOT (FROM read_xlsx(getvariable('raw') || 'state_taxes_2025.xlsx', header = true, all_varchar = true, range = 'A5:BB100')) ON COLUMNS(* EXCLUDE ("Tax Type", "Item")) INTO NAME state_name VALUE thousands)) TO 'data/static/landed/state_taxes.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- School results (US Department of Education's EDFacts through the Urban Institute's Education Data Portal, ODC-By 1.0): of all
+-- students tested, how many percent were proficient. The latest years without gaps from the pandemic; below 0 is unknown.
+COPY (SELECT lpad(ncessch, 12, '0') AS NCESSCH, year::INTEGER AS year, read_test_num_valid::DOUBLE AS read_tested, read_test_pct_prof_midpt::DOUBLE AS read_percent, math_test_num_valid::DOUBLE AS math_tested, math_test_pct_prof_midpt::DOUBLE AS math_percent
+      FROM read_csv(getvariable('raw') || 'school_results_all_students_*.csv', header = true, all_varchar = true, union_by_name = true) WHERE grade_edfacts = '99') TO 'data/static/landed/school_results.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- Of those who began a high school, how many percent finished in four years (2019-20).
+COPY (SELECT lpad(ncessch, 12, '0') AS NCESSCH, any_value(round(grad_rate_midpt::DOUBLE))::UTINYINT AS graduation_percent FROM read_csv(getvariable('raw') || 'school_graduation_2019.csv', header = true, all_varchar = true)
+      WHERE race = '99' AND lep = '99' AND homeless = '99' AND disability = '99' AND econ_disadvantaged = '99' AND foster_care = '99' AND grad_rate_midpt::DOUBLE >= 0 GROUP BY ALL) TO 'data/static/landed/school_graduation.parquet' (FORMAT parquet, COMPRESSION zstd);

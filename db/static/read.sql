@@ -4,22 +4,23 @@
 CREATE OR REPLACE VIEW static_us AS SELECT * REPLACE (latitude::DOUBLE AS latitude, longitude::DOUBLE AS longitude) FROM read_parquet('db/static/data/us/*/*.parquet', hive_partitioning = true, hive_types = {'state': 'VARCHAR'});
 
 -- Things to be near. Schools also have level, low_grade, high_grade, students, students_per_teacher and run_by (the district
--- or charter that runs it).
-CREATE OR REPLACE VIEW static_points AS SELECT state, x, y, kind, name, detail, latitude, longitude, outline, zip_code, source, level, low_grade, high_grade, students, students_per_teacher, run_by FROM static_us WHERE x IS NOT NULL;
-CREATE OR REPLACE VIEW static_schools AS SELECT name, detail, level, low_grade, high_grade, students, students_per_teacher, run_by, detail NOT LIKE 'private%' AS public, detail LIKE '%charter%' AS charter, state, zip_code, latitude, longitude, x, y FROM static_us WHERE kind = 'school';
-CREATE OR REPLACE VIEW static_zips AS SELECT zip_code, state, latitude, longitude, zip_facts.*, homes, people, living, crime, risk, climate, getting_around, school_district, miles_to, within_mile FROM static_us WHERE kind = 'zip';
--- What an area is like, every fact in a column of its own: neighborhood, zip, city, town, county, school_district, state, country.
--- miles_to and within_mile are for neighborhoods and ZIP codes, from where their people live; the risks are percentiles of all
+-- or charter that runs it), and how its students did: test_rank (0 to 100 among schools of its state and level), the percent
+-- proficient in reading and math (2018-19) and the percent who graduated in four years (2019-20).
+CREATE OR REPLACE VIEW static_points AS SELECT state, x, y, kind, name, detail, latitude, longitude, outline, zip_code, source, level, low_grade, high_grade, students, students_per_teacher, run_by, test_rank, reading_percent, math_percent, graduation_percent FROM static_us WHERE x IS NOT NULL;
+CREATE OR REPLACE VIEW static_schools AS SELECT name, detail, level, low_grade, high_grade, students, students_per_teacher, run_by, test_rank, reading_percent, math_percent, graduation_percent, detail NOT LIKE 'private%' AS public, detail LIKE '%charter%' AS charter, state, zip_code, latitude, longitude, x, y FROM static_us WHERE kind = 'school';
+CREATE OR REPLACE VIEW static_zips AS SELECT zip_code, state, latitude, longitude, zip_facts.*, homes, people, living, crime, risk, climate, market, school_rank, getting_around, school_district, miles_to, within_mile FROM static_us WHERE kind = 'zip';
+-- What an area is like, every fact in a column of its own: neighborhood, zip, city, town, county, metro, school_district, state,
+-- country. miles_to and within_mile are from where the people of a neighborhood or ZIP code live, and for larger areas the middle of its neighborhoods; the risks are percentiles of all
 -- neighborhoods (90: a home there loses more to it in a typical year than in 90 of 100); in_flood_zone and the shares go from 0 to 1.
 CREATE OR REPLACE VIEW static_areas AS
-SELECT kind, name, CASE WHEN kind = 'zip' THEN coalesce(zip_facts.post_city, zip_facts.place) WHEN kind IN ('city', 'town') THEN name ELSE in_city END AS city, zip_code, zip_facts.county AS county, state, geo_id, latitude, longitude, school_district, people,
+SELECT kind, name, CASE WHEN kind = 'zip' THEN coalesce(zip_facts.post_city, zip_facts.place) WHEN kind IN ('city', 'town') THEN name ELSE in_city END AS city, zip_code, coalesce(zip_facts.county, CASE WHEN kind = 'county' THEN name ELSE in_county END) AS county, CASE WHEN kind = 'metro' THEN name ELSE in_metro END AS metro, state, geo_id, latitude, longitude, school_district, people,
        homes.total AS homes, homes.owned::DOUBLE / nullif(homes.owned + homes.rented, 0) AS owned_share, homes.for_rent AS homes_for_rent, homes.for_sale AS homes_for_sale,
        living.*, living.property_tax / nullif(living.home_value, 0) AS tax_rate, 12.0 * living.rent / nullif(living.home_value, 0) AS rent_to_price,
        crime.violent AS violent_crime, crime.property AS property_crime, crime.reported_by AS crime_reported_by, getting_around.*,
        risk.in_flood_zone AS in_flood_zone, risk.flood AS flood_risk, risk.coastal_flood AS coastal_flood_risk, risk.wildfire AS wildfire_risk, risk.hurricane AS hurricane_risk, risk.tornado AS tornado_risk, risk.earthquake AS earthquake_risk, risk.heat AS heat_risk, risk.winter_storm AS winter_storm_risk, risk.hail AS hail_risk,
-       climate.*, students, students_per_teacher, miles_to, within_mile,  -- miles_to.park, within_mile.restaurant
+       risk.disasters AS disasters, risk.fine_particles AS fine_particles, risk.radon_zone AS radon_zone, climate.*, market.*, school_rank, students, students_per_teacher, miles_to, within_mile,  -- miles_to.park, within_mile.restaurant
        miles_to.highway AS miles_to_highway, miles_to.main_road AS miles_to_main_road, miles_to.railway AS miles_to_railway, miles_to.airport AS miles_to_airport, miles_to.train_station AS miles_to_train_station, miles_to.hospital AS miles_to_hospital, miles_to.superfund_site AS miles_to_superfund_site, miles_to.ocean AS miles_to_ocean, miles_to.beach AS miles_to_beach, miles_to.lake AS miles_to_lake, miles_to.ski_resort AS miles_to_ski_resort,
-       within_mile.restaurant AS restaurants_within_mile, within_mile.coffee_shop AS coffee_shops_within_mile, within_mile.bar AS bars_within_mile, within_mile.park AS parks_within_mile, within_mile.grocery AS groceries_within_mile
+       within_mile.restaurant AS restaurants_within_mile, within_mile.coffee_shop AS coffee_shops_within_mile, within_mile.bar AS bars_within_mile, within_mile.park AS parks_within_mile, within_mile.grocery AS groceries_within_mile, within_mile.ev_charger AS ev_chargers_within_mile, within_mile.historic_place AS historic_places_within_mile, within_mile.fatal_crash AS fatal_crashes_within_mile
 FROM static_us WHERE geo_id IS NOT NULL;
 CREATE OR REPLACE VIEW static_city_zips AS SELECT state, city_key AS city, rank, unnest(zip_codes) AS zip_code, generate_subscripts(zip_codes, 1) AS turn FROM static_us WHERE kind = 'city_name';
 -- These have a shape column (GEOMETRY). Turning it into a map needs the spatial extension: ST_AsGeoJSON(shape).
@@ -103,6 +104,35 @@ CREATE OR REPLACE VIEW static_fact_names AS FROM (VALUES
   ('summer_high', 'A usual afternoon in June to August, in degrees Fahrenheit.', 'degrees F', NULL),
   ('rain_inches', 'Rain and melted snow in a usual year, in inches.', 'inches a year', NULL),
   ('snow_inches', 'Snow in a usual year, in inches.', 'inches a year', NULL),
+  ('rent_1_bedroom', 'The middle rent of homes with one bedroom, utilities included, in dollars a month.', 'dollars a month', 'low'),
+  ('rent_2_bedrooms', 'The middle rent of homes with two bedrooms, utilities included, in dollars a month.', 'dollars a month', 'low'),
+  ('rent_3_bedrooms', 'The middle rent of homes with three bedrooms, utilities included, in dollars a month.', 'dollars a month', 'low'),
+  ('home_insurance', 'What the middle owner who has home insurance pays for it, in dollars a year. Counted up to 4,000, which means 4,000 or more.', 'dollars a year', 'low'),
+  ('electricity_bill', 'The middle electricity bill, in dollars a month. Counted up to 250, which means 250 or more.', 'dollars a month', 'low'),
+  ('three_bedroom_share', 'Share of homes with three bedrooms or more, 0 to 1.', '0 to 1', 'high'),
+  ('wired_internet_share', 'Share of households with cable, fiber or DSL internet, 0 to 1.', '0 to 1', 'high'),
+  ('price_change_1_year', 'How much home prices rose in the last year, by the same homes sold again: 0.05 is five percent, below 0 they fell (Federal Housing Finance Agency).', 'share', NULL),
+  ('price_change_5_years', 'How much home prices rose in the last five years, by the same homes sold again: 0.5 is fifty percent.', 'share', NULL),
+  ('price_change_10_years', 'How much home prices rose in the last ten years, by the same homes sold again: 1 means they doubled.', 'share', NULL),
+  ('new_homes_per_1000', 'Homes allowed to be built in 2025 for each 1,000 there are. One figure for a whole county.', 'homes per 1,000', NULL),
+  ('power_price', 'What a kilowatt hour of electricity costs a home, in cents.', 'cents a kWh', 'low'),
+  ('insurance_not_renewed', 'Share of home insurance policies that the insurer did not renew, a year, 2020 to 2022: 0.01 is one in a hundred. Not known for Texas. High where insurers are leaving.', 'share, 0 to 1', 'low'),
+  ('income_tax_per_person', 'Income tax the state collects in a year for each person living in the state, in dollars. 0: the state has no income tax on wages (Washington''s is on large capital gains). It is not a tax rate.', 'dollars a year', 'low'),
+  ('sales_tax_per_person', 'General sales tax the state itself collects in a year for each person living in the state, in dollars, without what cities and counties add. 0: no state sales tax.', 'dollars a year', 'low'),
+  ('school_rank', 'How the public schools around did in the state''s reading and math tests of 2018-19, against schools of the same level in the state: 0 the lowest, 100 the best. The average of the five nearest to where people live; it does not say which school an address is assigned to. Compare within a state only.', '0 to 100', 'high'),
+  ('fine_particles', 'Fine particles in the air (PM2.5), the average of 2022, in micrograms a cubic metre. The EPA''s limit is 9.', 'micrograms a cubic metre', 'low'),
+  ('radon_zone', 'The EPA''s radon zone of the county: 1 the highest risk of radon in homes, 3 the lowest.', '1 to 3', 'high'),
+  ('disasters', 'Storms, floods, fires and other disasters the President declared for the county since December 2016, the pandemic apart.', 'disasters in ten years', 'low'),
+  ('days_above_90', 'Days above 90 F in a usual year.', 'days a year', 'low'),
+  ('nights_below_32', 'Nights below freezing in a usual year.', 'nights a year', 'low'),
+  ('snowy_days', 'Days with an inch of snow or more in a usual year.', 'days a year', NULL),
+  ('heating_degree_days', 'How much heating a home needs in a usual year: about 0 in Miami, 6,000 in Chicago.', 'degree days', 'low'),
+  ('cooling_degree_days', 'How much cooling a home needs in a usual year: about 4,500 in Miami, 200 in Seattle.', 'degree days', 'low'),
+  ('summer_dew_point', 'How sticky the summer air is: a dew point in degrees Fahrenheit, June to August. Under 55 is dry, over 65 is muggy.', 'degrees F', 'low'),
+  ('clear_sky_percent', 'Of the hours by day in a usual year, how many percent have a clear or nearly clear sky.', 'percent', 'high'),
+  ('ev_chargers_within_mile', 'Public charging spots for electric cars within a mile of where its people live.', 'places', 'high'),
+  ('historic_places_within_mile', 'Buildings and sites on the National Register of Historic Places within a mile of where its people live.', 'places', 'high'),
+  ('fatal_crashes_within_mile', 'Road crashes that killed somebody within a mile of where its people live, 2022 to 2024.', 'crashes in three years', 'low'),
   ('miles_to_highway', 'Miles in a straight line from where its people live to the nearest highway. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', NULL),
   ('miles_to_main_road', 'Miles in a straight line from where its people live to the nearest main road. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', NULL),
   ('miles_to_railway', 'Miles in a straight line from where its people live to the nearest railway line. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', NULL),
@@ -121,7 +151,7 @@ CREATE OR REPLACE VIEW static_fact_names AS FROM (VALUES
   ('groceries_within_mile', 'Groceries within a mile of where its people live.', 'places', 'high')) t(name, description, unit, usually_wanted);
 -- One row for each ZIP code and fact, without the unknown ones.
 CREATE OR REPLACE VIEW static_fact_values AS
-FROM (UNPIVOT (SELECT zip_code, (COLUMNS(* EXCLUDE (zip_code)))::DOUBLE FROM (SELECT zip_code, people, homes, owned_share, homes_for_rent, homes_for_sale, home_value, rent, property_tax, tax_rate, rent_to_price, commute_minutes, transit_share, walk_share, home_office_share, year_built, detached_share, townhouse_share, apartment_share, violent_crime, property_crime, walkability, jobs_by_car, jobs_by_transit, in_flood_zone, flood_risk, coastal_flood_risk, wildfire_risk, hurricane_risk, tornado_risk, earthquake_risk, heat_risk, winter_storm_risk, hail_risk, winter_low, summer_high, rain_inches, snow_inches, miles_to_highway, miles_to_main_road, miles_to_railway, miles_to_airport, miles_to_train_station, miles_to_hospital, miles_to_superfund_site, miles_to_ocean, miles_to_beach, miles_to_lake, miles_to_ski_resort, restaurants_within_mile, coffee_shops_within_mile, bars_within_mile, parks_within_mile, groceries_within_mile FROM static_areas WHERE kind = 'zip'))
+FROM (UNPIVOT (SELECT zip_code, (COLUMNS(* EXCLUDE (zip_code)))::DOUBLE FROM (SELECT zip_code, people, homes, owned_share, homes_for_rent, homes_for_sale, home_value, rent, property_tax, tax_rate, rent_to_price, commute_minutes, transit_share, walk_share, home_office_share, year_built, detached_share, townhouse_share, apartment_share, violent_crime, property_crime, walkability, jobs_by_car, jobs_by_transit, in_flood_zone, flood_risk, coastal_flood_risk, wildfire_risk, hurricane_risk, tornado_risk, earthquake_risk, heat_risk, winter_storm_risk, hail_risk, winter_low, summer_high, rain_inches, snow_inches, rent_1_bedroom, rent_2_bedrooms, rent_3_bedrooms, home_insurance, electricity_bill, three_bedroom_share, wired_internet_share, price_change_1_year, price_change_5_years, price_change_10_years, new_homes_per_1000, power_price, insurance_not_renewed, income_tax_per_person, sales_tax_per_person, school_rank, fine_particles, radon_zone, disasters, days_above_90, nights_below_32, snowy_days, heating_degree_days, cooling_degree_days, summer_dew_point, clear_sky_percent, ev_chargers_within_mile, historic_places_within_mile, fatal_crashes_within_mile, miles_to_highway, miles_to_main_road, miles_to_railway, miles_to_airport, miles_to_train_station, miles_to_hospital, miles_to_superfund_site, miles_to_ocean, miles_to_beach, miles_to_lake, miles_to_ski_resort, restaurants_within_mile, coffee_shops_within_mile, bars_within_mile, parks_within_mile, groceries_within_mile FROM static_areas WHERE kind = 'zip'))
       ON COLUMNS(* EXCLUDE (zip_code)) INTO NAME fact VALUE value);
 CREATE OR REPLACE VIEW static_facts AS
 SELECT name, description, unit, lowest, highest, usually_wanted, zip_codes
