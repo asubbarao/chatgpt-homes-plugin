@@ -51,6 +51,23 @@ One new chat per row unless it says "same chat". Write down pass or fail, the to
 | 2026-12-22 | the live one, before 8203f3e (the version was not checked that day) | Free, web, Chrome, light | 10 passed, 6 and 9 in part, 5 and 10 failed, 15 was not run |
 | 2026-12-22, after 20:49Z | 0233d0f, as its deploy reported | Free, web, Chrome, light | 12 of 16 passed, 9 in part, 5 and 10 failed again, 15 was not run |
 | 2026-12-22, after 22:17Z | e42e2c1, as its deploy reported | Free, web, Chrome, light | Only 1, 2, 5, 7, 10 and the last run's faults: 1, 2 and 7 passed, 10 in part, 5 failed again |
+| 2026-12-22, after 23:51Z | df5d782, as its deploy reported | Free, web, Chrome, light | Only 1, 2, 5, 10, two more follow-ups and the map after scrolling away: all passed |
+
+### Fourth run, df5d782: what had failed, and follow-ups that do not name Homes
+
+| # | Result | What was seen |
+|---|---|---|
+| 1 | Pass | 9 s |
+| 2 | Pass | 12 homes became 1,026 |
+| 5 | Pass, for the first time | "Compare the first and third" called `compare_homes` in 5 s, side by side, with no web search seen. "how does number 2 stack up against number 4?" did too, with the right two homes. With "@Homes" it already passed in the third run, so that was not repeated |
+| 10 | Pass | 13 s, no question first. The card says 2 homes fit without "5+ bedrooms" and has the button to drop it. The text names both limits, and offers $900 a room instead of the card's way out |
+| New | Pass | "only ones that allow dogs" searched again and kept 2 beds, the price, Austin and the park |
+
+The map: the card was scrolled away while homes landed, and later taken off the page by ChatGPT (0 by 0). It came back whole both times. Its first three homes had not changed meanwhile, which is what broke it before; only the browser check covers that.
+
+Each step was done once, so a pass here is one good answer, not a rate.
+
+New fault: with dogs required, the list says "1,026 homes fit", the same number as without. A listing that does not mention dogs is unknown, not a miss, and unknowns are counted as fitting. The heading claims more than is known.
 
 ### Third run, e42e2c1: what had failed
 
