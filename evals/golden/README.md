@@ -27,8 +27,8 @@ whether the change helped in general. Each turn has `say` and `expect`:
 | `zip_codes_from` (optional) | `search_homes` got `zip_codes`, and all of them came from `find_areas` |
 | `numbers` (optional) | the `home_id` or `home_ids` are those of the homes with these numbers in the last `show_homes` answer |
 
-Expectations come from the tool descriptions and `INSTRUCTIONS` in `plugin/src/server.ts`, the skill, and sections 3, 4 and 8
-of `docs/design.md`; nothing is required that none of them promises. Places that the person names (Fort Sill, Stateline) are
+Expectations come from the tool descriptions and `INSTRUCTIONS` in `plugin/src/server.ts`, the skill, and sections 2, 3, 7
+and 9 of `docs/design.md`; nothing is required that none of them promises. Places that the person names (Fort Sill, Stateline) are
 checked by distance only, as their coordinates may differ a little.
 
 ## places.jsonl
