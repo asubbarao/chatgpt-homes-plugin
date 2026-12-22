@@ -135,7 +135,7 @@ const line = z.object({
 const compared = line.omit({ number: true });
 const lines = (homes: Home[], outside: Record<string, Step[]>) => homes.map((h, i) => {
   const asks = (result: string) => h.criteria.filter((c) => c.result === result).map((c) => (c.detail ? `${c.ask} (${c.detail})` : c.ask));
-  return { number: i + 1, home_id: h.home_id, name: words.name(h), price: [words.price(h), h.price_note].filter(Boolean).join(", "), facts: words.facts(h), outside: (outside[h.home_id] ?? []).map((s) => `${s.name ?? "unnamed"} (${(words.KIND[s.kind] ?? s.kind).toLowerCase()}) ${s.miles} mi`), met: asks("met"), missed: asks("missed"), not_known: asks("not_known") };
+  return { number: i + 1, home_id: h.home_id, name: words.name(h), price: [words.price(h), h.price_note, words.smallest(h).toLowerCase()].filter(Boolean).join(", "), facts: words.facts(h), outside: (outside[h.home_id] ?? []).map((s) => `${s.name ?? "unnamed"} (${(words.KIND[s.kind] ?? s.kind).toLowerCase()}) ${s.miles} mi`), met: asks("met"), missed: asks("missed"), not_known: asks("not_known") };
 });
 
 export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>[1], places?: Places, door = places): McpServer {
