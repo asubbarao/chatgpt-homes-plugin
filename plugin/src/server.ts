@@ -132,7 +132,7 @@ export function createServer(homes: Homes): McpServer {
       search: z.object({ ...areaShape, marker: z.number() }).optional().describe("The area and looking_to of the search, and the marker it returned. With it the list goes on adding homes while they load."),
     },
     outputSchema: { view: z.literal("list"), homes: z.array(line) },
-    annotations: readOnly,
+    annotations: { ...readOnly, openWorldHint: true }, // with no home_ids it searches, and a search reads the listing sites
     _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Drawing the list…", "openai/toolInvocation/invoked": "Homes shown" },
   }, async ({ home_ids, search, ...asked }, extra) => {
     if (!home_ids.length && !search) return problem("Pass home_ids from search_homes, or search when it found nothing.");
