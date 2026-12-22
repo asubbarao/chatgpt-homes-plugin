@@ -208,6 +208,10 @@ FROM listings WHERE address IS NOT NULL AND city IS NOT NULL AND latitude IS NUL
   -- a quotation mark never reaches the Census Bureau (plugin/src/fetch.ts), so its answer is filed without it
   AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL);
 
+-- Where each ZIP code's middle is and how far it reaches from there, as a circle of its size would. A small table made when
+-- the database is set up, since every page that lands asks it and the map itself is a large file.
+CREATE OR REPLACE TABLE zip_middles AS SELECT zip_code, any_value(latitude) AS latitude, any_value(longitude) AS longitude, sqrt(coalesce(any_value(land_sq_miles), 0) / pi()) AS reach FROM static_zips GROUP BY zip_code;
+
 -- The ones a home record already places: the record at that address in its ZIP code, or with no ZIP code, in its city when
 -- only one ZIP code of the city has such an address. Nobody needs to be asked about these.
 -- The keys are worked out before the join: inside its condition, street_key makes DuckDB pair every address with every record.
@@ -220,10 +224,10 @@ SELECT p.* FROM (SELECT asked, avg(latitude) AS latitude, avg(longitude) AS long
   SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (FROM lost WHERE zip_code IS NULL) a JOIN (SELECT *, split_part(address_key, '|', 1) AS street_key FROM records WHERE latitude IS NOT NULL) r USING (state, city_key, street_key))
 -- A record's point is not always its home's: one for 3211 Tom Green St lay two miles off, on the river. A point that is not
 -- about where its ZIP code is places nothing, and the address is asked of the Census Bureau like any other.
-GROUP BY asked HAVING count(DISTINCT zip_code) = 1) p LEFT JOIN static_zips z USING (zip_code)
+GROUP BY asked HAVING count(DISTINCT zip_code) = 1) p LEFT JOIN zip_middles z USING (zip_code)
 -- about where its ZIP code is: within one and a half times as far from its middle as a circle of its size reaches, and a
 -- quarter mile. A ZIP code the map does not know says nothing against the point.
-WHERE z.zip_code IS NULL OR static_miles(p.latitude, p.longitude, z.latitude, z.longitude) <= 1.5 * sqrt(coalesce(z.land_sq_miles, 0) / pi()) + 0.25;
+WHERE z.zip_code IS NULL OR static_miles(p.latitude, p.longitude, z.latitude, z.longitude) <= 1.5 * z.reach + 0.25;
 
 -- A number that changes whenever the homes of some areas would come out differently: a listing or a record of theirs
 -- landed, changed or was placed. Landings anywhere else leave it alone. plugin/src/homes.ts merges again only when it moves.
