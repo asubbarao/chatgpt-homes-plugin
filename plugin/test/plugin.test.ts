@@ -52,7 +52,7 @@ const search = async (args: Record<string, unknown>) =>
 const ids = (r: SearchResult) => r.homes.map((h) => h.home_id);
 
 // The facts the map holds about a ZIP code, none of them known, for a made-up ZIP code.
-const ZIP_FACTS = `, NULL::VARCHAR AS school_district, NULL::INTEGER AS people, {'home_value': NULL::DOUBLE, 'rent': NULL::DOUBLE, 'property_tax': NULL::DOUBLE, 'commute_minutes': NULL::DOUBLE, 'year_built': NULL::DOUBLE} AS living, {'violent': NULL::DOUBLE, 'property': NULL::DOUBLE} AS crime, {'in_flood_zone': NULL::DOUBLE, 'flood': NULL::DOUBLE, 'wildfire': NULL::DOUBLE, 'hurricane': NULL::DOUBLE, 'tornado': NULL::DOUBLE, 'earthquake': NULL::DOUBLE} AS risk, {'winter_low': NULL::DOUBLE, 'summer_high': NULL::DOUBLE, 'snow_inches': NULL::DOUBLE, 'rain_inches': NULL::DOUBLE} AS climate, {'walkability': NULL::DOUBLE} AS getting_around`;
+const ZIP_FACTS = `, NULL::DOUBLE AS school_rank, NULL::VARCHAR AS school_district, NULL::INTEGER AS people, {'home_value': NULL::DOUBLE, 'rent': NULL::DOUBLE, 'property_tax': NULL::DOUBLE, 'commute_minutes': NULL::DOUBLE, 'year_built': NULL::DOUBLE} AS living, {'violent': NULL::DOUBLE, 'property': NULL::DOUBLE} AS crime, {'in_flood_zone': NULL::DOUBLE, 'flood': NULL::DOUBLE, 'wildfire': NULL::DOUBLE, 'hurricane': NULL::DOUBLE, 'tornado': NULL::DOUBLE, 'earthquake': NULL::DOUBLE} AS risk, {'winter_low': NULL::DOUBLE, 'summer_high': NULL::DOUBLE, 'snow_inches': NULL::DOUBLE, 'rain_inches': NULL::DOUBLE} AS climate, {'walkability': NULL::DOUBLE} AS getting_around`;
 
 test("a home that fails a must-have is left out; one with no data stays, last, as not_known", async () => {
   const found = await search({ must_have: { min_bedrooms: 2, max_price_usd: 2400 } });
@@ -488,6 +488,10 @@ test("a search of several ZIP codes holds only their homes, each still measured 
   // the Census Bureau records no home value above $2,000,001: asked for more, the places at that top are the answer
   const dear = (await call("find_areas", { state: "CA", facts: [{ fact: "home_value_usd", min: 2_500_000 }] })).structuredContent as { zip_codes_fitting: number };
   expect(dear.zip_codes_fitting).toBeGreaterThan(10);
+  const schooled = (await call("find_areas", { state: "RI", facts: [{ fact: "school_rank", min: 70 }] })).structuredContent as { zip_codes_fitting: number; zip_codes_looked_at: number; areas: { facts: { fact: string; value: number }[] }[] };
+  expect(schooled.zip_codes_fitting).toBeGreaterThan(0);
+  expect(schooled.zip_codes_fitting).toBeLessThan(schooled.zip_codes_looked_at);
+  expect(schooled.areas[0]!.facts[0]).toMatchObject({ fact: "school_rank" });
 });
 
 test("an apartment does not take the size of its whole building from the record at its street address", async () => {
