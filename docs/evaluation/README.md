@@ -29,7 +29,8 @@ There are two kinds of question. **Engineering**: do the data, the tools and the
 | Merging | Is one home one row, and are two homes two? | Wrong merges and missed merges | 94 labelled pairs in `evals/golden/same_home.jsonl` through `golden.test.ts` | Every push |
 | Search relevance | Are the best homes first, and none that fail a must-have? | Must-haves broken (must be 0); a known home found in the top 25 | `plugin.test.ts`; `random.mts` (live) | Every push; before release |
 | Tool contract | Do names, inputs, outputs and hints stay as ChatGPT expects? | Every tool called through a real MCP client | `contract.test.ts`, `plugin.test.ts` | Every push; the live server after each deploy |
-| Widget | Does each state draw, in light, dark and phone sizes? | Looked at in a stand-in for ChatGPT | `plugin/test/view.mts` (`npm run view`). Automatic check: to build | By hand |
+| Widget | Does each state draw, can a person do everything in it, and is it readable, in light, dark and phone sizes? | 48 checks in Chromium on a computer and a phone size, with axe for accessibility | `plugin/test/view.check.ts` (`npm run test:view`), against the stand-in of `view.mts` | Every push |
+| In ChatGPT itself | Is it picked, drawn and passed messages? | 15 steps | [in-chatgpt.md](in-chatgpt.md) | By hand after each deploy |
 | Latency | How long does a person wait? | p50 and p95 per tool | Queries in [telemetry.md](telemetry.md). Speed test: to build | Weekly from logs |
 | Reliability | What happens when a site fails, refuses or the server restarts? | Other sites carry on; nothing is fetched twice | `plugin/test/engine.test.ts` | Every push |
 | Load | How many people at once before it slows? | p95 and errors at 1, 10 and 50 searches at once, on made-up sites | To build | Before release |

@@ -19,6 +19,7 @@ const { contents: [page] } = await client.readResource({ uri: address });
 const csp = (page!._meta as { ui: { csp: { connectDomains: string[]; resourceDomains: string[] } } }).ui.csp, from = csp.resourceDomains.join(" ");
 const rules = `default-src 'none'; script-src 'unsafe-inline' blob: ${from}; worker-src blob:; style-src 'unsafe-inline' ${from}; img-src data: blob: ${from}; font-src data: ${from}; connect-src ${csp.connectDomains.join(" ")}`;
 const frame = document.createElement("iframe");
+frame.title = "Homes";
 frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
 document.getElementById("chat")!.append(frame);
 
@@ -28,6 +29,7 @@ if (keeps) hostContext.viewState = JSON.parse(sessionStorage.getItem("kept") ?? 
 if (full) { hostContext.displayMode = "fullscreen"; document.body.classList.add("full"); hostContext["openai/occludingRects"] = [{ x: innerWidth / 2 - 320, y: innerHeight - 90, width: 640, height: 74 }]; }
 const bridge = new AppBridge(client, { name: "stand-in", version: "0" }, { openLinks: {}, serverTools: {}, updateModelContext: { text: {} }, message: { text: {} }, ...(keeps ? { viewState: { maxBytes: 16_000 } } : {}) }, { hostContext });
 if (keeps) bridge.onsetviewstate = async ({ state }) => { sessionStorage.setItem("kept", JSON.stringify(state)); return {}; };
+if (query.has("deaf")) bridge.oncalltool = () => new Promise(() => undefined); // ?deaf: never answers what the view asks
 bridge.onsizechange = ({ height }) => { if (height) frame.style.height = `${height}px`; };
 bridge.onrequestdisplaymode = async ({ mode }) => {
   const now = mode === "fullscreen" && !query.get("only") ? "fullscreen" as const : "inline" as const;
