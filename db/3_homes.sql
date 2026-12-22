@@ -10,7 +10,7 @@ CREATE OR REPLACE MACRO geocode_key(address, city, state, zip_code) AS lower(con
 -- One area's listings, the newest reading of each, placed on the map where its site did not say. An area is a ZIP code
 -- if there is one, else a city. A page is read again after a day, so a listing older than two is no longer shown.
 CREATE OR REPLACE MACRO listings_in(p_city, p_state, p_zip) AS TABLE
-SELECT l.* EXCLUDE (page, facts) REPLACE (coalesce(l.zip_code, g.zip_code) AS zip_code, coalesce(l.latitude, g.latitude) AS latitude, coalesce(l.longitude, g.longitude) AS longitude,
+SELECT l.* EXCLUDE (page, facts, from_nearby) REPLACE (coalesce(l.zip_code, g.zip_code) AS zip_code, coalesce(l.latitude, g.latitude) AS latitude, coalesce(l.longitude, g.longitude) AS longitude,
          -- a $1 house is a site's way of not naming a price, and one for $2,100 is a rental filed as a sale
          CASE WHEN price_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_usd END AS price_usd, CASE WHEN price_max_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_max_usd END AS price_max_usd),
        CASE WHEN address IS NULL OR coalesce(l.zip_code, g.zip_code) IS NULL THEN split_part(home_id, '#', 1) ELSE concat(street_key(address), '|', coalesce(l.zip_code, g.zip_code)) END AS address_key
@@ -94,22 +94,24 @@ SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, f
 FROM records WHERE state = upper(p_state) AND CASE WHEN p_zip IS NULL THEN city_key = city_key(p_city) ELSE zip_code = p_zip END
   AND address_key NOT IN (SELECT address_key FROM listed);
 
--- The same with the nearest place of each kind in p_kinds, within five miles, measured against the static layer.
+-- The same with the nearest place for each of p_asks, within five miles, measured against the static layer. An ask is a kind
+-- and, or NULL, words the place's detail and name must contain, as in db/6_areas.sql; `ask` in the answer is its number.
 -- map_known false: the home has no location, so nothing is claimed about what is near it. p_ids: only these homes, or
 -- NULL for all. Joined by tile and never by state: the nearest school may be across the state line.
-CREATE OR REPLACE MACRO homes_near(p_city, p_state, p_zip, p_kinds, p_ids) AS TABLE
+CREATE OR REPLACE MACRO homes_near(p_city, p_state, p_zip, p_asks, p_ids) AS TABLE
 WITH area AS MATERIALIZED (
   SELECT *, map_square(latitude, longitude) AS square FROM homes_in(p_city, p_state, p_zip) WHERE p_ids IS NULL OR list_contains(p_ids, home_id)
+), asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, ask::INTEGER AS ask FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS ask)
 ), squares AS (  -- homes within about 100 metres of each other share the search for the nearest place
   SELECT square, avg(latitude) AS lat, avg(longitude) AS lon FROM area
-  WHERE len(p_kinds) > 0 AND latitude IS NOT NULL GROUP BY square
+  WHERE len(p_asks) > 0 AND latitude IS NOT NULL GROUP BY square
 ), nearest AS (
-  SELECT square, t.kind, arg_min({'name': t.name, 'lat': t.latitude, 'lon': t.longitude}, miles_between(lat, lon, t.latitude, t.longitude)) AS spot, min(miles_between(lat, lon, t.latitude, t.longitude)) AS miles
-  FROM (SELECT square, lat, lon, tile_x(lon) + dx AS x, tile_y(lat) + dy AS y FROM squares, around) s JOIN static_points t USING (x, y)
-  WHERE list_contains(p_kinds, t.kind) GROUP BY square, t.kind HAVING miles <= 5
-), nearby AS (SELECT square, list({'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind) AS spots FROM nearest GROUP BY square)
+  SELECT square, a.ask, t.kind, arg_min({'name': t.name, 'lat': t.latitude, 'lon': t.longitude}, miles_between(lat, lon, t.latitude, t.longitude)) AS spot, min(miles_between(lat, lon, t.latitude, t.longitude)) AS miles
+  FROM (SELECT square, lat, lon, tile_x(lon) + dx AS x, tile_y(lat) + dy AS y FROM squares, around) s JOIN static_points t USING (x, y) JOIN asks a ON a.kind = t.kind
+  WHERE (a.detail IS NULL OR contains(lower(t.detail), a.detail)) AND (a.name IS NULL OR contains(lower(t.name), a.name)) GROUP BY square, a.ask, t.kind HAVING miles <= 5
+), nearby AS (SELECT square, list({'ask': ask, 'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind, ask) AS spots FROM nearest GROUP BY square)
 SELECT area.* EXCLUDE (square),  -- the distance is each home's own, not its square's: "within half a mile" is held to
-       coalesce(list_transform(spots, lambda s: {'kind': s.kind, 'name': s.name, 'miles': round(miles_between(latitude, longitude, s.lat, s.lon), 2)}), []) AS nearby,
+       coalesce(list_transform(spots, lambda s: {'ask': s.ask, 'kind': s.kind, 'name': s.name, 'miles': round(miles_between(latitude, longitude, s.lat, s.lon), 2)}), []) AS nearby,
        squares.square IS NOT NULL AS map_known
 FROM area LEFT JOIN squares USING (square) LEFT JOIN nearby USING (square);
 

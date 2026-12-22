@@ -231,7 +231,7 @@ test("a price of $1 is no price", async () => {
 test("a home just over the distance is not counted as within it", async () => {
   // Homes that are neighbours share one lookup, but each is measured from where it is: the school is at 29.9942.
   const load = new Homes(await database());
-  await load.query("CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(29.9942) AS y, 'school' AS kind, 'Test School' AS name, 29.9942 AS latitude, -97.0 AS longitude");
+  await load.query("CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(29.9942) AS y, 'school' AS kind, 'Test School' AS name, NULL::VARCHAR AS detail, 29.9942 AS latitude, -97.0 AS longitude");
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, home_id, 's' AS source, 'https://s' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level,
     address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, latitude, -97.0 AS longitude FROM (VALUES ('s:1', '1 Test St', 30.0014), ('s:2', '2 Test St', 30.0006)) t(home_id, address, latitude)`);
   const found = await load.byIds(["s:1", "s:2"], { nearby: [{ kind: "school", max_miles: 0.45 }] });
@@ -339,6 +339,27 @@ test("the unions give a page's own site's homes and numbers, and read the page f
   }
 });
 
+test("homes a site adds from nearby are kept, but not as homes of the ZIP code asked for", async () => {
+  const load = new Homes(await database()), file = `${mkdtempSync(`${tmpdir()}/pages-`)}/one.parquet`;
+  const card = (id: number, name: string, city: string) => `<div id="serp-item-property-id-${id}"><div class="property-name "> ${name} </div><div class="property-address">${id} Test St ${city}, TX</div><div class="rent-range-item"> $950 </div></div>`;
+  const body = `${card(1, `<a href="/testville-tx/one">One</a>`, "Testville")}${card(2, "Two", "Testville")}<div>1 - 2 of 2 Results</div>
+    <h2 class="mb--0 search-subheader"> Apartments near 00001 </h2>${card(3, `<a href="/testville-tx/three">Three</a>`, "Testville")}`;
+  const url = "https://www.rentable.co/testville-tx/zip-codes/00001";
+  await load.query(`COPY (SELECT '${url}' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [body]);
+  expect(await load.query(`SELECT home_id, zip_code, building_name, source_url FROM page_homes('rentable', '${file}') ORDER BY home_id`)).toEqual([
+    { home_id: "rentable:1", zip_code: "00001", building_name: "One", source_url: "https://www.rentable.co/testville-tx/one" },
+    { home_id: "rentable:2", zip_code: "00001", building_name: "Two", source_url: `${url}#serp-item-property-id-2` }, // a card without a link of its own
+    { home_id: "rentable:3", zip_code: null, building_name: "Three", source_url: "https://www.rentable.co/testville-tx/three" }]);
+});
+
+test("a wide ZIP code answers for a place its middle is far from, a small one does not", async () => {
+  const map = new Homes(await database());
+  await map.query(`CREATE OR REPLACE VIEW static_zips AS SELECT zip_code, 'TX' AS state, 'Testville' AS post_city, 'Testville' AS place, 'Test' AS county, land AS land_sq_miles, 30.0 AS latitude, -97.0 AS longitude,
+    {'total': 500, 'for_rent': 0, 'for_sale': 0} AS homes FROM (VALUES ('00001', 60.0), ('00002', 1.0)) t(zip_code, land)`);
+  await map.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97.0) AS x, tile_y(30.055) AS y, 'school' AS kind, 'Edge School' AS name, NULL::VARCHAR AS detail, 30.055 AS latitude, -97.0 AS longitude, false AS outline, '00009' AS zip_code`);
+  expect((await map.findAreas({ state: "TX" }, [{ kind: "school" }], 5)).areas.map((a) => a.zip_code)).toEqual(["00001"]); // 3.8 miles off, with land 4.4 miles around
+});
+
 test("a question about places is answered from the map alone, as ZIP codes and why", async () => {
   const real = new Homes(await database(true));
   const { areas, zip_codes_fitting, zip_codes_looked_at } = await real.findAreas({ state: "TX", city: "Austin" }, [{ kind: "school", detail: "high", max_miles: 1 }, { kind: "park", min_count: 3 }], 5);
@@ -346,7 +367,7 @@ test("a question about places is answered from the map alone, as ZIP codes and w
   expect(zip_codes_fitting).toBeLessThan(zip_codes_looked_at);
   for (const area of areas) {
     expect(area).toMatchObject({ state: "TX", city: "Austin" });
-    expect(area.why.map((w) => w.ask)).toEqual(["high school in it or within 1 mi", "3+ park in it or within 1 mi"]);
+    expect(area.why.map((w) => w.ask)).toEqual(["high school in it or within 1 mi of it", "3+ park in it or within 1 mi of it"]);
     expect(area.why[0]!.detail).toContain("high");
     expect(area.why[1]!.places).toBeGreaterThanOrEqual(3);
     expect(area.homes).toBeGreaterThan(0);
@@ -358,6 +379,37 @@ test("a question about places is answered from the map alone, as ZIP codes and w
   expect((await real.findAreas({ state: "TX", city: "Nowhere" }, [], 5))).toEqual({ areas: [], zip_codes_fitting: 0, zip_codes_looked_at: 0 });
 });
 
+test("a park is counted once however long its edge, and a ZIP code without homes is not offered", async () => {
+  const instance = await database(), map = new Homes(instance);
+  await map.query("CREATE OR REPLACE VIEW static_zips AS SELECT zip_code, 'TX' AS state, 'Testville' AS post_city, 'Testville' AS place, 'Test' AS county, 0.0 AS land_sq_miles, 30.0 AS latitude, -97.0 AS longitude, {'total': n, 'for_rent': 0, 'for_sale': 0} AS homes FROM (VALUES ('00001', 500), ('00002', 0)) t(zip_code, n)");
+  await map.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97.0) AS x, tile_y(latitude) AS y, 'park' AS kind, name, NULL::VARCHAR AS detail, latitude, -97.0 AS longitude, outline, '00009' AS zip_code
+    FROM (VALUES ('Big Park', 30.001, false), ('Big Park', 30.002, true), ('Big Park', 30.003, true), ('Far Park', 30.004, true), ('Far Park', 30.005, true), (NULL, 30.006, false)) t(name, latitude, outline)`);
+  const { areas, zip_codes_looked_at } = await map.findAreas({ state: "TX" }, [{ kind: "park" }], 5);
+  expect(zip_codes_looked_at).toBe(1);
+  expect(areas.map((a) => [a.zip_code, a.why[0]!.places])).toEqual([["00001", 3]]); // Big Park, Far Park whose middle is elsewhere, and one without a name
+  expect((await map.findAreas({ state: "TX" }, [{ kind: "park", min_count: 4 }], 5)).areas).toEqual([]);
+});
+
+test("near a high school means a high school: the nearest school of another sort does not count", async () => {
+  const load = new Homes(await database());
+  await load.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(latitude) AS y, 'school' AS kind, name, detail, latitude, -97.0 AS longitude
+    FROM (VALUES ('Small School', 'public, elementary, grades KG-5', 30.001), ('Big School', 'public, high, grades 9-12', 30.02)) t(name, detail, latitude)`);
+  await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:1' AS home_id, 's' AS source, 'https://s' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level,
+    '1 Test St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 30.0 AS latitude, -97.0 AS longitude`);
+  const [found] = await load.byIds(["s:1"], { nearby: [{ kind: "school", max_miles: 1 }, { kind: "school", detail: "high", max_miles: 1 }, { kind: "school", detail: "high", max_miles: 2 }, { kind: "school", name: "Big", max_miles: 2 }] });
+  expect(found!.criteria.map((c) => [c.ask, c.result, c.detail])).toEqual([["school within 1 mi", "met", "Small School, 0.07 mi"], ["high school within 1 mi", "missed", "Big School, 1.38 mi"],
+    ["high school within 2 mi", "met", "Big School, 1.38 mi"], ["Big school within 2 mi", "met", "Big School, 1.38 mi"]]);
+});
+
+test("homes without a price come closest first to the places asked for", async () => {
+  const load = new Homes(await database());
+  await load.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(30) AS y, 'school' AS kind, 'Test School' AS name, NULL::VARCHAR AS detail, 30.0 AS latitude, -97.0 AS longitude`);
+  await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:' || n AS home_id, 's' AS source, 'https://s' || n AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level,
+    n || ' Test St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 30.0 + away AS latitude, -97.0 AS longitude FROM (VALUES (1, 0.012), (2, 0.004), (3, 0.008)) t(n, away)`);
+  const found = await load.search({ zip_code: "00001", city: "Testville", state: "TX", looking_to: "rent" }, { nearby: [{ kind: "school", max_miles: 1 }] }, 10);
+  expect(ids(found as never)).toEqual(["s:2", "s:3", "s:1"]);
+});
+
 test("a search of several ZIP codes holds only their homes, each still measured by itself", async () => {
   const found = await search({ city: undefined, zip_codes: ["00002"] });
   expect(ids(found).sort()).toEqual(["a:4", "b:5"]);
@@ -365,6 +417,7 @@ test("a search of several ZIP codes holds only their homes, each still measured 
   expect(both.homes_in_area).toBe(5);
   expect(both.homes[0]).toMatchObject({ zip_code: "00001", criteria: [{ result: "met", detail: "Test School, 0.4 mi" }] });
   expect((await call("search_homes", { state: "TX", looking_to: "rent" })).isError).toBe(true);
+  expect(ids(await search({ city: undefined, zip_code: "00002" })).sort()).toEqual(["a:4", "b:5"]);
   const { structuredContent } = await call("find_areas", { state: "RI", city: "Newport" });
   expect((structuredContent as { areas: { zip_code: string }[] }).areas.map((a) => a.zip_code)).toContain("02840");
 });

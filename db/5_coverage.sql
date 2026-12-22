@@ -8,7 +8,8 @@ WITH pages AS (
   FROM fetch_tasks t LEFT JOIN site_totals s ON s.reading = t.area
   WHERE list_contains(p_readings, t.area) AND starts_with(t.task, 'page|') AND t.place <= coalesce(s.pages, 1)
 ), held AS (  -- a building is one listing to a site, however many units we read from it
-  SELECT p.area AS reading, count(DISTINCT l.source_url)::INTEGER AS read FROM pages p JOIN listings l ON p.task = concat('page|', l.page) GROUP BY ALL
+  SELECT p.area AS reading, count(DISTINCT l.source_url)::INTEGER AS read FROM pages p JOIN listings l ON p.task = concat('page|', l.page)
+  WHERE NOT coalesce(l.from_nearby, false) GROUP BY ALL  -- what a site adds from elsewhere is not in its total
 )
 SELECT p.area AS reading, p.source, first(p.label) AS name, first(p.kind) AS kind, first(p.leaves_out) AS leaves_out, first(p.filters) AS filters,
        first(p.reported) AS reported, first(p.page_count) AS pages, coalesce(first(h.read), 0) AS read,
