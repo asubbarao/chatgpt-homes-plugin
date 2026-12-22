@@ -62,7 +62,7 @@ Everything alok has asked for, in their words where short, with where it stands 
 
 | # | Requirement | State |
 |---|---|---|
-| 31 | Reliability | Partial: 33 unit tests; the 50-state run |
+| 31 | Reliability | Partial: 32 unit tests; the 50-state run |
 | 32 | Evals | Missing |
 | 33 | Submission, due 2026-12-27 | Missing |
 
