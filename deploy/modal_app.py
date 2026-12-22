@@ -1,6 +1,9 @@
 """Hosts the homes server on Modal, inside its monthly free credit. From the repo folder:
 
-    PUBLIC_HOST=<workspace>--homes-web.modal.run modal deploy deploy/modal_app.py
+    PUBLIC_HOST=<workspace>--homes-web.us-east.modal.run MODAL_IMAGE_BUILDER_VERSION=2025.06 modal deploy deploy/modal_app.py
+
+PUBLIC_HOST must be exactly the host the deploy prints: the server answers to no other name. Apartment List asks Modal's machines
+for proof of a browser, which is a refusal, so it is closed there and could_not_read says so.
 
 It runs only while somebody is asking and for 15 minutes after. The homes it has read are kept for as long as it runs: they
 are today's listings, so a fresh start reads them again. The map of the country ships inside the image.
