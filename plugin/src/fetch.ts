@@ -113,6 +113,9 @@ export const fetchWith = (instance: DuckDBInstance): Work => ({ task, source, ar
 export async function liveRunner(instance: DuckDBInstance): Promise<Runner> {
   await withConnection(instance, async (db) => {
     await db.run(script("db/load.sql"));
+    // Sources that refuse this host (HOMES_CLOSED_SOURCES=apartmentlist,...): asked for nothing from here, and every answer says they are missing.
+    const closed = (process.env.HOMES_CLOSED_SOURCES ?? "").split(",").map((source) => source.trim()).filter(Boolean);
+    if (closed.length) await reader(db)("UPDATE fetch_sources SET closed_until = now() + INTERVAL 10 YEARS, closed_because = 'not read from this host' WHERE list_contains(?::JSON::VARCHAR[], source)", [JSON.stringify(closed)]);
   });
   const runner = await taskRunner(instance, fetchWith(instance));
   runner.start();
