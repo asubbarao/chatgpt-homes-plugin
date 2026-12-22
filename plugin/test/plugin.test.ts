@@ -7,6 +7,8 @@ import { Homes, type Home, type SearchResult, type Wants, wantsShape, without } 
 import { boxOf } from "../src/places.js";
 import { refusedUntil, zip } from "../src/fetch.js";
 import { withConnection } from "../src/runner.js";
+import { Places } from "../src/query.js";
+import { walks } from "../src/walk.js";
 import * as words from "../src/words.js";
 import { createServer } from "../src/server.js";
 import { covered, kept } from "../web/host.js";
@@ -133,8 +135,8 @@ test("show and compare keep the order asked, and unknown ids are an error", asyn
 test("the model gets one short line per home with its number on screen; the view gets the homes in full", async () => {
   const shown = await call("show_homes", { home_ids: ["a:1", "a:4"], must_have: { min_bedrooms: 2, max_price_usd: 2400 }, search: { city: "Testville", state: "TX", looking_to: "rent", marker: 0 } });
   expect(shown.structuredContent).toEqual({ view: "list", homes: [
-    { number: 1, home_id: "a:1", name: "One", price: "$2,000 a month", facts: "2 bed", met: ["up to $2,400", "2+ bedrooms"], missed: [], not_known: [] },
-    { number: 2, home_id: "a:4", name: "4 Test St", price: "$1,800 a month", facts: "", met: ["up to $2,400"], missed: [], not_known: ["2+ bedrooms"] }] });
+    { number: 1, home_id: "a:1", name: "One", price: "$2,000 a month", facts: "2 bed", outside: [], met: ["up to $2,400", "2+ bedrooms"], missed: [], not_known: [] },
+    { number: 2, home_id: "a:4", name: "4 Test St", price: "$1,800 a month", facts: "", outside: [], met: ["up to $2,400"], missed: [], not_known: ["2+ bedrooms"] }] });
   const extra = shown._meta as { homes: Home[]; versions: Record<string, string> };
   expect(extra.homes.map((h) => [h.home_id, h.photo_url])).toEqual([["a:1", "https://a.example/1.jpg"], ["a:4", null]]);
   expect(Object.keys(extra.versions)).toEqual(["a:1", "a:4"]);
@@ -544,4 +546,44 @@ test("a home is measured to a school of the size asked for, not to the nearest s
   const ask = (school: object) => load.search({ city: "Sizeville", state: "TX", looking_to: "rent" }, { nearby: [{ kind: "school", max_miles: 2, ...school }] }, 5).then((found) => found.homes[0]!.criteria[0]);
   expect(await ask({})).toMatchObject({ result: "met", detail: "Small High, 0.07 mi" });
   expect(await ask({ min_students: 800, max_students: 1200 })).toMatchObject({ ask: expect.stringContaining("800 to 1200 students"), result: "met", detail: "Big High, 0.69 mi" });
+});
+
+test("a rent that looks like one bedroom's is kept, says so, and does not meet a budget", async () => {
+  const load = new Homes(await database());
+  await load.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00005' AS zip_code, {'total': 500} AS homes, {'rent': 1500.0} AS living");
+  const listing = (id: string, bedrooms: number, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source, 'https://r/${id}' AS source_url, now() AS fetched_at,
+    'for_rent' AS status, 'building' AS listing_level, '${id.split("#")[0]} Campus St' AS address, 'Rentville' AS city, 'TX' AS state, '00005' AS zip_code, ${bedrooms} AS bedrooms, ${price} AS price_usd, 'rent_monthly' AS price_kind`);
+  await listing("10#4", 4, 650); await listing("20#2", 2, 1400); await listing("30#1", 1, 1300); await listing("30#3", 3, 1150); await listing("40#1", 1, 600);
+  const found = await load.search({ city: "Rentville", state: "TX", looking_to: "rent" }, { must_have: { max_price_usd: 1450 } }, 10);
+  const said = Object.fromEntries(found.homes.map((h) => [h.home_id, [h.price_note, h.criteria[0]!.result]]));
+  expect(said["10#4"]).toEqual(["may be the rent for one bedroom: $650 for 4 bedrooms, where $1500 is typical for a home", "not_known"]);
+  // the three-bedroom shares its building's row with the one-bedroom, which is shown; asked for by itself it says the same
+  expect((await load.byIds(["30#3"]))[0]!.price_note).toBe("may be the rent for one bedroom: $1150 for 3 bedrooms, less than a smaller home in the same building ($1300)");
+  const cheap = found.homes.find((h) => h.home_id === "10#4")!;
+  expect([words.doubtShort(cheap), words.unsure(cheap.criteria[0]!, cheap), words.fit(cheap).telling]).toEqual(["May be the rent for one bedroom", "May be the rent for one bedroom.", []]); // said once on a row, beside the price
+  expect(words.doubt(cheap)).toContain("where $1,500 is typical");
+  expect(similar(cheap).wants.must_have).not.toHaveProperty("max_price_usd");
+  expect(said["20#2"]).toEqual([null, "met"]);
+  expect(said["40#1"]).toEqual([null, "met"]); // a cheap one-bedroom is just cheap
+  // with no ZIP code, what is typical in the city is used: Austin's is well over $1,000
+  await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '50#3' AS home_id, 'rentable' AS source, 'https://r/50' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'building' AS listing_level,
+    '50 Nowhere St' AS address, 'Austin' AS city, 'TX' AS state, 3 AS bedrooms, 609 AS price_usd, 'rent_monthly' AS price_kind`);
+  expect((await load.byIds(["50#3"]))[0]!.price_note).toMatch(/^may be the rent for one bedroom: \$609 for 3 bedrooms, where \$\d{4} is typical/);
+});
+
+test("what is outside a door comes from the map, nearest first, and is said in a sentence", async () => {
+  const at = (home_id: string, latitude: number | null, longitude: number | null) => ({ home_id, latitude, longitude }) as Home;
+  const found = await walks(await Places.open(undefined, undefined, ".."), [at("austin", 30.2652, -97.729), at("sea", 40, -50), at("unplaced", null, null)]);
+  expect(Object.keys(found)).toEqual(["austin"]); // nothing within a mile at sea
+  const steps = found.austin!;
+  expect(steps.length).toBeLessThanOrEqual(9);
+  expect(steps.map((s) => s.miles)).toEqual(steps.map((s) => s.miles).toSorted((a, b) => a - b));
+  expect(steps).toContainEqual({ kind: "train_station", name: "Plaza Saltillo Station", miles: 0.22 });
+  expect(new Set(steps.map((s) => s.kind)).size).toBe(steps.length); // one of each kind
+  expect(await walks(undefined, [at("austin", 30.2652, -97.729)])).toEqual({});
+
+  const step = (kind: string, miles: number) => ({ kind, name: null, miles });
+  expect(words.outside([step("restaurant", 0), step("park", 0.15), step("train_station", 0.22), step("grocery", 0.29)])).toBe("A restaurant and a park around the corner, a train within a quarter mile.");
+  expect(words.outside([step("grocery", 0.8)])).toBe("Not much on foot: the nearest is groceries, within a mile.");
+  expect(words.outside([])).toBe("");
 });

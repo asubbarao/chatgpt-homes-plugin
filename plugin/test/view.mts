@@ -4,6 +4,7 @@ import { build } from "esbuild";
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Homes, versionOf, type Coverage } from "../src/homes.js";
+import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import { database } from "./database.js";
 
@@ -15,7 +16,7 @@ const ROWS = `
   ('x:5', 'Rosewood Court', '2300 Rosewood Ave', 30.2712, -97.7155, 1, 2, 1.0, 640, 1890, 2610, 'apartment', 1988, true, ['Pet Friendly'], 2),
   ('x:6', 'Comal Yard', '1103 Comal St', 30.2694, -97.7262, 2, 2, 1.5, 1040, 2380, 2380, 'townhouse', 2009, true, ['Pets allowed', 'Garage'], 3),
   ('x:7', 'Red River Lofts', '610 Red River St', 30.2674, -97.7362, 2, 2, 1.0, 720, 2400, 2400, 'apartment', 2014, true, ['Pet Friendly', 'Elevator'], 3),
-  ('x:8', '<img src=x onerror=alert(1)>', '2110 E 14th St', 30.2782, -97.7190, 2, 2, 1.0, 760, 1975, 1975, 'single-family', 1955, true, ['In-unit laundry'], 3)`;
+  ('x:8', '<img src=x onerror=alert(1)>', '2110 E 14th St', 30.2782, -97.7190, 2, 2, 1.0, 760, 790, 790, 'single-family', 1955, true, ['In-unit laundry'], 3)`;
 const NAMES = ["Apartment List", "Rentable"];
 
 // Lands the rows of one step at each call for updates. `fail` makes a site not answer, as when one is down.
@@ -38,7 +39,7 @@ class Landing extends Homes {
 }
 
 export async function serve(port = 3200) {
-  const instance = await database(true);
+  const instance = await database(true), places = await Places.open(undefined, undefined, "..");
   await new Homes(instance).query(`INSERT INTO listings BY NAME SELECT home_id, building_name, address, latitude, longitude, bedrooms, bedrooms_max, bathrooms, sqft, price_usd, price_max_usd, property_type, year_built, features,
       CASE WHEN has_photo THEN concat('https://cdn.apartmentlist.com/', split_part(home_id, ':', 2), '.png') END AS photo_url, step::VARCHAR AS page, 'apartmentlist' AS source, 'https://www.apartmentlist.com/' || home_id AS source_url,
       'for_rent' AS status, CASE WHEN price_max_usd > price_usd THEN 'building' ELSE 'unit' END AS listing_level, 'Austin' AS city, 'TX' AS state, '78702' AS zip_code, 'rent_monthly' AS price_kind, now() AS fetched_at
@@ -46,7 +47,7 @@ export async function serve(port = 3200) {
   const page = (await build({ entryPoints: ["test/view.host.ts"], bundle: true, format: "esm", target: "es2022", write: false })).outputFiles[0]!.text;
   const app = createMcpExpressApp({ host: "127.0.0.1" });
   app.post("/mcp/:mode", async (req, res) => {
-    const server = createServer(new Landing(instance, req.params.mode!)), transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const server = createServer(new Landing(instance, req.params.mode!), undefined, places), transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => { void transport.close(); void server.close(); });
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);

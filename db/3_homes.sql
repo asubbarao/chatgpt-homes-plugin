@@ -19,6 +19,11 @@ WHERE l.state = upper(p_state) AND l.fetched_at > now() - INTERVAL 2 DAYS
   AND CASE WHEN p_zip IS NULL THEN city_key(l.city) = city_key(p_city) ELSE coalesce(l.zip_code, g.zip_code) = p_zip END
 QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY l.fetched_at DESC, g.latitude NULLS LAST, l.page) = 1;
 
+-- What rent is typical in a ZIP code (Census Bureau, all sizes of home together), to see a rent that cannot be for the whole home.
+CREATE OR REPLACE VIEW typical_rents AS SELECT zip_code, living.rent::DOUBLE AS rent FROM static_zips WHERE living.rent > 0;
+-- The same for a city, for a listing whose ZIP code nobody gives.
+CREATE OR REPLACE VIEW typical_city_rents AS SELECT city_key, state, max(living.rent)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town') AND living.rent > 0 GROUP BY city_key, state;
+
 -- One area's homes on the market, one row per listing. Listings that are the same place on different sites share a
 -- place_id and each other's facts; what is still missing comes from the home's public record.
 -- Price is always a listing's own. A size or bath count borrowed from the building is a range.
@@ -56,6 +61,20 @@ WITH RECURSIVE l AS MATERIALIZED (FROM listings_in(p_city, p_state, p_zip)), spo
   SELECT same.other, reached.place_key FROM reached JOIN same ON same.one = reached.address_key
 ), roots AS (SELECT address_key, min(place_key) AS place_id FROM reached GROUP BY address_key),
 placed AS (SELECT l.*, place_id, concat(building_key(address), '|', zip_code) AS building FROM l JOIN roots USING (address_key)),
+-- Student housing is let by the bedroom, and its card gives that rent beside "4 BR" without saying so. Two signs, neither needing the
+-- site: three or more bedrooms for under three quarters of what is typical in the ZIP code (two for under half), or less than a
+-- smaller home in the same building. The home stays, with its price as the site gives it and this said beside it.
+doubts AS (
+  SELECT l.home_id, CASE
+    WHEN l.price_usd < coalesce(t.rent, c.rent) * CASE WHEN l.bedrooms >= 3 THEN 0.75 ELSE 0.5 END
+      THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, where $', coalesce(t.rent, c.rent)::INTEGER, ' is typical for a home')
+    WHEN smaller.price_usd IS NOT NULL
+      THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, less than a smaller home in the same building ($', smaller.price_usd, ')') END AS price_note
+  FROM l LEFT JOIN typical_rents t USING (zip_code) LEFT JOIN typical_city_rents c ON c.city_key = city_key(l.city) AND c.state = l.state
+  LEFT JOIN (SELECT a.home_id, max(b.price_usd) AS price_usd FROM l a JOIN l b ON b.source = a.source AND split_part(b.home_id, '#', 1) = split_part(a.home_id, '#', 1)
+               AND contains(a.home_id, '#') AND b.bedrooms < a.bedrooms AND b.price_usd > a.price_usd * 1.1 GROUP BY a.home_id) smaller USING (home_id)
+  WHERE l.price_kind = 'rent_monthly' AND l.bedrooms >= 2 AND l.price_usd IS NOT NULL
+),
 places AS (  -- the union of what every site says about a place
   SELECT place_id, avg(latitude) AS latitude, avg(longitude) AS longitude,
          min(building_name) AS building_name, min(property_type) AS property_type, first(photo_url ORDER BY home_id) FILTER (photo_url IS NOT NULL) AS photo_url, min(year_built) AS year_built,
@@ -95,10 +114,10 @@ SELECT l.home_id, l.source, l.source_url, l.fetched_at, l.status, l.listing_leve
        coalesce(l.bathrooms, p.bathrooms, CASE WHEN l.listing_level = 'unit' AND r.bedrooms = coalesce(l.bedrooms, r.bedrooms) THEN r.bathrooms END) AS bathrooms, CASE WHEN l.bathrooms IS NULL THEN p.bathrooms_max ELSE l.bathrooms_max END AS bathrooms_max,
        coalesce(l.sqft, p.sqft, CASE WHEN l.listing_level = 'unit' AND r.bedrooms = coalesce(l.bedrooms, r.bedrooms) THEN r.sqft END) AS sqft, CASE WHEN l.sqft IS NULL THEN p.sqft_max ELSE l.sqft_max END AS sqft_max,
        coalesce(l.lot_sqft, r.lot_sqft) AS lot_sqft, coalesce(l.year_built, p.year_built, r.year_built, b.year_built) AS year_built,
-       l.price_usd, l.price_max_usd, l.price_kind, l.price_includes_fees, coalesce(l.photo_url, p.photo_url) AS photo_url,
+       l.price_usd, l.price_max_usd, l.price_kind, l.price_includes_fees, d.price_note, coalesce(l.photo_url, p.photo_url) AS photo_url,
        list_sort(list_distinct(list_concat(p.features, coalesce(r.features, [])))) AS features,
        r.last_sold_usd, r.last_sold_date, l.place_id, l.address_key, r.record_key, s.listed_on
-FROM placed l JOIN places p USING (place_id) JOIN sites s USING (place_id)
+FROM placed l JOIN places p USING (place_id) JOIN sites s USING (place_id) LEFT JOIN doubts d USING (home_id)
 LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.building = l.building
 -- For sale with no type, bedrooms, bathrooms or size from anybody, and no home on record there: an empty lot, not a home.
 WHERE l.status <> 'for_sale' OR coalesce(l.property_type, p.property_type, r.property_type, b.property_type) IS NOT NULL

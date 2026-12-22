@@ -46,6 +46,24 @@ city or county), and what an owners' association charges.
 It says nothing about who lives in an area by race, religion, age or family, and has no places of worship. Homes are not
 to be chosen by that.
 
+## Ask it
+
+ChatGPT writes its own SQL over the map with the tool `query_places`. For that, `5_derive.sql` turns the one dataset into a few
+flat tables with the work already done, and `ask.sql` opens them:
+
+| Table | One row per | For |
+|---|---|---|
+| `areas` | ZIP code, neighborhood, city, county, school district, state | what a place is like: every fact, distance and count in a column, and `tags` such as `walkable`, `near_beach`, `low_property_tax` |
+| `nearby` | ZIP code and kind of place | the nearest five by name, and how many within 1, 3, 5 and 10 miles |
+| `places` | place | every school, station, restaurant, park and so on |
+| `ranks` | area and number | its place in the state and in the country, 0 to 100 |
+| `ranges` | number, kind of area and state | lowest, middle and highest, to know what is cheap or cold there |
+| `alike` | ZIP code and one like it | "a place like this, but cheaper" |
+| `tags`, `dictionary` | tag; column | what each means |
+
+The tool runs one `SELECT` at a time in a database of its own that can open nothing but `data/ask`: no homes, no files, no
+network. Household income and college share are not in these tables: homes are not to be chosen by who lives around them.
+
 ## Read it
 
 `.read db/addresses.sql`, then `.read db/static/read.sql`. It needs no extension and no network. `static_us` is the
@@ -119,6 +137,7 @@ duckdb -bail -c ".read db/static/2_land.sql"      # every file as Parquet, untou
 duckdb -bail -c ".read db/static/3_overture.sql"  # the US part of Overture Maps, the same way
 duckdb -bail -c ".read db/static/4_build.sql"     # the transformation: all of it into one dataset
 duckdb -bail -c ".read db/static/check.sql"       # stops if anything is off
+duckdb -bail -c ".read db/static/5_derive.sql"    # the tables ChatGPT asks
 ```
 
 The first three steps take a while on a home connection (Overture is read over the network); the transformation takes

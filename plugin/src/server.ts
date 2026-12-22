@@ -8,6 +8,8 @@ import { boxOf, box, placesIn } from "./places.js";
 import { noteThrows } from "./log.js";
 import * as words from "./words.js";
 import { NoPlace, areaFound, areaShape, coverageShape, factAsk, home, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
+import { BadQuery, MOST_ROWS, type Places } from "./query.js";
+import { walks, type Step } from "./walk.js";
 
 // ChatGPT keeps a page by its address, so the address is made from the page: a changed page is always a new address.
 let built: { uri: string; html: string } | undefined;
@@ -20,6 +22,7 @@ function widget() {
 }
 const INSTRUCTIONS = `Finds US homes to rent or buy, or with looking_to any, every home on record. Order: when the person names only a city or a ZIP code, search_homes. When they describe a place by what is there or what it is like, or name a whole state, find_areas first, then search_homes with its zip_codes. Then show_homes with the ids that fit best; the person sees the list, so do not repeat it. Never present not_known as met. Never call the list everything there is. When they change anything, search again with all of it.
 find_areas answers from a map of the country and fetches no home, so only homes that can fit are fetched. places: what is close by, such as a public high school of a certain size, several parks, a grocery and a station. facts: the ZIP code as a whole, such as typical rent or home value, property tax, commute, walkability, reported crime, flood and other risks, climate. school_district: a district by name. Say that a fact is typical of the ZIP code, not measured at a home: a low flood figure never makes a home safe, and crime is one figure per police force, so it cannot tell parts of a city apart. Repeat the same places in search_homes as nearby, so that each home's own distance is measured; nearby works for every home with a location, even when no listing mentions the place.
+query_places asks the same map in SQL, for what find_areas cannot put: the most or the least, comparing or counting places, somewhere like one place but cheaper, or cities, counties and neighborhoods in place of ZIP codes. Call describe_places first. When homes are wanted next, have it return zip_code and pass those to search_homes. If find_areas can answer, use find_areas.
 The first answer comes while more homes are loading: show it right away, passing search with the marker to show_homes, and the list fills itself in. Do not search again just to wait. When coverage says partial and nothing is still loading, say in a sentence what is missing.
 Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
 
@@ -35,8 +38,47 @@ const loadingShape = {
 // What the view needs and the model does not: which version of each home it holds.
 const versions = (homes: Home[]) => ({ versions: Object.fromEntries(homes.map((h) => [h.home_id, versionOf(h)])) });
 
+// The same with what is outside each door, for the line drawn under a home.
+const beside = async (door: Places | undefined, homes: Home[]) => ({ ...versions(homes), walks: await walks(door, homes) });
+
 // What the view needs to search again without one requirement.
 const drops = (found: { ask: string; homes: number }[], asked: Wants) => found.map((d) => ({ ...d, wants: without(asked, d.ask) }));
+
+// ChatGPT's own questions to the map (plugin/src/query.ts): the dictionary of its tables, and one SELECT at a time.
+function registerPlaces(server: McpServer, places: Places) {
+  const tables = Map.groupBy(places.dictionary, (c) => c.table_name);
+  const about = [...tables].map(([table, columns]) => `${table}: ${columns.find((c) => c.column_name === "*")?.meaning ?? `${columns.length} columns`}`).join(" ");
+  server.registerTool("describe_places", {
+    title: "Describe the map's tables",
+    description: `Use this before the first query_places on a table: it returns that table's columns, what each means and its unit. Tables: ${about}`,
+    inputSchema: z.object({ tables: z.array(z.string()).min(1).max(8).describe("Table names, as listed in this tool's description.") }),
+    outputSchema: z.object({ columns: z.array(z.object({ table_name: z.string(), column_name: z.string(), meaning: z.string().nullable(), unit: z.string().nullable() })) }),
+    annotations: readOnly,
+    _meta: { "openai/toolInvocation/invoking": "Reading the map's dictionary…", "openai/toolInvocation/invoked": "Dictionary read" },
+  }, async ({ tables: wanted }) => {
+    const columns = places.dictionary.filter((c) => wanted.includes(c.table_name)), missing = wanted.filter((t) => !tables.has(t));
+    if (!columns.length) return problem(`No such table. Tables: ${[...tables.keys()].join(", ")}.`);
+    return { structuredContent: { columns }, content: [{ type: "text", text: `${columns.length} columns of ${wanted.filter((t) => tables.has(t)).join(", ")}.${missing.length ? ` No such table: ${missing.join(", ")}. Tables: ${[...tables.keys()].join(", ")}.` : ""}` }] };
+  });
+  server.registerTool("query_places", {
+    title: "Query the map",
+    description: `Use this for any question about places that find_areas cannot put: rankings, comparisons, counts, "the ten ZIP codes in Ohio with the lowest property tax and a hospital within 5 miles", "how does 78704 compare with the rest of Texas". Runs one read-only DuckDB SELECT over the map of the country that ships with the plugin; it holds no homes and fetches nothing. Call describe_places for a table before the first query on it, and never guess a column. Returns at most ${MOST_ROWS} rows, so aggregate or filter (a state, a ZIP code). Labels such as walkable or near_beach are in the array areas.tags: every one of several is list_has_all(tags, ['walkable', 'by_the_train']), any one of them is list_has_any(tags, [...]), and one of several values is IN (...). Never write OR. Select zip_code when homes are wanted next, and pass those to search_homes as zip_codes. The numbers are typical of an area, not measured at a home: say so. Do not rank or choose areas by who lives there. Tables: ${about}`,
+    inputSchema: z.object({
+      sql: z.string().min(8).max(4000).describe("One SELECT in DuckDB's SQL. No semicolon-separated statements."),
+    }),
+    outputSchema: z.object({ columns: z.array(z.object({ name: z.string(), type: z.string() })), rows: z.array(z.record(z.string(), z.unknown())), more: z.boolean().describe("There were more rows than returned.") }),
+    annotations: readOnly,
+    _meta: { "openai/toolInvocation/invoking": "Asking the map…", "openai/toolInvocation/invoked": "Map answered" },
+  }, async ({ sql }) => {
+    try {
+      const answer = await places.ask(sql);
+      return { structuredContent: answer, content: [{ type: "text", text: `${answer.rows.length} row${answer.rows.length === 1 ? "" : "s"}${answer.more ? `, the first ${MOST_ROWS} of more: narrow it or aggregate` : ""}.` }] };
+    } catch (error) {
+      if (error instanceof BadQuery) return problem(error.message);
+      throw error;
+    }
+  });
+}
 
 function problem(text: string) {
   return { isError: true, content: [{ type: "text" as const, text }] };
@@ -49,16 +91,19 @@ const somewhere = <In, Ctx, Out>(answer: (input: In, ctx: Ctx) => Promise<Out>) 
 // ChatGPT gets one short line per home, with the number the person sees beside it. The homes in full go to the view alone.
 const line = z.object({
   number: z.number().describe("The number beside this home on screen."), home_id: z.string(), name: z.string(), price: z.string(), facts: z.string(),
+  outside: z.array(z.string()).describe("The nearest place of each kind within a mile of the door, in a straight line. Say what makes the place nice with these, and invent nothing. Empty when the location is not known."),
   met: z.array(z.string()), missed: z.array(z.string()), not_known: z.array(z.string()),
 });
-const lines = (homes: Home[]) => homes.map((h, i) => {
+const lines = (homes: Home[], outside: Record<string, Step[]>) => homes.map((h, i) => {
   const asks = (result: string) => h.criteria.filter((c) => c.result === result).map((c) => (c.detail ? `${c.ask} (${c.detail})` : c.ask));
-  return { number: i + 1, home_id: h.home_id, name: words.name(h), price: words.price(h), facts: words.facts(h), met: asks("met"), missed: asks("missed"), not_known: asks("not_known") };
+  return { number: i + 1, home_id: h.home_id, name: words.name(h), price: [words.price(h), h.price_note].filter(Boolean).join(", "), facts: words.facts(h), outside: (outside[h.home_id] ?? []).map((s) => `${s.name ?? "unnamed"} (${(words.KIND[s.kind] ?? s.kind).toLowerCase()}) ${s.miles} mi`), met: asks("met"), missed: asks("missed"), not_known: asks("not_known") };
 });
 
-export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>[1]): McpServer {
+export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>[1], places?: Places, door = places): McpServer {
   const server = new McpServer({ name: "homes", version: "0.2.0" }, { instructions: INSTRUCTIONS }), { uri: WIDGET_URI, html } = widget();
   if (threw) noteThrows(server, threw);
+
+  if (places) registerPlaces(server, places);
 
   server.registerTool("search_homes", {
     title: "Search homes",
@@ -94,7 +139,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       result.could_not_read.length ? `Could not read: ${result.could_not_read.join("; ")}.` : "",
       "Home records: RealEstateDataset.com, CC BY-NC 4.0.",
       asked.nearby?.length ? "Nearby places: © OpenStreetMap contributors, Overture Maps Foundation, and US public data." : ""].filter(Boolean).join(" ");
-    return { structuredContent: result, _meta: { if_you_drop: drops(result.if_you_drop, asked) }, content: [{ type: "text", text }] };
+    return { structuredContent: result, _meta: { if_you_drop: drops(result.if_you_drop, asked), walks: await walks(door, result.homes) }, content: [{ type: "text", text }] };
   }));
 
   server.registerTool("find_areas", {
@@ -151,10 +196,10 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const fresh = !home_ids.length && search ? await homes.search(where as Omit<typeof search, "marker">, asked, 12, { signal: ctx.mcpReq.signal }) : null;
     const found = fresh?.homes ?? await homes.byIds(home_ids, asked);
     if (!found.length && !fresh) return problem("Those homes are not on file. Use home_id values from search_homes.");
-    const missing = Math.max(0, home_ids.length - found.length);
+    const extra = await beside(door, found), missing = Math.max(0, home_ids.length - found.length);
     return {
-      structuredContent: { view: "list" as const, homes: lines(found) },
-      _meta: { homes: found, ...versions(found), box: search ? await boxOf(homes, where) : null, if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
+      structuredContent: { view: "list" as const, homes: lines(found, extra.walks) },
+      _meta: { homes: found, ...extra, box: search ? await boxOf(homes, where) : null, if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
       content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}. ${words.unpriced(found)}${missing ? ` ${words.count(missing, "id was", "ids were")} not on file.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
     };
   }));
@@ -169,7 +214,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   }, async ({ home_ids, ...asked }) => {
     const found = await homes.byIds(home_ids, asked);
     if (found.length < 2) return problem("Fewer than two of those homes are on file. Use home_id values from search_homes.");
-    return { structuredContent: { view: "compare" as const, homes: lines(found) }, _meta: { homes: found, ...versions(found) }, content: [{ type: "text" as const, text: `Comparing ${found.length} homes.` }] };
+    const extra = await beside(door, found);
+    return { structuredContent: { view: "compare" as const, homes: lines(found, extra.walks) }, _meta: { homes: found, ...extra }, content: [{ type: "text" as const, text: `Comparing ${found.length} homes.` }] };
   });
 
   // The rest is for the view, not for the model.
@@ -182,7 +228,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     _meta: { ui: { resourceUri: WIDGET_URI, visibility: ["app"] } },
   }, async ({ home_ids, ...asked }) => {
     const found = await homes.byIds(home_ids, asked);
-    return { structuredContent: { found: found.length }, _meta: { homes: found, ...versions(found) }, content: [{ type: "text", text: `${found.length} homes.` }] };
+    return { structuredContent: { found: found.length }, _meta: { homes: found, ...(await beside(door, found)) }, content: [{ type: "text", text: `${found.length} homes.` }] };
   });
 
   registerAppTool(server, "map_places", {
@@ -211,7 +257,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     _meta: { ui: { resourceUri: WIDGET_URI, visibility: ["app"] } },
   }, somewhere(async ({ search: { marker, ...where }, shown, limit, ...asked }, ctx) => {
     const update = await homes.updates(where, asked, limit, marker, shown, ctx.mcpReq.signal);
-    return { structuredContent: update, _meta: versions(update.homes), content: [{ type: "text", text: `${update.homes.length} homes are new or changed.` }] };
+    return { structuredContent: update, _meta: await beside(door, update.homes), content: [{ type: "text", text: `${update.homes.length} homes are new or changed.` }] };
   }));
 
   const page = (uri: string) => ({

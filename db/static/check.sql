@@ -51,3 +51,8 @@ SELECT must('Miami is hotter than Minneapolis in winter, San Francisco has more 
   AND max(earthquake_risk) FILTER (name = 'San Francisco' AND state = 'CA') > max(earthquake_risk) FILTER (name = 'Chicago' AND state = 'IL')
   AND max(transit_share) FILTER (name = 'Newark' AND state = 'NJ') > max(transit_share) FILTER (name = 'Dallas' AND state = 'TX')) FROM static_areas WHERE kind = 'city';
 SELECT must('Ocean Drive is in a flood zone and the Capitol in Denver is not', (SELECT count(*) FROM flood_zone_at(25.7805, -80.1310)) = 1 AND (SELECT count(*) FROM flood_zone_at(39.7393, -104.9848)) = 0);
+
+-- What can be searched.
+SELECT must('every fact on the list is known for many ZIP codes', (SELECT count(*) FROM static_facts WHERE zip_codes > 7000) = (SELECT count(*) FROM static_fact_names));
+SELECT must('income and college share are not searchable', count(*) = 0) FROM static_fact_names WHERE name IN ('household_income', 'college_share');
+SELECT must('each fact is there once for a ZIP code', count(*) = count(DISTINCT (zip_code, fact))) FROM static_fact_values;

@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Homes } from "../src/homes.js";
+import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import { database } from "./database.js";
 import { connect } from "./follow.mjs";
@@ -17,7 +18,7 @@ beforeAll(async () => {
   if (process.env.MCP_URL) client = await connect();
   else {
     const [near, far] = InMemoryTransport.createLinkedPair();
-    await createServer(new Homes(await database(true))).connect(far);
+    await createServer(new Homes(await database(true)), undefined, await Places.open(undefined, undefined, "..")).connect(far);
     client = new Client({ name: "contract", version: "0" });
     await client.connect(near);
   }

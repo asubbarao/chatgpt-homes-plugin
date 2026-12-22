@@ -113,6 +113,7 @@ export const home = z.object({
   price_max_usd: z.number().nullable(),
   price_kind: z.string().nullable(),
   price_includes_fees: z.boolean().nullable(),
+  price_note: z.string().nullable().describe("Set when the rent looks too low to be for the whole home: say it with the price, and never call the budget met."),
   last_sold_usd: z.number().nullable(),
   last_sold_date: z.string().nullable(),
   photo_url: z.string().nullable(),
@@ -148,7 +149,8 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
   const found: Criterion[] = [];
   if (asked.max_price_usd !== undefined) found.push({
     ask: `up to ${money(asked.max_price_usd)}`, must_have: must,
-    sql: "CASE WHEN coalesce(price_max_usd, price_usd) <= ? THEN true WHEN price_usd > ? THEN false END", values: [asked.max_price_usd, asked.max_price_usd],
+    // a rent that may be for one bedroom tells us nothing about a budget for the home: not known
+    sql: "CASE WHEN price_note IS NOT NULL THEN NULL WHEN coalesce(price_max_usd, price_usd) <= ? THEN true WHEN price_usd > ? THEN false END", values: [asked.max_price_usd, asked.max_price_usd],
   });
   if (asked.min_price_usd !== undefined) found.push({
     ask: `at least ${money(asked.min_price_usd)}`, must_have: must,
@@ -240,7 +242,7 @@ function checkedHomes(criteria: Criterion[], asked: Wants, from: string, fromVal
       SELECT home_id, source, source_url, strftime(fetched_at, '%Y-%m-%d') AS as_of, status,
              building_name, unit, address, city, state, zip_code, latitude, longitude, property_type,
              bedrooms, bedrooms_max, bathrooms, bathrooms_max, sqft, sqft_max, lot_sqft, year_built,
-             price_usd, price_max_usd, price_kind, price_includes_fees, last_sold_usd, strftime(last_sold_date, '%Y-%m-%d') AS last_sold_date, photo_url,
+             price_usd, price_max_usd, price_kind, price_includes_fees, price_note, last_sold_usd, strftime(last_sold_date, '%Y-%m-%d') AS last_sold_date, photo_url,
              features, nearby, listed_on, place_id,
              ${near ? `round(${MILES}, 2)` : "NULL::DOUBLE"} AS miles_away,
              [${criteria.map((c) => `(${c.sql})::BOOLEAN`).join(", ")}]::BOOLEAN[] AS checks

@@ -17,7 +17,9 @@ SELECT kind, name, CASE WHEN kind = 'zip' THEN coalesce(zip_facts.post_city, zip
        living.*, living.property_tax / nullif(living.home_value, 0) AS tax_rate, 12.0 * living.rent / nullif(living.home_value, 0) AS rent_to_price,
        crime.violent AS violent_crime, crime.property AS property_crime, crime.reported_by AS crime_reported_by, getting_around.*,
        risk.in_flood_zone AS in_flood_zone, risk.flood AS flood_risk, risk.coastal_flood AS coastal_flood_risk, risk.wildfire AS wildfire_risk, risk.hurricane AS hurricane_risk, risk.tornado AS tornado_risk, risk.earthquake AS earthquake_risk, risk.heat AS heat_risk, risk.winter_storm AS winter_storm_risk, risk.hail AS hail_risk,
-       climate.*, students, students_per_teacher, miles_to, within_mile  -- miles_to.park, within_mile.restaurant
+       climate.*, students, students_per_teacher, miles_to, within_mile,  -- miles_to.park, within_mile.restaurant
+       miles_to.highway AS miles_to_highway, miles_to.main_road AS miles_to_main_road, miles_to.railway AS miles_to_railway, miles_to.airport AS miles_to_airport, miles_to.train_station AS miles_to_train_station, miles_to.hospital AS miles_to_hospital, miles_to.superfund_site AS miles_to_superfund_site, miles_to.ocean AS miles_to_ocean, miles_to.beach AS miles_to_beach, miles_to.lake AS miles_to_lake, miles_to.ski_resort AS miles_to_ski_resort,
+       within_mile.restaurant AS restaurants_within_mile, within_mile.coffee_shop AS coffee_shops_within_mile, within_mile.bar AS bars_within_mile, within_mile.park AS parks_within_mile, within_mile.grocery AS groceries_within_mile
 FROM static_us WHERE geo_id IS NOT NULL;
 CREATE OR REPLACE VIEW static_city_zips AS SELECT state, city_key AS city, rank, unnest(zip_codes) AS zip_code, generate_subscripts(zip_codes, 1) AS turn FROM static_us WHERE kind = 'city_name';
 -- These have a shape column (GEOMETRY). Turning it into a map needs the spatial extension: ST_AsGeoJSON(shape).
@@ -59,3 +61,68 @@ WHERE kind = p_kind AND NOT outline AND latitude BETWEEN p_lat - p_miles / 68.7 
 -- row. True to about 100 metres and only where there are buildings; FEMA's own map decides for a home near the line.
 CREATE OR REPLACE MACRO flood_zone_at(p_lat, p_lon) AS TABLE
 SELECT detail AS zone FROM static_points WHERE kind = 'flood_zone' AND latitude BETWEEN p_lat - 0.00051 AND p_lat + 0.00051 AND longitude BETWEEN p_lon - 0.00051 AND p_lon + 0.00051 LIMIT 1;
+
+-- WHAT CAN BE SEARCHED. Every number in static_areas that somebody may ask a home's surroundings to be above or below, and what
+-- it means. A new column needs one more line here and nothing in the plugin, which reads this list when it starts. Household
+-- income and college share stay out, so that homes are not chosen by who lives around them.
+CREATE OR REPLACE VIEW static_fact_names AS FROM (VALUES
+  ('people', 'People who live there.', 'people', NULL),
+  ('homes', 'Homes of every kind, by the Census Bureau''s count.', 'homes', NULL),
+  ('owned_share', 'Share of the homes with somebody in them that are lived in by their owner, 0 to 1.', '0 to 1', NULL),
+  ('homes_for_rent', 'Empty homes that were on offer to rent when the Census Bureau asked (2020 to 2024): the size of the market, not today''s count.', 'homes', 'high'),
+  ('homes_for_sale', 'Empty homes that were on offer to buy when the Census Bureau asked (2020 to 2024): the size of the market, not today''s count.', 'homes', 'high'),
+  ('home_value', 'What the middle home is worth, in dollars, by its owner''s estimate. Counted up to 2,000,001, which means above 2 million.', 'dollars', 'low'),
+  ('rent', 'The middle rent with utilities, in dollars a month. Counted up to 3,501, which means above 3,500.', 'dollars a month', 'low'),
+  ('property_tax', 'The middle property tax bill of owners, in dollars a year. Counted up to 10,001, which means above 10,000.', 'dollars a year', 'low'),
+  ('tax_rate', 'Property tax a year as a share of what the home is worth: 0.01 is one percent.', 'share, 0 to 1', 'low'),
+  ('rent_to_price', 'A year of the middle rent as a share of the middle home''s worth: 0.05 is five percent. For somebody who buys to let.', 'share, 0 to 1', 'high'),
+  ('commute_minutes', 'Average minutes to work, one way.', 'minutes', 'low'),
+  ('transit_share', 'Share of workers who go by public transport, 0 to 1.', '0 to 1', 'high'),
+  ('walk_share', 'Share of workers who walk to work, 0 to 1.', '0 to 1', 'high'),
+  ('home_office_share', 'Share of workers who work from home, 0 to 1.', '0 to 1', NULL),
+  ('year_built', 'The year the middle home was built.', 'year', NULL),
+  ('detached_share', 'Share of homes that are houses standing alone, 0 to 1.', '0 to 1', NULL),
+  ('townhouse_share', 'Share of homes that are townhouses or row houses, 0 to 1.', '0 to 1', NULL),
+  ('apartment_share', 'Share of homes in buildings of five or more, 0 to 1.', '0 to 1', NULL),
+  ('violent_crime', 'Violent crimes reported to the police in a year for each 1,000 people. One figure for a whole police force, the same for every ZIP code of a city: it compares towns, never parts of a city.', 'a year per 1,000 people', 'low'),
+  ('property_crime', 'Thefts, burglaries and stolen cars reported to the police in a year for each 1,000 people. One figure for a whole police force, the same for every ZIP code of a city: it compares towns, never parts of a city.', 'a year per 1,000 people', 'low'),
+  ('walkability', 'How easy it is to walk to things, 1 to 20, by the EPA''s index; above 15 is very walkable, below 6 one needs a car.', '1 to 20', 'high'),
+  ('jobs_by_car', 'Jobs within 45 minutes by car.', 'jobs', 'high'),
+  ('jobs_by_transit', 'Jobs within 45 minutes by public transport.', 'jobs', 'high'),
+  ('in_flood_zone', 'Share of the buildings that stand in a FEMA flood zone (a chance of one in a hundred a year), 0 to 1.', '0 to 1', 'low'),
+  ('flood_risk', 'Expected loss from river and rain floods, as a percentile of the country''s neighborhoods, 0 to 100 (FEMA): 90 is worse than 90 of 100.', 'percentile, 0 to 100', 'low'),
+  ('coastal_flood_risk', 'Expected loss from floods from the sea, as a percentile of the country''s neighborhoods, 0 to 100 (FEMA): 90 is worse than 90 of 100.', 'percentile, 0 to 100', 'low'),
+  ('wildfire_risk', 'Expected loss from wildfire, as a percentile of the country''s neighborhoods, 0 to 100 (FEMA): 90 is worse than 90 of 100.', 'percentile, 0 to 100', 'low'),
+  ('hurricane_risk', 'Expected loss from hurricanes, as a percentile of the country''s neighborhoods, 0 to 100 (FEMA): 90 is worse than 90 of 100.', 'percentile, 0 to 100', 'low'),
+  ('tornado_risk', 'Expected loss from tornadoes, as a percentile of the country''s neighborhoods, 0 to 100 (FEMA): 90 is worse than 90 of 100.', 'percentile, 0 to 100', 'low'),
+  ('earthquake_risk', 'Expected loss from earthquakes, as a percentile of the country''s neighborhoods, 0 to 100 (FEMA): 90 is worse than 90 of 100.', 'percentile, 0 to 100', 'low'),
+  ('heat_risk', 'Expected loss from heat waves, as a percentile of the country''s neighborhoods, 0 to 100 (FEMA): 90 is worse than 90 of 100.', 'percentile, 0 to 100', 'low'),
+  ('winter_storm_risk', 'Expected loss from winter storms, as a percentile of the country''s neighborhoods, 0 to 100 (FEMA): 90 is worse than 90 of 100.', 'percentile, 0 to 100', 'low'),
+  ('hail_risk', 'Expected loss from hail, as a percentile of the country''s neighborhoods, 0 to 100 (FEMA): 90 is worse than 90 of 100.', 'percentile, 0 to 100', 'low'),
+  ('winter_low', 'A usual night in December to February, in degrees Fahrenheit.', 'degrees F', NULL),
+  ('summer_high', 'A usual afternoon in June to August, in degrees Fahrenheit.', 'degrees F', NULL),
+  ('rain_inches', 'Rain and melted snow in a usual year, in inches.', 'inches a year', NULL),
+  ('snow_inches', 'Snow in a usual year, in inches.', 'inches a year', NULL),
+  ('miles_to_highway', 'Miles in a straight line from where its people live to the nearest highway. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', NULL),
+  ('miles_to_main_road', 'Miles in a straight line from where its people live to the nearest main road. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', NULL),
+  ('miles_to_railway', 'Miles in a straight line from where its people live to the nearest railway line. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', NULL),
+  ('miles_to_airport', 'Miles in a straight line from where its people live to the nearest airport with airline flights. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', NULL),
+  ('miles_to_train_station', 'Miles in a straight line from where its people live to the nearest train or subway station. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', 'low'),
+  ('miles_to_hospital', 'Miles in a straight line from where its people live to the nearest hospital. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', 'low'),
+  ('miles_to_superfund_site', 'Miles in a straight line from where its people live to the nearest Superfund site (a polluted place on the EPA''s list). A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', 'high'),
+  ('miles_to_ocean', 'Miles in a straight line from where its people live to the nearest sea. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', 'low'),
+  ('miles_to_beach', 'Miles in a straight line from where its people live to the nearest beach. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', 'low'),
+  ('miles_to_lake', 'Miles in a straight line from where its people live to the nearest lake. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', 'low'),
+  ('miles_to_ski_resort', 'Miles in a straight line from where its people live to the nearest ski resort. A minimum keeps away from it. Not known when none is within about 60 miles.', 'miles', 'low'),
+  ('restaurants_within_mile', 'Restaurants within a mile of where its people live.', 'places', 'high'),
+  ('coffee_shops_within_mile', 'Coffee shops within a mile of where its people live.', 'places', 'high'),
+  ('bars_within_mile', 'Bars within a mile of where its people live.', 'places', 'high'),
+  ('parks_within_mile', 'Parks within a mile of where its people live.', 'places', 'high'),
+  ('groceries_within_mile', 'Groceries within a mile of where its people live.', 'places', 'high')) t(name, description, unit, usually_wanted);
+-- One row for each ZIP code and fact, without the unknown ones.
+CREATE OR REPLACE VIEW static_fact_values AS
+FROM (UNPIVOT (SELECT zip_code, (COLUMNS(* EXCLUDE (zip_code)))::DOUBLE FROM (SELECT zip_code, people, homes, owned_share, homes_for_rent, homes_for_sale, home_value, rent, property_tax, tax_rate, rent_to_price, commute_minutes, transit_share, walk_share, home_office_share, year_built, detached_share, townhouse_share, apartment_share, violent_crime, property_crime, walkability, jobs_by_car, jobs_by_transit, in_flood_zone, flood_risk, coastal_flood_risk, wildfire_risk, hurricane_risk, tornado_risk, earthquake_risk, heat_risk, winter_storm_risk, hail_risk, winter_low, summer_high, rain_inches, snow_inches, miles_to_highway, miles_to_main_road, miles_to_railway, miles_to_airport, miles_to_train_station, miles_to_hospital, miles_to_superfund_site, miles_to_ocean, miles_to_beach, miles_to_lake, miles_to_ski_resort, restaurants_within_mile, coffee_shops_within_mile, bars_within_mile, parks_within_mile, groceries_within_mile FROM static_areas WHERE kind = 'zip'))
+      ON COLUMNS(* EXCLUDE (zip_code)) INTO NAME fact VALUE value);
+CREATE OR REPLACE VIEW static_facts AS
+SELECT name, description, unit, lowest, highest, usually_wanted, zip_codes
+FROM static_fact_names JOIN (SELECT fact, min(value) AS lowest, max(value) AS highest, count(*) AS zip_codes FROM static_fact_values GROUP BY fact) ON fact = name;
