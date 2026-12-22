@@ -63,6 +63,8 @@ export async function readPage(db: DuckDBConnection, source: string, reading: st
     await db.run("DELETE FROM listings WHERE page = ?", [p.url]);
     await db.run(`INSERT INTO listings BY NAME SELECT *, ? AS page FROM page_homes(${literal(source)}, ${literal(file)}) QUALIFY row_number() OVER (PARTITION BY home_id) = 1`, [p.url]);
   });
+  const [{ homes } = { homes: 0 }] = await rows<{ homes: number }>("SELECT count(*)::INTEGER AS homes FROM listings WHERE page = ?", [p.url]);
+  log("fetch.page", { source, page: p.page, homes });
   // No page count means no later pages.
   const [site] = await rows<{ pages: number; ceiling: number; total: number | null }>(`SELECT greatest(coalesce(f.pages, 1), 1) AS pages, s.pages AS ceiling, f.total FROM page_facts(${literal(source)}, ${literal(file)}) f, fetch_sources s WHERE s.source = ?`, [source]);
   await firstPageSays(rows, source, reading, p, site!.total, site!.pages);

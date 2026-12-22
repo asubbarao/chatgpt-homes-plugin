@@ -23,8 +23,10 @@ async function ask(params: Record<string, unknown>, from = homes, method = "tool
 
 test("a call that answers leaves one line, with its counts and the names of the fields used, not their values", async () => {
   const lines = await ask({ name: "search_homes", arguments: { city: "Secretville", state: "TX", looking_to: "rent", other_wishes: ["near my mother"] } });
-  expect(lines).toHaveLength(1);
-  expect(lines[0]).toMatchObject({ event_name: "mcp.tool_call", severity_text: "INFO", "gen_ai.tool.name": "search_homes", "client.name": "openai-mcp", outcome: "ok",
+  // one line for the call, and one for where the search's time went
+  expect(lines.map((l) => l.event_name)).toEqual(["search.rank", "mcp.tool_call"]);
+  expect(lines[0]).toMatchObject({ areas: 1, homes: 0, matches: 0, merge_ms: expect.any(Number), rank_ms: expect.any(Number) });
+  expect(lines[1]).toMatchObject({ event_name: "mcp.tool_call", severity_text: "INFO", "gen_ai.tool.name": "search_homes", "client.name": "openai-mcp", outcome: "ok",
     "homes.returned": 0, "homes.total_matches": 0, "homes.still_loading": 0, "homes.asked": ["city", "state", "looking_to", "other_wishes"] });
   expect(JSON.stringify(lines)).not.toMatch(/secretville|mother|TX/i);
 });

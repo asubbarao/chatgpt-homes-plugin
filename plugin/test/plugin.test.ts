@@ -561,6 +561,7 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
   const ask = (must_have: object) => load.search({ city: "Wordville", state: "TX", looking_to: "rent" }, { must_have }, 10).then((found) => found.homes.filter((h) => h.criteria.every((c) => c.result === "met")).map((h) => h.address));
   expect(await ask({ street: "400 Elm" })).toEqual(["400 Elm Street"]);
   expect((await ask({ street: "Elm" })).sort()).toEqual(["1400 Elm St", "400 Elm Street"]);
+  expect(Object.values((await load.query("SELECT plain_text('307 &amp;amp;amp; 311 East 31st') AS name"))[0]!)).toEqual(["307 & 311 East 31st"]);
   // a line that names a feature without meaning the home has it
   const has = async (feature: string, line: string) => Object.values((await load.query(`SELECT len(list_filter(['${line}'], lambda f: regexp_matches(f, ?, 'i') AND NOT regexp_matches(f, ?, 'i'))) > 0 AS met`, featureTest(feature)))[0]!)[0];
   expect(await Promise.all([has("pool", "Pool Table"), has("pool", "Swimming pool"), has("in_unit_laundry", "Washer and dryer in building"), has("in_unit_laundry", "Washer and dryer in unit"),
@@ -598,7 +599,7 @@ test("a home is measured to a school of the size asked for, not to the nearest s
 
 test("a rent that looks like one bedroom's is kept, says so, and does not meet a budget", async () => {
   const load = new Homes(await database());
-  await load.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00005' AS zip_code, 'TX' AS state, 'Test' AS county, {'total': 500} AS homes, {'rent': 1500.0} AS living");
+  await load.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00005' AS zip_code, 'TX' AS state, 'Test' AS county, {'total': 500} AS homes, {'rent': 1500.0, 'home_value': 300000.0} AS living");
   const listing = (id: string, bedrooms: number, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source, 'https://r/${id}' AS source_url, now() AS fetched_at,
     'for_rent' AS status, 'building' AS listing_level, '${id.split("#")[0]} Campus St' AS address, 'Rentville' AS city, 'TX' AS state, '00005' AS zip_code, ${bedrooms} AS bedrooms, ${price} AS price_usd, 'rent_monthly' AS price_kind`);
   await listing("10#4", 4, 650); await listing("20#2", 2, 1400); await listing("30#1", 1, 1300); await listing("30#3", 3, 1150); await listing("40#1", 1, 600);
@@ -620,6 +621,13 @@ test("a rent that looks like one bedroom's is kept, says so, and does not meet a
   // over the budget is over it, whatever the note says: if one bedroom alone costs more, the home does too
   const tight = await load.search({ city: "Rentville", state: "TX", looking_to: "rent" }, { must_have: { max_price_usd: 600 } }, 10);
   expect(tight.homes.map((h) => h.home_id)).toEqual(["40#1"]);
+  // for sale at a twentieth of what homes there are worth: kept, said, and never first
+  await load.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00005' AS zip_code, 'TX' AS state, 'Test' AS county, {'total': 500} AS homes, {'rent': 1500.0, 'home_value': 300000.0} AS living");
+  const sale = (id: string, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'xome' AS source, 'https://x/${id}' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level,
+    '${id} Sale St' AS address, 'Rentville' AS city, 'TX' AS state, '00005' AS zip_code, 4 AS bedrooms, 'single-family' AS property_type, ${price} AS price_usd, 'list' AS price_kind`);
+  await sale("61", 15000); await sale("62", 280000); await sale("63", 45000);
+  const buying = (await load.search({ city: "Rentville", state: "TX", looking_to: "buy" }, { must_have: { max_price_usd: 450000 } }, 10)).homes;
+  expect(buying.map((h) => [h.home_id, h.price_note])).toEqual([["63", null], ["62", null], ["61", "may not be the asking price: $15000, where $300000 is typical for a home"]]);
   // with no ZIP code, what is typical in the city is used: Austin's is well over $1,000
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '50#3' AS home_id, 'rentable' AS source, 'https://r/50' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'building' AS listing_level,
     '50 Nowhere St' AS address, 'Austin' AS city, 'TX' AS state, 3 AS bedrooms, 609 AS price_usd, 'rent_monthly' AS price_kind`);
