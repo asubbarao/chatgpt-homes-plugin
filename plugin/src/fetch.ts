@@ -8,7 +8,7 @@ import { log, reason } from "./log.js";
 import { message, reader, Refused, taskRunner, withConnection, type Rows, type Runner, type Task, type Work } from "./runner.js";
 
 const RECORDS = process.env.RECORDS_URL ?? "https://realestatedataset.com/data/latest";
-const ADDRESSES_AT_ONCE = 1000; // the Census Bureau takes 10,000 in one file; this many come back well inside its time limit
+const ADDRESSES_AT_ONCE = 300; // one request: a request that hangs holds up this many pins and no more. Neither figure is measured yet (fetch.place logs it)
 const literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
 // The db/ files name each other from the repo folder, as the duckdb command line would: follow their .read lines.
@@ -75,7 +75,7 @@ export async function readPage(db: DuckDBConnection, source: string, reading: st
   // If that fails the page has still been read: its homes are there, and the task below asks for the places.
   await db.run("INSERT INTO geocodes BY NAME FROM placed_by_records").catch((error: unknown) => log("fetch.place", { source, outcome: "error", "error.type": reason(error) }, "WARN"));
   const lost = await rows<{ asked: string }>(`SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked FROM listings WHERE page = ? AND address IS NOT NULL AND city IS NOT NULL AND latitude IS NULL
-    AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL) ORDER BY 1`, [p.url]);
+    AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL AND placed_by IS DISTINCT FROM 'records') ORDER BY 1`, [p.url]);
   const locate: Task[] = lost.length ? [{ task: `locate|${createHash("md5").update(JSON.stringify(lost)).digest("hex")}`, source: "census", area: reading, label: "where some of the homes are", detail: {}, place: p.page }] : [];
   await ask([...(await Promise.all(later.map((n) => laterPage(rows, source, p, n)))).flat(), ...locate]);
 }
@@ -112,7 +112,11 @@ async function locate(db: DuckDBConnection, checksum: string) {
   const file = `data/addresses/${checksum.replace(/[^0-9a-f]/g, "")}.csv`; // only this name goes on a command line
   mkdirSync("data/addresses", { recursive: true });
   writeFileSync(file, addresses.map((a) => [a.asked, a.street, a.city, a.state, a.zip_code].map((value) => `"${(value ?? "").replaceAll('"', "")}"`).join(",")).join("\n"));
-  try { await db.run(`INSERT INTO geocodes BY NAME FROM placed_addresses(${literal(file)})`); } finally {
+  const began = performance.now();
+  let outcome = "ok";
+  try { await db.run(`INSERT INTO geocodes BY NAME FROM placed_addresses(${literal(file)})`); } catch (error) { outcome = "error"; throw error; } finally {
+    // for whoever looks after the server: how long the Census Bureau takes for how many addresses
+    log("fetch.place", { source: "census", outcome, addresses: addresses.length, ms: Math.round(performance.now() - began) });
     rmSync(file);
     await db.run("DELETE FROM geocodes WHERE looked_up_at IS NULL AND list_contains(?::JSON::VARCHAR[], asked)", [JSON.stringify(addresses.map((a) => a.asked))]);
   }
@@ -131,6 +135,8 @@ export async function liveRunner(instance: DuckDBInstance): Promise<Runner> {
   await withConnection(instance, async (db) => {
     await db.run(script("db/load.sql"));
     await db.run("DELETE FROM geocodes WHERE looked_up_at IS NULL"); // addresses a stopped server was asking about: nobody is now
+    // Points taken before a match on another street was refused, and before a record's point only stood in for the Census Bureau's: looked up again.
+    await db.run("DELETE FROM geocodes WHERE looked_up_at < TIMESTAMPTZ '2026-12-22 22:40:00+00'");
     // Sources that refuse this host (HOMES_CLOSED_SOURCES=apartmentlist,...): asked for nothing from here, and every answer says they are missing.
     const closed = (process.env.HOMES_CLOSED_SOURCES ?? "").split(",").map((source) => source.trim()).filter(Boolean);
     await reader(db)("UPDATE fetch_sources SET closed_until = NULL, closed_because = NULL WHERE closed_because = 'not read from this host'"); // taken off the list since: open again

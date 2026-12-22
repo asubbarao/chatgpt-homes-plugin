@@ -4,6 +4,7 @@ description: Reviews a branch, commit or pull request of the homes plugin with f
 tools: Read, Grep, Glob, Bash
 skills:
   - review-branch
+  - review-architecture
   - review-correctness
   - review-security
   - review-plugin

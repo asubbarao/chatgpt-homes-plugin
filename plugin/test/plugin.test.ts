@@ -178,7 +178,10 @@ test("when one site refuses and another answers with nothing, ChatGPT is told to
 
 test("the map in the view is given the places inside its edges, and starts where the search looks", async () => {
   const inside = await call("map_places", { box: { south: 29.9, west: -97.1, north: 30.1, east: -96.9 }, kinds: ["school", "park"] });
+  expect(inside.isError, JSON.stringify(inside.content)).toBeFalsy();
   expect(inside._meta).toEqual({ places: [{ kind: "school", name: "Test School", latitude: 29.9942, longitude: -97 }] });
+  const asked = async (which: object) => ((await call("map_places", { box: { south: 29.9, west: -97.1, north: 30.1, east: -96.9 }, kinds: ["school"], nearby: [{ kind: "school", ...which }] }))._meta as { places: unknown[] }).places.length;
+  expect(await Promise.all([{ name: "test" }, { name: "other" }, { detail: "high" }].map(asked))).toEqual([1, 0, 0]); // the school is not known to be a high school
   const outside = { south: 31, west: -97.1, north: 31.1, east: -96.9 }, wholeState = { south: 26, west: -106, north: 36, east: -94 };
   for (const box of [outside, wholeState]) expect((await call("map_places", { box, kinds: ["school"] }))._meta).toEqual({ places: [] });
   const austin = await boxOf(homes, { city: "Austin", state: "TX" }), one = await boxOf(homes, { zip_codes: ["78702"] });
@@ -225,6 +228,8 @@ test("more like this only asks for what a search can be asked", () => {
   const h = { status: "for_sale", city: "Testville", state: "TX", bedrooms: 0, bedrooms_max: null, price_usd: 100000, price_max_usd: null, property_type: "manufactured", latitude: null, longitude: null } as Home;
   for (const property_type of ["manufactured", "other", "condo", null]) z.object(wantsShape).strict().parse(similar({ ...h, property_type }).wants);
   expect(similar(h)).toEqual({ search: { city: "Testville", state: "TX", looking_to: "buy" }, wants: { must_have: { min_bedrooms: 0, max_bedrooms: 0, min_price_usd: 80000, max_price_usd: 120000 } } });
+  // a building that starts at studios, found by asking for two bedrooms: still two at least
+  expect(similar({ ...h, bedrooms: 0, bedrooms_max: 4 }, { must_have: { min_bedrooms: 2 } }).wants.must_have).toMatchObject({ min_bedrooms: 2, max_bedrooms: 4 });
   expect(similar({ ...h, property_type: "condo" }).wants.must_have).toMatchObject({ property_types: ["condo"] });
 });
 
@@ -299,7 +304,7 @@ test("a listing without a ZIP code or location gets both from its address, and t
   await load.query(`INSERT INTO listings BY NAME ${listing("a:7", "NULL::VARCHAR")} UNION ALL BY NAME ${listing("b:7", "'00001'")}`);
   const area = { city: "Testville", state: "TX", looking_to: "rent" } as const;
   expect((await load.search(area, {}, 10)).homes_in_area).toBe(2);
-  await load.query("INSERT INTO geocodes VALUES (geocode_key('7 Lost Ln', 'Testville', 'TX', NULL), 30, -97, '00001', now())");
+  await load.query("INSERT INTO geocodes (asked, latitude, longitude, zip_code, looked_up_at) VALUES (geocode_key('7 Lost Ln', 'Testville', 'TX', NULL), 30, -97, '00001', now())");
   const found = await load.search(area, {}, 10);
   expect(found.homes_in_area).toBe(1);
   expect(found.homes[0]).toMatchObject({ zip_code: "00001", latitude: 30 });

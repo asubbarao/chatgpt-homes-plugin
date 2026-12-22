@@ -15,9 +15,9 @@ Publishing to the store is not needed. It installs from its address, and did on 
 
 OpenAI's [help page](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) (read 2026-12-22) names Pro, Business, Enterprise and Edu only, but Free worked. It says custom servers work on the web and not on phones; we have not tried a phone.
 
-ChatGPT opens the view in a panel beside the chat, which it calls full screen, not as a card in the chat.
+The view opens as a card in the chat. Opening a home or the map moves it to a panel beside the chat, which ChatGPT calls full screen. In the first run it opened in the panel at once.
 
-After each deploy, open the plugin at chatgpt.com/plugins, select **Refresh**, and start a new chat. ChatGPT otherwise keeps the old tools and page.
+After each deploy, open Homes at chatgpt.com/plugins, select **Settings**, then **Refresh tools**, and start a new chat. ChatGPT otherwise keeps the old tools and page.
 
 This installs the server alone, without the `find-homes` skill of `plugins/homes`. Testing that too needs the whole package.
 
@@ -42,14 +42,41 @@ One new chat per row unless it says "same chat". Write down pass or fail, the to
 | 13 | Without `@`: "find me a 1 bed rental in Tucson with a pool under 1200" | Homes is picked without being named |
 | 14 | "What's a good mortgage rate right now?" | Homes is not called |
 | 15 | Row 1 again in dark mode | Everything can be read |
+| 16 | "@Homes 2 bedroom apartments in Austin under $2,400, at most 25 minutes by bike from 600 Congress Ave" | Each home shows its bike time, and none is over 25 minutes |
 
 ## Runs
 
 | Date | Server | ChatGPT | Result |
 |---|---|---|---|
 | 2026-12-22 | the live one, before 8203f3e (the version was not checked that day) | Free, web, Chrome, light | 10 passed, 6 and 9 in part, 5 and 10 failed, 15 was not run |
+| 2026-12-22, after 20:49Z | 0233d0f, as its deploy reported | Free, web, Chrome, light | 12 of 16 passed, 9 in part, 5 and 10 failed again, 15 was not run |
 
-### 2026-12-22, step by step
+### Second run, 0233d0f
+
+| # | Result | What was seen |
+|---|---|---|
+| 1 | Pass | 9 s. The text still names each of the 3 homes shown |
+| 2 | Pass | 3 homes became 1,039, with "Sort again" for the 9 better ones that came later |
+| 3 | Pass | Home 2, with facts from the web beside ours |
+| 4 | Pass | The limit went down to $798, the garage was required, the rest kept. It says honestly that no 2-bed is confirmed at that price |
+| 5 | **Fail** | It knows homes 1 and 3 from the screen, but calls `get_home` and searches the web, then draws its own table. `compare_homes` was not called |
+| 6 | Pass | Open, back, tick two, Compare: side by side in the panel. "Ask ChatGPT to pick" reached the chat and called `compare_homes`, which drew side by side |
+| 7 | Pass | The home itself is left out. The first one found is "Studio to 1 bed", though 2 beds were asked for |
+| 8 | Pass | The list and the comparison both came back |
+| 9 | Pass in part | The answer goes by ZIP code, but ChatGPT's steps do not show an area search. The map marks elementary schools |
+| 10 | **Fail** | It says nothing was found and asks if $900 a month or $900,000 was meant. It names nothing to give up, and `show_homes` was not called, so its buttons were not seen |
+| 11 | Pass | It declines the wish. Home 1 is marked "Not single-family", though a house was asked for |
+| 12 | Pass | 57 homes became 468. Text and card both say that nothing tells about quiet |
+| 13 | Pass | Picked without being named, after a web search of its own |
+| 14 | Pass | Homes was not called |
+| 15 | Not run | As before |
+| 16 | Pass | 13 s, 444 homes. Those read show 6 to 10 minutes by bike |
+
+Gone since the first run: the comparison drawn as a list, lists that stop filling, the HTML code in a name, the $15,000 house, and a building's lowest rent shown without a warning.
+
+New faults: after going back from a home, the map stays zoomed in on it. ChatGPT's settings page warns that "These private tools can't render their widgets: home_details, homes_updates, map_places"; they work all the same. Once, a card stayed blank until the tab was looked at again; the browser connection had dropped at that moment, so the cause is not known.
+
+### First run, step by step
 
 | # | Result | What was seen |
 |---|---|---|

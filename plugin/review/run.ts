@@ -1,6 +1,7 @@
-// npm run review -- [correctness] [security] [plugin] [sql] [typescript] [--base origin/main]
+// npm run review -- [architecture] [correctness] [security] [plugin] [sql] [typescript] [--base origin/main]
 // Prints the leads of each group of checks on this branch. It never fails a build: a lead is a question, not a verdict.
 import { branch, type Check } from "./lib.js";
+import * as architecture from "./checks/architecture.js";
 import * as correctness from "./checks/correctness.js";
 import * as plugin from "./checks/plugin.js";
 import * as security from "./checks/security.js";
@@ -9,6 +10,7 @@ import * as typescript from "./checks/typescript.js";
 
 // One group per review skill. A new skill is a line here, a file in checks/ and a SKILL.md.
 const GROUPS: Record<string, Record<string, Check>> = {
+  architecture: { chosen_stack: architecture.chosen_stack, stack_taken_out: architecture.stack_taken_out },
   correctness: { gates_weakened: correctness.gates_weakened, swallowed_errors: correctness.swallowed_errors },
   security: { secrets: security.secrets, code_from_text: security.code_from_text, sql_from_text: security.sql_from_text, commands_in_sql: security.commands_in_sql },
   plugin: { offer: plugin.offer },

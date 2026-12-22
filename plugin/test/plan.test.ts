@@ -57,7 +57,7 @@ built("S1 twelve ZIP codes are one question, not twelve", async () => {
 built("S8 people who look at the same areas share one merge, and a landing makes a new one", async () => {
   const load = new Homes(await database(true)), ask = () => load.search({ state: "TX", zip_codes: ZIPS, looking_to: "rent" }, PARK, 12);
   const tables = async (like: string) => Number((await load.query("SELECT count(*) AS n FROM duckdb_tables() WHERE database_name = 'merged' AND table_name LIKE ?", [like]))[0]!.n);
-  const merges = () => tables("homes_%"), nearest = () => tables("near_%");
+  const merges = () => tables("homes_%"), nearest = () => tables("squares_%");
   await list(load, crowd(120));
   const [one, other] = await Promise.all([ask(), ask()]);
   expect([other.total_matches, await merges()]).toEqual([one.total_matches, 1]);
@@ -76,6 +76,11 @@ built("S8 people who look at the same areas share one merge, and a landing makes
   expect(await merges()).toBe(1);
   await list(load, [{ home_id: "rentable:late", address: "9 Late Street", zip_code: ZIPS[0]!, latitude: 30.27, longitude: -97.74 }]);
   expect([(await ask()).total_matches, await merges()]).toEqual([one.total_matches + 1, 2]); // the one it replaces goes a minute later
+  // the new merge added its one new square to the nearest places that were already worked out
+  expect(await nearest()).toBe(1);
+  const late = (await load.byIds(["rentable:late"], PARK))[0]!, ranked = (await load.search({ state: "TX", zip_codes: ZIPS, looking_to: "rent" }, PARK, 2000)).homes.find((h) => h.home_id === "rentable:late")!;
+  expect(ranked.nearby).toEqual(late.nearby.filter((n) => n.kind === "park"));
+  expect(ranked.nearby.length).toBeGreaterThan(0);
 }, 90_000);
 
 built("S1 twelve ZIP codes hold the homes that each of them holds", async () => {
@@ -95,7 +100,7 @@ built("S2 home records that are not on the market do not slow a search for ones 
   expect((await quickest(ask)) / without).toBeLessThan(1.6);
 }, 90_000);
 
-built("S3 an address that a home record already places is not looked up again", async () => {
+built("S3 a home record places an address at once, and the Census Bureau is still asked, as a record's point can be off", async () => {
   const instance = await database(), load = new Homes(instance), file = `${mkdtempSync(join(tmpdir(), "page-"))}/one.parquet`, url = "https://www.rentable.co/testville-tx/zip-codes/00001";
   const body = `<div>1 - 1 of 1 Results</div><div id="serp-item-property-id-7"><div class="property-name "> <a href="/testville-tx/one">One</a></div><div class="property-address">7 Test St Testville, TX</div><div class="rent-range-item"> $950 </div></div>`;
   await load.query(`COPY (SELECT '${url}' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [body]);
@@ -103,7 +108,13 @@ built("S3 an address that a home record already places is not looked up again", 
   const asked: Task[] = [], page: Page = { url, city: "Testville", state: "TX", kind: "rent", page: 1, filters: "{}", area: "testville|TX|rent", leaves_out: null };
   await withConnection(instance, (db) => readPage(db, "rentable", "reading", page, file, async (tasks) => { asked.push(...tasks); }));
   expect((await load.query("SELECT address FROM listings"))).toEqual([{ address: "7 Test St" }]);
-  expect(asked.filter((t) => t.source === "census")).toEqual([]);
+  expect(await load.query("SELECT latitude, placed_by FROM geocodes")).toEqual([{ latitude: 30, placed_by: "records" }]);
+  expect((await load.query("SELECT latitude FROM listings_in('Testville', 'TX', NULL)"))).toEqual([{ latitude: 30 }]);
+  expect(asked.filter((t) => t.source === "census")).toHaveLength(1);
+  // the Census Bureau's answer then stands, and nobody asks again
+  await load.query("INSERT INTO geocodes SELECT asked, 30.01, -97.01, '00001', now(), 'census' FROM geocodes");
+  expect((await load.query("SELECT latitude FROM listings_in('Testville', 'TX', NULL)"))).toEqual([{ latitude: 30.01 }]);
+  expect(await load.query("FROM lost_addresses")).toEqual([]);
 });
 
 todo("S4 planning a search asks the database as many questions for twelve ZIP codes as for one", async () => {
@@ -302,4 +313,22 @@ built("homes asked for by id come back in the order asked, each once", async () 
   const load = new Homes(await database());
   await list(load, [{ home_id: "rentable:a", zip_code: "00001" }, { home_id: "rentable:b", zip_code: "00002" }, { home_id: "rentable:c", zip_code: "00001" }]);
   expect((await load.byIds(["rentable:c", "rentable:a", "rentable:gone", "rentable:b"])).map((h) => h.home_id)).toEqual(["rentable:c", "rentable:a", "rentable:b"]);
+});
+
+// ---- Where a home is ----
+
+for (const [matched, asked, same] of [["400 WEST AVE, AUSTIN, TX, 78701", "400 West St, Austin, TX, 78701", false], ["400 W ST ELMO RD, AUSTIN, TX, 78745", "400 West St, Austin, TX, 78745", false],
+  ["402 WEST ST, AUSTIN, TX, 78701", "400 West St, Austin, TX, 78701", false], ["3211 TOM GREEN ST, AUSTIN, TX, 78705", "3211 Tom Green Street, Austin, TX, 78705", true],
+  ["600 CONGRESS AVE, AUSTIN, TX, 78701", "600 Congress, Austin, TX, 78701", true], ["1200 N LAMAR BLVD, AUSTIN, TX, 78703", "1200 North Lamar Boulevard, Austin, TX, 78703", true]] as const)
+  built(`an address the Census Bureau matched to "${matched}" ${same ? "places" : "does not place"} "${asked}"`, async () => {
+    expect((await homes.query("SELECT same_street(?, ?) AS same", [matched, asked]))[0]!.same).toBe(same);
+  });
+
+built("a home record's point far from its ZIP code places no listing", async () => {
+  const load = new Homes(await database(true));
+  // 78705 is north of the river; the second record's point is two miles south of it
+  await load.query(`INSERT INTO records BY NAME SELECT * FROM (VALUES ('r1', concat(street_key('3209 Tom Green St'), '|78705'), 'TX', 'austin', '78705', 30.2935, -97.7330), ('r2', concat(street_key('3211 Tom Green St'), '|78705'), 'TX', 'austin', '78705', 30.2600, -97.7400))
+    t(record_id, address_key, state, city_key, zip_code, latitude, longitude)`);
+  await list(load, [{ address: "3209 Tom Green St", zip_code: "78705" }, { address: "3211 Tom Green St", zip_code: "78705" }]);
+  expect((await load.query("SELECT split_part(asked, '|', 1) AS street FROM placed_by_records ORDER BY 1")).map((r) => r.street)).toEqual(["3209 tom green st"]);
 });
