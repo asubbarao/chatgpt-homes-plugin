@@ -7,7 +7,7 @@ import { z } from "zod";
 import { boxOf, box, placesIn } from "./places.js";
 import { noteThrows } from "./log.js";
 import * as words from "./words.js";
-import { areaFound, areaShape, coverageShape, factAsk, home, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
+import { NoPlace, areaFound, areaShape, coverageShape, factAsk, home, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
 
 // ChatGPT keeps a page by its address, so the address is made from the page: a changed page is always a new address.
 let built: { uri: string; html: string } | undefined;
@@ -41,6 +41,10 @@ const drops = (found: { ask: string; homes: number }[], asked: Wants) => found.m
 function problem(text: string) {
   return { isError: true, content: [{ type: "text" as const, text }] };
 }
+// A search that names nowhere to look is turned down in words ChatGPT can act on.
+const somewhere = <In, Ctx, Out>(answer: (input: In, ctx: Ctx) => Promise<Out>) => async (input: In, ctx: Ctx) => {
+  try { return await answer(input, ctx); } catch (error) { if (error instanceof NoPlace) return problem(error.message); throw error; }
+};
 
 // ChatGPT gets one short line per home, with the number the person sees beside it. The homes in full go to the view alone.
 const line = z.object({
@@ -67,7 +71,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     }),
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { "openai/toolInvocation/invoking": "Searching homes…", "openai/toolInvocation/invoked": "Homes searched" },
-  }, async ({ city, state, zip_code, zip_codes, looking_to, limit, ...asked }, ctx) => {
+  }, somewhere(async ({ city, state, zip_code, zip_codes, looking_to, limit, ...asked }, ctx) => {
     if (!city && !zip_code && !zip_codes?.length) return problem("Say where: a city, a zip_code, or the zip_codes from find_areas.");
     // Says what is still on its way each time something lands, to hosts that asked to be told.
     const progressToken = ctx.mcpReq._meta?.progressToken;
@@ -91,7 +95,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       "Home records: RealEstateDataset.com, CC BY-NC 4.0.",
       asked.nearby?.length ? "Nearby places: © OpenStreetMap contributors, Overture Maps Foundation, and US public data." : ""].filter(Boolean).join(" ");
     return { structuredContent: result, _meta: { if_you_drop: drops(result.if_you_drop, asked) }, content: [{ type: "text", text }] };
-  });
+  }));
 
   server.registerTool("find_areas", {
     title: "Find areas",
@@ -141,7 +145,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     outputSchema: z.object({ view: z.literal("list"), homes: z.array(line) }),
     annotations: { ...readOnly, openWorldHint: true }, // with no home_ids it searches, and a search reads the listing sites
     _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Drawing the list…", "openai/toolInvocation/invoked": "Homes shown" },
-  }, async ({ home_ids, search, ...asked }, ctx) => {
+  }, somewhere(async ({ home_ids, search, ...asked }, ctx) => {
     if (!home_ids.length && !search) return problem("Pass home_ids from search_homes, or search when it found nothing.");
     const { marker: _, ...where } = search ?? { marker: 0 };
     const fresh = !home_ids.length && search ? await homes.search(where as Omit<typeof search, "marker">, asked, 12, { signal: ctx.mcpReq.signal }) : null;
@@ -153,7 +157,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       _meta: { homes: found, ...versions(found), box: search ? await boxOf(homes, where) : null, if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
       content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}. ${words.unpriced(found)}${missing ? ` ${words.count(missing, "id was", "ids were")} not on file.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
     };
-  });
+  }));
 
   registerAppTool(server, "compare_homes", {
     title: "Compare homes",
@@ -205,18 +209,18 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     outputSchema: z.object({ homes: z.array(home), order: z.array(z.string()), replaced: z.record(z.string(), z.string()), total_matches: z.number(), done: z.boolean(), ...loadingShape }),
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { ui: { resourceUri: WIDGET_URI, visibility: ["app"] } },
-  }, async ({ search: { marker, ...where }, shown, limit, ...asked }, ctx) => {
+  }, somewhere(async ({ search: { marker, ...where }, shown, limit, ...asked }, ctx) => {
     const update = await homes.updates(where, asked, limit, marker, shown, ctx.mcpReq.signal);
     return { structuredContent: update, _meta: versions(update.homes), content: [{ type: "text", text: `${update.homes.length} homes are new or changed.` }] };
-  });
+  }));
 
   const page = (uri: string) => ({
     contents: [{
       uri, mimeType: RESOURCE_MIME_TYPE, text: html,
       _meta: {
-        ui: { prefersBorder: true, csp: { connectDomains: [STREETS], resourceDomains: [STREETS, ...PHOTO_DOMAINS] }, ...(process.env.PUBLIC_HOST ? { domain: `https://${process.env.PUBLIC_HOST}` } : {}) },
+        ui: { prefersBorder: true, ...DISPLAY, csp: { connectDomains: [STREETS], resourceDomains: [STREETS, ...PHOTO_DOMAINS] }, ...(process.env.PUBLIC_HOST ? { domain: `https://${process.env.PUBLIC_HOST}` } : {}) },
         "openai/widgetDescription": "A numbered list of homes with a map, each requirement marked met, missed or not known. In full screen, the map beside the list or one home. The person can already see all of it.",
-        "openai/ui": { availableDisplayModes: ["inline", "fullscreen"], preferredDisplayMode: "inline" },
+        "openai/ui": DISPLAY,
       },
     }],
   });
@@ -227,6 +231,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   return server;
 }
 
+// It starts as a card in the chat. ChatGPT read this under a name of its own before the standard had one.
+const DISPLAY = { availableDisplayModes: ["inline" as const, "fullscreen" as const], preferredDisplayMode: "inline" as const };
 // The streets under the map.
 const STREETS = "https://tiles.openfreemap.org";
 // Where each site in db/sources/ keeps its photos. ChatGPT blocks images from anywhere else.
