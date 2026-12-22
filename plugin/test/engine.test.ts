@@ -310,3 +310,9 @@ test("a big city's home records place its addresses at once, and one that could 
     expect(placed.filter((p) => p.asked.startsWith("1 oak"))).toEqual([]);
   });
 });
+
+test("first searches that come together all answer, also when each has its own Homes on one database", async () => {
+  const instance = await database(), areas = ["Testville", "Othertown", "Thirdton"];
+  const answers = await Promise.all([1, 2].flatMap(() => { const homes = new Homes(instance); return areas.map((city) => homes.search({ city, state: "TX", looking_to: "rent" }, {}, 10)); }));
+  expect(answers.map((a) => a.total_matches)).toEqual([0, 0, 0, 0, 0, 0]);
+});
