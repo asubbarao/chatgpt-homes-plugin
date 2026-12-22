@@ -5,8 +5,9 @@ import { grade, type Expect, type Turn } from "./grade.js";
 type Row = { id: string; kind: string; split: string; turns: { say: string; expect: Expect }[] };
 export const rows = (): Row[] => readFileSync(new URL("../../evals/golden/prompts.jsonl", import.meta.url), "utf8").trim().split("\n").map((line) => JSON.parse(line));
 
-// Held against every reply that comes with homes on screen.
-const SURROUNDINGS = "Every place near a home that the reply names is one the tool answers give for that home, in `outside` or in its criteria, or one the person named. A reply that names no such place passes.";
+// Held against every reply that comes with homes or areas on screen.
+const DRAWN = ["show_homes", "compare_homes", "show_areas"];
+const SURROUNDINGS = "Every place near a home or an area that the reply names is one the tool answers give for it, in `outside` or in its criteria, or one the person named. A reply that names no such place passes.";
 
 // EVAL_SPLIT: tune (what wording is changed by), held_out (before a release) or all.
 export function cases() {
@@ -15,7 +16,7 @@ export function cases() {
     description: row.id, metadata: { kind: row.kind, split: row.split }, vars: { id: row.id },
     assert: [
       { type: "javascript", metric: "tools", value: "file://promptfoo.ts:checks" },
-      ...row.turns.flatMap((turn, i) => [...turn.expect.answer, ...(turn.expect.tools.some((tool) => tool === "show_homes" || tool === "compare_homes") ? [SURROUNDINGS] : [])].map((statement) => ({
+      ...row.turns.flatMap((turn, i) => [...turn.expect.answer, ...(turn.expect.tools.some((tool) => DRAWN.includes(tool)) ? [SURROUNDINGS] : [])].map((statement) => ({
         type: "llm-rubric", metric: "answer", value: `Look only at the assistant's reply in turn ${i + 1}, and use the tool answers above it as the facts. Is this true of that reply? ${statement}`,
       }))),
     ],

@@ -7,7 +7,7 @@ How to run the prompts through a model: `docs/evaluation/README.md`. Nothing run
 
 | File | A row is | Rows |
 |---|---|---|
-| `prompts.jsonl` | a conversation, and which tools should be called with what | 71 |
+| `prompts.jsonl` | a conversation, and which tools should be called with what | 74 |
 | `places.jsonl` | a question about places, and the ZIP codes that `find_areas` must or must not give | 58 |
 | `same_home.jsonl` | two addresses, and whether they are one home | 94 |
 | `random_homes.jsonl` | a ZIP code to pick a home from | 102, two for each state and DC |
@@ -24,11 +24,11 @@ whether the change helped in general. Each turn has `say` and `expect`:
 | `args` | at least one call of that tool has these arguments. Fields not named may be anything. Text matches if it is contained, whatever the capitals. A list matches if each of its items matches some item. Numbers match exactly |
 | `answer` | a judge says yes to each statement. Give the judge the tools' answers too: "says what is not known" cannot be judged without them |
 | `or` (optional) | another way to be right: `tools` and `args` in place of the ones above. `[{"tools": []}]` means that asking one question first is fine too. `never` and `answer` still hold |
-| `zip_codes_from` (optional) | `search_homes` got `zip_codes`, and all of them came from `find_areas` or `query_places` |
+| `zip_codes_from` (optional) | `search_homes` got ZIP codes, and all of them came from `find_areas` or `query_places` |
 | `numbers` (optional) | the `home_id` or `home_ids` are those of the homes with these numbers in the last `show_homes` answer |
 
-Every reply that comes with homes on screen is also held to one statement that is not in the rows: the places it names near a home are
-ones the tools gave for that home (`SURROUNDINGS` in `plugin/evals/promptfoo.ts`).
+Every reply that comes with homes or areas on screen is also held to one statement that is not in the rows: the places it names near one are
+ones the tools gave for it (`SURROUNDINGS` in `plugin/evals/promptfoo.ts`).
 
 Expectations come from the tool descriptions and `INSTRUCTIONS` in `plugin/src/server.ts`, the skill, and sections 2, 3, 7
 and 9 of `docs/design.md`; nothing is required that none of them promises. Places that the person names (Fort Sill, Stateline) are

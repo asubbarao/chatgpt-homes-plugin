@@ -36,7 +36,7 @@ export function grade(expect: Expect, turn: Turn, before: Turn[]): Check[] {
   checks.push(...way(expect, calls));
   if (expect.zip_codes_from) {
     const offered = new Set([...before, turn].flatMap((t) => t.calls).flatMap((c) => (c.tool === "find_areas" ? c.answer?.areas : c.tool === "query_places" ? c.answer?.rows : null) ?? []).map((a: { zip_code?: string }) => a.zip_code));
-    const used = calls.filter((c) => c.tool === "search_homes").flatMap((c) => (c.args.zip_codes ?? []) as string[]), strange = used.filter((zip) => !offered.has(zip));
+    const used = calls.filter((c) => c.tool === "search_homes").flatMap((c) => [c.args.zip_codes ?? c.args.zip_code ?? []].flat() as string[]), strange = used.filter((zip) => !offered.has(zip));
     checks.push({ what: "zip_codes", pass: used.length > 0 && !strange.length, reason: !used.length ? "searched without zip_codes" : strange.length ? `${strange.join(", ")} did not come from the map` : "all from the map" });
   }
   if (expect.numbers) {
