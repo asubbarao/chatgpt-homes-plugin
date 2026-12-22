@@ -25,7 +25,7 @@ There are two kinds of question. **Engineering**: do the data, the tools and the
 | Static data | Is the map of the country whole and right? | Counts per kind and state; known cities found | `db/static/check.sql` | After each rebuild, by hand |
 | `find_areas` | Are these ZIP codes right, and the reasons true? | 51 questions with known answers; a home's own ZIP code is in the answer | `evals/golden/places.jsonl` through `plugin/test/golden.test.ts`; `plugin/test/random.mts` (live) | Every push; before release |
 | Each source | Does the parser still read the site? | Homes read against the site's own total | Made-up pages in `plugin.test.ts`; `plugin/evals/live.mts` on five searches a day; `states.mts` and `coverage.mts` for all states | Every push; every morning; by hand |
-| Merging | Is one home one row, and are two homes two? | Wrong merges and missed merges | 90 labelled pairs in `evals/golden/same_home.jsonl` through `golden.test.ts` | Every push |
+| Merging | Is one home one row, and are two homes two? | Wrong merges and missed merges | 94 labelled pairs in `evals/golden/same_home.jsonl` through `golden.test.ts` | Every push |
 | Search relevance | Are the best homes first, and none that fail a must-have? | Must-haves broken (must be 0); a known home found in the top 25 | `plugin.test.ts`; `random.mts` (live) | Every push; before release |
 | Tool contract | Do names, inputs, outputs and hints stay as ChatGPT expects? | Every tool called through a real MCP client | `contract.test.ts`, `plugin.test.ts` | Every push; the live server after each deploy |
 | Widget | Does each state draw, in light, dark and phone sizes? | Looked at in a stand-in for ChatGPT | `plugin/test/view.mts` (`npm run view`). Automatic check: to build | By hand |
