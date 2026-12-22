@@ -18,7 +18,7 @@ export class Places {
   private constructor(private readonly instance: DuckDBInstance, readonly dictionary: Column[]) {}
 
   // `ask` is the file that opens the tables, `folder` the only place it and the questions may read from.
-  static async open(ask = "db/static/ask.sql", folder = "db/static"): Promise<Places> {
+  static async open(ask = "db/static/ask.sql", folder = "db/static/data/ask"): Promise<Places> {
     const instance = await DuckDBInstance.create(":memory:", { threads: "2", memory_limit: process.env.PLACES_MEMORY ?? "768MB" });
     const dictionary = await withConnection(instance, async (db) => {
       await db.run(script(ask));
