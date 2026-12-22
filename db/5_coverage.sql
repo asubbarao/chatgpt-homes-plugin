@@ -1,0 +1,47 @@
+-- How much of what there is was read: what each site says it has against what we hold, and the addresses on the map
+-- against the home records. Nothing here is stored. Goes online for nothing.
+
+-- Each reading as it stands. Only the pages its first page speaks of count: an older, longer reading may have left more.
+CREATE OR REPLACE MACRO readings_as(p_readings) AS TABLE
+WITH pages AS (
+  SELECT t.*, detail->>'$.kind' AS kind, detail->>'$.leaves_out' AS leaves_out, s.reported, coalesce(s.pages, 1) AS page_count, s.filters
+  FROM fetch_tasks t LEFT JOIN site_totals s ON s.reading = t.area
+  WHERE list_contains(p_readings, t.area) AND starts_with(t.task, 'page|') AND t.place <= coalesce(s.pages, 1)
+), held AS (  -- a building is one listing to a site, however many units we read from it
+  SELECT p.area AS reading, count(DISTINCT l.source_url)::INTEGER AS read FROM pages p JOIN listings l ON p.task = concat('page|', l.page) GROUP BY ALL
+)
+SELECT p.area AS reading, p.source, first(p.label) AS name, first(p.kind) AS kind, first(p.leaves_out) AS leaves_out, first(p.filters) AS filters,
+       first(p.reported) AS reported, first(p.page_count) AS pages, coalesce(first(h.read), 0) AS read,
+       count(*) FILTER (state = 'done')::INTEGER AS pages_read, count(*) FILTER (state = 'failed')::INTEGER AS pages_failed,
+       count(*) FILTER (state IN ('due', 'running'))::INTEGER AS pages_loading, coalesce(bool_or(contains(p.error, 'refused')), false) AS refused,
+       pages_read >= first(p.page_count) AS complete, bool_and(p.due_again > now()) AS fresh
+FROM pages p LEFT JOIN held h ON h.reading = p.area GROUP BY p.area, p.source;
+
+-- The first pages a question needs. A site read whole and lately for this or something broader is not asked again: `covered_by`
+-- is that reading, and everything that fits the question is already among its homes.
+CREATE OR REPLACE MACRO first_pages(p_city, p_state, p_kind, p_filters) AS TABLE
+WITH asked AS MATERIALIZED (FROM site_pages(p_city, p_state, p_kind, 1, p_filters)),
+whole AS MATERIALIZED (
+  FROM readings_as((SELECT list(s.reading) FROM site_totals s WHERE s.area IN (SELECT area FROM asked)))
+  WHERE complete AND fresh AND (reported IS NULL OR read >= reported / 2)
+)
+SELECT a.source, a.name, a.url, a.leaves_out, a.filters::JSON::VARCHAR AS filters, a.area, a.reading,
+       (SELECT w.reading FROM whole w WHERE w.source = a.source AND filters_cover(filters_from(w.filters), a.filters) ORDER BY w.reading <> a.reading, w.reading LIMIT 1) AS covered_by
+FROM asked a;
+
+-- One line per site for a set of readings. Complete: every page was read, and gave about as many homes as the site says. A
+-- site may show one home on two pages and so another on none, or list lots and rooms, which are left out.
+CREATE OR REPLACE MACRO site_coverage(p_readings) AS TABLE
+SELECT * EXCLUDE (every_page) RENAME (whole AS complete) FROM (
+SELECT r.source, first(name) AS name, kind, sum(reported)::INTEGER AS reported, sum(read)::INTEGER AS read, bool_and(r.complete) AS every_page, every_page AND coalesce(sum(r.read) >= 0.9 * sum(r.reported) - 3, true) AS whole,
+       CASE WHEN whole THEN NULL WHEN every_page THEN 'every page was read, but some of what it lists came twice or is not a home' WHEN sum(pages_loading) > 0 THEN 'still loading' WHEN bool_or(refused) THEN 'the site refused'
+            WHEN sum(pages_failed) > 0 THEN concat(sum(pages_failed), ' of its pages could not be read') ELSE concat('we stop at ', first(s.pages), ' pages of one list') END AS why_not,
+       max(leaves_out) AS leaves_out, bool_and(filters = no_filters()::JSON) AS whole_city
+FROM readings_as(p_readings) r JOIN fetch_sources s USING (source) GROUP BY r.source, kind) ORDER BY kind, source;
+
+-- The addresses the map has in some ZIP codes, and the home records read for them. expected NULL: the map has no addresses
+-- there, as in some states.
+CREATE OR REPLACE MACRO record_coverage(p_zips) AS TABLE
+SELECT (SELECT nullif(sum(addresses), 0) FROM static_zips WHERE list_contains(p_zips, zip_code))::INTEGER AS expected,
+       (SELECT count(*) FROM records WHERE list_contains(p_zips, zip_code))::INTEGER AS read,
+       (SELECT count(*) FROM fetch_tasks WHERE task IN (SELECT concat('zip|', unnest(p_zips))) AND state <> 'done') = 0 AS complete;

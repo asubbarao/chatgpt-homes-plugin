@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
-import { areaShape, home, versionOf, wantsShape, type Home, type Homes } from "./homes.js";
+import { areaShape, coverageShape, home, versionOf, wantsShape, type Home, type Homes } from "./homes.js";
 
 const WIDGET_URI = "ui://homes/v1.html";
-const INSTRUCTIONS = `Finds US homes anywhere in the country: ones to rent or buy, and with looking_to any, every home on record whether or not it is on the market. Call search_homes, choose the homes that best fit, then call show_homes with their ids. When the person changes anything, call search_homes again with the full set of requirements, not only the change. Use nearby for schools, colleges, groceries, pharmacies, hospitals, libraries, parks, playgrounds, dog parks, train stations, bus stops, ferries and airports: it works for every home with a location, even when no listing mentions them. The first answer comes as soon as there are homes, while more are still loading: show those right away, passing search with the marker to show_homes, and the list on screen then fills itself in. Do not search again just to wait. Tell them what is not_known; never present it as met. Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
+const INSTRUCTIONS = `Finds US homes anywhere in the country: ones to rent or buy, and with looking_to any, every home on record whether or not it is on the market. Call search_homes, choose the homes that best fit, then call show_homes with their ids. When the person changes anything, call search_homes again with the full set of requirements, not only the change. Use nearby for schools, colleges, groceries, pharmacies, hospitals, libraries, parks, playgrounds, dog parks, train stations, bus stops, ferries and airports: it works for every home with a location, even when no listing mentions them. The first answer comes as soon as there are homes, while more are still loading: show those right away, passing search with the marker to show_homes, and the list on screen then fills itself in. Do not search again just to wait. Tell them what is not_known; never present it as met. Read coverage too: when partial is true and nothing is still loading, tell them in a sentence what is missing, and never call the list everything there is. Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const homeIds = (min: number, max: number) => z.array(z.string()).min(min).max(max).describe("home_id values from search_homes, best first.");
@@ -15,6 +15,7 @@ const loadingShape = {
   marker: z.number().describe("How far this answer has read. Pass it on in search."),
   still_loading: z.array(z.string()).describe("What is still on its way. The list drawn by show_homes adds it by itself."),
   could_not_read: z.array(z.string()).describe("Sources that failed. Their homes or facts are missing from this answer."),
+  coverage: coverageShape.describe("What each site says it has against what was read."),
 };
 // What the view needs and the model does not: which version of each home it holds.
 const versions = (homes: Home[]) => ({ versions: Object.fromEntries(homes.map((h) => [h.home_id, versionOf(h)])) });
@@ -59,10 +60,11 @@ export function createServer(homes: Homes): McpServer {
     const found = result.homes_in_area === 0
       ? `No homes ${asked_for} found in ${place}${looking_to === "any" ? "" : ". Try looking_to any to see every home on record there"}.`
       : result.total_matches === 0
-        ? `None of the ${result.homes_in_area} places in ${place} fit everything. if_you_drop lists how many fit without each requirement.`
-        : `${result.total_matches} of ${result.homes_in_area} places in ${place} fit. Returned the best ${result.homes.length}. A home with a price range is a whole building: say the price depends on the unit. A not_listed home is not on the market as far as we know.`;
+        ? `None of the ${result.homes_in_area} places read in ${place} fit everything${result.still_loading.length ? " so far" : ""}. if_you_drop lists how many of them fit without each requirement. The sites were asked only for homes that can fit, so there are more without it: search again to see them.`
+        : `${result.total_matches} of the ${result.homes_in_area} places read in ${place} fit. Returned the best ${result.homes.length}. A home with a price range is a whole building: say the price depends on the unit. A not_listed home is not on the market as far as we know.`;
     const text = [found,
       result.still_loading.length ? `Still loading: ${result.still_loading.join("; ")}. Pass search with marker ${result.marker} to show_homes and the list adds them as they arrive.` : "",
+      result.still_loading.length ? `So far ${result.coverage.summary}` : result.coverage.partial ? `This is not everything there is, so tell the person: ${result.coverage.summary}` : result.coverage.summary,
       result.could_not_read.length ? `Could not read: ${result.could_not_read.join("; ")}.` : "",
       "Home records: RealEstateDataset.com, CC BY-NC 4.0.",
       asked.nearby?.length ? "Nearby places: © OpenStreetMap contributors, Overture Maps Foundation, and US public data." : ""].filter(Boolean).join(" ");

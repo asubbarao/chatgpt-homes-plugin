@@ -19,3 +19,7 @@ CREATE OR REPLACE MACRO building_key(street) AS street_key(regexp_replace(street
 -- 'St. Louis' and 'Saint Louis' are both 'st louis'; 'New York City' and 'New York (Manhattan)' are 'new york', 'Montclair Twp.' is 'montclair'.
 CREATE OR REPLACE MACRO city_key(name) AS regexp_replace(regexp_replace(regexp_replace(trim(regexp_replace(regexp_replace(lower(name), '[.'']', '', 'g'), '\s+', ' ', 'g')),
   '( twp| \(.*\))$', ''), '^saint ', 'st '), '^new york city$', 'new york');
+
+-- The same names as sites write them in an address: 'st-louis' and 'mo'.
+CREATE OR REPLACE MACRO city_slug(name) AS trim(regexp_replace(city_key(name), '[^a-z0-9]+', '-', 'g'), '-');
+CREATE OR REPLACE MACRO state_slug(name) AS regexp_replace(lower(name), '[^a-z]', '', 'g');

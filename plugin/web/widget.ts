@@ -143,10 +143,10 @@ async function fillIn() {
       order = update.order;
       draw();
       status.textContent = done
-        ? `${number(update.total_matches)} homes fit.${update.could_not_read.length ? ` Could not read ${update.could_not_read.join(", ")}.` : ""}`
+        ? `${number(update.total_matches)} homes fit.${update.could_not_read.length ? ` Could not read ${update.could_not_read.join(", ")}.` : ""}${update.coverage.partial ? ` Not everything: ${update.coverage.summary}` : ""}`
         : `${number(update.total_matches)} homes fit so far. Still loading ${update.still_loading.join(", ")}…`;
       if (done && changed) await app.updateModelContext({ content: [{ type: "text", text: [
-        `The list on screen has finished loading: ${update.total_matches} homes fit. On screen now, best first:`,
+        `The list on screen has finished loading: ${update.total_matches} homes fit. ${update.coverage.partial ? `This is not everything there is, so tell the person: ${update.coverage.summary}` : update.coverage.summary} On screen now, best first:`,
         ...order.flatMap((id) => held.get(id) ?? []).map(({ home: h }) => `${h.home_id}: ${street(h)}, ${price(h)}`)].join("\n") }] });
     }
   } catch { if (open) status.textContent = "The rest could not be loaded here. Ask ChatGPT to search again for more."; }

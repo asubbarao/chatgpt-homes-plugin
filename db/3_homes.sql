@@ -10,23 +10,24 @@ CREATE OR REPLACE MACRO geocode_key(address, city, state, zip_code) AS lower(con
 -- One area's listings, the newest reading of each, placed on the map where its site did not say. An area is a ZIP code
 -- if there is one, else a city. A page is read again after a day, so a listing older than two is no longer shown.
 CREATE OR REPLACE MACRO listings_in(p_city, p_state, p_zip) AS TABLE
-SELECT l.* EXCLUDE (page) REPLACE (coalesce(l.zip_code, g.zip_code) AS zip_code, coalesce(l.latitude, g.latitude) AS latitude, coalesce(l.longitude, g.longitude) AS longitude,
+SELECT l.* EXCLUDE (page, facts) REPLACE (coalesce(l.zip_code, g.zip_code) AS zip_code, coalesce(l.latitude, g.latitude) AS latitude, coalesce(l.longitude, g.longitude) AS longitude,
          -- a $1 house is a site's way of not naming a price, and one for $2,100 is a rental filed as a sale
          CASE WHEN price_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_usd END AS price_usd, CASE WHEN price_max_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_max_usd END AS price_max_usd),
-       CASE WHEN address IS NULL OR coalesce(l.zip_code, g.zip_code) IS NULL THEN home_id ELSE concat(street_key(address), '|', coalesce(l.zip_code, g.zip_code)) END AS address_key
+       CASE WHEN address IS NULL OR coalesce(l.zip_code, g.zip_code) IS NULL THEN split_part(home_id, '#', 1) ELSE concat(street_key(address), '|', coalesce(l.zip_code, g.zip_code)) END AS address_key
 FROM listings l LEFT JOIN geocodes g ON l.address IS NOT NULL AND g.asked = geocode_key(l.address, l.city, l.state, l.zip_code)
 WHERE l.state = upper(p_state) AND l.fetched_at > now() - INTERVAL 2 DAYS
   AND CASE WHEN p_zip IS NULL THEN city_key(l.city) = city_key(p_city) ELSE coalesce(l.zip_code, g.zip_code) = p_zip END
-QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY l.fetched_at DESC, g.latitude NULLS LAST) = 1;
+QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY l.fetched_at DESC, g.latitude NULLS LAST, l.page) = 1;
 
 -- One area's homes on the market, one row per listing. Listings that are the same place on different sites share a
 -- place_id and each other's facts; what is still missing comes from the home's public record.
 -- Price is always a listing's own. A size or bath count borrowed from the building is a range.
 CREATE OR REPLACE MACRO listed_in(p_city, p_state, p_zip) AS TABLE
 WITH RECURSIVE l AS MATERIALIZED (FROM listings_in(p_city, p_state, p_zip)), spots AS (
-  SELECT address_key, any_value(zip_code) AS zip_code, avg(latitude) AS latitude, avg(longitude) AS longitude,
+  SELECT address_key, min(zip_code) AS zip_code,  -- min, not any_value: the same rows must always give the same places
+         avg(latitude) AS latitude, avg(longitude) AS longitude,
          regexp_replace(address_key, '[^0-9]+', ' ', 'g') AS numbers,
-         regexp_replace(regexp_replace(lower(any_value(building_name)), '\b(the|apartments?|apartment homes|at)\b', '', 'g'), '[^a-z0-9]', '', 'g') AS name_key
+         regexp_replace(regexp_replace(lower(min(building_name)), '\b(the|apartments?|apartment homes|at)\b', '', 'g'), '[^a-z0-9]', '', 'g') AS name_key
   FROM l GROUP BY address_key
 ), same AS (
   -- Same ZIP code, and either the same building name, or the same numbers in the address at the same spot
@@ -44,21 +45,23 @@ WITH RECURSIVE l AS MATERIALIZED (FROM listings_in(p_city, p_state, p_zip)), spo
 placed AS (SELECT l.*, place_id, concat(building_key(address), '|', zip_code) AS building FROM l JOIN roots USING (address_key)),
 places AS (  -- the union of what every site says about a place
   SELECT place_id, avg(latitude) AS latitude, avg(longitude) AS longitude,
-         any_value(building_name) AS building_name, any_value(property_type) AS property_type, any_value(photo_url) AS photo_url, any_value(year_built) AS year_built,
+         min(building_name) AS building_name, min(property_type) AS property_type, first(photo_url ORDER BY home_id) FILTER (photo_url IS NOT NULL) AS photo_url, min(year_built) AS year_built,
          min(bathrooms) AS bathrooms, max(coalesce(bathrooms_max, bathrooms)) AS bathrooms_max, min(sqft) AS sqft, max(coalesce(sqft_max, sqft)) AS sqft_max,
          coalesce(flatten(list(features) FILTER (features IS NOT NULL)), []) AS features
   FROM placed GROUP BY place_id
 ), sites AS (
   SELECT place_id, list({'source': source, 'url': source_url, 'price_usd': price_usd, 'price_max_usd': price_max_usd, 'as_of': as_of} ORDER BY source) AS listed_on
-  FROM (SELECT place_id, source, first(source_url ORDER BY price_usd NULLS LAST) AS source_url, min(price_usd) AS price_usd,
+  FROM (SELECT place_id, source, first(source_url ORDER BY price_usd NULLS LAST, source_url) AS source_url, min(price_usd) AS price_usd,
                max(coalesce(price_max_usd, price_usd)) AS price_max_usd, strftime(max(fetched_at), '%Y-%m-%d') AS as_of
         FROM placed GROUP BY place_id, source)
   GROUP BY place_id
+), around_here AS MATERIALIZED (  -- the records of these ZIP codes; asked for by ZIP code, the scan skips the rest of the country
+  FROM records WHERE zip_code IN (SELECT DISTINCT zip_code FROM l)
 ), record AS (  -- one home's own record
-  SELECT DISTINCT ON (address_key) * FROM records WHERE address_key IN (SELECT address_key FROM l)
+  SELECT DISTINCT ON (address_key) * FROM around_here WHERE address_key IN (SELECT address_key FROM l) ORDER BY address_key, record_id
 ), buildings AS (  -- what the records of a building's other homes agree on
   SELECT building, mode(property_type) AS property_type, mode(year_built) AS year_built, avg(latitude) AS latitude, avg(longitude) AS longitude
-  FROM records WHERE building IN (SELECT building FROM placed) GROUP BY building
+  FROM around_here WHERE building IN (SELECT building FROM placed) GROUP BY building
 )
 -- A record describes one home, so it fills a one-home listing fully and a whole-building listing only
 -- with what is true of the building.
@@ -96,15 +99,17 @@ FROM records WHERE state = upper(p_state) AND CASE WHEN p_zip IS NULL THEN city_
 CREATE OR REPLACE MACRO homes_near(p_city, p_state, p_zip, p_kinds, p_ids) AS TABLE
 WITH area AS MATERIALIZED (
   SELECT *, map_square(latitude, longitude) AS square FROM homes_in(p_city, p_state, p_zip) WHERE p_ids IS NULL OR list_contains(p_ids, home_id)
-), squares AS (  -- homes within about 100 metres of each other share an answer
+), squares AS (  -- homes within about 100 metres of each other share the search for the nearest place
   SELECT square, avg(latitude) AS lat, avg(longitude) AS lon FROM area
   WHERE len(p_kinds) > 0 AND latitude IS NOT NULL GROUP BY square
 ), nearest AS (
-  SELECT square, t.kind, arg_min(t.name, miles_between(lat, lon, t.latitude, t.longitude)) AS name, round(min(miles_between(lat, lon, t.latitude, t.longitude)), 1) AS miles
+  SELECT square, t.kind, arg_min({'name': t.name, 'lat': t.latitude, 'lon': t.longitude}, miles_between(lat, lon, t.latitude, t.longitude)) AS spot, min(miles_between(lat, lon, t.latitude, t.longitude)) AS miles
   FROM (SELECT square, lat, lon, tile_x(lon) + dx AS x, tile_y(lat) + dy AS y FROM squares, around) s JOIN static_points t USING (x, y)
   WHERE list_contains(p_kinds, t.kind) GROUP BY square, t.kind HAVING miles <= 5
-), nearby AS (SELECT square, list({'kind': kind, 'name': name, 'miles': miles} ORDER BY kind) AS nearby FROM nearest GROUP BY square)
-SELECT area.* EXCLUDE (square), coalesce(nearby, []) AS nearby, squares.square IS NOT NULL AS map_known
+), nearby AS (SELECT square, list({'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind) AS spots FROM nearest GROUP BY square)
+SELECT area.* EXCLUDE (square),  -- the distance is each home's own, not its square's: "within half a mile" is held to
+       coalesce(list_transform(spots, lambda s: {'kind': s.kind, 'name': s.name, 'miles': round(miles_between(latitude, longitude, s.lat, s.lon), 2)}), []) AS nearby,
+       squares.square IS NOT NULL AS map_known
 FROM area LEFT JOIN squares USING (square) LEFT JOIN nearby USING (square);
 
 -- Where to look for homes named by id: their ZIP code, or their city if the site gives no ZIP code.

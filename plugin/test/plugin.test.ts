@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -199,6 +199,29 @@ test("a price of $1 is no price", async () => {
   expect(found).toMatchObject({ price_usd: null, criteria: [{ result: "not_known" }] });
 });
 
+test("a home just over the distance is not counted as within it", async () => {
+  // Homes that are neighbours share one lookup, but each is measured from where it is: the school is at 29.9942.
+  const load = new Homes(await database());
+  await load.query("CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(29.9942) AS y, 'school' AS kind, 'Test School' AS name, 29.9942 AS latitude, -97.0 AS longitude");
+  await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, home_id, 's' AS source, 'https://s' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level,
+    address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, latitude, -97.0 AS longitude FROM (VALUES ('s:1', '1 Test St', 30.0014), ('s:2', '2 Test St', 30.0006)) t(home_id, address, latitude)`);
+  const found = await load.byIds(["s:1", "s:2"], { nearby: [{ kind: "school", max_miles: 0.45 }] });
+  expect(found.map((h) => [h.criteria[0]!.result, h.nearby.find((n) => n.kind === "school")!.miles])).toEqual([["missed", 0.5], ["met", 0.44]]);
+});
+
+test("a site taken off the list is forgotten at the next start, with its listings and what was still to be asked of it", async () => {
+  const instance = await database(), old = new Homes(instance);
+  await old.query("INSERT INTO fetch_sources BY NAME SELECT 'gone' AS source, 8 AS at_once, INTERVAL 1 DAY AS fresh_for, INTERVAL 1 DAY AS retry_after_failure");
+  for (const source of ["gone", "xome"]) {
+    await old.query(`INSERT INTO fetch_tasks BY NAME SELECT 'page|https://${source}' AS task, '${source}' AS source, 'x' AS label, '{}' AS detail, 1 AS place, 'running' AS state, now() AS asked_at`);
+    await old.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${source}:1' AS home_id, '${source}' AS source, 'https://s' AS source_url, now() AS fetched_at`);
+  }
+  await withConnection(instance, async (db) => { for (const file of ["0_control", "2_landed"]) await db.run(readFileSync(`../db/${file}.sql`, "utf8")); });
+  expect(await old.query("FROM tasks_to_start")).toEqual([{ task: "page|https://xome" }]);
+  expect(await old.query("SELECT source FROM listings")).toEqual([{ source: "xome" }]);
+  expect(await old.query("SELECT source FROM fetch_sources WHERE source = 'gone'")).toEqual([]);
+});
+
 test("a refusal holds as long as the site says, else a day", () => {
   const now = new Date("2026-12-21T12:00:00Z");
   expect(refusedUntil("120", now).toISOString()).toBe("2026-12-21T12:02:00.000Z");
@@ -236,4 +259,53 @@ test("what is near a home is measured against the map that ships with the plugin
   const [{ states }] = await load.query(`SELECT list_sort(list_distinct(list(state))) AS states FROM static_points
     WHERE kind = 'school' AND (x, y) IN (SELECT (tile_x(-94.0440) + dx, tile_y(33.4251) + dy) FROM around) AND static_miles(33.4251, -94.0440, latitude, longitude) <= 2`) as [{ states: string[] }];
   expect(states).toEqual(["AR", "TX"]);
+});
+
+test("each site is asked for what it can filter on, and asked again gives the same address", async () => {
+  const asked = async (kind: string, filters: object) => (await homes.query("SELECT source, url, filters::JSON::VARCHAR AS filters FROM site_pages('Saint Louis', 'mo', ?::VARCHAR, 1, filters_from(?::JSON))", [kind, JSON.stringify(filters)]));
+  const urls = async (kind: string, filters: object) => (await asked(kind, filters)).map((a) => a.url);
+  expect(await urls("rent", {})).toEqual(["https://www.apartmentlist.com/mo/st-louis", "https://www.rentable.co/st-louis-mo"]);
+  expect(await urls("rent", { min_bedrooms: 3, max_price: 2000 })).toEqual(["https://www.apartmentlist.com/mo/st-louis?beds=3&price_max=2000",
+    "https://www.rentable.co/st-louis-mo/3-bedroom-apartments-for-rent", "https://www.rentable.co/st-louis-mo/4-bedroom-apartments-for-rent"]);
+  expect(await urls("rent", { zip_code: "63101", min_bedrooms: 2 })).toEqual(["https://www.apartmentlist.com/mo/st-louis?beds=2,3", "https://www.rentable.co/st-louis-mo/zip-codes/63101"]);
+  expect(await urls("sale", { zip_code: "63101", min_bedrooms: 3, max_price: 400000, property_types: ["single-family"] })).toEqual([
+    "https://www.xome.com/realestate/mo/st-louis/63101?house&status=for-sale&price_max=400000&beds=3",
+    "https://www.coldwellbanker.com/zip/mo/63101?propertyType=SFR&status=ACTIVE,COMING_SOON&maxPrice=400000&minBedrooms=3", "https://fsbo.com/search/list/st-louis-mo"]);
+  // The later pages of a reading are asked with the reading's own filters, so those must lead back to the same reading.
+  for (const [kind, filters] of [["rent", { min_bedrooms: 2, max_price: 900 }], ["sale", { min_bedrooms: 7, property_types: ["townhouse"], min_price: 5 }]] as const) for (const one of await asked(kind, filters))
+    expect((await asked(kind, JSON.parse(one.filters))).filter((again) => again.source === one.source)).toEqual([one]);
+});
+
+test("a field nobody has seen before lands in facts and reads back; who sells the home and how to reach them does not", async () => {
+  const folder = mkdtempSync(`${tmpdir()}/facts-`), file = `${folder}/one.parquet`, instance = await database(), load = new Homes(instance);
+  const home = { listingMasterId: "M1", propertyAddress: "8 Test St, Testville, TX 00001", price: "$350,000", beds: 3, baths: 2, propertyTypeValue: "Single Family", propertyDetailsRoutePath: "/tx/testville/8-test-st",
+    solarPanels: { count: 12, "made.by": "Test Sun" }, "ev-charger": null, listingAgentName: "Pat Made-Up", office: { brokerPhone: "919-555-0100", floor: 2 }, contacts: [{ email: "pat@example.com" }],
+    note: "Call 919-555-0100 or (919) 555-0100 or (919)555-0100 or write to pat@example.com about lot 12-345-6789" };
+  const body = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { propertiesData: { properties: [home] } } } })}</script>`;
+  await load.query(`COPY (SELECT 'https://www.coldwellbanker.com/city/tx/testville' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [body]);
+  await load.query(`INSERT INTO listings BY NAME SELECT *, 'p' AS page FROM page_homes('coldwellbanker', '${file}')`);
+  expect(await load.query("SELECT price_usd, bedrooms, facts.solarPanels.count::INTEGER AS panels, typeof(facts) AS type FROM listings")).toEqual([{ price_usd: 350000, bedrooms: 3, panels: 12, type: "VARIANT" }]);
+  const { listingAgentName, contacts, ...kept } = home;
+  const [{ facts }] = await load.query("SELECT facts::JSON::VARCHAR AS facts FROM listings") as [{ facts: string }];
+  expect(JSON.parse(facts)).toEqual({ ...kept, office: { floor: 2 }, note: "Call  or  or  or write to  about lot 12-345-6789" });
+  // It stays in the database: an answer has neither the column nor anything only it knows.
+  const answer = JSON.stringify([await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, {}, 10), await load.byIds(["coldwellbanker:M1"])]);
+  expect(answer).toContain("8 Test St");
+  expect(answer).not.toMatch(/facts"|solarPanels|Test Sun/);
+});
+
+test("the unions give a page's own site's homes and numbers, and read the page for no other", async () => {
+  const folder = mkdtempSync(`${tmpdir()}/pages-`), file = `${folder}/one.parquet`;
+  const card = `<div>1 - 1 of 1,234 Results</div><div id="serp-item-property-id-77"><div class="property-name "> <a href="/testville-tx/test-house">Test House</a></div>
+    <div class="property-address">7 Test St Testville, TX</div><div class="rent-range-item"> $950 </div><svg></svg> </span> 2 BR </div>`;
+  await homes.query(`COPY (SELECT 'https://www.rentable.co/testville-tx' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, '${card}' AS body) TO '${file}'`);
+  expect(await homes.query(`FROM page_facts('rentable', '${file}')`)).toEqual([{ pages: 42, total: 1234 }]);
+  const columns = "home_id, source_url, bedrooms, price_usd";
+  const found = await homes.query(`SELECT ${columns} FROM page_homes('rentable', '${file}')`);
+  expect(found).toEqual([{ home_id: "rentable:77", source_url: "https://www.rentable.co/testville-tx/test-house", bedrooms: 2, price_usd: 950 }]);
+  expect(found).toEqual(await homes.query(`SELECT ${columns} FROM rentable_homes('${file}')`));
+  for (const source of ["apartmentlist", "rentable", "xome", "coldwellbanker", "fsbo"]) {
+    const scans = async (from: string) => JSON.stringify(await homes.query(`EXPLAIN FROM ${from}`)).match(/PARQUET/g)?.length;
+    expect(await scans(`page_homes('${source}', '${file}')`)).toBe(await scans(`${source}_homes('${file}')`));
+  }
 });

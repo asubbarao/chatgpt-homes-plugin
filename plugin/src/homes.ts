@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { DuckDBInstance, type DuckDBValue } from "@duckdb/node-api";
 import { z } from "zod";
 import { liveRunner } from "./fetch.js";
-import { plan, type Area, type Plan } from "./plan.js";
+import { plan, zipTasks, type Area, type Filters, type Plan } from "./plan.js";
 import { reader, withConnection, type Runner } from "./runner.js";
 
 // What people ask for, and how listing sites word it. Sites use hundreds of phrasings for the same thing.
@@ -156,6 +156,19 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
   return found;
 }
 
+// What a listing site may be asked for: requirements only, never a preference. A budget for renting or buying says nothing
+// about the other, so with looking_to any no price is sent.
+export function filtersFor(where: Area, { must_have: must }: Wants): Filters {
+  const priced = where.looking_to !== "any";
+  return {
+    zip_code: where.zip_code,
+    min_price: priced && must?.min_price_usd !== undefined ? Math.floor(must.min_price_usd) : undefined,
+    max_price: priced && must?.max_price_usd !== undefined ? Math.ceil(must.max_price_usd) : undefined,
+    min_bedrooms: must?.min_bedrooms ? Math.ceil(must.min_bedrooms) : undefined,
+    property_types: must?.property_types?.length ? must.property_types : undefined,
+  };
+}
+
 const MILES = "miles_between(latitude, longitude, ?::DOUBLE, ?::DOUBLE)";
 
 function criteriaFor(asked: Wants): Criterion[] {
@@ -204,14 +217,49 @@ function detail(criterion: Criterion, row: Record<string, any>): string | null {
   return nearest ? `${nearest.name ?? "unnamed"}, ${nearest.miles} mi` : null;
 }
 
-export type Loading = { marker: number; still_loading: string[]; could_not_read: string[]; done: boolean };
-export type SearchResult = Omit<Loading, "done"> & {
+// How much of what there is this answer has read.
+export const coverageShape = z.object({
+  sites: z.array(z.object({
+    name: z.string(), kind: z.enum(["rent", "sale"]),
+    reported: z.number().nullable().describe("Listings the site itself says match, by the requirements it can filter on. Null: it does not say."),
+    read: z.number(), complete: z.boolean().describe("Every page was read, and they held about as many homes as the site says."),
+    why_not: z.string().nullable(), leaves_out: z.string().nullable().describe("Homes that could fit but that this site was not asked for."),
+  })),
+  records: z.object({ expected: z.number().nullable(), read: z.number(), complete: z.boolean() }).nullable().describe("Home records read, against the addresses the map has in the same ZIP codes."),
+  looks_wrong: z.array(z.string()).describe("Numbers that cannot be right, so part of this answer is probably missing."),
+  partial: z.boolean().describe("True: this is not everything there is. Tell the person."),
+  summary: z.string(),
+});
+export type Coverage = z.infer<typeof coverageShape>;
+type Site = Coverage["sites"][number] & { whole_city: boolean };
+
+const count = (n: number) => n.toLocaleString("en-US");
+// Judged only once nothing more is coming: until then every number is low.
+export function judge(sites: Site[], records: Coverage["records"], addresses: number, city: string, done: boolean): Coverage {
+  const looks_wrong: string[] = [], read = sites.reduce((sum, s) => sum + s.read, 0);
+  if (done) {
+    for (const s of sites) if (s.why_not?.startsWith("every page") && s.reported! >= 10 && s.read < s.reported! / 2) looks_wrong.push(`${s.name} says ${count(s.reported!)} homes and every page was read, but only ${count(s.read)} were on them`);
+    if (records?.complete && records.expected !== null && records.expected >= 200 && records.read < records.expected / 4) looks_wrong.push(`only ${count(records.read)} home records were found for about ${count(records.expected)} addresses`);
+    if (sites.length && sites.every((s) => s.whole_city) && addresses >= 20_000 && read < addresses / 10_000) looks_wrong.push(`only ${count(read)} listings were found in ${city}, which has about ${count(addresses)} addresses`);
+  }
+  const short = sites.filter((s) => !s.complete);
+  const say = (s: Site) => `${s.name} ${s.reported === null ? "did not say how many homes match" : `says ${count(s.reported)} homes ${s.kind === "rent" ? "to rent" : "for sale"} match`} and ${count(s.read)} ${s.read === 1 ? "was" : "were"} read (${s.why_not})`;
+  const parts = [...short.map(say), ...(records && !records.complete ? [done ? "home records of some ZIP codes could not be read" : "home records are still loading"] : []),
+    ...sites.filter((s) => s.leaves_out).map((s) => `${s.name} was not asked for ${s.leaves_out}`), ...looks_wrong.map((why) => `something looks wrong: ${why}`)];
+  return {
+    sites: sites.map(({ whole_city: _, ...s }) => s), records, looks_wrong, partial: parts.length > 0,
+    summary: parts.length ? `${parts.join("; ")}.` : "Everything the sites list for this was read.",
+  };
+}
+
+export type Loading = { marker: number; still_loading: string[]; could_not_read: string[]; coverage: Coverage; done: boolean; first_round: boolean };
+export type SearchResult = Omit<Loading, "done" | "first_round"> & {
   homes: Home[];
   total_matches: number;
   homes_in_area: number;
   if_you_drop: { ask: string; homes: number }[];
 };
-export type Update = Loading & {
+export type Update = Omit<Loading, "first_round"> & {
   homes: Home[];    // the ones that are new or changed
   order: string[];  // every home to show now, best first
   total_matches: number;
@@ -276,44 +324,68 @@ export class Homes {
     };
   }
 
-  // How the question's tasks stand.
-  private async look({ tasks, areas }: Plan): Promise<Loading> {
-    const mine = await this.runner!.rows<{ label: string; source: string; state: string; n: number; landed: string | null }>(
-      `SELECT label, source, CASE WHEN state IN ('due', 'running') THEN 'loading' ELSE state END AS state, count(*)::INTEGER AS n, max(landed) AS landed
+  // How the question's tasks stand, and how much of what there is they have brought.
+  private async look(where: Area, { readings, zips, named }: Plan, addresses: number): Promise<Loading> {
+    const rows = this.runner!.rows, ids = JSON.stringify(readings);
+    const mine = await rows<{ label: string; source: string; state: string; n: number; landed: string | null; first_round: boolean }>(
+      `SELECT label, source, CASE WHEN state IN ('due', 'running') THEN 'loading' ELSE state END AS state, count(*)::INTEGER AS n, max(landed) AS landed, bool_or(area IS NOT NULL AND place <= 1) AS first_round
        FROM fetch_tasks WHERE list_contains(?::JSON::VARCHAR[], area) OR task IN (SELECT unnest(?::JSON::VARCHAR[])) GROUP BY ALL ORDER BY min(place), label`,
-      [JSON.stringify(areas), JSON.stringify(tasks.map((t) => t.task))]);
+      [ids, JSON.stringify([...named])]);
+    const [sites, [records]] = await Promise.all([
+      rows<Site>("SELECT * EXCLUDE (source) FROM site_coverage(?::JSON::VARCHAR[])", [ids]),
+      zips.length ? rows<NonNullable<Coverage["records"]>>("FROM record_coverage(?::JSON::VARCHAR[])", [JSON.stringify(zips)]) : [],
+    ]);
     const say = (state: string) => mine.filter((t) => t.state === state).map((t) =>
       t.source === "realestatedataset" ? `home records for ${t.n} ZIP code${t.n === 1 ? "" : "s"}` : t.source === "census" ? t.label : `${t.label} (${t.n} page${t.n === 1 ? "" : "s"})`);
-    return { marker: Math.max(0, ...mine.map((t) => Number(t.landed ?? 0))), still_loading: say("loading"), could_not_read: say("failed"), done: !mine.some((t) => t.state === "loading") };
+    const loading = mine.filter((t) => t.state === "loading"), done = !loading.length;
+    return {
+      marker: Math.max(0, ...mine.map((t) => Number(t.landed ?? 0))), still_loading: say("loading"), could_not_read: say("failed"), done,
+      first_round: !loading.some((t) => t.first_round), coverage: judge(sites, records ?? null, addresses, where.city, done),
+    };
   }
 
   // Asks for everything the question needs, then reads again each time some of it lands, until `enough` says so.
   private async follow<T>(where: Area, asked: Wants, enough: (loading: Loading) => Promise<T | undefined>, signal?: AbortSignal): Promise<T> {
-    if (!this.runner) return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true }))!;
-    const planned = await plan(this.runner.rows, where);
-    await this.runner.ask(planned.tasks);
+    if (!this.runner) return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, coverage: judge([], null, 0, where.city, true) }))!;
+    const { rows, ask } = this.runner, planned = await plan(rows, where, filtersFor(where, asked));
+    const [city] = await rows<{ addresses: number }>("SELECT coalesce(sum(addresses), 0)::INTEGER AS addresses FROM static_zips WHERE zip_code IN (FROM zips_of(?::VARCHAR, ?::VARCHAR))", [where.city, where.state]);
+    await ask(planned.tasks);
     for (;;) {
       const landing = this.runner.next(planned.mine, signal); // listens before looking, so nothing lands unheard in between
       try {
-        const answer = await enough(await this.look(planned));
+        if (where.looking_to !== "any") await this.askRecords(where, planned);
+        const answer = await enough(await this.look(where, planned, city!.addresses));
         if (answer !== undefined) return answer;
         await landing.heard;
       } finally { landing.stop(); }
     }
   }
 
-  // Answers as soon as there is a home to show in the area, or when nothing more is coming.
+  // The home records of each ZIP code where a listing has landed since last time.
+  private async askRecords(where: Area, { zips, named }: Plan) {
+    const found = await this.runner!.rows<{ zip_code: string }>("SELECT zip_code FROM listings_in(?::VARCHAR, ?::VARCHAR, ?::VARCHAR) WHERE status = ? AND zip_code IS NOT NULL AND NOT list_contains(?::JSON::VARCHAR[], zip_code) GROUP BY zip_code ORDER BY count(*) DESC, zip_code",
+      [where.city, where.state, where.zip_code ?? null, where.looking_to === "rent" ? "for_rent" : "for_sale", JSON.stringify(zips)]);
+    const tasks = zipTasks(found.map((row) => row.zip_code));
+    zips.push(...found.map((row) => row.zip_code));
+    for (const { task } of tasks) named.add(task);
+    await this.runner!.ask(tasks);
+  }
+
+  // Answers as soon as there is a home that fits, and one we can place if they asked what is near it; or when every site
+  // has answered once and none has one; or when nothing more is coming.
   search(where: Area, asked: Wants, limit: number, { signal, heard }: { signal?: AbortSignal; heard?: (loading: Loading) => void } = {}): Promise<SearchResult> {
-    return this.follow(where, asked, async ({ done, ...loading }) => {
-      heard?.({ done, ...loading });
-      const found = await this.rank(where, asked, limit);
-      return found.homes_in_area > 0 || done ? { ...found, ...loading } : undefined;
+    const placed = asked.near !== undefined || (asked.nearby ?? []).length > 0;
+    return this.follow(where, asked, async (loading) => {
+      heard?.(loading);
+      const { done, first_round, ...rest } = loading, found = await this.rank(where, asked, limit);
+      const enough = found.homes.some((h) => !placed || h.latitude !== null) || (first_round && found.homes_in_area > 0) || done;
+      return enough ? { ...found, ...rest } : undefined;
     }, signal);
   }
 
   // What a list on screen is missing: answers at the next landing after `marker`. `shown` maps each home on screen to its version.
   updates(where: Area, asked: Wants, limit: number, marker: number, shown: Record<string, string>, signal?: AbortSignal): Promise<Update> {
-    return this.follow(where, asked, async (loading) => {
+    return this.follow(where, asked, async ({ first_round: _, ...loading }) => {
       if (loading.marker <= marker && !loading.done) return undefined;
       const { homes, total_matches } = await this.rank(where, asked, limit, Object.keys(shown));
       return { ...loading, total_matches, order: homes.map((h) => h.home_id), homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
