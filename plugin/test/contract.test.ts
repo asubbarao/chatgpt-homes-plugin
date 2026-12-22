@@ -1,8 +1,7 @@
 // What ChatGPT relies on: the tools, the page they draw and the package that names them. Asks the server in this folder, or
 // with MCP_URL a running one, which is how CI checks a deploy: the page it serves must be the one built from this commit.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Homes } from "../src/homes.js";
 import { createServer } from "../src/server.js";

@@ -1,9 +1,7 @@
 // What the server says about itself: one JSON line per event on standard output, which the host keeps. The fields, and what
 // must never be among them (what was asked, addresses, home ids), are in docs/evaluation/telemetry.md. Nothing reads these
 // lines to decide anything.
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage, McpServer, RequestId, Transport } from "@modelcontextprotocol/server";
 
 export type Event = Record<string, string | number | boolean | string[] | null | undefined>;
 type Severity = "INFO" | "WARN" | "ERROR";
@@ -24,7 +22,7 @@ export function reason(error: unknown): string {
 export function noteThrows(server: McpServer, threw: (request: RequestId, error: unknown) => void) {
   const register = server.registerTool.bind(server) as (name: string, config: object, handler: (...given: any[]) => unknown) => unknown;
   server.registerTool = ((name: string, config: object, handler: (...given: any[]) => unknown) => register(name, config, async (...given: any[]) => {
-    try { return await handler(...given); } catch (error) { threw(given.at(-1).requestId, error); throw error; }
+    try { return await handler(...given); } catch (error) { threw(given.at(-1).mcpReq.id, error); throw error; }
   })) as typeof server.registerTool;
 }
 
@@ -58,8 +56,8 @@ export function watch(body: unknown, transport: Transport, client: string | unde
     const how = outcome ?? (!failed ? "ok" : broke ? "exception" : "tool_error");
     log("mcp.tool_call", {
       ...about, "gen_ai.tool.name": short(asked.params?.name), outcome: how,
-      // The SDK's own refusals, such as input that does not match the schema, carry a code; ours are _OTHER.
-      "error.type": how === "exception" ? kindOf(threw.get(id)) : how === "tool_error" ? (/^MCP error (-\d+)/.exec(result?.content?.[0]?.text ?? "")?.[1] ?? "_OTHER") : undefined,
+      // The SDK's own refusals, such as input that does not match the schema, are the code they stand for; ours are _OTHER.
+      "error.type": how === "exception" ? kindOf(threw.get(id)) : how === "tool_error" ? (result?.content?.[0]?.text?.startsWith("Input validation error") ? "-32602" : "_OTHER") : undefined,
       "homes.asked": Object.keys(asked.params?.arguments ?? {}).filter((field) => /^[a-z_]{1,30}$/.test(field)),
       ...(how === "ok" ? numbers(result?.structuredContent) : {}),
     }, how === "exception" ? "ERROR" : how === "tool_error" ? "WARN" : "INFO");

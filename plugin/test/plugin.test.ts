@@ -2,14 +2,14 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { z } from "zod";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Homes, type Home, type SearchResult, type Wants, wantsShape, without } from "../src/homes.js";
 import { boxOf } from "../src/places.js";
 import { refusedUntil, zip } from "../src/fetch.js";
 import { withConnection } from "../src/runner.js";
 import * as words from "../src/words.js";
 import { createServer } from "../src/server.js";
+import { covered, kept } from "../web/host.js";
 import { similar } from "../web/like.js";
 import { database } from "./database.js";
 
@@ -187,6 +187,20 @@ test("every tool declares all three hints, and only show and compare draw the wi
   expect(uri).toMatch(/^ui:\/\/homes\/[0-9a-f]{12}\.html$/);
   const { contents: [old] } = await client.readResource({ uri: "ui://homes/v2.html" });
   expect(old).toEqual({ ...contents[0], uri: "ui://homes/v2.html" });
+});
+
+test("room is left for the chat app's message box, as big as it says or as big as usual", () => {
+  expect(covered(undefined, 800)).toBe(140);
+  expect(covered([], 800)).toBe(20);
+  expect(covered([{ x: 80, y: 710, width: 640, height: 74 }, { x: 0, y: 0, width: 800, height: 60 }], 800)).toBe(110); // a bar at the top does not count
+  expect(covered([null, { y: "700", height: 1 }, { y: 900, height: 10 }], 800)).toBe(20);
+});
+
+test("what a chat app kept is used only as far as it makes sense", () => {
+  const state = { v: 1, numbers: ["a", "b"], picked: ["b"], layers: ["park"], all: true, open: "a", gaveUp: ["up to $1,500"], asked: { search: { state: "TX" } } };
+  expect(kept(state)).toEqual(state);
+  for (const other of [null, undefined, "x", {}, { ...state, v: 2 }]) expect(kept(other)).toBeNull();
+  expect(kept({ v: 1, numbers: "a", picked: [1, "b"], open: 5, gaveUp: ["x"] })).toEqual({ v: 1, numbers: [], picked: ["b"], layers: [], all: false, open: null, gaveUp: [], asked: null });
 });
 
 test("more like this only asks for what a search can be asked", () => {
