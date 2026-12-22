@@ -8,7 +8,8 @@ NEXT=$(($(date +%Y) + 1))
 # The addresses as the script would fetch them: its variables filled in, its loops over tables and districts written out.
 {
   grep -oE '^(CENSUS|ACS)=\S+' 1_download.sh
-  grep -E '^ *fetch \S+ +"?(\$CENSUS|https)' 1_download.sh | sed -E 's/^ *fetch \S+ +"?([^" ]+)"?.*/echo "\1"/'
+  # Not the tracts: their shapes stay those of the year of the survey tables (ACS), whose rows are matched to them.
+  grep -E '^ *fetch \S+ +"?(\$CENSUS|https)' 1_download.sh | grep -v '^fetch tract_shapes' | sed -E 's/^ *fetch \S+ +"?([^" ]+)"?.*/echo "\1"/'
   echo 'echo "$ACS/acsdt5y2024-b25001.dat"'
   echo 'echo "https://static.nhtsa.gov/nhtsa/downloads/FARS/2024/National/FARS2024NationalCSV.zip"'
 } | bash | sort -u | while read -r url; do

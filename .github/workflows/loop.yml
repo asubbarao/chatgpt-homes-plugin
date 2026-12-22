@@ -14,8 +14,8 @@ env:
   GH_REPO: ${{ github.repository }}
 
 jobs:
-  failed: # a red run on main, which otherwise nobody is told about
-    if: github.event_name == 'workflow_run' && contains(fromJSON('["success", "failure", "timed_out"]'), github.event.workflow_run.conclusion)
+  failed: # a red run on main, which otherwise nobody is told about. One started by hand has somebody watching it
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event != 'workflow_dispatch' && contains(fromJSON('["success", "failure", "timed_out"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { actions: read, contents: read, issues: write }

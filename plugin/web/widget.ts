@@ -147,7 +147,7 @@ async function fillIn(to: Listing, search: Search, wants: Asked) {
       await pause(1000 * 3 ** failures);
     }
   }
-  if (alive) { live.textContent = headline(to); tell(); }
+  if (alive) { live.textContent = headline(to); void tell(); }
 }
 
 // What ChatGPT should know is on screen, so that "the second one" means the same home to both. Each call replaces the last.

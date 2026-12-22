@@ -566,7 +566,7 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
   await listing("a", "400 Elm Street", "No pets allowed"); await listing("b", "1400 Elm St", "Pets allowed"); await listing("c", "12 Elmwood Ave", "Pool");
   const ask = (must_have: object) => load.search({ city: "Wordville", state: "TX", looking_to: "rent" }, { must_have }, 10).then((found) => found.homes.filter((h) => h.criteria.every((c) => c.result === "met")).map((h) => h.address));
   expect(await ask({ street: "400 Elm" })).toEqual(["400 Elm Street"]);
-  expect((await ask({ street: "Elm" })).sort()).toEqual(["1400 Elm St", "400 Elm Street"]);
+  expect((await ask({ street: "Elm" })).toSorted((a, b) => a!.localeCompare(b!))).toEqual(["1400 Elm St", "400 Elm Street"]);
   expect(Object.values((await load.query("SELECT plain_text('307 &amp;amp;amp; 311 East 31st') AS name"))[0]!)).toEqual(["307 & 311 East 31st"]);
   // a line that names a feature without meaning the home has it
   const has = async (feature: string, line: string) => (await load.query("SELECT list_contains(features_named(?), ?) AS met", [line, feature]))[0]!.met;
