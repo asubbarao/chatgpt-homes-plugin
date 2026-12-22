@@ -5,7 +5,7 @@ export type Area = { city: string; state: string; zip_code?: string; looking_to:
 // What a search may name: one city, one ZIP code, or the ZIP codes find_areas chose. Each ZIP code is then an Area of its own.
 export type Where = Omit<Area, "city"> & { city?: string; zip_codes?: string[] };
 // What the question requires and a site may be asked for (db/sources/filters.sql). Never what it would only be nice to have.
-export type Filters = { zip_code?: string; min_price?: number; max_price?: number; min_bedrooms?: number; property_types?: string[] };
+export type Filters = { zip_code?: string; min_price?: number; max_price?: number; min_bedrooms?: number; max_bedrooms?: number; property_types?: string[] };
 // One page of one reading. `filters` is what the site is asked for, as JSON.
 export type Page = { url: string; city: string; state: string; kind: string; page: number; filters: string; area: string; leaves_out: string | null };
 type Address = Pick<Page, "url" | "filters" | "area" | "leaves_out"> & { source: string; name: string; reading: string };
