@@ -15,6 +15,7 @@ flowchart LR
   D["US DOT, FAA: transit, Amtrak, airports"] --> B
   E["USDA: groceries. HIFLD: hospitals"] --> B
   F["FEMA, EPA, NOAA, FBI: flood zones, hazards,<br/>walkability, Superfund, weather, crime"] --> B
+  H["FHFA, Treasury, OpenEI, DOE, NPS, NHTSA: price trends,<br/>insurance, power, chargers, historic places, crashes"] --> B
   G["Overture Maps: parks, restaurants, shops,<br/>highways, railways, lakes, beaches, addresses"] --> B
   B["4_build.sql<br/>same columns, UNION ALL BY NAME,<br/>drop duplicates, locate, measure"] --> U["static_us<br/>one table, split by state"]
   U --> V["static_points, static_schools,<br/>static_zips, static_areas, ..."]
@@ -25,8 +26,8 @@ each, so empty land counts for nothing. Distances of an area are from where its 
 
 ## What it can answer
 
-`questions.sql` asks it 61 things people want to know about a place, with no home and no listing site involved, and
-compares each answer with something known to be true. It answers 55:
+`questions.sql` asks it 89 things people want to know about a place, with no home and no listing site involved, and
+compares each answer with something known to be true. It answers 83:
 
 | About | For example |
 |---|---|
@@ -37,11 +38,13 @@ compares each answer with something known to be true. It answers 55:
 | Safety | Which cities of 100,000 or more report the least violent crime? |
 | Close by | Which Denver neighborhoods have a dog park, a park and a vet within a mile? |
 | Outdoors and weather | Where are winters mild and summers not hot? |
+| What it costs | Where did home prices rise by half in five years, with a middle home still under 250,000 dollars? |
+| Everything at once | No state income tax, good schools, homes under 400,000, little flood risk, a hospital within 5 miles? |
 
-It cannot answer six, and they stay in the file so that nobody claims it can: how good a school's test results are (the
-Education Department's download refuses scripts), which school an address is assigned to (there is no current national
-file), how long the drive is at rush hour, how loud it is in decibels, how much crime one street has (police report by
-city or county), and what an owners' association charges.
+It cannot answer six, and they stay in the file so that nobody claims it can: this year's school test results (the open ones
+are of 2018-19; newer collections, Stanford's and Zelma's, may not be used in a product), which school an address is assigned to (there is no current
+national file), how long the drive is at rush hour, how loud it is in decibels (the government's noise map refuses scripts), how much crime one street has
+(police report by city or county), and what an owners' association charges.
 
 It says nothing about who lives in an area by race, religion, age or family, and has no places of worship. Homes are not
 to be chosen by that.
@@ -53,13 +56,17 @@ flat tables with the work already done, and `ask.sql` opens them:
 
 | Table | One row per | For |
 |---|---|---|
-| `areas` | ZIP code, neighborhood, city, county, school district, state | what a place is like: every fact, distance and count in a column, and `tags` such as `walkable`, `near_beach`, `low_property_tax` |
+| `areas` | neighborhood, ZIP code, city, county, metro area, school district, state | what a place is like, added up at each level: every fact, distance and count in a column; `tags` such as `walkable`, `near_beach`, `good_schools`; and lists of what is around: `within_half_mile`, `within_1_mile`, `within_3_miles`, `within_5_miles`, `chains_within_5_miles`, `kitchens_within_3_miles` |
 | `nearby` | ZIP code and kind of place | the nearest five by name, and how many within 1, 3, 5 and 10 miles |
-| `places` | place | every school, station, restaurant, park and so on |
+| `places` | place | every school, station, restaurant, park and so on, with `tags` such as `top_results`, `subway`, `emergency_room`, `thai` |
 | `ranks` | area and number | its place in the state and in the country, 0 to 100 |
 | `ranges` | number, kind of area and state | lowest, middle and highest, to know what is cheap or cold there |
+| `drive_times` | pair of ZIP codes up to 90 minutes apart | minutes by car, without traffic |
 | `alike` | ZIP code and one like it | "a place like this, but cheaper" |
 | `tags`, `dictionary` | tag; column | what each means |
+
+Several wishes at once are lists, and never an `OR`: `list_has_all(within_1_mile, ['park', 'library'])` for both,
+`list_has_any(tags, ['near_beach', 'near_lake'])` for either, `NOT list_has_any(within_half_mile, ['highway', 'railway'])` for neither.
 
 The tool runs one `SELECT` at a time in a database of its own that can open nothing but `data/ask`: no homes, no files, no
 network. Household income and college share are not in these tables: homes are not to be chosen by who lives around them.
@@ -73,9 +80,9 @@ dataset. Its `kind` says what a row is, and columns that don't apply to a kind a
 |---|---|---|
 | `static_us` | anything below | all of them |
 | `static_points` | place to be near | `state`, `x`, `y` (the map tile, as `tile_x` and `tile_y` in `db/4_map.sql`), `kind`, `name`, `detail`, `latitude`, `longitude`, `outline`, `zip_code`, `source`, and for schools the columns of the next row |
-| `static_schools` | school | `name`, `level`, `low_grade`, `high_grade`, `students`, `students_per_teacher`, `run_by` (its district), `public`, `charter`, and where it is |
-| `static_areas` | neighborhood (Census tract), ZIP code, city, town, county, school district, state, the country | every fact about what it is like, one column each; see below |
-| `static_zips` | ZIP code | `zip_code`, `state`, `post_city` (on an envelope), `place` (on the map), `county`, `latitude`, `longitude` (where its people live, not the middle of its land), `land_sq_miles`, `addresses`, `homes`, how many schools, parks, groceries and so on it has, the nearest station, hospital and airport, and the facts of `static_areas` in groups: `living`, `crime`, `risk`, `climate`, `getting_around`, `miles_to`, `within_mile` |
+| `static_schools` | school | `name`, `level`, `low_grade`, `high_grade`, `students`, `students_per_teacher`, `run_by` (its district), `test_rank`, `reading_percent`, `math_percent` (2018-19), `graduation_percent` (2019-20), `public`, `charter`, and where it is |
+| `static_areas` | neighborhood (Census tract), ZIP code, city, town, county, metro area, school district, state, the country | every fact about what it is like, one column each; see below |
+| `static_zips` | ZIP code | `zip_code`, `state`, `post_city` (on an envelope), `place` (on the map), `county`, `latitude`, `longitude` (where its people live, not the middle of its land), `land_sq_miles`, `addresses`, `homes`, how many schools, parks, groceries and so on it has, the nearest station, hospital and airport, and the facts of `static_areas` in groups: `living`, `crime`, `risk`, `climate`, `market`, `school_rank`, `getting_around`, `miles_to`, `within_mile` |
 | `static_city_zips` | ZIP code of a city | `state`, `city` (as `city_key` spells it), `rank`, `zip_code`, `turn` |
 | `static_zip_shapes` | ZIP code | `zip_code`, `state`, `shape` |
 | `static_places` | city, town or CDP | `place_id`, `city`, `city_key`, `state`, `latitude`, `longitude`, `homes`, `shape` |
@@ -95,9 +102,18 @@ What `static_areas` knows. `NULL` always means not known, never none.
 | `jobs_by_car`, `jobs_by_transit` | jobs within 45 minutes |
 | `in_flood_zone` | share of buildings in a zone with a chance of flood of one in a hundred a year |
 | `flood_risk`, `coastal_flood_risk`, `wildfire_risk`, `hurricane_risk`, `tornado_risk`, `earthquake_risk`, `heat_risk`, `winter_storm_risk`, `hail_risk` | 90 means a worse expected loss than in 90 of 100 neighborhoods |
+| `rent_1_bedroom` to `rent_3_bedrooms`, `three_bedroom_share`, `wired_internet_share` | middle rents by size; shares of homes |
+| `home_insurance`, `electricity_bill` | what the middle home pays, a year and a month, worked out from bands; counted up to 4,000 and 250 |
+| `insurance_not_renewed`, `power_price` | share of policies insurers dropped in a year (2020 to 2022); cents a kilowatt hour |
+| `price_change_1_year`, `_5_years`, `_10_years` | how prices of the same homes, sold again, went; 0.05 is five percent |
+| `new_homes_per_1000` | homes the county allowed to be built in 2025, for each 1,000 it has |
+| `income_tax_per_person`, `sales_tax_per_person` | what the state collects in a year; 0 is no such tax. Not rates |
+| `school_rank` | how the five nearest public schools did in the state tests of 2018-19, 0 to 100 within the state |
+| `fine_particles`, `radon_zone`, `disasters` | PM2.5 in 2022; the EPA's zone, 1 the highest; disasters declared for the county in ten years |
+| `days_above_90`, `nights_below_32`, `snowy_days`, `heating_degree_days`, `cooling_degree_days`, `summer_dew_point`, `clear_sky_percent` | a usual year |
 | `winter_low`, `summer_high`, `rain_inches`, `snow_inches` | an average winter night, summer day and year |
 | `school_district`, `students`, `students_per_teacher` | the district most of its people live in; the last two for school districts |
-| `miles_to.<kind>`, `within_mile.<kind>` | for neighborhoods and ZIP codes: miles to the nearest, and how many within a mile |
+| `miles_to.<kind>`, `within_mile.<kind>` | miles to the nearest, and how many within a mile, from where the people of a neighborhood or ZIP code live; for a city or anything larger the middle of its neighborhoods |
 
 `.read db/static/at.sql` adds `area_at(30.2649, -97.7475)`: the neighborhood, ZIP code, city, school district and county a
 spot is in, each with all of the above. It needs the `spatial` extension. `FROM flood_zone_at(25.7805, -80.1310)` needs none.
@@ -119,7 +135,7 @@ Kinds of places: `school`, `college`, `daycare`, `library`, `grocery`, `small_gr
 `bar`, `movie_theater`, `museum`, `live_venue`, `gym`, `swimming_pool`, `community_center`, `golf_course`, `ski_resort`,
 `marina`, `hiking_trail`, `hardware_store`, `post_office`, `fire_station`, `police_station`, `park`, `nature_reserve`,
 `playground`, `dog_park`, `train_station`, `bus_stop`, `ferry_terminal`, `airport` (only those with airline flights),
-`superfund_site`.
+`superfund_site`, `ev_charger`, `historic_place`, `historic_district`, `fatal_crash` (2022 to 2024).
 
 Lines and edges have `outline = true` and no pin: `highway`, `main_road`, `railway`, `lake`, `ocean`, `beach`, `flood_zone`
 (one row for each 100 metre square with buildings), and the edges of parks and nature reserves. The nearest row is then the
@@ -162,7 +178,8 @@ Tried and left out: `gridpin_ext` finds the location of an address without a net
 house, one wrong road that it flagged as weak), but needs a 1.45 GB file next to the plugin. Looked at and not needed: `h3` and `a5` (the map tiles
 do that job), `overture` and `osmium` (`httpfs` reads the same data), `gtfs` (the National Transit Map has the feeds already
 joined), `geosilo` (smaller outlines, but then the plugin would need it to read them), `splink_udfs` (`rapidfuzz` covers it).
-Worth adding with real travel times: `valhalla_routing`.
+`raster` would read the
+government's noise map if it could be downloaded.
 
 ## Where it comes from
 
@@ -180,6 +197,17 @@ Worth adding with real travel times: `valhalla_routing`.
 | National Center for Education Statistics, 2025-26 (private schools 2023-24) | schools, grades, students, teachers, colleges | Public domain |
 | US DOT National Transit Map, September 2026 | stops, stations, train and ferry lines; Amtrak stations | Public domain |
 | USDA SNAP Retailer Locator, December 2026 | groceries | Public domain |
+| Federal Housing Finance Agency, house price indexes by ZIP code and tract | price changes | Public domain |
+| US Treasury, homeowners insurance 2018-2022 | policies not renewed | Public domain |
+| OpenEI, utility rates by ZIP code 2024 | price of power | CC BY 4.0. Credit: OpenEI, National Laboratory of the Rockies |
+| CDC, modelled fine particles 2022; EPA, radon zones (1993) | air, radon | Public domain |
+| Department of Energy, alternative fuel stations | public car chargers | Public domain |
+| National Park Service, National Register of Historic Places | historic places and districts | Public domain |
+| NHTSA, FARS 2022-2024 | fatal crashes | Public domain |
+| OpenFEMA, disaster declarations | disasters by county | Public domain. This product uses the Federal Emergency Management Agency's OpenFEMA API, but is not endorsed by FEMA |
+| US Census Bureau, metro areas 2023, building permits 2025 and state tax collections 2025 | new homes, state taxes | Public domain |
+| US Department of Education, EDFacts 2018-19 and 2019-20, through the Urban Institute's Education Data Portal | school test results, graduation | ODC-By 1.0. Credit: Education Data Portal, Urban Institute |
+| OpenTimes 2024 (from OpenStreetMap) | drive times between ZIP codes | MIT; roads ODbL |
 | Overture Maps 2026-12-16, places and addresses | restaurants, shops, gyms, daycare and the other places not named above; addresses per ZIP code | CDLA Permissive 2.0 and the address sources' own terms. Credit: Overture Maps Foundation |
 | Overture Maps 2026-12-16, base (OpenStreetMap) | parks, playgrounds, highways, railways, lakes, beaches, buildings, stops the feeds miss | ODbL. Credit: © OpenStreetMap contributors, Overture Maps Foundation |
 
@@ -197,7 +225,11 @@ roads, railways, water, some stops) stay under the ODbL.
   the Census Bureau's count of homes instead.
 - Hospitals leave out psychiatric, rehabilitation and long-term care. `detail` says which kind each is: general, critical
   access (small and rural), children, women, or military or veterans, and its trauma level or emergency room where known.
-- Distances are straight lines, not walks or drives.
+- Distances are straight lines, not walks or drives. `drive_times` are drives on empty roads, too short for a city at rush hour.
+- School ranks are of 2018-19 and only compare schools of one state, as each state has its own test. A school's results also follow
+  how well off its families are. A rank says nothing about schools opened since.
+- `new_homes_per_1000`, `disasters` and `radon_zone` are figures of the county, `income_tax_per_person` and `sales_tax_per_person` of the state.
+  A few historic places (sites kept secret) are not on the map.
 - Census ZIP code areas are close to, but not the same as, the Postal Service's routes. ZIP codes made since 2020 have no
   outline, and their counts are `NULL` (unknown), not 0.
 - Some transit agencies publish no feed. Their stops are here only if OpenStreetMap has them, so no bus stop nearby is

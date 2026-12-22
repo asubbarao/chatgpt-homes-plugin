@@ -17,6 +17,7 @@ SELECT must('ZIP codes keep their leading zeros', bool_and(length(zip_code) = 5)
 SELECT must('nearly every ZIP code with an outline has one here', count(*) FILTER (s.zip_code IS NULL) = 0) FROM static_zips z LEFT JOIN static_zip_shapes s USING (zip_code) WHERE z.has_shape;
 SELECT must('Austin, Boise, Nashville and St Louis are found by their everyday names', count(DISTINCT state) = 4)
 FROM static_city_zips WHERE (state, city) IN (('TX', 'austin'), ('ID', 'boise'), ('TN', 'nashville'), ('MO', 'st louis'));
+SELECT must('Ft. Worth, Canon City, Mt Vernon and Port Saint Lucie are found by those names', count(DISTINCT city) = 4) FROM static_city_zips WHERE (state, city) IN (('TX', city_key('Ft. Worth')), ('CO', city_key('Canon City')), ('NY', city_key('Mt Vernon')), ('FL', city_key('Port Saint Lucie')));
 
 -- How many homes there are, against the Census Bureau's own totals.
 SELECT must('the country has about 144 million homes', total BETWEEN 140000000 AND 155000000) FROM expected_homes(NULL, NULL, NULL);
@@ -39,9 +40,9 @@ SELECT must('Brooklyn Tech has 5,000 to 6,500 students', count(*) = 1) FROM stat
 SELECT must('New York City and Los Angeles are the biggest school districts', list(name ORDER BY students DESC)[1:2] = ['New York City Department Of Education', 'Los Angeles Unified School District']) FROM static_areas WHERE kind = 'school_district' AND students IS NOT NULL;
 
 -- What areas are like, against numbers known from elsewhere.
-SELECT must('there is every kind of area', bool_and(n BETWEEN low AND high) AND count(*) = 6)
+SELECT must('there is every kind of area', bool_and(n BETWEEN low AND high) AND count(*) = 7)
 FROM (SELECT kind, count(*) AS n FROM static_areas GROUP BY kind)
-JOIN (VALUES ('neighborhood', 83000, 86000), ('zip', 33000, 36000), ('city', 31000, 33000), ('county', 3140, 3150), ('school_district', 13000, 13600), ('state', 51, 51)) t(kind, low, high) USING (kind);
+JOIN (VALUES ('neighborhood', 83000, 86000), ('zip', 33000, 36000), ('city', 31000, 33000), ('county', 3140, 3150), ('school_district', 13000, 13600), ('state', 51, 51), ('metro', 900, 940)) t(kind, low, high) USING (kind);
 SELECT must('areas are listed once', count(*) = count(DISTINCT geo_id)) FROM static_areas;
 SELECT must('nearly every neighborhood with people knows what it is like', bool_and(share > 0.97))
 FROM (SELECT unnest([count(walkability), count(flood_risk), count(winter_low), count(miles_to), count(school_district)]) / count(*) AS share FROM static_areas WHERE kind = 'neighborhood' AND people > 100);
@@ -51,6 +52,16 @@ SELECT must('Miami is hotter than Minneapolis in winter, San Francisco has more 
   AND max(earthquake_risk) FILTER (name = 'San Francisco' AND state = 'CA') > max(earthquake_risk) FILTER (name = 'Chicago' AND state = 'IL')
   AND max(transit_share) FILTER (name = 'Newark' AND state = 'NJ') > max(transit_share) FILTER (name = 'Dallas' AND state = 'TX')) FROM static_areas WHERE kind = 'city';
 SELECT must('Ocean Drive is in a flood zone and the Capitol in Denver is not', (SELECT count(*) FROM flood_zone_at(25.7805, -80.1310)) = 1 AND (SELECT count(*) FROM flood_zone_at(39.7393, -104.9848)) = 0);
+
+SELECT must('Florida pays more for home insurance than Ohio, Hawaii more for power than Washington, Phoenix has more clear sky than Seattle',
+  max(home_insurance) FILTER (state = 'FL') > max(home_insurance) FILTER (state = 'OH') + 500 AND max(power_price) FILTER (state = 'HI') > 2 * max(power_price) FILTER (state = 'WA') AND max(clear_sky_percent) FILTER (state = 'AZ') > max(clear_sky_percent) FILTER (state = 'WA') + 20) FROM static_areas WHERE kind = 'state';
+SELECT must('Texas, Florida and seven more take no income tax, and Oregon no sales tax', count(*) FILTER (income_tax_per_person < 150) BETWEEN 8 AND 10 AND bool_and(income_tax_per_person < 150) FILTER (state IN ('TX', 'FL', 'NV', 'SD', 'WY', 'AK', 'TN')) AND bool_and(sales_tax_per_person = 0) FILTER (state = 'OR')) FROM static_areas WHERE kind = 'state';
+SELECT must('two of three public schools have test results, and the best high school in Virginia is near the top', count(test_rank) FILTER (public) > 0.66 * count(*) FILTER (public) AND bool_or(test_rank >= 98) FILTER (name ILIKE '%thomas jefferson%sci%' AND state = 'VA')) FROM static_schools;
+SELECT must('nearly every neighborhood with people knows its schools, air, prices and disasters', bool_and(share > 0.9))
+FROM (SELECT unnest([count(school_rank), count(fine_particles), count(disasters), count(clear_sky_percent), count(power_price)]) / count(*) AS share FROM static_areas WHERE kind = 'neighborhood' AND people > 100);
+
+SELECT must('metro areas are known: New York is the biggest, Austin has five counties of Texas', (SELECT arg_max(name, people) FROM static_areas WHERE kind = 'metro') LIKE 'New York%' AND (SELECT count(*) FROM static_areas WHERE kind = 'county' AND metro LIKE 'Austin-%') = 5);
+SELECT must('levels add up: the counties of a metro area have its people', max(abs(m.people - c.people) / m.people) < 0.001) FROM static_areas m JOIN (SELECT metro, sum(people) AS people FROM static_areas WHERE kind = 'county' GROUP BY metro) c ON c.metro = m.name WHERE m.kind = 'metro';
 
 -- What can be searched.
 SELECT must('every fact on the list is known for many ZIP codes', (SELECT count(*) FROM static_facts WHERE zip_codes > 7000) = (SELECT count(*) FROM static_fact_names));
