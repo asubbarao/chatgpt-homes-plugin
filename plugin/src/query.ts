@@ -1,7 +1,12 @@
 // ChatGPT's own questions to the map: one SELECT over the tables db/static/ask.sql opens, and nothing else. The map is in
 // a database of its own, with no homes and no control table in it, that can read only the map's files: after ask.sql has
-// run, reading anything else, the network and every setting are switched off for good.
+// run, reading anything else, the network and every setting are switched off for good. That database runs in a process of
+// its own (query-worker.ts), because a SELECT can ask DuckDB for more memory than its own limit holds back
+// (len(range(100000000))): the worker ends itself when it grows too large, is ended when a question runs too long, and is
+// started again, and the server that holds the homes never notices.
+import { fork, type ChildProcess } from "node:child_process";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { script } from "./fetch.js";
 import { message, reader, withConnection } from "./runner.js";
@@ -15,22 +20,24 @@ export class BadQuery extends Error {}
 export type Column = { table_name: string; column_name: string; meaning: string | null; unit: string | null };
 export type Answer = { columns: { name: string; type: string }[]; rows: Record<string, unknown>[]; more: boolean };
 
-export class Places {
+// The map itself, inside the worker.
+export class Engine {
   private constructor(private readonly instance: DuckDBInstance, readonly dictionary: Column[]) {}
 
   // `ask` is the file that opens the tables, `folder` the only place the questions may read from: not the rest of db/static,
   // which holds facts that are deliberately not searchable.
-  static async open(ask = "db/static/ask.sql", folder = "db/static/data/ask", root = "."): Promise<Places> {
+  static async open(ask = "db/static/ask.sql", folder = "db/static/data/ask", root = "."): Promise<Engine> {
     const instance = await DuckDBInstance.create(":memory:", { threads: "2", memory_limit: process.env.PLACES_MEMORY ?? "512MB" });
     const dictionary = await withConnection(instance, async (db) => {
       // ask.sql names its files from the repo folder; they are opened by their full path, which is what the lock below compares.
       await db.run(script(join(root, ask)).replaceAll(`'${folder}/`, `'${resolve(root, folder).replaceAll("'", "''")}/`));
+      await db.run("SET temp_directory = ''"); // nothing is written to disk, however large a question's sort
       await db.run(`SET allowed_directories = ['${resolve(root, folder).replaceAll("'", "''")}']`);
       await db.run("SET enable_external_access = false");
       await db.run("SET lock_configuration = true");
       return reader(db)<Column>("SELECT table_name, column_name, meaning, unit FROM dictionary ORDER BY table_name, column_name");
     });
-    return new Places(instance, dictionary);
+    return new Engine(instance, dictionary);
   }
 
   // Exactly one statement, and a SELECT: DuckDB's own parser says so, which no pattern over the text could.
@@ -60,10 +67,12 @@ export class Places {
         // Wrapped, so that the limit is ours whatever the question says, and so that what runs is a query and nothing else. The
         // line break keeps the bracket out of a comment the question may end in. Kept in the map's own memory first and
         // measured there: a few rows can still be hundreds of megabytes, and those must never reach Node.
-        await db.run(`CREATE TEMP TABLE answer AS SELECT * FROM (${sql.trim().replace(/;\s*$/, "")}\n) LIMIT ${MOST_ROWS + 1}`);
-        const [{ size }] = await reader(db)<{ size: number }>("SELECT coalesce(sum(length(answer::VARCHAR)), 0)::DOUBLE AS size FROM answer") as [{ size: number }];
+        await db.run(`CREATE TEMP TABLE homes_plugin_answer AS SELECT * FROM (${sql.trim().replace(/;\s*$/, "")}\n) LIMIT ${MOST_ROWS + 1}`);
+        // Column by column, so that no name a question gives a column can stand in for the row.
+        const [sizes] = await reader(db)<Record<string, number | null>>("SELECT sum(length(COLUMNS(*)::VARCHAR))::DOUBLE FROM homes_plugin_answer");
+        const size = Object.values(sizes ?? {}).reduce<number>((sum, n) => sum + (n ?? 0), 0);
         if (size > MOST_CHARACTERS) throw new BadQuery(`That answer is ${Math.round(size / 1000).toLocaleString("en-US")} thousand characters, and at most ${MOST_CHARACTERS / 1000} thousand come back. Select fewer columns or rows, or aggregate.`);
-        const result = await db.runAndReadAll("FROM answer");
+        const result = await db.runAndReadAll("FROM homes_plugin_answer");
         const rows = result.getRowObjectsJson() as Record<string, unknown>[];
         return { columns: result.columnNames().map((name, i) => ({ name, type: String(result.columnType(i)) })), rows: rows.slice(0, MOST_ROWS), more: rows.length > MOST_ROWS };
       } catch (error) {
@@ -74,4 +83,61 @@ export class Places {
       } finally { clearTimeout(stop); }
     });
   }
+}
+
+type Reply = { id: number; answer?: Answer; bad?: string; error?: string } | { ready: Column[] } | { failed: string };
+const MEMORY_MB = Number(process.env.PLACES_PROCESS_MB ?? 1200); // the worker's whole size; DuckDB's own limit is well under it
+
+// The map as the server sees it: the same two things, answered by the worker.
+export class Places {
+  private worker!: ChildProcess;
+  private starting?: Promise<void>;
+  private asked = 0;
+  private readonly waiting = new Map<number, { answer: (a: Answer) => void; fail: (e: Error) => void }>();
+  dictionary: Column[] = [];
+  private constructor(private readonly args: string[]) {}
+
+  static async open(ask = "db/static/ask.sql", folder = "db/static/data/ask", root = "."): Promise<Places> {
+    const places = new Places([ask, folder, root]);
+    await places.start();
+    return places;
+  }
+
+  private start(): Promise<void> {
+    return this.starting ??= new Promise<void>((ready, failed) => {
+      const here = fileURLToPath(import.meta.url), file = here.replace(/query\.(ts|js)$/, "query-worker.$1");
+      // Under tsx the worker inherits its loader; anything else that runs TypeScript directly (the tests) is given it.
+      const execArgv = here.endsWith(".ts") && !process.execArgv.some((a) => a.includes("tsx")) ? ["--import", "tsx"] : process.execArgv;
+      const worker = this.worker = fork(file, this.args, { execArgv, env: { ...process.env, PLACES_PROCESS_MB: String(MEMORY_MB) }, stdio: ["ignore", "inherit", "inherit", "ipc"] });
+      worker.on("message", (reply: Reply) => {
+        if ("ready" in reply) { this.dictionary = reply.ready; return ready(); }
+        if ("failed" in reply) return failed(new Error(reply.failed));
+        const asker = this.waiting.get(reply.id);
+        this.waiting.delete(reply.id);
+        if (reply.answer) asker?.answer(reply.answer);
+        else asker?.fail(reply.bad !== undefined ? new BadQuery(reply.bad) : new Error(reply.error));
+      });
+      worker.once("exit", (code) => {
+        if (this.worker === worker) this.starting = undefined; // the next question starts another
+        failed(new Error(`the map's process ended (${code}) before it was ready`));
+        for (const [id, asker] of this.waiting) {
+          this.waiting.delete(id);
+          asker.fail(new BadQuery("The map was stopped and started again, because a question needed more memory or time than it allows. Ask again; select fewer rows or columns, or aggregate."));
+        }
+      });
+    });
+  }
+
+  async ask(sql: string): Promise<Answer> {
+    await this.start();
+    const id = ++this.asked, worker = this.worker;
+    return new Promise<Answer>((answer, fail) => {
+      // The worker stops a long question itself; if it cannot even do that, it is ended from here.
+      const late = setTimeout(() => worker.kill("SIGKILL"), (SECONDS + 5) * 1000);
+      this.waiting.set(id, { answer: (a) => { clearTimeout(late); answer(a); }, fail: (e) => { clearTimeout(late); fail(e); } });
+      worker.send({ id, sql });
+    });
+  }
+
+  close() { this.worker.kill(); }
 }

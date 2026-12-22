@@ -2,7 +2,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Homes } from "../src/homes.js";
@@ -22,6 +22,8 @@ beforeAll(async () => {
   places = await Places.open(join(folder, "ask.sql"), folder, "/");
 });
 
+afterAll(() => places.close());
+
 test("a SELECT over the map is answered, with its columns, and never more than the most rows", async () => {
   expect(await places.ask("SELECT state, count(*)::INTEGER AS zip_codes, min(rent) AS lowest FROM areas GROUP BY state ORDER BY state;")).toEqual({
     columns: [{ name: "state", type: "VARCHAR" }, { name: "zip_codes", type: "INTEGER" }, { name: "lowest", type: "BIGINT" }],
@@ -36,7 +38,8 @@ test("an answer too large to send is refused inside the map, and a question may 
   await expect(places.ask("SELECT repeat('x', 2000000) AS big FROM range(200)")).rejects.toThrow(/thousand characters/);
   await expect(places.ask("SELECT repeat('x', 500000000) AS huge FROM range(5)")).rejects.toBeInstanceOf(BadQuery);
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas -- how many")).rows).toEqual([{ n: 500 }]);
-  expect((await places.ask("SELECT 1 AS answer")).rows).toEqual([{ answer: 1 }]); // a column may be called as our own table is
+  await expect(places.ask("SELECT 1 AS answer, repeat('x', 3000000) AS big FROM range(20)")).rejects.toThrow(/thousand characters/); // whatever its columns are called
+  expect((await places.ask("SELECT 1 AS answer")).rows).toEqual([{ answer: 1 }]);
 }, 60_000);
 
 test("anything but one SELECT is refused, and so is every file and setting outside the map", async () => {
@@ -74,3 +77,10 @@ test("the real map opens, its dictionary names every table, and the data it was 
   const cheap = await real.ask("SELECT zip_code FROM areas WHERE state = 'OH' AND zip_code IS NOT NULL LIMIT 3");
   expect(cheap.rows).toHaveLength(3);
 });
+
+test("a question that takes more memory than DuckDB's limit holds back ends the map's process, not the server, and the map answers again", async () => {
+  const before = process.memoryUsage.rss();
+  await expect(places.ask("SELECT len(range(100000000)) AS n")).rejects.toThrow(/stopped and started again/);
+  expect(process.memoryUsage.rss() - before).toBeLessThan(200e6);
+  expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
+}, 60_000);
