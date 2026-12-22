@@ -21,6 +21,8 @@ QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY l.fetched_at DESC, g.la
 
 -- What rent is typical in a ZIP code (Census Bureau, all sizes of home together), to see a rent that cannot be for the whole home.
 CREATE OR REPLACE VIEW typical_rents AS SELECT zip_code, living.rent::DOUBLE AS rent FROM static_zips WHERE living.rent > 0;
+-- The same for a city, for a listing whose ZIP code nobody gives.
+CREATE OR REPLACE VIEW typical_city_rents AS SELECT city_key, state, max(living.rent)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town') AND living.rent > 0 GROUP BY city_key, state;
 
 -- One area's homes on the market, one row per listing. Listings that are the same place on different sites share a
 -- place_id and each other's facts; what is still missing comes from the home's public record.
@@ -64,11 +66,11 @@ placed AS (SELECT l.*, place_id, concat(building_key(address), '|', zip_code) AS
 -- smaller home in the same building. The home stays, with its price as the site gives it and this said beside it.
 doubts AS (
   SELECT l.home_id, CASE
-    WHEN l.price_usd < t.rent * CASE WHEN l.bedrooms >= 3 THEN 0.75 ELSE 0.5 END
-      THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, where $', t.rent::INTEGER, ' is typical for a home')
+    WHEN l.price_usd < coalesce(t.rent, c.rent) * CASE WHEN l.bedrooms >= 3 THEN 0.75 ELSE 0.5 END
+      THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, where $', coalesce(t.rent, c.rent)::INTEGER, ' is typical for a home')
     WHEN smaller.price_usd IS NOT NULL
       THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, less than a smaller home in the same building ($', smaller.price_usd, ')') END AS price_note
-  FROM l LEFT JOIN typical_rents t USING (zip_code)
+  FROM l LEFT JOIN typical_rents t USING (zip_code) LEFT JOIN typical_city_rents c ON c.city_key = city_key(l.city) AND c.state = l.state
   LEFT JOIN (SELECT a.home_id, max(b.price_usd) AS price_usd FROM l a JOIN l b ON b.source = a.source AND split_part(b.home_id, '#', 1) = split_part(a.home_id, '#', 1)
                AND contains(a.home_id, '#') AND b.bedrooms < a.bedrooms AND b.price_usd > a.price_usd * 1.1 GROUP BY a.home_id) smaller USING (home_id)
   WHERE l.price_kind = 'rent_monthly' AND l.bedrooms >= 2 AND l.price_usd IS NOT NULL
