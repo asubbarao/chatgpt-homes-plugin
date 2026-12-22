@@ -42,7 +42,7 @@ async function offline() {
   areas.push(await time("find_areas: a whole state, 4 kinds of place", () => homes.findAreas({ state: "TX" }, [{ kind: "school", detail: "high" }, { kind: "park", min_count: 3 }, { kind: "grocery" }, { kind: "hospital", max_miles: 5 }], 6)));
   areas.push(await time("find_areas: a whole state, 3 facts", () => homes.findAreas({ state: "CA" }, [], 6, [{ fact: "rent_usd", max: 2500 }, { fact: "walkability", min: 12 }, { fact: "flood_risk", max: 40 }])));
   let map!: Places;
-  areas.push(await time("open the map's process", async () => { map = await Places.open(undefined, undefined, ".."); }, 0));
+  areas.push(await time("open the map's process", async () => { map = await Places.open(".."); }, 0));
   areas.push(await time("query_places: tags, whole country", () => map.ask("SELECT zip_code, city, state, home_value FROM areas WHERE kind = 'zip' AND list_has_all(tags, ['walkable', 'by_the_train']) AND list_has_any(tags, ['near_beach', 'near_lake']) ORDER BY home_value LIMIT 20")));
   areas.push(await time("query_places: areas like 78704", () => map.ask("SELECT * FROM alike WHERE zip_code = '78704' LIMIT 10")));
   areas.push(await time("query_places: the nearest of a kind, whole country", () => map.ask("SELECT zip_code, miles FROM nearby WHERE kind = 'hospital' ORDER BY miles DESC NULLS LAST LIMIT 10")));

@@ -1,0 +1,68 @@
+-- The map of the country over Quack API: every question the plugin itself asks of it is one of these routes, each a SELECT over
+-- the tables of db/static/ask.sql. A route's BODY TYPE is what a request must hold and its SELECT list is what comes back: a
+-- value of another type is answered 422 before any SQL runs, and /openapi.json is written from the same two things.
+-- Needs quackapi loaded and db/static/ask.sql read. Goes online for nothing.
+CREATE OR REPLACE AUTH plugin AS API_KEY;
+CREATE OR REPLACE GROUP map WITH (prefix='/map', auth=plugin, tags='map');
+
+-- Every table, its columns, what each means and its unit.
+CREATE OR REPLACE ROUTE map_dictionary GET '/dictionary' GROUP map AS
+SELECT table_name, column_name, meaning, unit FROM dictionary ORDER BY table_name, column_name;
+
+-- The labels an area can carry, and the rule behind each.
+CREATE OR REPLACE ROUTE map_tags GET '/tags' GROUP map AS
+SELECT tag, meaning, rule, zip_codes FROM tags ORDER BY tag;
+
+-- What areas are like. Each is a ZIP code, an id of the areas table, or a city with its state ('Austin, TX'); one that is not on
+-- the map is absent. miles is the circle with as much land as the area; parts are its neighborhoods.
+CREATE OR REPLACE ROUTE map_areas POST '/areas' GROUP map BODY TYPE '{"areas":["VARCHAR"]}' AS
+WITH asked AS MATERIALIZED (
+  SELECT DISTINCT ask, CASE WHEN regexp_full_match(ask, '\d{5}') THEN '860Z200US' || ask ELSE ask END AS id FROM (SELECT unnest($body.areas[:12]) AS ask)
+), chosen AS MATERIALIZED (
+  SELECT ask, areas.* FROM areas JOIN asked USING (id)
+  UNION ALL BY NAME
+  SELECT ask, areas.* FROM areas JOIN asked ON areas.name || ', ' || areas.state = ask WHERE kind = 'city'
+  QUALIFY row_number() OVER (PARTITION BY ask ORDER BY people DESC) = 1
+), around AS (
+  SELECT zip_code, list({'kind': kind, 'name': nearest, 'miles': miles, 'within_1_mile': within_1_mile} ORDER BY miles, kind) AS near
+  FROM nearby WHERE zip_code IN (SELECT zip_code FROM chosen WHERE kind = 'zip') AND miles <= 5 GROUP BY zip_code
+), pieces AS (
+  SELECT zip_code, list({'latitude': latitude, 'longitude': longitude, 'miles': round(sqrt(people / nullif(people_per_sq_mile, 0) / pi()), 2)})
+         FILTER (people / nullif(people_per_sq_mile, 0) > 0) AS parts
+  FROM areas WHERE kind = 'neighborhood' AND zip_code IN (SELECT zip_code FROM chosen WHERE kind = 'zip') GROUP BY zip_code
+)
+SELECT ask, c.id, c.kind, c.name, c.city, c.county, c.state, c.zip_code, c.latitude, c.longitude,
+       round(coalesce(sqrt(people / nullif(people_per_sq_mile, 0) / pi()), 1), 2) AS miles, rent, home_value, property_tax, commute_minutes,
+       restaurants_within_mile AS restaurants, coffee_shops_within_mile AS coffee_shops, parks_within_mile AS parks, tags, near, parts
+FROM chosen c
+LEFT JOIN around ON around.zip_code = c.zip_code AND c.kind = 'zip'
+LEFT JOIN pieces ON pieces.zip_code = c.zip_code AND c.kind = 'zip';
+
+-- What lies inside the edges of a map: at most 30 of each kind, those nearest its middle. Asked for a high school, only high
+-- schools come back.
+CREATE OR REPLACE ROUTE map_places POST '/places' GROUP map
+  BODY TYPE '{"south":"DOUBLE","west":"DOUBLE","north":"DOUBLE","east":"DOUBLE","asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER","max_students":"INTEGER"}]}' AS
+WITH asks AS MATERIALIZED (
+  SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students FROM (SELECT unnest($body.asks) AS a)
+)
+SELECT kind, name, latitude, longitude FROM places p
+WHERE latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east
+  AND EXISTS (FROM asks a WHERE a.kind = p.kind AND contains(lower(coalesce(p.detail, '')), coalesce(a.detail, '')) AND contains(lower(coalesce(p.name, '')), coalesce(a.name, ''))
+    AND coalesce(p.students, 0) BETWEEN coalesce(a.min_students, 0) AND coalesce(a.max_students, 1000000))
+QUALIFY row_number() OVER (PARTITION BY kind ORDER BY static_miles(latitude, longitude, ($body.south + $body.north) / 2, ($body.west + $body.east) / 2), name) <= 30;
+
+-- What is outside each door: the nearest place of each kind within a mile, nearest first. door in the answer counts from 0.
+CREATE OR REPLACE ROUTE map_walks POST '/walks' GROUP map BODY TYPE '{"doors":[{"latitude":"DOUBLE","longitude":"DOUBLE"}],"kinds":["VARCHAR"]}' AS
+WITH doors AS MATERIALIZED (
+  SELECT n - 1 AS door, d.latitude AS la, d.longitude AS lo FROM (SELECT unnest($body.doors[:12]) AS d, generate_subscripts($body.doors[:12], 1) AS n)
+), near AS (  -- a degree of latitude is 69 miles
+  SELECT door, kind, name, p.latitude, p.longitude, static_miles(p.latitude, p.longitude, la, lo) AS miles
+  FROM doors JOIN places p ON p.latitude BETWEEN la - 1 / 69 AND la + 1 / 69
+    AND p.longitude BETWEEN lo - 1 / (69 * cos(radians(la))) AND lo + 1 / (69 * cos(radians(la)))
+  WHERE list_contains($body.kinds, kind) AND (kind IN ('park', 'playground') OR name IS NOT NULL)
+    AND NOT regexp_matches(coalesce(name, ''), '\.(com|net|org)$', 'i')
+)
+SELECT door, kind, name, round(near.miles, 2) AS miles, round(latitude, 5) AS latitude, round(longitude, 5) AS longitude
+FROM near WHERE near.miles <= 1
+QUALIFY row_number() OVER (PARTITION BY door, kind ORDER BY near.miles, name) = 1
+ORDER BY door, near.miles, kind;

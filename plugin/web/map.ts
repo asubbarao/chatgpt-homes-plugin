@@ -40,6 +40,7 @@ export class HomesMap {
   private chosen: string | null = null;
   private drawn = new Map<string, { node: HTMLElement; at: Spot }>();
   private touched = false;
+  private waits = false; // for its size
   private theme: "light" | "dark" = "light";
 
   constructor(private readonly on: { pick: (id: string) => void; moved: (box: Box) => void; link: (url: string) => void }) {
@@ -52,7 +53,7 @@ export class HomesMap {
     over.append(this.way);
     this.element.append(this.ground, this.shapes, over, this.marks, this.note);
     this.note.hidden = true;
-    new ResizeObserver(() => { if (this.touched) this.streets?.resize(); else this.frame(); this.place(); }).observe(this.element);
+    new ResizeObserver(() => this.sized() && this.again()).observe(this.element);
     // Links in the map's credits leave through ChatGPT like every other link.
     this.element.addEventListener("click", (event) => {
       const link = (event.target as Element).closest?.("a");
@@ -124,12 +125,21 @@ export class HomesMap {
     this.frame();
     this.place();
   }
+  private again() { if (this.touched) this.streets?.resize(); else this.frame(); this.place(); }
+  // ChatGPT takes a card that is out of sight off the page: it has no size then, and the browser need not say when it is back.
+  // The next frame is not drawn before that, so what could not be measured is done again there.
+  private sized() {
+    if (this.element.clientWidth && this.element.clientHeight) return true;
+    if (this.element.isConnected && !this.waits) { this.waits = true; requestAnimationFrame(() => { this.waits = false; if (this.sized()) this.again(); }); }
+    return false;
+  }
   private frame() {
+    if (!this.sized()) return;
     // Room for the buttons over the map: "Open map" below in the chat, the kinds of place above in full screen. Areas are
     // large, so in the chat they may run under the button: drawn smaller, they would hardly be seen.
     const { south, west, north, east } = this.view, still = this.element.classList.contains("still");
     this.streets?.resize();
-    if (this.element.clientHeight) this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? (this.areas.length ? 12 : 32) : 84, bottom: still ? (this.areas.length ? 12 : 60) : 32, left: 36, right: 36 }, animate: false, maxZoom: 15 });
+    this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? (this.areas.length ? 12 : 32) : 84, bottom: still ? (this.areas.length ? 12 : 60) : 32, left: 36, right: 36 }, animate: false, maxZoom: 15 });
   }
   // To one spot, near enough to see the others given around it.
   goTo(spot: Spot, others: Spot[] = []) {
@@ -183,8 +193,8 @@ export class HomesMap {
   }
   // Puts every mark where its spot is on the map now.
   private place() {
+    if (!this.sized()) return;
     const { clientWidth: w, clientHeight: h } = this.element, v = this.view;
-    if (!w || !h) return;
     const top = mercator(v.north), tall = top - mercator(v.south), wide = ((v.east - v.west) * Math.PI) / 180, scale = Math.min((w - 72) / wide, (h - 80) / tall);
     const at = ({ latitude, longitude }: Spot) => this.streets ? this.streets.project([longitude, latitude])
       : { x: w / 2 + ((longitude - (v.west + v.east) / 2) * Math.PI / 180) * scale, y: h / 2 + (top - tall / 2 - mercator(latitude)) * scale };

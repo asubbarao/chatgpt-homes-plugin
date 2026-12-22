@@ -47,5 +47,5 @@ export function unreached(scope: Scope, server: string): Lead[] {
       .map((m) => lead("db/setup.sql", lineOf(setup, m.index), m[1]!, "The server loads this extension and seems to call nothing in it. If docs/stack.md names it, put it to its job; if not, what breaks without it?")),
   ];
 }
-const SERVER = ["extensions", "fetch", "homes", "places", "plan", "runner"].map((name) => `plugin/src/${name}.ts`);
+const SERVER = ["fetch", "homes", "places", "plan", "runner"].map((name) => `plugin/src/${name}.ts`);
 export const unreached_sql: Check = (scope) => unreached(scope, SERVER.map(scope.read).join("\n"));

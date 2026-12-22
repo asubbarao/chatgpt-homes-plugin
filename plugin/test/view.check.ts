@@ -1,5 +1,8 @@
 // What a person does in the view, done in a real browser against the real tools with made-up homes. The stand-in passes
 // messages the way ChatGPT does; what only ChatGPT itself can show is in docs/evaluation/in-chatgpt.md.
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test as base, type FrameLocator, type Page } from "@playwright/test";
 
@@ -26,7 +29,7 @@ class Chat {
 // Nothing leaves the machine: photos are a dot, and the street map does not answer.
 const test = base.extend<{ chat: Chat }>({
   chat: async ({ page }, use) => {
-    await page.route((url) => url.hostname !== "127.0.0.1", (route) => (route.request().resourceType() === "image" ? route.fulfill({ contentType: "image/png", body: DOT }) : route.abort()));
+    await page.route((url) => !["127.0.0.1", "localhost"].includes(url.hostname), (route) => (route.request().resourceType() === "image" ? route.fulfill({ contentType: "image/png", body: DOT }) : route.abort()));
     const chat = new Chat(page);
     await use(chat);
     expect(chat.problems).toEqual([]);
@@ -109,6 +112,27 @@ test("the street map is drawn once its library and its style have come, under th
   await expect(chat.view.getByText("Streets could not be drawn here.")).toHaveCount(0);
   const [pin, shade] = [chat.view.locator(".areapin").filter({ hasText: "78704" }), chat.view.locator(".shapes g").nth(1)];
   await expect.poll(async () => { const p = (await pin.boundingBox())!, s = (await shade.boundingBox())!; return p.x + p.width / 2 > s.x && p.x + p.width / 2 < s.x + s.width && p.y + p.height / 2 > s.y && p.y + p.height / 2 < s.y + s.height; }).toBe(true);
+});
+
+// ChatGPT shows a card from another site, takes it off the page once it is scrolled far away, and the list goes on filling in.
+// The browser then says nothing of a new size when the card is back, as it is the size it was.
+test("the map fills the card, with every home in its place, after a home changed while the card was out of sight", async ({ chat, baseURL }) => {
+  await chat.page.route("https://tiles.openfreemap.org/styles/**", (route) => route.fulfill({ json: { version: 8, sources: {}, layers: [] } }));
+  const site = createServer((_, answer) => { answer.setHeader("content-type", "text/html"); answer.end(`<iframe id="card" src="${baseURL}/?scene=swap" style="position:absolute;width:100%;height:800px;border:0"></iframe>`); }).listen(0, "127.0.0.1");
+  try {
+    await once(site, "listening");
+    await chat.page.goto(`http://localhost:${(site.address() as AddressInfo).port}/`);
+    const card = chat.page.locator("#card"), view = chat.page.frameLocator("#card").frameLocator("iframe"), canvas = view.locator(".ground canvas"), pins = view.locator(".pin");
+    await expect(canvas).toBeVisible();
+    await card.evaluate((frame) => { frame.style.top = "9000px"; });
+    await chat.page.waitForTimeout(250); // the browser stops drawing what is far away
+    await card.evaluate((frame) => { frame.style.display = "none"; });
+    await expect(view.locator("h2", { hasText: /^\d+ homes fit$/ })).toHaveCount(1); // all have landed, unseen
+    await card.evaluate((frame) => { frame.style.display = ""; frame.style.top = "0"; });
+    await expect.poll(() => view.locator(".ground").evaluate((ground) => ground.clientWidth - ground.querySelector("canvas")!.clientWidth)).toBe(0);
+    await expect(pins).toHaveCount(3);
+    expect(await pins.evaluateAll((all) => all.filter((pin) => !(pin as HTMLElement).style.transform).length)).toBe(0);
+  } finally { site.close(); site.closeAllConnections(); }
 });
 
 test("areas are drawn on a map, each leads to its homes with everything asked, and back", async ({ chat }) => {

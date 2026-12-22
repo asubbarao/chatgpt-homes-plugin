@@ -6,7 +6,7 @@ Checked 2026-12-22.
 
 | Piece | In alok's words | Its job here | State |
 |---|---|---|---|
-| Quack API (`quackapi`) | "DuckDB, Quack API, DNS, sitemap, webbed. Like we're gonna use a lot of all those things" (12-21); "You should never call DuckDB directly" (12-22) | The data server: SQL routes the plugin reads through, and the map's refresh | **Dropped, being put back.** The first routes were deleted on 12-21, and the server stopped loading it on 12-22, both without asking. The plugin calls DuckDB inside its own Node process instead |
+| Quack API (`quackapi`) | "DuckDB, Quack API, DNS, sitemap, webbed. Like we're gonna use a lot of all those things" (12-21); "You should never call DuckDB directly" (12-22) | The data server: SQL routes the plugin reads through, and the map's refresh | **Being put back.** It serves the map, and the SQL ChatGPT writes, since 12-22 ([architecture-quack.md](architecture-quack.md)). Homes and fetching still call DuckDB inside the Node process; they are the second change. The first routes had been deleted on 12-21, and the server stopped loading it on 12-22, both without asking |
 | DuckDB | the same | All data | Used, but called directly |
 | `webbed` | "scrapes it out clean" with "WEBBED and others" (12-21) | Links, fields and text out of HTML | **Drifted.** Only the crawl of OpenAI's documentation uses it. The Apartment List and Rentable adapters pick fields out of HTML with regular expressions |
 | `sitemap` | "use also netquack and or sitemap, hit that webpage, get all the links" (12-21) | Finding a site's pages from its own sitemap | **Drifted.** Only the documentation crawl uses it. Listing addresses are put together from the city's name |

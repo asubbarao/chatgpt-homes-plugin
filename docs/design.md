@@ -208,13 +208,13 @@ The design is [here](https://claude.ai/artifact/LuWtZci5KaPRX9RAvUPHMz). Next fo
 
 | Risk | What stands in the way |
 |---|---|
-| SQL written by a model | The map runs in a process and a database of its own, with no homes in it, locked to its own files: no network, no settings, one `SELECT` checked by DuckDB's own parser, 200 rows, 10 seconds |
+| SQL written by a model | The map is served by a Quack API process of its own, with no homes in it, locked to its own files: no network, no settings, one `SELECT` checked by DuckDB's own parser and refused if it calls a function that acts, 200 rows, 10 seconds |
 | Text from listing pages | It reaches SQL as values and the view as text, never as code |
 | Commands | `curl` is started with quoted arguments; addresses come from our own adapters |
 | Other web pages calling the server | Only our own and ChatGPT's origins are answered |
 | Logs | One JSON line per call with counts and times; never what was asked, an address or a home |
 
-Some questions use far more memory than DuckDB's own limit, so the server watches the map's process from outside, ends it above 1.2 GB and starts it again; the homes never notice. How this was tested, and what is still open, is in [reviews/2026-12-22-second.md](reviews/2026-12-22-second.md).
+Some questions use far more memory than DuckDB's own limit, so the system caps what the map's process can have at all: such a question fails by itself and the map goes on answering ([architecture-quack.md](architecture-quack.md)).
 
 ## 11. Checks, deploy, logs
 
