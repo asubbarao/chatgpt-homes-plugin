@@ -82,6 +82,41 @@ built("S8 people who look at the same areas share one merge, and a landing makes
   expect(ranked.nearby.length).toBeGreaterThan(0);
 }, 90_000);
 
+built("S8 a landing merges only the ZIP codes it brought something to, and what comes out is what a whole merge gives", async () => {
+  const instance = await database(true), load = new Homes(instance), asked = vi.spyOn(instance, "rows");
+  const same = async (where: { state: string; city?: string; zip_codes?: string[]; looking_to: "rent" | "any" }) => {
+    asked.mockClear();
+    await load.search(where, {}, 12);
+    const [made] = asked.mock.calls.filter(([path]) => path === "/homes/merge").map(([, body]) => body as { table: string; areas: unknown; listed: boolean; changed: string[] | null });
+    if (!made) return "nothing";
+    const rows = (from: string) => `(SELECT * REPLACE (list_sort(features) AS features, list_sort(has) AS has) FROM ${from})`;
+    const kept = rows(made.table), whole = rows(`homes_merged('${JSON.stringify(made.areas)}'::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ${made.listed})`);
+    expect(await load.query(`(FROM ${kept} EXCEPT ALL FROM ${whole}) UNION ALL (FROM ${whole} EXCEPT ALL FROM ${kept})`)).toEqual([]);
+    return made.changed && [...made.changed].sort();
+  };
+  const record = (id: string, street: string, zip: string) => load.query(`INSERT INTO records BY NAME SELECT ?::VARCHAR AS record_id, now() AS fetched_at, ?::VARCHAR AS street, 'Austin' AS city, 'TX' AS state, ?::VARCHAR AS zip_code, 'austin' AS city_key,
+    concat(street_key(street), '|', zip_code) AS address_key, concat(building_key(street), '|', zip_code) AS building, 'condo' AS property_type, 900 AS sqft, 2 AS bedrooms, 1 AS bathrooms, 1970 AS year_built, 30.27 AS latitude, -97.74 AS longitude`, [id, street, zip]);
+  await list(load, [...crowd(300), { home_id: "rentable:nowhere", address: "5 Unplaced Road" }]);
+  for (const where of [{ state: "TX", city: "Austin", looking_to: "rent" as const }, { state: "TX", zip_codes: ZIPS, looking_to: "any" as const }]) {
+    const n = where.looking_to;
+    expect(await same(where)).toBeNull(); // the first is whole
+    expect(await same(where)).toBe("nothing");
+    // the same home from another site, in one ZIP code; with a street name spelled a little differently in another
+    await list(load, [{ home_id: `xome:${n}`, source: "xome", address: "112 Alder St", zip_code: ZIPS[0]!, latitude: 30.224, longitude: -97.776, features: ["Fireplace"] }]);
+    expect(await same(where)).toEqual([ZIPS[0]]);
+    await record(`r-${n}`, n === "rent" ? "101 Alder Street" : "901 Birch Street", ZIPS[1]!);
+    expect(await same(where)).toEqual([ZIPS[1]]);
+    // a home that moves is taken out of where it was
+    await load.query("UPDATE listings SET zip_code = ? WHERE home_id = ?", [ZIPS[3]!, n === "rent" ? "rentable:c14" : "rentable:c26"]);
+    expect(await same(where)).toEqual([ZIPS[2], ZIPS[3]]);
+    await load.query("DELETE FROM listings WHERE zip_code = ? AND home_id <> ?", [n === "rent" ? ZIPS[4]! : ZIPS[5]!, "x"]);
+    expect(await same(where)).toEqual([n === "rent" ? ZIPS[4] : ZIPS[5]]);
+  }
+  // a home without a ZIP code gets one from the Census Bureau: it leaves the ones without
+  await load.query("INSERT INTO geocodes SELECT asked, 30.27, -97.74, '78701', now(), 'census' FROM lost_addresses");
+  expect(await same({ state: "TX", city: "Austin", looking_to: "rent" })).toEqual(expect.arrayContaining(["", "78701"]));
+}, 90_000);
+
 built("S1 twelve ZIP codes hold the homes that each of them holds", async () => {
   const load = new Homes(await database(true));
   await list(load, crowd(120));
@@ -192,7 +227,7 @@ for (const [feature, line] of [["pets_allowed", "Dog Friendly"], ["pets_allowed"
   built(`A6 "${line}" is ${feature}`, async () => { expect(await says(feature, line)).toBe(true); });
 
 built("A7 a city's typical rent is that city's, not another town's of the same name", async () => {
-  expect(await homes.query("SELECT round(rent)::INTEGER AS rent FROM typical_city_rents WHERE city_key = 'hamilton' AND state = 'OH'"))
+  expect(await homes.query("SELECT round(rent)::INTEGER AS rent FROM city_rents WHERE city_key = 'hamilton' AND state = 'OH'"))
     .toEqual(await homes.query("SELECT round(arg_max(living.rent, people))::INTEGER AS rent FROM static_us WHERE kind IN ('city', 'town') AND city_key = 'hamilton' AND state = 'OH' AND living.rent > 0"));
 });
 

@@ -26,8 +26,8 @@ CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line, '
   CASE WHEN regexp_matches(line, '\byard|backyard', 'i') THEN 'yard' END], lambda name: name IS NOT NULL) END;
 
 -- The homes of some areas as a search keeps them: with `has`, the features above. A line many homes share is read once.
-CREATE OR REPLACE MACRO homes_merged(p_areas, p_listed) AS TABLE
-WITH homes AS MATERIALIZED (FROM homes_among(p_areas, p_listed)),
+CREATE OR REPLACE MACRO homes_merged(p_areas, p_listed, p_zips := NULL::VARCHAR[]) AS TABLE
+WITH homes AS MATERIALIZED (FROM homes_among(p_areas, p_listed, p_zips := p_zips)),
 lines AS (SELECT line, features_named(line) AS names FROM (SELECT DISTINCT unnest(features) AS line FROM homes)),
 named AS (SELECT home_id, list_distinct(flatten(list(names))) AS has FROM (SELECT home_id, unnest(features) AS line FROM homes) JOIN lines USING (line) WHERE len(names) > 0 GROUP BY home_id)
 SELECT homes.*, coalesce(named.has, []) AS has FROM homes LEFT JOIN named USING (home_id);

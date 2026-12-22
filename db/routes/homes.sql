@@ -8,13 +8,16 @@ ATTACH IF NOT EXISTS ':memory:' AS merged;
 CREATE TABLE IF NOT EXISTS merged.no_squares (square BIGINT, spots STRUCT(ask INTEGER, kind VARCHAR, "name" VARCHAR, lat DOUBLE, lon DOUBLE)[]);
 CREATE OR REPLACE MACRO kept_table(name) AS CASE WHEN regexp_full_match(name, 'merged\.((homes|squares)_\d+|no_squares)') THEN name ELSE error('no such table') END;
 
--- What some areas' homes are made from, in one text (merge_stamp): it changes when they would.
-CREATE OR REPLACE ROUTE homes_stamp POST '/stamp' GROUP homes BODY TYPE '{"areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}]}' AS
-SELECT stamp FROM merge_stamp($body.areas);
+-- What some areas' homes are made from, by ZIP code (merge_stamps): a text for each that changes when its homes would.
+CREATE OR REPLACE ROUTE homes_stamps POST '/stamps' GROUP homes BODY TYPE '{"areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}]}' AS
+SELECT part, stamp FROM merge_stamps($body.areas);
 
-CREATE OR REPLACE ROUTE homes_merge POST '/merge' GROUP homes BODY TYPE '{"table":"VARCHAR","areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}],"listed":"BOOLEAN"}' AS
+-- With `was`, an earlier merge of the same areas, only the ZIP codes in `changed` are merged again and the rest is taken from it.
+CREATE OR REPLACE ROUTE homes_merge POST '/merge' GROUP homes BODY TYPE '{"table":"VARCHAR","areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}],"listed":"BOOLEAN","was":"VARCHAR","changed":["VARCHAR"]}' AS
 SELECT answered(quackapi_selfdispatch(concat('CREATE TABLE ', kept_table($body.table), ' AS FROM homes_merged(', quoted($body.areas::JSON),
-  '::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ', $body.listed, ')'))) AS made;
+  '::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ', $body.listed,
+  CASE WHEN $body.was IS NULL THEN ')' ELSE concat(', p_zips := ', quoted($body.changed::JSON), '::JSON::VARCHAR[]) UNION ALL BY NAME FROM ', kept_table($body.was),
+    ' WHERE NOT in_part(', quoted($body.changed::JSON), '::JSON::VARCHAR[], zip_code)') END))) AS made;
 
 -- The nearest of each place asked for, by square of the map: made for a first merge, and for a later one the squares it brings are added.
 CREATE OR REPLACE ROUTE homes_nearest POST '/nearest' GROUP homes BODY TYPE '{"squares":"VARCHAR","table":"VARCHAR","asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER","max_students":"INTEGER"}],"new":"BOOLEAN"}' AS

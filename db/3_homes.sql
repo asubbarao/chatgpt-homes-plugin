@@ -29,16 +29,21 @@ WHERE l.fetched_at > now() - INTERVAL 2 DAYS
 QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY l.fetched_at DESC, g.latitude IS NULL, g.placed_by IS NOT DISTINCT FROM 'records', l.page) = 1;
 CREATE OR REPLACE MACRO listings_in(p_city, p_state, p_zip) AS TABLE FROM listings_among([area(p_city, p_state, p_zip)]);
 
--- What rent is typical in a ZIP code (Census Bureau, all sizes of home together), to see a rent that cannot be for the whole home.
-CREATE OR REPLACE VIEW typical_rents AS SELECT zip_code, living.rent::DOUBLE AS rent, nullif(living.home_value, 0)::DOUBLE AS home_value FROM static_zips WHERE living.rent > 0 OR living.home_value > 0;
+-- What rent is typical in a ZIP code (Census Bureau, all sizes of home together), to see a rent that cannot be for the whole home. A
+-- small table made when the database is set up, like zip_middles below: every merge asks it, and the map itself is a large file.
+DROP VIEW IF EXISTS typical_rents; DROP VIEW IF EXISTS typical_city_rents;  -- what they were called before, in a database made then
+CREATE OR REPLACE TABLE zip_rents AS SELECT zip_code, living.rent::DOUBLE AS rent, nullif(living.home_value, 0)::DOUBLE AS home_value FROM static_zips WHERE living.rent > 0 OR living.home_value > 0;
 -- The same for a city, for a listing whose ZIP code nobody gives. Of two towns with one name in a state, the bigger.
-CREATE OR REPLACE VIEW typical_city_rents AS SELECT city_key, state, arg_max(living.rent, people)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town') AND living.rent > 0 GROUP BY city_key, state;
+CREATE OR REPLACE TABLE city_rents AS SELECT city_key, state, arg_max(living.rent, people)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town') AND living.rent > 0 GROUP BY city_key, state;
 
 -- The areas' homes on the market, one row per listing. Listings that are the same place on different sites share a
 -- place_id and each other's facts; what is still missing comes from the home's public record.
 -- Price is always a listing's own. A size or bath count borrowed from the building is a range.
-CREATE OR REPLACE MACRO listed_among(p_areas) AS TABLE
-WITH RECURSIVE l AS MATERIALIZED (FROM listings_among(p_areas)), spots AS (
+-- p_zips: only these ZIP codes of the areas ('' for homes without one). Nothing below joins homes of two ZIP codes, so the parts
+-- put together are the whole; a rule that did would have to end db/routes/homes.sql's merging by ZIP code.
+CREATE OR REPLACE MACRO in_part(p_zips, zip_code) AS p_zips IS NULL OR list_contains(p_zips, coalesce(zip_code, ''));
+CREATE OR REPLACE MACRO listed_among(p_areas, p_zips := NULL::VARCHAR[]) AS TABLE
+WITH RECURSIVE l AS MATERIALIZED (FROM listings_among(p_areas) WHERE in_part(p_zips, zip_code)), spots AS (
   SELECT address_key, min(zip_code) AS zip_code,  -- min, not any_value: the same rows must always give the same places
          avg(latitude) AS latitude, avg(longitude) AS longitude,
          regexp_replace(regexp_replace(lower(min(building_name)), '\b(the|apartments?|apartment homes|at)\b', '', 'g'), '[^a-z0-9]', '', 'g') AS name_key,
@@ -83,7 +88,7 @@ doubts AS (
       THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, where $', coalesce(t.rent, c.rent)::INTEGER, ' is typical for a home')
     WHEN smaller.price_usd IS NOT NULL
       THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, less than a smaller home in the same building ($', smaller.price_usd, ')') END AS price_note
-  FROM l LEFT JOIN typical_rents t USING (zip_code) LEFT JOIN typical_city_rents c ON c.city_key = city_key(l.city) AND c.state = l.state
+  FROM l LEFT JOIN zip_rents t USING (zip_code) LEFT JOIN city_rents c ON c.city_key = city_key(l.city) AND c.state = l.state
   LEFT JOIN (SELECT a.home_id, max(b.price_usd) AS price_usd FROM l a JOIN l b ON b.source = a.source AND split_part(b.home_id, '#', 1) = split_part(a.home_id, '#', 1)
                AND contains(a.home_id, '#') AND b.bedrooms < a.bedrooms AND b.price_usd > a.price_usd * 1.1 GROUP BY a.home_id) smaller USING (home_id)
   WHERE l.price_kind = 'rent_monthly' AND l.bedrooms >= 2 AND l.price_usd IS NOT NULL OR l.price_kind = 'list' AND l.price_usd < t.home_value * 0.1
@@ -143,14 +148,14 @@ CREATE OR REPLACE MACRO listed_in(p_city, p_state, p_zip) AS TABLE FROM listed_a
 
 -- Every home we know of in the areas. A home on record that no site lists is here too, as 'not_listed', with no price,
 -- unless p_listed says that only homes on the market are wanted: then the records are not read for it at all.
-CREATE OR REPLACE MACRO homes_among(p_areas, p_listed) AS TABLE
-WITH listed AS MATERIALIZED (FROM listed_among(p_areas)), asked AS MATERIALIZED (FROM areas_asked(p_areas) WHERE NOT p_listed)
+CREATE OR REPLACE MACRO homes_among(p_areas, p_listed, p_zips := NULL::VARCHAR[]) AS TABLE
+WITH listed AS MATERIALIZED (FROM listed_among(p_areas, p_zips := p_zips)), asked AS MATERIALIZED (FROM areas_asked(p_areas) WHERE NOT p_listed)
 SELECT * EXCLUDE (address_key, record_key) FROM listed
 UNION ALL BY NAME
 SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, fetched_at, 'not_listed' AS status, 'unit' AS listing_level,
        street AS address, unit, city, state, zip_code, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft, year_built,
        features, last_sold_usd, last_sold_date, address_key AS place_id, [] AS listed_on
-FROM records WHERE NOT p_listed AND ((state, zip_code) IN (SELECT (state, zip_code) FROM asked WHERE zip_code IS NOT NULL) OR (state, city_key) IN (SELECT (state, city_key) FROM asked WHERE zip_code IS NULL))
+FROM records WHERE NOT p_listed AND in_part(p_zips, zip_code) AND ((state, zip_code) IN (SELECT (state, zip_code) FROM asked WHERE zip_code IS NOT NULL) OR (state, city_key) IN (SELECT (state, city_key) FROM asked WHERE zip_code IS NULL))
   AND address_key NOT IN (SELECT address_key FROM listed) AND address_key NOT IN (SELECT record_key FROM listed WHERE record_key IS NOT NULL);
 CREATE OR REPLACE MACRO homes_in(p_city, p_state, p_zip) AS TABLE FROM homes_among([area(p_city, p_state, p_zip)], false);
 
@@ -250,10 +255,12 @@ GROUP BY asked HAVING count(DISTINCT zip_code) = 1) p LEFT JOIN zip_middles z US
 -- quarter mile. A ZIP code the map does not know says nothing against the point.
 WHERE z.zip_code IS NULL OR static_miles(p.latitude, p.longitude, z.latitude, z.longitude) <= 1.5 * z.reach + 0.25;
 
--- A number that changes whenever the homes of some areas would come out differently: a listing or a record of theirs
--- landed, changed or was placed. Landings anywhere else leave it alone. plugin/src/homes.ts merges again only when it moves.
-CREATE OR REPLACE MACRO merge_stamp(p_areas) AS TABLE
-WITH l AS MATERIALIZED (SELECT home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code, state FROM listings_among(p_areas)), asked AS MATERIALIZED (FROM areas_asked(p_areas))
-SELECT concat_ws(' ', (SELECT count(*) FROM l), (SELECT bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code)) FROM l),
-  (SELECT concat_ws(' ', count(*), max(fetched_at)) FROM records WHERE (state, zip_code) IN (SELECT (state, zip_code) FROM asked WHERE zip_code IS NOT NULL)
-     OR (state, city_key) IN (SELECT (state, city_key) FROM asked WHERE zip_code IS NULL) OR zip_code IN (SELECT zip_code FROM l))) AS stamp;
+-- For each ZIP code of some areas ('' for homes without one), a text that changes whenever its homes would come out differently: a
+-- listing or a record there landed, changed or was placed. plugin/src/homes.ts merges again only the ZIP codes whose text moved.
+CREATE OR REPLACE MACRO merge_stamps(p_areas) AS TABLE
+WITH l AS MATERIALIZED (SELECT home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code FROM listings_among(p_areas)), asked AS MATERIALIZED (FROM areas_asked(p_areas)),
+listed AS (SELECT coalesce(zip_code, '') AS part, concat_ws(' ', count(*), bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude))) AS stamp FROM l GROUP BY part),
+recorded AS (
+  SELECT zip_code AS part, concat_ws(' ', count(*), max(fetched_at)) AS stamp FROM records WHERE (state, zip_code) IN (SELECT (state, zip_code) FROM asked WHERE zip_code IS NOT NULL)
+     OR (state, city_key) IN (SELECT (state, city_key) FROM asked WHERE zip_code IS NULL) OR zip_code IN (SELECT zip_code FROM l) GROUP BY part)
+SELECT part, concat_ws(' / ', coalesce(listed.stamp, '-'), coalesce(recorded.stamp, '-')) AS stamp FROM listed FULL JOIN recorded USING (part);

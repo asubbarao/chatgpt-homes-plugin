@@ -326,7 +326,7 @@ const areaRows = (areas: Pick<Area, "city" | "state" | "zip_code">[]) => areas.m
 type AreaRows = ReturnType<typeof areaRows>;
 
 // The merged homes kept in the memory of one Quack API process (Homes.merged). A process started again has none.
-type Store = { kept: Map<string, { areas: AreaRows; listed: boolean; stamp: string; table: Promise<string> }>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; tables: number };
+type Store = { kept: Map<string, { areas: AreaRows; listed: boolean; until: number; stamps: Map<string, string>; table: Promise<string> }>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; tables: number };
 const STORES = new WeakMap<object, Store>();
 const NO_SQUARES = "merged.no_squares";
 
@@ -356,15 +356,18 @@ export class Homes {
   // seconds and gigabytes; everybody who looks at the same areas meanwhile shares one merge, and afterwards reads the table.
   private async merged(areas: AreaRows, listed: boolean): Promise<string> {
     const store = await this.store(), { kept } = store;
-    // What these areas' homes are made from, in one text (merge_stamp): a landing elsewhere does not move it. Ten minutes at most, since a listing also grows too old to show.
-    const [now] = await this.quack.rows<{ stamp: string }>("/homes/stamp", { areas });
-    const key = `${JSON.stringify(areas)}|${listed}`, stamp = `${now!.stamp} ${Math.floor(Date.now() / 600_000)}`;
+    // What the homes of each ZIP code are made from (merge_stamps): a landing elsewhere does not move it. Ten minutes at most, since a listing also grows too old to show.
+    const stamps = new Map((await this.quack.rows<{ part: string; stamp: string }>("/homes/stamps", { areas })).map((zip) => [zip.part, zip.stamp]));
+    const key = `${JSON.stringify(areas)}|${listed}`, until = Math.floor(Date.now() / 600_000);
     const held = kept.get(key);
-    if (held?.stamp === stamp) return held.table;
+    const changed = held?.until === until ? [...new Set([...stamps.keys(), ...held.stamps.keys()])].filter((zip) => stamps.get(zip) !== held.stamps.get(zip)) : null;
+    if (held && changed?.length === 0) return held.table;
     const name = `merged.homes_${++store.tables}`;
-    const table = this.quack.rows("/homes/merge", { table: name, areas, listed }).then(() => name);
+    // Only the ZIP codes that something landed in are merged again; the others are taken from the merge before, if there is one.
+    const was = changed ? held!.table.catch(() => null) : Promise.resolve(null);
+    const table = was.then((was) => this.quack.rows("/homes/merge", { table: name, areas, listed, was, changed: was && changed })).then(() => name);
     kept.delete(key); // so that the newest is last
-    kept.set(key, { areas, listed, stamp, table });
+    kept.set(key, { areas, listed, until, stamps, table });
     table.catch(() => { if (kept.get(key)?.table === table) kept.delete(key); });
     // The table it replaces, and the oldest beyond a few areas, go once nobody can still be reading them.
     const old = [...(held ? [held.table] : []), ...[...kept.entries()].slice(0, -12).map(([k, v]) => (kept.delete(k), v.table))];
