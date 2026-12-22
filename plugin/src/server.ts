@@ -24,6 +24,7 @@ const INSTRUCTIONS = `Finds US homes to rent or buy, or with looking_to any, eve
 find_areas answers from a map of the country and fetches no home, so only homes that can fit are fetched. places: what is close by, such as a public high school of a certain size, several parks, a grocery and a station. facts: the ZIP code as a whole, such as typical rent or home value, property tax, commute, walkability, reported crime, flood and other risks, climate. school_district: a district by name. Say that a fact is typical of the ZIP code, not measured at a home: a low flood figure never makes a home safe, and crime is one figure per police force, so it cannot tell parts of a city apart. Repeat the same places in search_homes as nearby, so that each home's own distance is measured; nearby works for every home with a location, even when no listing mentions the place.
 query_places asks the same map in SQL, for what find_areas cannot put: the most or the least, comparing or counting places, somewhere like one place but cheaper, or cities, counties and neighborhoods in place of ZIP codes. Call describe_places first. When homes are wanted next, have it return zip_code and pass those to search_homes. If find_areas can answer, use find_areas. In its SQL, several wishes at once are list_has_all(tags, [...]) and one or the other is list_has_any(tags, [...]), never OR. Areas also come by metro. Drive times are without traffic. School ranks are from 2018-19 and compare schools within one state only.
 The first answer comes while more homes are loading: show it right away, passing search with the marker to show_homes, and the list fills itself in. Do not search again just to wait. When coverage says partial and nothing is still loading, say in a sentence what is missing.
+For a named neighborhood, pass the ZIP codes it covers as zip_codes and say which ones you took: the map has no outline of it.
 Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
@@ -94,6 +95,8 @@ const line = z.object({
   outside: z.array(z.string()).describe("The nearest place of each kind within a mile of the door, in a straight line. Say what makes the place nice with these, and invent nothing. Empty when the location is not known."),
   met: z.array(z.string()), missed: z.array(z.string()), not_known: z.array(z.string()),
 });
+// A comparison gives no numbers: a home keeps the one it has in the list.
+const compared = line.omit({ number: true });
 const lines = (homes: Home[], outside: Record<string, Step[]>) => homes.map((h, i) => {
   const asks = (result: string) => h.criteria.filter((c) => c.result === result).map((c) => (c.detail ? `${c.ask} (${c.detail})` : c.ask));
   return { number: i + 1, home_id: h.home_id, name: words.name(h), price: [words.price(h), h.price_note].filter(Boolean).join(", "), facts: words.facts(h), outside: (outside[h.home_id] ?? []).map((s) => `${s.name ?? "unnamed"} (${(words.KIND[s.kind] ?? s.kind).toLowerCase()}) ${s.miles} mi`), met: asks("met"), missed: asks("missed"), not_known: asks("not_known") };
@@ -208,14 +211,14 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     title: "Compare homes",
     description: "Use this when someone is choosing between 2 to 4 homes from the results. Draws them side by side on the person's own requirements, what differs first. Pass the same requirements as the search. The person can already see the table, so do not repeat it: say which one you would pick and why.",
     inputSchema: z.object({ home_ids: homeIds(2, 4), ...wantsShape }),
-    outputSchema: z.object({ view: z.literal("compare"), homes: z.array(line) }),
+    outputSchema: z.object({ view: z.literal("compare"), homes: z.array(compared) }),
     annotations: readOnly,
     _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Comparing homes…", "openai/toolInvocation/invoked": "Homes compared" },
   }, async ({ home_ids, ...asked }) => {
     const found = await homes.byIds(home_ids, asked);
     if (found.length < 2) return problem("Fewer than two of those homes are on file. Use home_id values from search_homes.");
     const extra = await beside(door, found);
-    return { structuredContent: { view: "compare" as const, homes: lines(found, extra.walks) }, _meta: { homes: found, ...extra }, content: [{ type: "text" as const, text: `Comparing ${found.length} homes.` }] };
+    return { structuredContent: { view: "compare" as const, homes: lines(found, extra.walks).map(({ number: _, ...rest }) => rest) }, _meta: { homes: found, ...extra }, content: [{ type: "text" as const, text: `Comparing ${found.length} homes. On screen they are lettered in this order: ${found.map((h, i) => `${words.letter(i)} is ${words.name(h)}`).join(", ")}. A number still means the home in the list.` }] };
   });
 
   // The rest is for the view, not for the model.

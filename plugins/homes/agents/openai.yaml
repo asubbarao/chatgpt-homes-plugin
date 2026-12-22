@@ -1,5 +1,5 @@
 interface:
-  display_name: "Homes"
+  display_name: "Doorstep Homes"
   short_description: "Find US homes that fit what you need"
   icon_small: "./assets/homes-small.svg"
   icon_large: "./assets/homes.svg"

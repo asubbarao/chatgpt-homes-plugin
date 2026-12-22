@@ -104,6 +104,31 @@ test("“More like this” searches again and leaves out the home itself", async
   await expect(chat.rows().getByRole("button", { name: "Larkspur Flats", exact: true })).toBeVisible();
 });
 
+test("homes like one keep the budget and the wishes, and the ticks made before", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  await chat.view.getByRole("checkbox", { name: "Compare 1912 Holly St" }).check();
+  await chat.button("More like this Medina House").click();
+  await expect(chat.heading(/like Medina House/)).toBeVisible();
+  await chat.view.getByText("What was checked").click();
+  await expect(chat.view.getByText(/up to \$2,400.*pets allowed/i)).toBeVisible();
+  await chat.button("All homes").click();
+  await expect(chat.view.getByRole("checkbox", { name: "Compare 1912 Holly St" })).toBeChecked();
+  await expect.poll(() => chat.onScreen()).not.toContain("homes like Medina House");
+});
+
+test("ChatGPT is told when a home is closed, and the keyboard goes on from that home", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await chat.rows().getByRole("button", { name: "Larkspur Flats" }).focus();
+  await chat.page.keyboard.press("Enter");
+  await expect.poll(() => chat.onScreen()).toContain("They are looking at home 1.");
+  await expect(chat.button("All homes")).toBeFocused();
+  await chat.page.keyboard.press("Enter");
+  await expect.poll(() => chat.onScreen()).not.toContain("They are looking at");
+  await expect(chat.rows().getByRole("button", { name: "Larkspur Flats", exact: true })).toBeFocused();
+});
+
 test("when nothing fits, dropping one wish searches again and ChatGPT hears of it", async ({ chat }) => {
   await chat.open("scene=none");
   await expect(chat.heading("No home in Austin fits all of that")).toBeVisible();
@@ -117,6 +142,8 @@ test("two homes side by side, when ChatGPT compares them", async ({ chat }) => {
   await chat.open("scene=compare");
   await expect(chat.view.getByRole("row", { name: /^Price/ })).toContainText("$2,395 a month");
   await expect(chat.heading("The same for both")).toBeVisible();
+  await expect(chat.view.getByRole("cell", { name: "$2,250 a month Lowest" })).toBeVisible();
+  await expect(chat.view.locator("thead .num")).toHaveText(["Home A", "Home B"]); // a number belongs to the list
 });
 
 test("a site that could not be read is named", async ({ chat }) => {

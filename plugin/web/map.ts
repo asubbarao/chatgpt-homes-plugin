@@ -4,7 +4,7 @@ import { Map as StreetMap, AttributionControl, type StyleSpecification } from "m
 import type { Box, MapPlace } from "../src/places.js";
 import { button, dot, el, hidden, icon, iconOf, label } from "./dom.js";
 
-export type Pin = { id: string; number: number; name: string; latitude: number; longitude: number };
+export type Pin = { id: string; number: string; name: string; latitude: number; longitude: number };
 type Spot = { latitude: number; longitude: number };
 export type Walk = { from: Spot; steps: (Spot & { kind: string; name: string })[] };
 const RINGS = [{ miles: 0.25, text: "¼ mi" }, { miles: 0.5, text: "½ mi" }, { miles: 1, text: "1 mi" }], DEGREE = 69; // miles in a degree of latitude
@@ -141,7 +141,7 @@ export class HomesMap {
     if (walk) for (const s of walk.steps.toReversed()) keep(`place step ${s.kind} ${s.latitude} ${s.longitude}`, s, () => el("div", "spot step", dot(s.kind), el("span", "", s.name)));
     if (this.spot) { const { label: text } = this.spot; keep(`near ${text}`, this.spot, () => el("div", "target", el("span", "", text))); }
     for (const p of this.pins) {
-      const node = keep(`pin ${p.id}`, p, () => button("pin", () => this.on.pick(p.id), el("span", "num", String(p.number)), hidden(` Home ${p.number}, ${p.name}`)));
+      const node = keep(`pin ${p.id}`, p, () => button("pin", () => this.on.pick(p.id), el("span", "num", p.number), hidden(` Home ${p.number}, ${p.name}`)));
       node.classList.toggle("on", p.id === this.chosen);
     }
     for (const [key, { node }] of this.drawn) if (!now.has(key)) node.remove();

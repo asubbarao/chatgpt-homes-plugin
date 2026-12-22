@@ -21,6 +21,7 @@ export const miles = (n: number) => (n < 0.1 ? "under 0.1 mi" : `${n.toFixed(1)}
 export const range = (low: number, high: number | null, say = number) => (high !== null && high !== low ? `${say(low)} to ${say(high)}` : say(low));
 export const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
+export const letter = (i: number) => String.fromCharCode(65 + i);
 export const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", ") || [h.city, h.state].filter(Boolean).join(", ") || "Address not given";
 export const name = (h: Home) => h.building_name ?? street(h);
 export const amount = (h: Home) => (h.status === "not_listed" ? "Not on the market" : h.price_usd === null ? "Price not given" : range(h.price_usd, h.price_max_usd, usd));
@@ -66,6 +67,8 @@ export function said(c: Check, h: Home): string {
 }
 // The same for one home on its own page, where the requirement stands beside it.
 export const unsure = (c: Check, h: Home) => (!isBudget(c) || h.price_usd === null ? "No source says." : h.price_note ? `${doubtShort(h)}.` : "The price depends on the unit.");
+// And for the table of a comparison.
+export const compared = (c: Check, h: Home) => c.detail?.replace(/ mi$/, "\u00a0mi") ?? away(c, h) ?? (c.result !== "not_known" ? { met: "Yes", missed: "No" }[c.result] : isBudget(c) ? said(c, h) : "Not mentioned");
 // Said once above the list instead of on every row: what no home on it says anything about.
 export function unsaid(homes: Home[]): string[] {
   if (homes.length < 2) return [];
