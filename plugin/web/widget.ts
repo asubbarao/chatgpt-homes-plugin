@@ -312,7 +312,8 @@ function side(): Child[] {
 }
 function detail(h: Home): Child[] {
   const links = h.listed_on.filter((l) => l.url.startsWith("https://")), unknown = h.criteria.filter((c) => c.result === "not_known").map((c) => c.ask), wants = (input.nearby ?? []).map((n) => n.kind as string);
-  const near = detailed.get(h.home_id) ?? h.nearby, rank = (kind: string) => { const at = [...wants, ...NEARBY_FIRST].indexOf(kind); return at < 0 ? 99 : at; };
+  // One place can answer two asks, "high school" and "school": it is listed once.
+  const near = [...new Map((detailed.get(h.home_id) ?? h.nearby).map((n) => [`${n.kind} ${n.name} ${n.miles}`, n])).values()], rank = (kind: string) => { const at = [...wants, ...NEARBY_FIRST].indexOf(kind); return at < 0 ? 99 : at; };
   const prices = h.listed_on.filter((l) => l.price_usd !== null);
   const go = (l: Home["listed_on"][number], className: string) => { const a = el("a", className, `See it on ${words.SITES[l.source] ?? l.source}`); a.href = l.url; a.addEventListener("click", (e) => { e.preventDefault(); void app.openLink({ url: l.url }); }); return a; };
   return [el("div", "detail",
@@ -357,7 +358,10 @@ function compare(): Child[] {
 function asking() {
   const { must_have: must, near, nearby } = input;
   return words.list([must?.min_bedrooms ? `${must.min_bedrooms}+ bedrooms` : "", must?.min_bathrooms ? `${must.min_bathrooms}+ bathrooms` : "", must?.max_price_usd ? `up to ${words.usd(must.max_price_usd)}` : "",
-    ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")), near?.label ? `near ${near.label}` : "", ...(nearby ?? []).map((n) => (n?.kind ? `near a ${n.kind.replaceAll("_", " ")}` : ""))].filter(Boolean));
+    ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")), near?.label ? `near ${near.label}` : "", ...(nearby ?? []).map((n) => {
+      const what = n?.kind ? [n.name, n.detail, n.kind.replaceAll("_", " ")].filter(Boolean).join(" ") : "";
+      return what && `near ${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
+    })].filter(Boolean));
 }
 
 let panel: HTMLElement | null = null; // kept, so the list stays scrolled where it was when more homes land
