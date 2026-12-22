@@ -659,8 +659,14 @@ function follow(change: McpUiHostContext | undefined) {
   if (change?.displayMode === "fullscreen" && !hostFull) { hostFull = full = true; draw(); } // ChatGPT's own expand button
 }
 
-app.ontoolinputpartial = ({ arguments: sofar }) => { input = (sofar ?? {}) as Input; if (shown === "waiting") draw(); };
-app.ontoolinput = ({ arguments: whole }) => { input = (whole ?? {}) as Input; for (const n of input.nearby ?? []) layers.add(n.kind); if (!layers.size) layers.add("train_station"); if (shown === "waiting") draw(); };
+// ChatGPT may draw the view and never hand it an answer. Then it says so, rather than look busy for good; an answer that comes later is still shown.
+let quiet: ReturnType<typeof setTimeout> | undefined;
+function listen() {
+  clearTimeout(quiet);
+  if (shown === "waiting") quiet = setTimeout(() => { if (shown === "waiting") { shown = "problem"; draw(); } }, 60_000);
+}
+app.ontoolinputpartial = ({ arguments: sofar }) => { listen(); input = (sofar ?? {}) as Input; if (shown === "waiting") draw(); };
+app.ontoolinput = ({ arguments: whole }) => { listen(); input = (whole ?? {}) as Input; for (const n of input.nearby ?? []) layers.add(n.kind); if (!layers.size) layers.add("train_station"); if (shown === "waiting") draw(); };
 app.ontoolresult = async (result) => {
   const extra = (result._meta ?? {}) as Extra, said = result.structuredContent as { view?: "list" | "compare" | "areas"; homes?: { home_id: string }[] } | undefined;
   if (result.isError || !said?.view) {

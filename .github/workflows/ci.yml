@@ -28,7 +28,7 @@ jobs:
         run: |
           npm run extensions
           npm start > server.log 2>&1 &
-          curl -sS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/health || { cat server.log; exit 1; }
+          curl -sSf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/health || { cat server.log; exit 1; }
           MCP_URL=http://127.0.0.1:3000/mcp npx vitest run test/contract.test.ts || { cat server.log; exit 1; }
       - name: Evals # runs once package.json has a script named eval:ci
         run: npm run eval:ci --if-present
@@ -69,4 +69,5 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run build
+          curl -sS --retry 10 --retry-delay 3 --retry-all-errors -f https://$PUBLIC_HOST/health | tee /dev/stderr | grep -q "\"version\":\"${GITHUB_SHA::7}\""
           MCP_URL=https://$PUBLIC_HOST/mcp npx vitest run test/contract.test.ts

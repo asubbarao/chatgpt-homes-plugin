@@ -251,6 +251,14 @@ test("updates that fail end in words, with the homes still there", async ({ chat
 });
 
 // Reported of ChatGPT (community.openai.com 1393276): calls the view makes are never passed on.
+test("a view that is never handed an answer says so within a minute", async ({ chat }) => {
+  await chat.page.clock.install();
+  await chat.open("scene=waiting");
+  await expect(chat.view.locator(".bone").first()).toBeVisible();
+  await chat.page.clock.runFor(61_000);
+  await expect(chat.view.getByText("No homes to show. Ask ChatGPT to search again.")).toBeVisible();
+});
+
 test("a chat app that never answers the view's calls says so within about a minute, homes still there", async ({ chat }) => {
   await chat.page.clock.install();
   await chat.open("scene=list&deaf");

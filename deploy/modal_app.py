@@ -10,6 +10,8 @@ are today's listings, so a fresh start reads them again. The map of the country 
 """
 import os
 import subprocess
+import threading
+import time
 
 import modal
 
@@ -46,4 +48,11 @@ app = modal.App("homes", image=image)
 @modal.concurrent(max_inputs=100)
 @modal.web_server(PORT, startup_timeout=90)
 def web():
-    subprocess.Popen(["node_modules/.bin/tsx", "src/index.ts"], cwd=f"{REPO}/plugin")
+    # Modal does not look at the server again once it has started. If it ends, it is started again here, with the homes it had read.
+    def run():
+        while True:
+            code = subprocess.run(["node_modules/.bin/tsx", "src/index.ts"], cwd=f"{REPO}/plugin").returncode
+            print(f"The server ended ({code}); starting it again.", flush=True)
+            time.sleep(1)
+
+    threading.Thread(target=run, daemon=True).start()
