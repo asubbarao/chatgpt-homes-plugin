@@ -1,35 +1,42 @@
 // ChatGPT's own questions to the map: what it may ask, and what it may not. Uses a made-up map in a folder of its own.
-import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { DuckDBInstance } from "@duckdb/node-api";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Homes } from "../src/homes.js";
 import { BadQuery, MOST_ROWS, Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import { database } from "./database.js";
 
-let places: Places, outside: string, folder: string;
+// A made-up map in a repo folder of its own, served by the same SQL as the real one.
+let places: Places, outside: string, root: string;
 beforeAll(async () => {
-  process.env.PLACES_PROCESS_MB = "800"; // a smaller limit than the server's, so that the test leaves room for the others
-  folder = mkdtempSync(join(tmpdir(), "map-"));
-  const db = await (await DuckDBInstance.create(":memory:")).connect();
-  outside = join(mkdtempSync(join(tmpdir(), "secret-")), "secret.csv");
+  root = mkdtempSync(join(tmpdir(), "map-"));
+  const db = resolve("../db"), data = join(root, "db/static/data/ask");
+  mkdirSync(data, { recursive: true });
+  for (const name of ["serve_map.sql", "routes", "static/ask.sql"]) symlinkSync(join(db, name), join(root, "db", name));
+  symlinkSync(join(db, "static/data/us"), join(root, "db/static/data/us"));
+  outside = join(root, "db/static/data/secret.csv");
   writeFileSync(outside, "a\n1\n");
-  await db.run(`COPY (SELECT lpad(n::VARCHAR, 5, '0') AS zip_code, CASE WHEN n < 300 THEN 'TX' ELSE 'OH' END AS state, 1000 + n AS rent FROM range(500) t(n)) TO '${folder}/areas.parquet' (FORMAT parquet)`);
-  await db.run(`COPY (SELECT * FROM (VALUES ('areas', '*', 'One row per ZIP code.', NULL), ('areas', 'zip_code', 'The ZIP code.', NULL), ('areas', 'state', 'Two-letter state.', NULL),
-    ('areas', 'rent', 'Typical rent.', 'dollars a month')) t(table_name, column_name, meaning, unit)) TO '${folder}/dictionary.parquet' (FORMAT parquet)`);
-  writeFileSync(join(folder, "ask.sql"), `CREATE VIEW areas AS FROM read_parquet('${folder}/areas.parquet');\nCREATE VIEW dictionary AS FROM read_parquet('${folder}/dictionary.parquet');\n`);
-  places = await Places.open(join(folder, "ask.sql"), folder, "/");
+  // Every table with the columns it really has, and nothing in it but these few rows.
+  const tables = readdirSync(join(db, "static/data/ask")).map((file) => `CREATE TABLE ${file.replace(".parquet", "")} AS FROM '${db}/static/data/ask/${file}' LIMIT 0;`).join("\n");
+  writeFileSync(join(root, "make.sql"), `.bail on\n${tables}
+    INSERT INTO areas BY NAME SELECT lpad(n::VARCHAR, 5, '0') AS zip_code, CASE WHEN n < 300 THEN 'TX' ELSE 'OH' END AS state, 1000 + n AS rent FROM range(500) t(n);
+    INSERT INTO dictionary BY NAME SELECT * FROM (VALUES ('areas', '*', 'One row per ZIP code.', NULL), ('areas', 'zip_code', 'The ZIP code.', NULL), ('areas', 'state', 'Two-letter state.', NULL),
+      ('areas', 'rent', 'Typical rent.', 'dollars a month')) t(table_name, column_name, meaning, unit);
+    ${readdirSync(join(db, "static/data/ask")).map((file) => `COPY ${file.replace(".parquet", "")} TO '${data}/${file}';`).join("\n")}`);
+  execFileSync(process.env.DUCKDB ?? "duckdb", ["-no-agent", "-c", `.read ${join(root, "make.sql")}`]);
+  places = await Places.open(root);
 });
 
 afterAll(() => places.close());
 
 test("a SELECT over the map is answered, with its columns, and never more than the most rows", async () => {
   expect(await places.ask("SELECT state, count(*)::INTEGER AS zip_codes, min(rent) AS lowest FROM areas GROUP BY state ORDER BY state;")).toEqual({
-    columns: [{ name: "state", type: "VARCHAR" }, { name: "zip_codes", type: "INTEGER" }, { name: "lowest", type: "BIGINT" }],
-    rows: [{ state: "OH", zip_codes: 200, lowest: "1300" }, { state: "TX", zip_codes: 300, lowest: "1000" }], more: false,
+    columns: [{ name: "state", type: "VARCHAR" }, { name: "zip_codes", type: "INTEGER" }, { name: "lowest", type: "INTEGER" }],
+    rows: [{ state: "OH", zip_codes: 200, lowest: 1300 }, { state: "TX", zip_codes: 300, lowest: 1000 }], more: false,
   });
   const all = await places.ask("WITH cheap AS (SELECT * FROM areas) SELECT zip_code FROM cheap ORDER BY rent LIMIT 100000");
   expect(all.rows).toHaveLength(MOST_ROWS);
@@ -47,7 +54,9 @@ test("an answer too large to send is refused inside the map, and a question may 
 test("anything but one SELECT is refused, and so is every file and setting outside the map", async () => {
   for (const sql of ["DROP VIEW areas", "CREATE TABLE t AS SELECT 1", "SELECT 1; SELECT 2", "COPY areas TO '/tmp/out.csv'", "SET enable_external_access = true", "ATTACH '/tmp/other.db' AS o",
     "INSTALL httpfs", "PRAGMA database_list", "SELEC 1", "SELECT 1) UNION ALL (SELECT 2", `SELECT * FROM read_csv('${outside}')`, "SELECT * FROM read_text('/etc/passwd')", "SELECT * FROM glob('/etc/*')",
-    "SELECT * FROM read_parquet('https://example.com/x.parquet')", "SELECT * FROM '/etc/hostname'"])
+    "SELECT * FROM read_parquet('https://example.com/x.parquet')", "SELECT * FROM '/etc/hostname'",
+    // A SELECT can call what acts: these run any SQL, end the server, or hide either in a text.
+    "SELECT quackapi_selfdispatch('CREATE TABLE t AS SELECT 1')", "SELECT * FROM QuackAPI_stop()", "SELECT 'a'.quackapi_selfdispatch()", "SELECT * FROM query('SELECT 1')", "SELECT * FROM json_execute_serialized_sql(json_serialize_sql('SELECT * FROM quackapi_servers()'))", "SELECT (SELECT max(url) FROM quackapi_servers())", "SELECT getenv('QUACK_KEY')"])
     await expect(places.ask(sql), sql).rejects.toBeInstanceOf(BadQuery);
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]); // and the map is as it was
 });
@@ -72,7 +81,7 @@ test("a wrong name comes back with the nearest names in the dictionary, and the 
 });
 
 test("the real map opens, its dictionary names every table, and the data it was made from cannot be read", async () => {
-  const real = await Places.open(undefined, undefined, ".."), tables = [...new Set(real.dictionary.map((c) => c.table_name))];
+  const real = await Places.open(".."), tables = [...new Set(real.dictionary.map((c) => c.table_name))];
   for (const table of tables) expect((await real.ask(`SELECT count(*)::INTEGER AS n FROM ${table}`)).rows[0]!.n, table).toBeGreaterThan(0);
   expect(real.dictionary.filter((c) => c.column_name === "*").map((c) => c.table_name).sort()).toEqual([...tables].sort());
   expect(real.dictionary.filter((c) => /^(household_income|college_share)$/.test(c.column_name))).toEqual([]);
@@ -82,30 +91,22 @@ test("the real map opens, its dictionary names every table, and the data it was 
   expect(cheap.rows).toHaveLength(3);
 });
 
-test("a question that takes more memory than DuckDB's limit holds back ends the map's process, not the server, and the map answers again", async () => {
-  const before = process.memoryUsage.rss();
-  await expect(places.ask("SELECT len(range(100000000)) AS n")).rejects.toThrow(/stopped and started again/);
-  expect(process.memoryUsage.rss() - before).toBeLessThan(200e6);
-  if (existsSync("/proc/self/statm")) expect(places.peak).toBeGreaterThan(0); // a Mac has no /proc to read it from; the worker itself was measured, and was ended close to its limit
-  expect(places.peak).toBeLessThan(1.1e9);
-  await expect(places.ask("SELECT len(range(1000000000)) AS n")).rejects.toThrow(/stopped and started again/);
-  expect(places.peak).toBeLessThan(1.1e9);
-  // four slow questions to one opening of the map do not hold up another
-  const other = await Places.open(join(folder, "ask.sql"), folder, "/");
-  const slow = Array.from({ length: 4 }, () => places.ask("SELECT count(*) FROM range(100000000000) a, range(1000) b").catch(() => null));
+test("a question that asks for more memory than there is, or runs too long, fails alone: the map goes on answering", async () => {
+  await expect(places.ask("SELECT len(range(1000000000)) AS n")).rejects.toThrow(/more memory/); // 8 GB; DuckDB's own limit does not see it
+  // slow questions do not hold up another, on the same opening of the map or on its own
+  const other = await Places.open(root), slow = Array.from({ length: 4 }, () => places.ask("SELECT count(*) FROM range(100000000000) a, range(1000) b").then(() => "answered", (error: Error) => error.message));
   const began = performance.now();
-  expect((await other.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
+  for (const map of [places, other]) expect((await map.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
   expect(performance.now() - began).toBeLessThan(2000);
   other.close();
-  places.close(); // ends the four
-  await Promise.all(slow);
+  for (const said of await Promise.all(slow)) expect(said).toMatch(/more than 10 seconds/);
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
 }, 60_000);
 
 test("a question asked as the map's process ends is answered with words, and the next one by a new process", async () => {
-  const map = await Places.open(join(folder, "ask.sql"), folder, "/");
-  map.close();
-  await expect(map.ask("SELECT count(*)::INTEGER AS n FROM areas")).rejects.toThrow(/stopped and started again/);
-  await expect.poll(() => map.ask("SELECT count(*)::INTEGER AS n FROM areas").then((a) => a.rows, () => null), { timeout: 15_000 }).toEqual([{ n: 500 }]);
+  const map = await Places.open(root), asked = map.ask("SELECT count(*) FROM range(100000000000) a, range(1000) b");
+  setTimeout(() => map.close(), 300);
+  await expect(asked).rejects.toThrow(/stopped and started again/);
+  expect((await map.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
   map.close();
 });

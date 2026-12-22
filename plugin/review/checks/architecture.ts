@@ -23,3 +23,11 @@ export const chosen_stack: Check = ({ paths, read }: Scope) => {
 // The moment a piece goes: lines this branch took out that used it.
 export const stack_taken_out: Check = ({ files }) => STACK.flatMap(({ name, call }) => files.filter((f) => PRODUCT.test(f.path) && !call.test(code(f.text)))
   .flatMap((f) => f.removed.filter((row) => call.test(code(row))).slice(0, 1).map((row) => lead(f.path, 0, row, `This branch stops using ${name} here. Did alok say so, or does it carry on elsewhere?`))));
+
+// alok, 2026-12-22: "You should never call DuckDB directly." Asked of the whole project: application code reaches DuckDB only
+// through a route. What serves the routes is SQL in db/, started by plugin/src/quack.ts.
+const APP = /^(plugin\/(src|evals|web)\/|deploy\/).*\.(ts|js|py)$/, DIRECT = /@duckdb\/|\bimport duckdb\b|\bduckdb\.connect\(|\bDuckDBInstance\b|\bnew Database\(/;
+export const direct_duckdb: Check = ({ paths, read }) => paths.filter((path) => APP.test(path)).flatMap((path) => {
+  const at = code(read(path)).split("\n").find((line) => DIRECT.test(line));
+  return at ? [lead(path, 0, at, "This calls DuckDB directly. It must ask a route of Quack API instead (docs/architecture-quack.md): write the SQL as a CREATE ROUTE in db/routes and call it with Quack.rows.")] : [];
+});

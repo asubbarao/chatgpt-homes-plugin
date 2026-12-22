@@ -56,7 +56,7 @@ let homes: Homes, client: Client, inputs: Map<string, Record<string, unknown>>, 
 beforeAll(async () => {
   homes = new Homes(await database(true));
   const [near, far] = InMemoryTransport.createLinkedPair();
-  places = await Places.open(undefined, undefined, "..");
+  places = await Places.open("..");
   await createServer(homes, undefined, places).connect(far);
   client = new Client({ name: "test", version: "0" });
   await client.connect(near);

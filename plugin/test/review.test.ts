@@ -1,7 +1,7 @@
 // Each review check is given a planted fault it must point at, and the sound version of the same thing it must leave alone.
 import { expect, test } from "vitest";
 import { madeUp, type Check } from "../review/lib.js";
-import { STACK, chosen_stack, stack_taken_out } from "../review/checks/architecture.js";
+import { STACK, chosen_stack, direct_duckdb, stack_taken_out } from "../review/checks/architecture.js";
 import * as correctness from "../review/checks/correctness.js";
 import { offerLeads } from "../review/checks/plugin.js";
 import * as security from "../review/checks/security.js";
@@ -20,6 +20,7 @@ test.each<[string, Check, string, string, string]>([
   ["null_in_not_in", sql.null_in_not_in, DB, "SELECT 1 WHERE a NOT IN (SELECT b FROM t)", "SELECT 1 WHERE NOT EXISTS (FROM t WHERE b = a)"],
   ["unstable_picks", sql.unstable_picks, DB, "SELECT any_value(name), first(photo) FROM t", "SELECT min(name), first(photo ORDER BY id) FROM t"],
   ["or_in_queries", sql.or_in_queries, DB, "SELECT zip_code FROM areas WHERE list_contains(tags, 'near_beach') OR list_contains(tags, 'near_lake')", "CREATE OR REPLACE VIEW v AS SELECT zip_code FROM areas WHERE list_has_any(tags, ['near_beach', 'near_lake']) AND state <> 'OR'"],
+  ["direct_duckdb", direct_duckdb, SRC, 'import { DuckDBInstance } from "@duckdb/node-api";', 'const rows = await quack.rows("/map/tags");'],
   ["casts", typescript.casts, SRC, "const a = { types: [h.type] as Kinds };", 'const a = ["x"] as const;'],
   ["long_files", typescript.long_files, SRC, "a();\n".repeat(1001), "a();\n".repeat(900)],
 ])("%s points at the fault and not at the sound version", async (_, check, path, bad, good) => {
