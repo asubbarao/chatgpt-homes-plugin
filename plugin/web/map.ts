@@ -2,10 +2,12 @@
 // the host blocks the address) the homes and places still show, on a plain ground.
 import { Map as StreetMap, AttributionControl, type StyleSpecification } from "maplibre-gl";
 import type { Box, MapPlace } from "../src/places.js";
-import { button, el, hidden, icon, iconOf, label } from "./dom.js";
+import { button, dot, el, hidden, icon, iconOf, label } from "./dom.js";
 
 export type Pin = { id: string; number: number; name: string; latitude: number; longitude: number };
 type Spot = { latitude: number; longitude: number };
+export type Walk = { from: Spot; steps: (Spot & { kind: string; name: string })[] };
+const RINGS = [{ miles: 0.25, text: "¼ mi" }, { miles: 0.5, text: "½ mi" }, { miles: 1, text: "1 mi" }], DEGREE = 69; // miles in a degree of latitude
 const STYLES = { light: "https://tiles.openfreemap.org/styles/positron", dark: "https://tiles.openfreemap.org/styles/dark" };
 
 const mercator = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
@@ -101,7 +103,12 @@ export class HomesMap {
     this.streets?.resize();
     if (this.element.clientHeight) this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? 32 : 84, bottom: still ? 60 : 32, left: 36, right: 36 }, animate: false, maxZoom: 15 });
   }
-  goTo(spot: Spot) { this.touched = true; if (this.streets) this.streets.jumpTo({ center: [spot.longitude, spot.latitude], zoom: Math.max(this.streets.getZoom(), 13.5) }); else this.zoomBy(1, spot); }
+  // To one spot, near enough to see the others given around it.
+  goTo(spot: Spot, others: Spot[] = []) {
+    this.touched = true;
+    if (others.length) { this.view = around([spot, ...others])!; this.frame(); return this.place(); }
+    if (this.streets) this.streets.jumpTo({ center: [spot.longitude, spot.latitude], zoom: Math.max(this.streets.getZoom(), 13.5) }); else this.zoomBy(1, spot);
+  }
   zoom(by: 1 | -1) { this.touched = true; if (this.streets) this.streets.zoomTo(this.streets.getZoom() + by, { animate: false }); else this.zoomBy(by === 1 ? 0.6 : 1.7); }
   private zoomBy(times: number, spot?: Spot) {
     const v = this.view, lat = spot?.latitude ?? (v.south + v.north) / 2, lon = spot?.longitude ?? (v.west + v.east) / 2, h = ((v.north - v.south) / 2) * times, w = ((v.east - v.west) / 2) * times;
@@ -110,17 +117,20 @@ export class HomesMap {
     this.on.moved(this.view);
   }
 
-  show({ pins, places, spot, chosen }: { pins?: Pin[]; places?: MapPlace[]; spot?: (Spot & { label: string }) | null; chosen?: string | null }) {
+  show({ pins, places, spot, chosen, walk = null }: { walk?: Walk | null; pins?: Pin[]; places?: MapPlace[]; spot?: (Spot & { label: string }) | null; chosen?: string | null }) {
     this.pins = pins ?? this.pins; this.places = places ?? this.places;
     if (spot !== undefined) this.spot = spot;
     if (chosen !== undefined) this.chosen = chosen;
     const now = new Map<string, { node: HTMLElement; at: Spot }>();
     const keep = (key: string, at: Spot, make: () => HTMLElement) => { const node = this.drawn.get(key)?.node ?? make(); now.set(key, { node, at }); return node; };
+    if (walk) for (const { miles, text } of RINGS) keep(`ring ${miles} ${walk.from.latitude} ${walk.from.longitude}`, walk.from, () => { const node = el("div", "ring", el("span", "", text)); node.dataset.miles = String(miles); return node; });
     for (const p of this.places) keep(`place ${p.kind} ${p.latitude} ${p.longitude}`, p, () => {
       const node = el("div", `spot ${iconOf(p.kind)}`, icon(iconOf(p.kind), 12), p.name ? el("span", "", p.name) : null);
       node.title = p.name ?? p.kind.replaceAll("_", " ");
       return node;
     });
+    // Last on, first to have room: the nearest is put on last.
+    if (walk) for (const s of walk.steps.toReversed()) keep(`place step ${s.kind} ${s.latitude} ${s.longitude}`, s, () => el("div", "spot step", dot(s.kind), el("span", "", s.name)));
     if (this.spot) { const { label: text } = this.spot; keep(`near ${text}`, this.spot, () => el("div", "target", el("span", "", text))); }
     for (const p of this.pins) {
       const node = keep(`pin ${p.id}`, p, () => button("pin", () => this.on.pick(p.id), el("span", "num", String(p.number)), hidden(` Home ${p.number}, ${p.name}`)));
@@ -143,6 +153,7 @@ export class HomesMap {
     for (const [key, { node, at: spot }] of [...this.drawn].reverse()) {
       const { x, y } = at(spot), out = x < -20 || y < -20 || x > w + 20 || y > h + 20, name = key.startsWith("place") && node.querySelector("span"), place = key.startsWith("place");
       node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+      if (key.startsWith("ring")) { node.style.setProperty("--r", `${Math.round(y - at({ ...spot, latitude: spot.latitude + Number(node.dataset.miles) / DEGREE }).y)}px`); continue; }
       node.style.visibility = out ? "hidden" : "";
       if (out) continue;
       // Two places on top of each other cannot be read: the first stays.

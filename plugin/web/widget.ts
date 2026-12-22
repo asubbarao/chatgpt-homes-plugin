@@ -6,7 +6,7 @@ import type { Step } from "../src/walk.js";
 import * as words from "../src/words.js";
 import { covered, kept, type Kept } from "./host.js";
 import { similar, type Search } from "./like.js";
-import { button, el, hidden, icon, iconOf, label, type Child } from "./dom.js";
+import { button, dot, el, hidden, icon, iconOf, label, type Child } from "./dom.js";
 import { around, HomesMap } from "./map.js";
 
 type Asked = Partial<Wants>;
@@ -249,8 +249,13 @@ function drawMarks() {
   map.show({
     chosen, spot: input.near && !like ? { ...input.near } : anchor && anchor.latitude !== null ? { label: words.name(anchor), latitude: anchor.latitude, longitude: anchor.longitude! } : null,
     pins: get(ids).filter((h) => h.latitude !== null && h.longitude !== null).map((h) => ({ id: h.home_id, number: numbers.get(h.home_id)!, name: words.name(h), latitude: h.latitude!, longitude: h.longitude! })),
-    places: places.filter((p) => layers.has(p.kind)),
+    places: places.filter((p) => layers.has(p.kind)), walk: outside(),
   });
+}
+// The home that is open in full screen, with what is outside its door: drawn around it on the map as it is told beside it.
+function outside() {
+  const h = full && open && chosen ? home(chosen) : undefined, steps = h && walks.get(h.home_id);
+  return h && h.latitude !== null && steps?.length ? { from: { latitude: h.latitude, longitude: h.longitude! }, steps: steps.map((s) => ({ ...s, name: s.name ?? words.KIND[s.kind] ?? s.kind })) } : null;
 }
 let fitted = "", fittedPage = "";
 function fitMap() {
@@ -310,12 +315,10 @@ const doubt = (h: Home) => words.doubtShort(h) && el("p", "s", words.doubtShort(
 // A line from the door to a mile away, with the nearest place of each kind on it. The gaps grow with the distance, and the
 // places keep their size and their order however narrow the line is.
 const MARKS = [{ miles: 0.25, text: "¼ mi" }, { miles: 0.5, text: "½ mi" }, { miles: 1, text: "1 mi" }];
-const tone = (kind: string) => ({ train_station: "train", park: "park", playground: "park", grocery: "shop", farmers_market: "shop", pharmacy: "shop", library: "school", school: "school", museum: "school" })[kind] ?? "food";
-const dot = (s: Step) => el("span", `dot ${tone(s.kind)}`, icon(iconOf(s.kind), 14));
 function doorstep(h: Home) {
   const every = walks.get(h.home_id) ?? [], steps = every.slice(0, narrow() || full ? 6 : 9);
   if (!steps.length) return null;
-  const line = el("ul", "walk"), at = [...steps.map((s) => ({ miles: s.miles, node: () => { const li = el("li", "", dot(s), hidden(`${s.name ?? words.KIND[s.kind] ?? s.kind}, ${s.miles} mi`)); li.title = `${s.name ?? words.KIND[s.kind] ?? s.kind}, ${s.miles} mi`; return li; } })),
+  const line = el("ul", "walk"), at = [...steps.map((s) => ({ miles: s.miles, node: () => { const li = el("li", "", dot(s.kind), hidden(`${s.name ?? words.KIND[s.kind] ?? s.kind}, ${s.miles} mi`)); li.title = `${s.name ?? words.KIND[s.kind] ?? s.kind}, ${s.miles} mi`; return li; } })),
     ...MARKS.map((m) => ({ miles: m.miles, node: () => { const li = el("li", "tickmark", m.text); li.setAttribute("aria-hidden", "true"); return li; } }))].sort((a, b) => a.miles - b.miles);
   let from = 0;
   for (const { miles, node } of at) { const gap = el("li", "gap"), to = Math.sqrt(miles); gap.setAttribute("aria-hidden", "true"); gap.style.flexGrow = String(Math.max(0.001, to - from)); line.append(gap, node()); from = to; }
@@ -324,7 +327,7 @@ function doorstep(h: Home) {
 const RINGS = [["Around the corner", 0.15], ["Within a quarter mile", 0.25], ["Within half a mile", 0.5], ["Within a mile", 1]] as const;
 const rings = (steps: Step[]) => RINGS.flatMap(([title, to], i) => {
   const inside = steps.filter((s) => s.miles <= to && (i === 0 || s.miles > RINGS[i - 1]![1]));
-  return inside.length ? [el("section", "", el("h4", "", title), el("ul", "", ...inside.map((s) => el("li", "", dot(s), el("span", "grow", s.name ?? words.KIND[s.kind] ?? s.kind), el("span", "s", words.miles(s.miles))))))] : [];
+  return inside.length ? [el("section", "", el("h4", "", title), el("ul", "", ...inside.map((s) => el("li", "", dot(s.kind), el("span", "grow", s.name ?? words.KIND[s.kind] ?? s.kind), el("span", "s", words.miles(s.miles))))))] : [];
 });
 const under = (h: Home) => [h.building_name ? words.street(h) : null, h.status === "not_listed" ? words.sold(h) : null].filter(Boolean).join(". ");
 
@@ -523,8 +526,9 @@ function draw() {
     map.interactive(full);
     fitMap();
     drawMarks();
-    if (full && open && chosen !== wentTo) { const h = home(chosen!); if (h && h.latitude !== null) map.goTo({ latitude: h.latitude, longitude: h.longitude! }); }
-    wentTo = open ? chosen : null;
+    const h = full && open ? home(chosen!) : undefined, walk = outside(), to = h ? `${chosen} ${walk !== null}` : null;
+    if (h && h.latitude !== null && to !== wentTo) map.goTo({ latitude: h.latitude, longitude: h.longitude! }, walk?.steps);
+    wentTo = to;
     void loadPlaces();
   }
   keep();

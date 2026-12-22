@@ -26,6 +26,9 @@ const PATH = {
 export type Icon = keyof typeof PATH;
 const SAME: Record<string, Icon> = { small_grocery: "grocery", college: "school", nature_reserve: "park", playground: "park", dog_park: "park", bus_stop: "train_station" };
 export const iconOf = (kind: string): Icon => (kind in PATH ? kind as Icon : SAME[kind] ?? "place");
+// A kind of place as a filled dot, in the colour of what it is for.
+const TONE: Record<string, string> = { train_station: "train", park: "park", playground: "park", grocery: "shop", farmers_market: "shop", pharmacy: "shop", library: "school", school: "school", museum: "school" };
+export const dot = (kind: string) => el("i", `dot ${TONE[kind] ?? "food"}`, icon(iconOf(kind), 14));
 export function icon(name: Icon, size = 18, className = "") {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   for (const [key, value] of Object.entries({ viewBox: "0 0 24 24", width: size, height: size, "aria-hidden": "true", class: `icon ${className}` })) svg.setAttribute(key, String(value));

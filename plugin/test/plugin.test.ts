@@ -578,7 +578,7 @@ test("what is outside a door comes from the map, nearest first, and is said in a
   const steps = found.austin!;
   expect(steps.length).toBeLessThanOrEqual(9);
   expect(steps.map((s) => s.miles)).toEqual(steps.map((s) => s.miles).toSorted((a, b) => a - b));
-  expect(steps).toContainEqual({ kind: "train_station", name: "Plaza Saltillo Station", miles: 0.22 });
+  expect(steps).toContainEqual(expect.objectContaining({ kind: "train_station", name: "Plaza Saltillo Station", miles: 0.22, latitude: expect.closeTo(30.263, 2) }));
   expect(new Set(steps.map((s) => s.kind)).size).toBe(steps.length); // one of each kind
   expect(await walks(undefined, [at("austin", 30.2652, -97.729)])).toEqual({});
 
