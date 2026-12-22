@@ -7,10 +7,20 @@ CREATE OR REPLACE TEMP MACRO must(what, holds) AS CASE WHEN holds THEN what ELSE
 SELECT must('all 50 states and DC have points', count(DISTINCT state) = 51) FROM static_points;
 SELECT must('every state has schools, parks, groceries, hospitals and bus stops', count(*) = 51 * 5)
 FROM (SELECT DISTINCT state, kind FROM static_points WHERE kind IN ('school', 'park', 'grocery', 'hospital', 'bus_stop'));
-SELECT must('there is about as much of each kind as the country has', bool_and(n BETWEEN low AND high) AND count(*) = 9)
-FROM (SELECT kind, count(*) AS n FROM static_points WHERE NOT outline GROUP BY kind)
-JOIN (VALUES ('school', 110000, 135000), ('college', 5000, 8000), ('grocery', 35000, 50000), ('hospital', 5000, 8000), ('pharmacy', 40000, 70000),
-             ('library', 15000, 30000), ('train_station', 4000, 7000), ('bus_stop', 500000, 900000), ('park', 120000, 250000)) t(kind, low, high) USING (kind);
+-- Counted in the map of 2026-12-22: a source that came back with half its rows, or a step that threw them away, stops here.
+SELECT must('no kind of place has shrunk by a fifth or doubled: ' || coalesce(string_agg(t.kind || ' ' || coalesce(n, 0) || ' of ' || was, ', ') FILTER (NOT coalesce(n BETWEEN 0.8 * was AND 2 * was, false)), ''), bool_and(coalesce(n BETWEEN 0.8 * was AND 2 * was, false)))
+FROM (VALUES ('airport', 500), ('bar', 70563), ('beach', 30122), ('bus_stop', 624000), ('coffee_shop', 102484),
+             ('college', 6265), ('community_center', 13601), ('daycare', 60518), ('dog_park', 7386), ('emergency_room', 1458),
+             ('ev_charger', 56716), ('farmers_market', 12802), ('fatal_crash', 112937), ('ferry_terminal', 984),
+             ('fire_station', 31688), ('flood_zone', 2412958), ('golf_course', 12324), ('grocery', 40425), ('gym', 94470),
+             ('hardware_store', 31399), ('highway', 1403175), ('hiking_trail', 4806), ('historic_district', 14537),
+             ('historic_place', 69342), ('hospital', 5907), ('lake', 442220), ('library', 21294), ('live_venue', 21348),
+             ('main_road', 1094142), ('marina', 6393), ('movie_theater', 7028), ('museum', 22544), ('nature_reserve', 383057),
+             ('ocean', 160580), ('park', 854891), ('pharmacy', 49265), ('playground', 149481), ('police_station', 16635),
+             ('post_office', 24638), ('railway', 832661), ('railway_crossing', 101559), ('restaurant', 810446),
+             ('school', 121197), ('ski_resort', 414), ('small_grocery', 20900), ('superfund_site', 1316),
+             ('swimming_pool', 7360), ('train_station', 5214), ('urgent_care', 2721), ('veterinarian', 38446)) t(kind, was)
+LEFT JOIN (SELECT kind, count(*) AS n FROM static_points GROUP BY kind) USING (kind);
 SELECT must('points carry the tile they are in', bool_and(x = floor(longitude / 0.15) AND y = floor(latitude / 0.075))) FROM static_points;
 SELECT must('ZIP codes are unique', count(*) = count(DISTINCT zip_code) AND count(*) > 33000) FROM static_zips;
 SELECT must('ZIP codes keep their leading zeros', bool_and(length(zip_code) = 5)) FROM static_zips;
