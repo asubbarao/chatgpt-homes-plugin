@@ -65,7 +65,7 @@ CREATE OR REPLACE MACRO rentable_pages(p_file) AS (ceil(rentable_total(p_file) /
 -- cannot be joined with bedrooms, so neither is used.
 CREATE OR REPLACE MACRO rentable_asks(f) AS CASE
   WHEN f.zip_code IS NOT NULL THEN [site_filters(f.zip_code, NULL, NULL, NULL, NULL, NULL)]
-  WHEN f.min_bedrooms BETWEEN 2 AND 4 THEN list_transform(range(f.min_bedrooms, coalesce(f.max_bedrooms, 4) + 1), lambda n: site_filters(NULL, NULL, NULL, n, n, NULL))
+  WHEN f.min_bedrooms BETWEEN 2 AND 4 THEN list_transform(range(f.min_bedrooms, least(coalesce(f.max_bedrooms, 4), 4) + 1), lambda n: site_filters(NULL, NULL, NULL, n, n, NULL))
   ELSE [no_filters()] END;
 CREATE OR REPLACE MACRO rentable_leaves_out(f) AS CASE WHEN f.min_bedrooms IS NOT NULL AND coalesce(f.max_bedrooms, 5) > 4 THEN 'homes with 5 or more bedrooms' END;
 CREATE OR REPLACE MACRO rentable_url(p_city, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'rent' THEN

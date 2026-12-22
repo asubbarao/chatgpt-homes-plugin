@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { z } from "zod";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { Homes, type Home, type SearchResult, type Wants, wantsShape, without } from "../src/homes.js";
+import { featureTest, Homes, type Home, type SearchResult, type Wants, wantsShape, without } from "../src/homes.js";
 import { boxOf } from "../src/places.js";
 import { refusedUntil, zip } from "../src/fetch.js";
 import { withConnection } from "../src/runner.js";
@@ -473,13 +473,16 @@ test("homes without a price come closest first to the places asked for", async (
 });
 
 test("a search of several ZIP codes holds only their homes, each still measured by itself", async () => {
-  const found = await search({ city: undefined, zip_codes: ["00002"] });
+  const found = await search({ zip_codes: ["00002"] });
+  // a ZIP code the map does not know, with no city beside it, is refused and not asked of the sites as all of Texas
+  const refused = await call("search_homes", { state: "TX", looking_to: "rent", zip_codes: ["00002"] });
+  expect([refused.isError, JSON.stringify(refused.content)]).toEqual([true, expect.stringContaining("No place is known for ZIP code 00002")]);
   expect(ids(found).sort()).toEqual(["a:4", "b:5"]);
   const both = await search({ zip_codes: ["00001", "00002"], nearby: [{ kind: "school", max_miles: 0.5 }] });
   expect(both.homes_in_area).toBe(5);
   expect(both.homes[0]).toMatchObject({ zip_code: "00001", criteria: [{ result: "met", detail: "Test School, 0.4 mi" }] });
   expect((await call("search_homes", { state: "TX", looking_to: "rent" })).isError).toBe(true);
-  expect(ids(await search({ city: undefined, zip_code: "00002" })).sort()).toEqual(["a:4", "b:5"]);
+  expect(ids(await search({ zip_code: "00002" })).sort()).toEqual(["a:4", "b:5"]);
   const { structuredContent } = await call("find_areas", { state: "RI", city: "Newport" });
   expect((structuredContent as { areas: { zip_code: string }[] }).areas.map((a) => a.zip_code)).toContain("02840");
 });
@@ -527,6 +530,15 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
   const ask = (must_have: object) => load.search({ city: "Wordville", state: "TX", looking_to: "rent" }, { must_have }, 10).then((found) => found.homes.filter((h) => h.criteria.every((c) => c.result === "met")).map((h) => h.address));
   expect(await ask({ street: "400 Elm" })).toEqual(["400 Elm Street"]);
   expect((await ask({ street: "Elm" })).sort()).toEqual(["1400 Elm St", "400 Elm Street"]);
+  // a line that names a feature without meaning the home has it
+  const has = async (feature: string, line: string) => Object.values((await load.query(`SELECT len(list_filter(['${line}'], lambda f: regexp_matches(f, ?, 'i') AND NOT regexp_matches(f, ?, 'i'))) > 0 AS met`, featureTest(feature)))[0]!)[0];
+  expect(await Promise.all([has("pool", "Pool Table"), has("pool", "Swimming pool"), has("in_unit_laundry", "Washer and dryer in building"), has("in_unit_laundry", "Washer and dryer in unit"),
+    has("garage", "Garage: None"), has("garage", "2-car garage"), has("pets_allowed", "Dogs allowed: no"), has("pets_allowed", "Dogs allowed")])).toEqual([false, true, false, true, false, true, false, true]);
+  expect(wantsShape.must_have.safeParse({ min_bedrooms: 2, max_bedrooms: 100000 }).success).toBe(false);
+  // Rentable's lists stop at four bedrooms: never more than three of them are asked for, and "3 or more" says what is left out
+  expect(await load.query(`SELECT len(rentable_asks(site_filters(NULL, NULL, NULL, 2, 100000, NULL)))::INTEGER AS lists,
+    (SELECT list(DISTINCT leaves_out) FROM site_pages('Austin', 'TX', 'rent', 1, site_filters(NULL, NULL, NULL, 3, NULL, NULL)) WHERE source = 'rentable') AS warning`))
+    .toEqual([{ lists: 3, warning: ["homes with 5 or more bedrooms"] }]);
   expect(Object.values((await load.query("SELECT on_street(street_key('350 5th Avenue'), street_key('5th Avenue')) AS a, on_street(street_key('12 E 5th Ave'), street_key('Fifth Ave')) AS b, on_street(street_key('350 6th Avenue'), street_key('5th Avenue')) AS c"))[0]!)).toEqual([true, true, false]);
   expect(await ask({ features: ["pets_allowed"] })).toEqual(["1400 Elm St"]);
   await expect(load.search({ state: "TX", looking_to: "rent" }, {}, 10)).rejects.toThrow("Name a city or a ZIP code");

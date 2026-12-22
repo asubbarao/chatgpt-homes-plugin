@@ -117,6 +117,12 @@ export async function liveRunner(instance: DuckDBInstance): Promise<Runner> {
     const closed = (process.env.HOMES_CLOSED_SOURCES ?? "").split(",").map((source) => source.trim()).filter(Boolean);
     await reader(db)("UPDATE fetch_sources SET closed_until = NULL, closed_because = NULL WHERE closed_because = 'not read from this host'"); // taken off the list since: open again
     if (closed.length) await reader(db)("UPDATE fetch_sources SET closed_until = now() + INTERVAL 10 YEARS, closed_because = 'not read from this host' WHERE list_contains(?::JSON::VARCHAR[], source)", [JSON.stringify(closed)]);
+    // The tasks follow the list: what waits for a site closed just now ends, as db/0_control.sql ends it for the others, and
+    // what failed for a site that is open again may be asked for at once.
+    await reader(db)(`UPDATE fetch_tasks t SET state = 'failed', finished_at = now(), landed = nextval('landings'), error = s.closed_because, due_again = s.closed_until
+      FROM fetch_sources s WHERE s.source = t.source AND t.state = 'due' AND s.closed_until > now()`);
+    await reader(db)(`UPDATE fetch_tasks t SET due_again = now() FROM fetch_sources s
+      WHERE s.source = t.source AND t.state = 'failed' AND t.error = 'not read from this host' AND s.closed_until IS NULL`);
   });
   const runner = await taskRunner(instance, fetchWith(instance));
   runner.start();
