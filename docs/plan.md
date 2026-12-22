@@ -79,7 +79,7 @@ Other public datasets that would each add an answer: HUD small-area rents, Natio
 
 ## How fast it is
 
-Measured from the Mac on 2026-12-22 at `c3ac324`, on the live sites with an empty database. Run it again with `UV_THREADPOOL_SIZE=128 npx tsx test/speed.mts live`, or without `live` for the parts that need no network.
+Measured from the Mac on 2026-12-22 at `c3ac324`, on the live sites with an empty database. Run it again with `npx tsx test/speed.mts live`, or without `live` for the parts that need no network.
 
 | Search | First homes (s) | Finished (s) |
 |---|---|---|

@@ -1,11 +1,10 @@
 // What the server writes about itself: that each call leaves one line saying how it went, and nothing of what was asked.
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
-import { Homes } from "../src/homes.js";
 import { reason, watch } from "../src/log.js";
 import { Refused, taskRunner } from "../src/runner.js";
 import { createServer } from "../src/server.js";
-import { database } from "./database.js";
+import { database, Homes } from "./database.js";
 
 let homes: Homes;
 beforeAll(async () => { homes = new Homes(await database()); });
@@ -36,7 +35,7 @@ test("input that does not fit the schema, input we turn down, and our own mistak
   vi.restoreAllMocks();
   expect((await ask({ name: "get_home", arguments: { home_id: "nope" } }))[0]).toMatchObject({ outcome: "tool_error", "error.type": "_OTHER" });
   vi.restoreAllMocks();
-  const broken = new Homes(null as never);
+  const broken = new Homes({} as never);
   expect((await ask({ name: "get_home", arguments: { home_id: "a" } }, broken))[0]).toMatchObject({ outcome: "exception", "error.type": "TypeError", severity_text: "ERROR" });
 });
 

@@ -3,10 +3,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { Homes } from "../src/homes.js";
 import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
-import { database } from "./database.js";
+import { database, Homes } from "./database.js";
 import { connect } from "./follow.mjs";
 
 const PLUGIN = "../plugins/homes";

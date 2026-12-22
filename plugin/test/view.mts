@@ -3,10 +3,10 @@
 import { build } from "esbuild";
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
-import { Homes, versionOf, type Coverage } from "../src/homes.js";
+import { versionOf, type Coverage } from "../src/homes.js";
 import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
-import { database } from "./database.js";
+import { database, Homes } from "./database.js";
 
 const ROWS = `
   ('x:1', 'Larkspur Flats', '78 Navasota St', 30.2652, -97.7290, 2, 2, 1.0, 860, 2250, 2250, 'multi-family', 2016, true, ['Pet Friendly', 'Washer and dryer in unit', 'Fitness center'], 1),

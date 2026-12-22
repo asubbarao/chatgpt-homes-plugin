@@ -15,10 +15,9 @@
     "review": "tsx review/run.ts",
     "eval:ci": "tsx evals/places.ts",
     "extensions": "cd .. && ${DUCKDB:-duckdb} -no-agent -c \".read db/extensions.sql\"",
-    "start": "node build.mjs && UV_THREADPOOL_SIZE=128 tsx src/index.ts"
+    "start": "node build.mjs && tsx src/index.ts"
   },
   "dependencies": {
-    "@duckdb/node-api": "2.0.1-r.2",
     "@modelcontextprotocol/client": "^2.6.0",
     "@modelcontextprotocol/express": "^2.0.3",
     "@modelcontextprotocol/ext-apps": "~2.2.0",

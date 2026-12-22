@@ -2,11 +2,10 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { areasOf, type Area } from "../src/areas.js";
-import { Homes } from "../src/homes.js";
 import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import * as words from "../src/words.js";
-import { database } from "./database.js";
+import { database, Homes } from "./database.js";
 
 let places: Places, client: Client;
 beforeAll(async () => {

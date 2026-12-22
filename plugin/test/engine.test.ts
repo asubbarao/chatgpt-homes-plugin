@@ -1,13 +1,11 @@
 // How fetching runs. The fetches here are stand-ins that end when the test says so, so what is proven is the order of
 // events, never a duration.
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
-import type { DuckDBInstance } from "@duckdb/node-api";
-import { Homes } from "../src/homes.js";
-import { reader, Refused, taskRunner, withConnection, type Task } from "../src/runner.js";
-import { database } from "./database.js";
+import { expect, test, vi } from "vitest";
+import { Refused, taskRunner, type Task } from "../src/runner.js";
+import { database, Homes, type Data } from "./database.js";
 
 type Running = { task: string; end: (error?: unknown) => void; ask: (tasks: Task[]) => Promise<void> };
 // Fetches that run until told to end. `started` settles once `n` have ever started.
@@ -24,13 +22,13 @@ function standIn() {
 }
 const file = (name: string, place = 0): Task => ({ task: name, source: "realestatedataset", area: null, label: name, detail: {}, place });
 const page = (name: string, source = "rentable"): Task => ({ task: name, source, area: "testville|TX|rent", label: source, detail: {}, place: 1 });
-const states = async (instance: DuckDBInstance) => Object.fromEntries((await new Homes(instance).query("SELECT task, state FROM fetch_tasks")).map((t) => [t.task, t.state]));
+const states = async (instance: Data) => Object.fromEntries((await new Homes(instance).query("SELECT task, state FROM fetch_tasks")).map((t) => [t.task, t.state]));
 
 // One city with two ZIP codes, so that a whole search can be followed.
 async function city() {
   const instance = await database(), db = new Homes(instance), fetches = standIn();
   await db.query("CREATE OR REPLACE VIEW static_city_zips AS SELECT 'TX' AS state, 'testville' AS city, 1 AS rank, unnest(['00001', '00002']) AS zip_code, 1 AS turn");
-  const runner = await taskRunner(instance, fetches.work), homes = new Homes(instance, runner);
+  const runner = taskRunner(instance, fetches.work), homes = new Homes(instance, runner);
   const lists = (id: string, price: number) => db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source, 'https://${id}' AS source_url, now() AS fetched_at,
     'for_rent' AS status, 'unit' AS listing_level, '${id} Test St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 30 AS latitude, -97 AS longitude, ${price} AS price_usd, 'rent_monthly' AS price_kind`);
   return { instance, homes, lists, ...fetches };
@@ -44,7 +42,7 @@ const RENTABLE = "page|https://www.rentable.co/testville-tx", APARTMENTLIST = "p
 
 test("everything asked for is running before any of it ends, up to each source's ceiling", async () => {
   const instance = await database(), { work, started, ran, end, running } = standIn();
-  const runner = await taskRunner(instance, work);
+  const runner = taskRunner(instance, work);
   await runner.ask([...Array.from({ length: 20 }, (_, i) => file(`zip|${i}`, i)), ...Array.from({ length: 10 }, (_, i) => page(`page|${i}`)), page("page|x", "xome")]);
   await started(29); // 20 files, 8 of the 10 pages, and the other site
   expect(running.size).toBe(29);
@@ -56,7 +54,7 @@ test("everything asked for is running before any of it ends, up to each source's
 
 test("a search does not wait behind another one", async () => {
   const instance = await database(), { work, started, ran, end } = standIn();
-  const runner = await taskRunner(instance, work);
+  const runner = taskRunner(instance, work);
   await runner.ask(Array.from({ length: 60 }, (_, i) => file(`zip|big${i}`, i))); // more than the ceiling
   await started(32);
   await runner.ask([file("zip|small", 0), page("page|small")]);
@@ -69,7 +67,7 @@ test("a search does not wait behind another one", async () => {
 
 test("what is running or fresh is not fetched again; what failed is, once it may be", async () => {
   const instance = await database(), { work, started, ran, end } = standIn();
-  const runner = await taskRunner(instance, work);
+  const runner = taskRunner(instance, work);
   const landed = (task: string) => runner.next((t) => t.task === task).heard;
   await runner.ask([file("zip|1"), file("zip|2")]);
   await started(2);
@@ -80,7 +78,7 @@ test("what is running or fresh is not fetched again; what failed is, once it may
   await runner.ask([file("zip|1"), file("zip|2")]);
   expect(await states(instance)).toEqual({ "zip|1": "done", "zip|2": "failed" });
   expect(ran).toHaveLength(2);
-  await runner.rows("UPDATE fetch_tasks SET due_again = now()");
+  await instance.query("UPDATE fetch_tasks SET due_again = now()");
   await runner.ask([file("zip|1"), file("zip|2")]);
   await started(4);
   expect(ran.slice(2).sort()).toEqual(["zip|1", "zip|2"]);
@@ -88,7 +86,7 @@ test("what is running or fresh is not fetched again; what failed is, once it may
 
 test("a site that refuses is asked for nothing more, and other sites carry on", async () => {
   const instance = await database(), { work, started, ran, end } = standIn();
-  const runner = await taskRunner(instance, work);
+  const runner = taskRunner(instance, work);
   await runner.ask([...Array.from({ length: 10 }, (_, i) => page(`page|${i}`)), page("page|x", "xome")]);
   await started(9);
   const last = runner.next((t) => t.task === "page|9").heard;
@@ -98,16 +96,16 @@ test("a site that refuses is asked for nothing more, and other sites carry on", 
   await started(10);
   expect(ran.at(-1)).toBe("page|y");
   expect(await states(instance)).toMatchObject({ "page|0": "failed", "page|8": "failed", "page|9": "failed", "page|new": "failed", "page|1": "running", "page|x": "running" });
-  const [why] = await runner.rows("SELECT error FROM fetch_tasks WHERE task = 'page|new'");
+  const [why] = await instance.query("SELECT error FROM fetch_tasks WHERE task = 'page|new'");
   expect(why!.error).toContain("not asked: the site refused (429)");
 });
 
 test("a server that stopped half way carries on when it starts again", async () => {
   const instance = await database(), before = standIn(), after = standIn();
-  await (await taskRunner(instance, before.work)).ask([file("zip|1"), file("zip|2")]);
+  taskRunner(instance, before.work).ask([file("zip|1"), file("zip|2")]);
   await before.started(2);
-  await withConnection(instance, async (db) => db.run((await import("node:fs")).readFileSync("../db/0_control.sql", "utf8")));
-  (await taskRunner(instance, after.work)).start();
+  await instance.query(readFileSync("../db/0_control.sql", "utf8"));
+  taskRunner(instance, after.work).start();
   await after.started(2);
   expect(after.ran.sort()).toEqual(["zip|1", "zip|2"]);
 });
@@ -134,16 +132,16 @@ test("a search answers at the first landing that brings homes, and says what is 
 });
 
 test("homes in new ZIP codes that land while the first answer is made do not hold it back", async () => {
-  const { homes, lists, started } = await city(), query = homes.query;
+  const { instance, homes, lists, started } = await city(), rows = instance.rows.bind(instance);
   await lists("z:1", 1000);
   let answers = 0;
-  homes.query = (async (sql: string, values?: never[]) => {
-    if (sql.startsWith("WITH candidates")) { // a page of another ZIP code lands each time
+  vi.spyOn(instance, "rows").mockImplementation(async (path, body) => {
+    if (path === "/homes/rank") { // a page of another ZIP code lands each time
       const zip_code = `0001${++answers}`;
-      await query(`INSERT INTO listings BY NAME SELECT * REPLACE ('z:' || ? AS home_id, ? AS zip_code) FROM listings WHERE home_id = 'z:1'`, [zip_code, zip_code]);
+      await homes.query(`INSERT INTO listings BY NAME SELECT * REPLACE ('z:' || ? AS home_id, ? AS zip_code) FROM listings WHERE home_id = 'z:1'`, [zip_code, zip_code]);
     }
-    return query(sql, values);
-  }) as typeof query;
+    return rows(path, body) as never;
+  });
   expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: [{ home_id: "z:1" }] });
   expect(answers).toBe(1);
   await started(4); // both sites, and the records of both ZIP codes: the late one's were asked for as well
@@ -270,7 +268,7 @@ test("the answer says how much of what each site has was read, and why not all",
 
 test("numbers that cannot be right are called out", async () => {
   const { homes } = await city();
-  await homes.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00001' AS zip_code, 'TX' AS state, 'Test' AS county, {'total': 90000} AS homes, {'rent': NULL::DOUBLE, 'home_value': NULL::DOUBLE} AS living");
+  await homes.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00001' AS zip_code, 'TX' AS state, 'Test' AS county, 30.0 AS latitude, -97.0 AS longitude, {'total': 90000} AS homes, {'rent': NULL::DOUBLE, 'home_value': NULL::DOUBLE} AS living");
   await landed(homes, "xome", {}, { reported: 60, pages: 2, read: 3 }); // every page read, and nearly nothing on them
   const { coverage } = await homes.search(BUY, {}, 10);
   expect(coverage.partial).toBe(true);
@@ -315,21 +313,19 @@ test("ZIP codes chosen from the map are fetched by themselves, each page once, a
 
 test("a big city's home records place its addresses at once, and one that could be in two ZIP codes is not guessed", async () => {
   const instance = await database();
-  await withConnection(instance, async (db) => {
-    // 200,000 records and 1,300 addresses: pairing each with each took two minutes and filled the disk.
-    await db.run(`INSERT INTO records (record_id, street, city, state, zip_code, latitude, longitude, address_key, city_key)
-      SELECT i::VARCHAR, i || ' Oak St', 'Austin', 'TX', (78700 + i % 50)::VARCHAR, 30, -97, concat(street_key(i || ' Oak St'), '|', 78700 + i % 50), city_key('Austin') FROM range(200000) t(i)
-      UNION ALL SELECT 'twice', '1 Oak St', 'Austin', 'TX', '78749', 30, -97, concat(street_key('1 Oak St'), '|78749'), city_key('Austin')`);
-    // each record lies in its ZIP code, where the map knows it: a point far from there places nothing
-    await db.run("UPDATE records SET latitude = z.latitude, longitude = z.longitude FROM static_zips z WHERE z.zip_code = records.zip_code");
-    await db.run(`INSERT INTO listings (page, home_id, source, source_url, fetched_at, address, city, state, zip_code)
-      SELECT 'p', i::VARCHAR, 's', 'u', now(), i || ' Oak Street', 'Austin', 'TX', CASE WHEN i % 2 = 0 THEN (78700 + i % 50)::VARCHAR END FROM range(1300) t(i)`);
-    const placed = await reader(db)<{ asked: string; zip_code: string }>("SELECT asked, zip_code FROM placed_by_records");
-    expect(placed).toHaveLength(1299);
-    expect(placed).toContainEqual({ asked: "2 oak street|austin|tx|78702", zip_code: "78702" });
-    expect(placed).toContainEqual({ asked: "3 oak street|austin|tx", zip_code: "78703" });
-    expect(placed.filter((p) => p.asked.startsWith("1 oak"))).toEqual([]);
-  });
+  // 200,000 records and 1,300 addresses: pairing each with each took two minutes and filled the disk.
+  await instance.query(`INSERT INTO records (record_id, street, city, state, zip_code, latitude, longitude, address_key, city_key)
+    SELECT i::VARCHAR, i || ' Oak St', 'Austin', 'TX', (78700 + i % 50)::VARCHAR, 30, -97, concat(street_key(i || ' Oak St'), '|', 78700 + i % 50), city_key('Austin') FROM range(200000) t(i)
+    UNION ALL SELECT 'twice', '1 Oak St', 'Austin', 'TX', '78749', 30, -97, concat(street_key('1 Oak St'), '|78749'), city_key('Austin')`);
+  // each record lies in its ZIP code, where the map knows it: a point far from there places nothing
+  await instance.query("UPDATE records SET latitude = z.latitude, longitude = z.longitude FROM static_zips z WHERE z.zip_code = records.zip_code");
+  await instance.query(`INSERT INTO listings (page, home_id, source, source_url, fetched_at, address, city, state, zip_code)
+    SELECT 'p', i::VARCHAR, 's', 'u', now(), i || ' Oak Street', 'Austin', 'TX', CASE WHEN i % 2 = 0 THEN (78700 + i % 50)::VARCHAR END FROM range(1300) t(i)`);
+  const placed = await instance.query<{ asked: string; zip_code: string }>("SELECT asked, zip_code FROM placed_by_records");
+  expect(placed).toHaveLength(1299);
+  expect(placed).toContainEqual({ asked: "2 oak street|austin|tx|78702", zip_code: "78702" });
+  expect(placed).toContainEqual({ asked: "3 oak street|austin|tx", zip_code: "78703" });
+  expect(placed.filter((p) => p.asked.startsWith("1 oak"))).toEqual([]);
 });
 
 test("first searches that come together all answer, also when each has its own Homes on one database", async () => {
@@ -371,10 +367,10 @@ test("a page for a ZIP code that does not name its city is one reading, whicheve
 });
 
 test("a task whose ending cannot be written is put down as failed, and nobody waits for it for good", async () => {
-  const instance = await database(), { work, started, end } = standIn(), runner = await taskRunner(instance, work);
+  const instance = await database(), { work, started, end } = standIn(), runner = taskRunner(instance, work);
   await runner.ask([page("page|a")]);
   await started(1);
-  await runner.rows("DROP SEQUENCE landings"); // what the ending is counted with
+  await instance.query("DROP SEQUENCE landings"); // what the ending is counted with
   const landing = runner.next((t) => t.task === "page|a").heard;
   end("page|a");
   await landing;

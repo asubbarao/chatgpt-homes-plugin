@@ -1,28 +1,27 @@
 // What the plan (docs/plan.md) promises, one test for each item that can be checked without the network or a browser. An
 // item that is not built yet is `todo`: its test fails today, and the run stays green only while it does. Whoever builds
 // it changes `todo` to `test`. To see why each one fails: PLAN=1 npx vitest run test/plan.test.ts
-import { readFileSync } from "node:fs";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, test as built } from "vitest";
+import { afterAll, beforeAll, expect, test as built, vi } from "vitest";
 import { z } from "zod";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { MadeUpHomes } from "../evals/homes.js";
 import { readPage } from "../src/fetch.js";
-import { featureTest, Homes, wantsShape, type Home, type Wants } from "../src/homes.js";
+import { wantsShape, type Home, type Wants } from "../src/homes.js";
 import { planAll, type Page } from "../src/plan.js";
-import { withConnection, type Rows, type Task } from "../src/runner.js";
+import { type Task } from "../src/runner.js";
 import { createServer } from "../src/server.js";
 import * as words from "../src/words.js";
 import { similar } from "../web/like.js";
-import { database } from "./database.js";
+import { database, Homes, type Data } from "./database.js";
 
 const todo = process.env.PLAN ? built : built.fails;
 
 const ZIPS = ["78701", "78702", "78703", "78704", "78705", "78721", "78722", "78723", "78731", "78741", "78745", "78751"];
 const PARK: Wants = { nearby: [{ kind: "park", max_miles: 1 }] };
-let homes: Homes, client: Client;
+let data: Data, homes: Homes, client: Client;
 
 const connect = async (to: Homes) => {
   const [near, far] = InMemoryTransport.createLinkedPair(), made = new Client({ name: "plan", version: "0" });
@@ -41,7 +40,7 @@ const list = (into: Homes, rows: Partial<Home & { listing_level: string; page: s
 const crowd = (n: number) => Array.from({ length: n }, (_, i) => ({ home_id: `rentable:c${i}`, address: `${100 + i} Alder Street`, zip_code: ZIPS[i % 12]!, latitude: 30.2 + (i % 97) / 500, longitude: -97.8 + (i % 89) / 500, bedrooms: 1 + (i % 4), price_usd: 1500 + (i % 900) }));
 const quickest = async (doing: () => Promise<unknown>) => { let best = Infinity; for (let i = 0; i < 3; i++) { const began = performance.now(); await doing(); best = Math.min(best, performance.now() - began); } return best; };
 
-beforeAll(async () => { homes = new Homes(await database(true)); client = await connect(homes); });
+beforeAll(async () => { data = await database(true); homes = new Homes(data); client = await connect(homes); });
 afterAll(() => client.close());
 
 // ---- Speed ----
@@ -106,7 +105,7 @@ built("S3 a home record places an address at once, and the Census Bureau is stil
   await load.query(`COPY (SELECT '${url}' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [body]);
   await load.query(`INSERT INTO records BY NAME SELECT 'r1' AS record_id, now() AS fetched_at, '7 Test Street' AS street, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 'testville' AS city_key, concat(street_key('7 Test Street'), '|00001') AS address_key, 30.0 AS latitude, -97.0 AS longitude`);
   const asked: Task[] = [], page: Page = { url, city: "Testville", state: "TX", kind: "rent", page: 1, filters: "{}", area: "testville|TX|rent", leaves_out: null };
-  await withConnection(instance, (db) => readPage(db, "rentable", "reading", page, file, async (tasks) => { asked.push(...tasks); }));
+  await readPage(instance, "rentable", "reading", page, file, async (tasks) => { asked.push(...tasks); });
   expect((await load.query("SELECT address FROM listings"))).toEqual([{ address: "7 Test St" }]);
   expect(await load.query("SELECT latitude, placed_by FROM geocodes")).toEqual([{ latitude: 30, placed_by: "records" }]);
   expect((await load.query("SELECT latitude FROM listings_in('Testville', 'TX', NULL)"))).toEqual([{ latitude: 30 }]);
@@ -119,9 +118,10 @@ built("S3 a home record places an address at once, and the Census Bureau is stil
 
 todo("S4 planning a search asks the database as many questions for twelve ZIP codes as for one", async () => {
   const questions = async (zips: string[]) => {
-    let n = 0;
-    const rows: Rows = (sql, values) => { n++; return homes.query(sql, values) as never; };
-    await planAll(rows, zips.map((zip_code) => ({ city: "Austin", state: "TX", zip_code, looking_to: "rent" })), {});
+    const asked = vi.spyOn(data, "rows");
+    await planAll(data, zips.map((zip_code) => ({ city: "Austin", state: "TX", zip_code, looking_to: "rent" })), {});
+    const n = asked.mock.calls.length;
+    asked.mockRestore();
     return n;
   };
   expect(await questions(ZIPS)).toBe(await questions(ZIPS.slice(0, 1)));
@@ -185,7 +185,7 @@ built("A4 an apartment building is not offered to somebody who wants a house", a
 for (const [listed, asked] of [["4633 Douglas", "Douglas Street"], ["304 92nd St", "West 92nd Street"], ["500 Peachtree St", "Peachtree St NE"]] as const)
   built(`A5 a home whose site leaves out part of the street's name stays: ${listed}`, async () => { expect((await homes.query("SELECT on_street(street_key(?), street_key(?)) AS hit", [listed, asked]))[0]!.hit).not.toBe(false); });
 
-const says = async (feature: string, line: string) => (await homes.query("SELECT regexp_matches(?, ?, 'i') AND NOT regexp_matches(?, ?, 'i') AS hit", [line, featureTest(feature)[0], line, featureTest(feature)[1]]))[0]!.hit;
+const says = async (feature: string, line: string) => (await homes.query("SELECT list_contains(features_named(?), ?) AS hit", [line, feature]))[0]!.hit;
 for (const [feature, line] of [["pets_allowed", "Pet policy: no pets allowed"], ["pets_allowed", "Sorry, no pets allowed"], ["in_unit_laundry", "In unit washer/dryer hookups"], ["garage", "Garage not included"]] as const)
   built(`A6 "${line}" is not ${feature}`, async () => { expect(await says(feature, line)).toBe(false); });
 for (const [feature, line] of [["pets_allowed", "Dog Friendly"], ["pets_allowed", "Dogs Welcome"], ["in_unit_laundry", "Washer/Dryer In Unit"], ["in_unit_laundry", "W/D in unit"], ["furnished", "Fully furnished"]] as const)

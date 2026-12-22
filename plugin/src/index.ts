@@ -1,6 +1,6 @@
 // HTTP front door: POST to one address. A fresh server per request, so nothing about a conversation is kept.
 import { availableParallelism } from "node:os";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
@@ -15,10 +15,6 @@ const allowedHosts = ["localhost", "127.0.0.1", ...(process.env.PUBLIC_HOST ? [p
 // A request that a web page sends names the page's site. Only our own and ChatGPT's may; ChatGPT's servers and other programs name none.
 const allowedOrigins = [...allowedHosts, "chatgpt.com"];
 process.chdir(fileURLToPath(new URL("../..", import.meta.url))); // the repo folder: db/ holds the SQL, data/ the homes
-mkdirSync("data", { recursive: true });
-// DuckDB runs each query on one of Node's shared worker threads, and Node has four unless told otherwise. Fetches would then
-// go four at a time whatever the control table allows, so npm start sets UV_THREADPOOL_SIZE.
-if (!process.env.UV_THREADPOOL_SIZE) console.warn("UV_THREADPOOL_SIZE is not set: only four fetches can run at once. Use npm start.");
 // READ_SITES=no answers from the homes already saved, for work without the network.
 const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", process.env.READ_SITES !== "no");
 // The map of the country, served by Quack API (db/serve_map.sql). Opened twice, each a process of its own: what is outside a home's door never waits behind ChatGPT's questions, nor ends with one.
@@ -44,7 +40,7 @@ app.all(path, (_req, res) => { res.status(405).set("Allow", "POST").json({ jsonr
 // Healthy is when the homes and the map both answer a question. The version says which commit is running.
 app.get("/health", async (_req, res) => {
   try {
-    await Promise.all([homes.query("SELECT 1"), door?.rows("/tags")]);
+    await Promise.all([homes.threads(), door?.rows("/tags")]);
     res.json({ status: "ok", "service.version": VERSION });
   } catch (error) {
     log("health", { outcome: "error", "error.type": reason(error) }, "ERROR");
@@ -59,10 +55,11 @@ const listening = app.listen(port, host, (error?: Error) => {
   }
   console.log(`http://${host}:${port}`); // not the path: it may be a secret
   // How many threads the homes are worked out on: many more than there are processors, and they only get in each other's way.
-  void homes.query<{ threads: number }>("SELECT current_setting('threads')::INTEGER AS threads").catch(() => []).then(([set]) =>
-    log("server.start", { duration_ms: Math.round(performance.now()), threads: set?.threads ?? null, processors: availableParallelism() }));
+  void homes.threads().catch(() => null).then((threads) =>
+    log("server.start", { duration_ms: Math.round(performance.now()), threads, processors: availableParallelism() }));
 });
 function end(code: number) {
+  homes.close();
   places?.close();
   door?.close();
   process.exit(code);
