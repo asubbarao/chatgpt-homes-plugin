@@ -22,6 +22,11 @@ export const miles = (n: number) => (n < 0.1 ? "under 0.1 mi" : `${n.toFixed(1)}
 export const range = (low: number, high: number | null, say = number) => (high !== null && high !== low ? `${say(low)} to ${say(high)}` : say(low));
 export const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
+// A site that failed and brought nothing. One that answered with no homes is another matter: it says that nothing fits.
+export const silent = (site: { name: string; read: number }, failed: string[]) => site.read === 0 && failed.some((text) => text.startsWith(site.name));
+// Not one site answered, so nothing can be said about what there is.
+export const unanswered = (sites: { name: string; read: number }[], failed: string[]) => failed.length > 0 && sites.every((s) => silent(s, failed));
+
 export const letter = (i: number) => String.fromCharCode(65 + i);
 export const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", ") || [h.city, h.state].filter(Boolean).join(", ") || "Address not given";
 export const name = (h: Home) => h.building_name?.replaceAll("*", "").trim() || street(h); // some owners write **like this**
