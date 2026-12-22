@@ -29,6 +29,7 @@ let full = false, hostFull = false; // full: our map-and-list layout. hostFull: 
 let chosen: string | null = null, open = false;
 let alive = true, host: McpUiHostContext = {};
 const homes = new Map<string, Home>(), versions = new Map<string, string>(), numbers = new Map<string, number>(), detailed = new Map<string, Home["nearby"]>();
+let comparison: { ids: string[]; homes: Home[] | null; failed: boolean } | null = null; // the ticked homes side by side, in full screen
 const picked = new Set<string>(), layers = new Set<string>();
 
 const current = () => like ?? main;
@@ -92,7 +93,7 @@ function tell() {
     `${list.like ? `The person asked the view for homes like ${words.name(homes.get(list.like)!)}. ` : ""}On screen now, by the number the person sees: ${list.total === null ? "" : `${list.total} homes fit${list.done ? "" : " so far"}.`}${list.done && list.short ? ` This is not everything there is, so tell the person: ${list.short}` : ""}`,
     ...get(list.ids).map(line),
     open && chosen ? `They are looking at home ${numbers.get(chosen)}.` : "",
-    picked.size ? `They ticked these to compare: ${get([...picked]).map((h) => `${numbers.get(h.home_id)} (${h.home_id})`).join(", ")}.` : "",
+    comparison ? `They are looking at these side by side: ${words.list(get(comparison.ids).map((h) => `${numbers.get(h.home_id)}`))}.` : picked.size ? `They ticked these to compare: ${get([...picked]).map((h) => `${numbers.get(h.home_id)} (${h.home_id})`).join(", ")}.` : "",
   ].filter(Boolean).join("\n");
   return app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => undefined);
 }
@@ -111,6 +112,23 @@ async function lookCloser(id: string) {
   if (open && chosen === id) draw();
 }
 
+// The ticked homes side by side, drawn here: a chat message sent from a view does not always make ChatGPT call a tool.
+// Homes found by "More like this" were checked against other asks, so then all of them are asked for again against the person's own.
+async function compareTicked() {
+  const ids = [...picked], held = get(ids), asks = (h: Home) => JSON.stringify(h.criteria.map((c) => c.ask));
+  const alike = !like && held.every((h) => asks(h) === asks(held[0]!)), mine = { ids, homes: alike ? held : null as Home[] | null, failed: false };
+  comparison = mine; open = false; chosen = null;
+  draw();
+  void tell();
+  if (alike) return;
+  try {
+    const { extra } = await call("home_details", { ...asked(), home_ids: ids });
+    if ((extra.homes?.length ?? 0) < 2) throw new Error("home_details");
+    mine.homes = extra.homes!;
+  } catch { mine.failed = true; }
+  if (comparison === mine) draw();
+}
+
 // Homes like one of them: same kind and size, about the same price, close by. The new ones take the next numbers.
 async function moreLike(h: Home) {
   const looking_to = h.status === "for_rent" ? "rent" : h.status === "for_sale" ? "buy" : "any", search: Search = { state: h.state ?? "", looking_to, ...(h.city ? { city: h.city } : { zip_code: h.zip_code ?? undefined }) };
@@ -120,7 +138,7 @@ async function moreLike(h: Home) {
     ...(h.latitude !== null && h.longitude !== null ? { near: { label: words.name(h), latitude: h.latitude, longitude: h.longitude, max_miles: 3 } } : {}),
   };
   const mine = listing({ like: h.home_id, done: false });
-  like = mine; open = false; chosen = null; picked.clear();
+  like = mine; open = false; chosen = null; comparison = null; picked.clear();
   draw();
   try {
     const { data } = await call<SearchResult>("search_homes", { ...search, ...wants, limit: LIMIT });
@@ -188,7 +206,7 @@ function look(id: string | null) {
 }
 function close() {
   if (hostFull) void app.requestDisplayMode({ mode: "inline" }).catch(() => undefined);
-  full = hostFull = open = false; chosen = null; like = null;
+  full = hostFull = open = false; chosen = null; like = null; comparison = null;
   draw();
 }
 
@@ -212,20 +230,20 @@ function photo(h: Home, slot: string) {
   }
   return photos.get(key);
 }
-const checkLine = (c: words.Check, h: Home) => el("span", "check", mark(c.result), el("span", "", hidden(`${words.SAID[c.result]}: `), words.said(c, h)));
+const checkLine = (c: words.Check, h: Home) => el("span", "check", mark(c.result), el("span", "", hidden(`${words.SAID[c.result]}: `), words.said(c, h), c.result === "missed" && !c.must_have && el("span", "s", " (nice to have)")));
 const num = (h: Home) => el("span", "num", hidden("Home "), String(numbers.get(h.home_id)));
 const nameButton = (h: Home, go: () => void) => { const b = button("name", go, words.name(h)); b.dataset.key = `name ${h.home_id}`; return b; };
 const money = (h: Home) => el("p", "price", words.amount(h), words.per(h) && el("span", "per", words.per(h)));
 const under = (h: Home) => [h.building_name ? words.street(h) : null, h.status === "not_listed" ? words.sold(h) : null].filter(Boolean).join(". ");
 
 function cardRow(h: Home, leaveOut: string[]) {
-  const { checks, all: every, text } = words.fit(h, leaveOut);
+  const { telling, all: every, text } = words.fit(h, leaveOut);
   return el("li", "row", num(h),
-    el("div", "about", money(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h)), text && el("p", every ? "fit met" : "fit", text)),
-    photo(h, "thumb"), checks.length > 0 && el("div", "checks", ...checks.map((c) => checkLine(c, h))));
+    el("div", "about", money(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h))), photo(h, "thumb"),
+    text && el("div", "checks", el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h))));
 }
 function sideRow(h: Home, leaveOut: string[]) {
-  const { checks, all: every, text } = words.fit(h, leaveOut), box = el("input"), id = h.home_id;
+  const { telling, all: every, text } = words.fit(h, leaveOut), box = el("input"), id = h.home_id;
   Object.assign(box, { type: "checkbox", checked: picked.has(id), disabled: !picked.has(id) && picked.size >= 4 });
   box.dataset.key = `pick ${id}`;
   box.addEventListener("change", () => { if (box.checked) picked.add(id); else picked.delete(id); draw(); void tell(); });
@@ -233,7 +251,7 @@ function sideRow(h: Home, leaveOut: string[]) {
   more.dataset.key = `like ${id}`;
   return el("li", `siderow${id === chosen ? " on" : ""}`, num(h),
     el("div", "about", money(h), nameButton(h, () => { chosen = id; open = true; draw(); void lookCloser(id); void tell(); }), el("p", "s", words.facts(h)),
-      el("div", "checks", text && el("span", every ? "fit met" : "fit", text), ...checks.filter((c) => c.result !== "met").map((c) => checkLine(c, h))),
+      el("div", "checks", text && el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h))),
       el("div", "tools", el("label", "tick", box, "Compare", hidden(` ${words.name(h)}`)), more)),
     photo(h, "square"));
 }
@@ -253,14 +271,22 @@ function sitesLine(l: Listing) {
   return el("div", "sites s", ...rows);
 }
 function notes(l: Listing, unsaid: string[]): Child[] {
+  const checked = words.checkedFor(get(l.ids), unsaid);
   const failed = l.failed.map((text) => text.replace(/ \(\d+ pages?\)$/, ""));
   return [
     trouble && el("p", "warn", icon("warn"), el("span", "", trouble)),
     l.broken && el("p", "warn", icon("warn"), el("span", "", "The rest could not be loaded here. Ask ChatGPT to search again for more.")),
     l.done && failed.length > 0 && el("p", "warn", icon("warn"), el("span", "", `Could not read ${words.list(failed)}. Homes found only there are missing.`)),
     unsaid.length > 0 && el("p", "s", `No listing ${l.done ? "" : "so far "}says anything about: ${words.list(unsaid)}.`),
-    l.done && l.short && el("details", "s", el("summary", "", "This is not every home there is"), el("p", "", words.capital(l.short))),
+    el("div", "more s", checked && folded("What was checked", `${words.capital(checked)}.`), l.done && l.short && folded("This is not every home there is", words.capital(l.short))),
   ];
+}
+const unfolded = new Set<string>(); // stays open while more homes land and the page is drawn again
+function folded(title: string, text: string) {
+  const node = el("details", "", keyed(`fold ${title}`, el("summary", "", title)), el("p", "", text));
+  node.open = unfolded.has(title);
+  node.addEventListener("toggle", () => { if (node.open) unfolded.add(title); else unfolded.delete(title); });
+  return node;
 }
 const readOn = (list: Home[]) => { const days = [...new Set(list.map((h) => h.as_of))].sort(); return days.length ? `Read ${words.day(days.at(-1)!)}` : ""; };
 const bones = (n: number) => Array.from({ length: n }, () => { const li = el("li", "row", el("span", "num bone"), el("div", "about", el("div", "bar wide"), el("div", "bar"), el("div", "bar long"))); li.setAttribute("aria-hidden", "true"); return li; });
@@ -271,7 +297,7 @@ function card(): Child[] {
   return [
     hasMap() && mapBox("small"),
     el("div", "pad",
-      el("div", "head", el("h2", "", headline(main)), el("span", "s", main.done ? best + readOn(visible) : asking())),
+      el("div", "head", el("h2", "", headline(main)), el("span", "s", main.done ? best + readOn(visible) : list.length ? "" : asking())),
       sitesLine(main), ...notes(main, unsaid),
       el("ol", "rows", ...visible.map((h) => cardRow(h, unsaid)), ...(main.done ? [] : bones(Math.max(0, Math.min(2, first() - visible.length))))),
       list.length > 0 && (left > 0 || !hasMap()) && el("div", "acts", !hasMap() && openMap(),
@@ -306,7 +332,7 @@ function nothing(): Child[] {
 function side(): Child[] {
   const l = current(), list = get(l.ids), unsaid = words.unsaid(list), back = like && keyed("back", button("quiet back", () => { like = null; chosen = null; draw(); }, icon("back"), "All homes"));
   return [
-    el("div", "sidehead", back, el("h2", "", headline(l)), picked.size > 1 && keyed("compare", button("pri", () => void say(`Compare ${words.list(get([...picked]).map((h) => words.name(h)))}`), `Compare ${picked.size} homes`))),
+    el("div", "sidehead", back, el("h2", "", headline(l)), picked.size > 1 && keyed("compare", button("pri", () => void compareTicked(), `Compare ${picked.size} homes`))),
     el("div", "sidenotes", sitesLine(l), ...notes(l, unsaid)), el("ol", "rows", ...list.map((h) => sideRow(h, unsaid)), ...(l.done ? [] : bones(1))),
   ];
 }
@@ -317,7 +343,7 @@ function detail(h: Home): Child[] {
   const prices = h.listed_on.filter((l) => l.price_usd !== null);
   const go = (l: Home["listed_on"][number], className: string) => { const a = el("a", className, `See it on ${words.SITES[l.source] ?? l.source}`); a.href = l.url; a.addEventListener("click", (e) => { e.preventDefault(); void app.openLink({ url: l.url }); }); return a; };
   return [el("div", "detail",
-    keyed("back", button("quiet back", () => { open = false; draw(); void tell(); }, icon("back"), "All homes")),
+    keyed("back", button("quiet back", () => { open = false; draw(); void tell(); }, icon("back"), comparison ? "Comparison" : "All homes")),
     photo(h, "wide") ?? el("p", "s", h.listed_on.length ? "The listing has no photo." : ""),
     el("p", "big", words.amount(h), words.per(h) && el("span", "per", words.per(h))),
     el("h2", "", `${numbers.get(h.home_id)}. ${words.name(h)}`), el("p", "s", [h.building_name && words.street(h), h.city, h.state, h.zip_code].filter(Boolean).join(", ")),
@@ -334,24 +360,34 @@ function detail(h: Home): Child[] {
     el("p", "s foot", `Distances are straight lines. ${h.listed_on.length ? `Listing read ${words.day(h.as_of)} on ${words.list(words.sites(h))}.` : `From public home records, read ${words.day(h.as_of)}.`} Home records: RealEstateDataset.com, CC BY-NC 4.0. Nearby places: © OpenStreetMap contributors, Overture Maps Foundation and US public data.`))];
 }
 
-function compare(): Child[] {
-  const list = get(main.ids), text = (v: string | null) => v ?? "Not known";
+function compareBeside(c: NonNullable<typeof comparison>): Child[] {
+  const back = keyed("back", button("quiet back", () => { comparison = null; draw(); void tell(); }, icon("back"), "All homes")), names = words.list(get(c.ids).map((h) => words.name(h)));
+  return [el("div", "sidehead", back, el("h2", "", `${words.count(c.ids.length, "home")} side by side`)),
+    ...(c.homes ? compare(c.homes) : c.failed
+      ? [el("div", "pad", el("p", "warn", icon("warn"), el("span", "", "These homes could not be loaded side by side.")), el("div", "acts", keyed("again", button("pri", () => void compareTicked(), "Try again"))))]
+      : [el("div", "pad", el("p", "s", `Checking ${names} against what you asked for`), el("ul", "rows", ...bones(4)))]),
+    c.homes && el("div", "pad", el("div", "acts", keyed("choose", button("pri", () => void say(`Which would you pick for me, and why: ${names}?`), "Ask ChatGPT to pick"))))];
+}
+function compare(list: Home[]): Child[] {
+  const text = (v: string | null) => v ?? "Not known";
   type Row = { label: string; cells: { text: string; result?: words.Check["result"] }[] };
   const rows: Row[] = [
     { label: "Price", cells: list.map((h) => ({ text: words.price(h) })) }, { label: "Bedrooms", cells: list.map((h) => ({ text: text(words.beds(h)) })) }, { label: "Bathrooms", cells: list.map((h) => ({ text: text(words.baths(h)) })) },
     { label: "Size", cells: list.map((h) => ({ text: text(words.size(h)) })) }, { label: "Built", cells: list.map((h) => ({ text: text(h.year_built === null ? null : String(h.year_built)) })) }, { label: "Kind", cells: list.map((h) => ({ text: text(words.type(h)) })) },
-    ...(list[0]?.criteria ?? []).map((c, i) => ({ label: words.asked(c.ask), cells: list.map((h) => { const own = h.criteria[i]!; return { result: own.result, text: own.detail ?? (own.ask.startsWith("within") && h.miles_away !== null ? words.miles(h.miles_away) : { met: "Yes", missed: "No", not_known: "Not mentioned" }[own.result]) }; }) })),
+    ...(list[0]?.criteria ?? []).map((c, i) => ({ label: words.asked(c.ask), cells: list.map((h) => { const own = h.criteria[i]!; return { result: own.result, text: own.detail?.replace(/ mi$/, "\u00a0mi") ?? (own.ask.startsWith("within") && h.miles_away !== null ? words.miles(h.miles_away) : { met: "Yes", missed: "No", not_known: "Not mentioned" }[own.result]) }; }) })),
   ];
   const same = (r: Row) => r.cells.every((c) => c.text === r.cells[0]!.text && c.result === r.cells[0]!.result);
   const cell = (c: Row["cells"][number]) => el("span", "check", c.result && mark(c.result), el("span", "", c.result && hidden(`${words.SAID[c.result]}: `), c.text));
-  const head = (h: Home) => { const th = el("th", "", photo(h, "wide"), nameButton(h, () => look(h.home_id))); th.scope = "col"; return th; };
+  const head = (h: Home) => { const th = el("th", "", photo(h, "wide"), num(h), nameButton(h, () => look(h.home_id))); th.scope = "col"; return th; };
   const corner = el("th", "", hidden("What")); corner.scope = "col";
+  const table = el("table", ""); table.style.setProperty("--homes", String(list.length));
   const line = (r: Row) => { const th = el("th", "", r.label); th.scope = "row"; return el("tr", "", th, ...r.cells.map((c) => el("td", "", cell(c)))); };
   const alike = rows.filter(same);
-  return [el("div", "pad", el("div", "scroll", el("table", "", el("thead", "", el("tr", "", corner, ...list.map(head))), el("tbody", "", ...rows.filter((r) => !same(r)).map(line)))),
+  table.append(el("thead", "", el("tr", "", corner, ...list.map(head))), el("tbody", "", ...rows.filter((r) => !same(r)).map(line)));
+  return [el("div", "pad", el("div", "scroll", table),
     alike.length > 0 && el("h3", "", list.length === 2 ? "The same for both" : "The same for all"), alike.length > 0 && el("div", "alike", ...alike.map((r) => el("span", "check", r.cells[0]!.result && mark(r.cells[0]!.result), el("span", "", el("span", "s", `${r.label} `), r.cells[0]!.text)))),
     trouble && el("p", "warn", icon("warn"), el("span", "", trouble)),
-    list.some((h) => h.latitude !== null) && el("div", "acts", openMap()))];
+    !full && list.some((h) => h.latitude !== null) && el("div", "acts", openMap()))];
 }
 
 // What they asked for, while ChatGPT is still writing it down.
@@ -366,21 +402,21 @@ function asking() {
 
 let panel: HTMLElement | null = null; // kept, so the list stays scrolled where it was when more homes land
 function draw() {
-  const focus = (document.activeElement as HTMLElement | null)?.dataset?.key, page = open ? `home ${chosen}` : like ? `like ${like.like}` : "list";
+  const focus = (document.activeElement as HTMLElement | null)?.dataset?.key, page = open ? `home ${chosen}` : comparison ? "compare" : like ? `like ${like.like}` : "list";
   if (full) {
     const h = open && chosen ? homes.get(chosen) : undefined, scrolled = panel?.dataset.page === page ? panel.scrollTop : page === "list" ? listScroll : 0;
     if (panel?.dataset.page === "list") listScroll = panel.scrollTop;
-    panel = el("div", "side", ...(h ? detail(h) : side()));
+    panel = el("div", "side", ...(h ? detail(h) : comparison ? compareBeside(comparison) : side()));
     panel.dataset.page = page;
     const bar = !hostFull && el("div", "bar-top", keyed("close", label(button("round bare", close, icon("close", 20)), "Close map")), el("strong", "", where() ? `Homes in ${where()}` : "Homes"));
-    view.className = `full${hostFull ? " host" : ""}${h ? " one" : ""}`;
-    view.replaceChildren(...[bar, el("div", "panes", panel, mapBox("large"))].filter((n) => n !== false));
+    view.className = `full${hostFull ? " host" : ""}${h ? " one" : comparison ? " beside" : ""}`;
+    view.replaceChildren(...[bar, el("div", "panes", panel, (h || !comparison) && mapBox("large"))].filter((n) => n !== false));
     panel.scrollTop = scrolled;
   } else {
     panel = null; listScroll = 0;
     const children = shown === "problem" ? [el("div", "pad", el("p", "", "No homes to show. Ask ChatGPT to search again."))]
       : shown === "waiting" ? [el("div", "pad", el("div", "head", el("h2", "", headline(main)), el("span", "s", asking())), el("ol", "rows", ...bones(first())))]
-      : shown === "compare" ? compare() : main.done && !main.ids.length ? nothing() : card();
+      : shown === "compare" ? compare(get(main.ids)) : main.done && !main.ids.length ? nothing() : card();
     view.className = "card";
     view.replaceChildren(...children.filter((c): c is Node => c instanceof Node));
   }
