@@ -1,5 +1,5 @@
 // Everything the tools ask of the homes table. All matching happens here, in SQL.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DuckDBInstance, type DuckDBValue } from "@duckdb/node-api";
 import { z } from "zod";
 import { liveRunner } from "./fetch.js";
@@ -369,16 +369,16 @@ export class Homes {
   // The merged homes of some areas, kept as a table until anything they are made from changes. Merging a big city takes
   // seconds and gigabytes; everybody who looks at the same areas meanwhile shares one merge, and afterwards reads the table.
   private readonly kept = new Map<string, { stamp: string; table: Promise<string> }>();
-  private tables = 0;
+  private attached?: Promise<unknown>;
   private async merged(areas: string, listed: boolean): Promise<string> {
     // What the homes are made from, counted: a landing, a lookup or new records change it. Ten minutes at most, since a listing also grows too old to show.
     const [now] = await this.query(`SELECT (SELECT count(*) FROM listings) AS listings, (SELECT max(fetched_at)::VARCHAR FROM listings) AS newest, (SELECT count(*) FROM records) AS records,
-      (SELECT count(*) FROM geocodes WHERE looked_up_at IS NOT NULL) AS placed, (SELECT max(looked_up_at)::VARCHAR FROM geocodes) AS looked_up, (SELECT count(*) FROM duckdb_databases() WHERE database_name = 'merged') AS attached`);
-    if (!Number(now!.attached)) await this.query("ATTACH IF NOT EXISTS ':memory:' AS merged");
+      (SELECT count(*) FROM geocodes WHERE looked_up_at IS NOT NULL) AS placed, (SELECT max(looked_up_at)::VARCHAR FROM geocodes) AS looked_up`);
+    await (this.attached ??= this.query("ATTACH IF NOT EXISTS ':memory:' AS merged")); // once, however many ask at the same moment
     const key = `${areas}|${listed}`, stamp = JSON.stringify([now!.listings, now!.newest, now!.records, now!.placed, now!.looked_up].map(String)) + Math.floor(Date.now() / 600_000);
     const held = this.kept.get(key);
     if (held?.stamp === stamp) return held.table;
-    const name = `merged.homes_${++this.tables}`;
+    const name = `merged."${randomUUID()}"`;
     const table = this.query(`CREATE TABLE ${name} AS FROM homes_among(?::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ${listed})`, [areas]).then(() => name);
     this.kept.delete(key); // so that the newest is last
     this.kept.set(key, { stamp, table });
