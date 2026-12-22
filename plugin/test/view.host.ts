@@ -1,8 +1,7 @@
 // Does what ChatGPT does around the view: calls the tool, frames the page with the page's own content rules, and passes messages.
 import { AppBridge, PostMessageTransport, type McpUiHostContext } from "@modelcontextprotocol/ext-apps/app-bridge";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 
 const query = new URLSearchParams(location.search), scene = query.get("scene") ?? "list", theme = query.get("theme") === "dark" ? "dark" : "light", seen: Record<string, unknown[]> = { messages: [], context: [], links: [] };
 Object.assign(window, { seen });

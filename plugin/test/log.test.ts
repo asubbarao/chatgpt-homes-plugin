@@ -1,5 +1,5 @@
 // What the server writes about itself: that each call leaves one line saying how it went, and nothing of what was asked.
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { Homes } from "../src/homes.js";
 import { reason, watch } from "../src/log.js";

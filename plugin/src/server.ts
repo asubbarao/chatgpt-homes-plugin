@@ -1,7 +1,7 @@
 // The tools ChatGPT sees. Search returns data only; show and compare draw it.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
 import { boxOf, box, placesIn } from "./places.js";
@@ -59,24 +59,24 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   server.registerTool("search_homes", {
     title: "Search homes",
     description: "Use this when someone wants to find US homes, to rent, to buy or just to know what is there, or changes what they are looking for. Returns homes with each requirement marked met, missed or not_known. Shows nothing on screen: follow with show_homes.",
-    inputSchema: { ...areaShape, ...wantsShape, limit: z.number().int().min(1).max(25).default(12) },
-    outputSchema: {
+    inputSchema: z.object({ ...areaShape, ...wantsShape, limit: z.number().int().min(1).max(25).default(12) }),
+    outputSchema: z.object({
       homes: z.array(home), total_matches: z.number(), homes_in_area: z.number(),
       if_you_drop: z.array(z.object({ ask: z.string(), homes: z.number() })),
       ...loadingShape,
-    },
+    }),
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { "openai/toolInvocation/invoking": "Searching homes…", "openai/toolInvocation/invoked": "Homes searched" },
-  }, async ({ city, state, zip_code, zip_codes, looking_to, limit, ...asked }, extra) => {
+  }, async ({ city, state, zip_code, zip_codes, looking_to, limit, ...asked }, ctx) => {
     if (!city && !zip_code && !zip_codes?.length) return problem("Say where: a city, a zip_code, or the zip_codes from find_areas.");
     // Says what is still on its way each time something lands, to hosts that asked to be told.
-    const progressToken = extra._meta?.progressToken;
+    const progressToken = ctx.mcpReq._meta?.progressToken;
     let progress = 0;
     const heard = progressToken === undefined ? undefined : ({ still_loading }: { still_loading: string[] }) => {
       const message = still_loading.length ? `Still loading ${still_loading.join(", ")}` : "Everything has been read";
-      extra.sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++progress, message } }).catch(() => undefined);
+      ctx.mcpReq.notify({ method: "notifications/progress", params: { progressToken, progress: ++progress, message } }).catch(() => undefined);
     };
-    const result = await homes.search({ city, state, zip_code, zip_codes, looking_to }, asked, limit, { signal: extra.signal, heard });
+    const result = await homes.search({ city, state, zip_code, zip_codes, looking_to }, asked, limit, { signal: ctx.mcpReq.signal, heard });
     const place = zip_codes?.length ? `ZIP code${zip_codes.length === 1 ? "" : "s"} ${zip_codes.join(", ")}` : `${city ? `${city}, ` : ""}${state}${zip_code ? ` ${zip_code}` : ""}`;
     const asked_for = looking_to === "any" ? "on record" : `to ${looking_to}`;
     const found = result.homes_in_area === 0
@@ -96,7 +96,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   server.registerTool("find_areas", {
     title: "Find areas",
     description: "Use this before search_homes when someone describes where they want to live by what is there, not by a city's name alone: near a public high school, several parks, a grocery and a train station close by, within some miles of a place, anywhere in a state. Answers from the map of the whole country that ships with the plugin, so it fetches no home and is immediate. Returns ZIP codes that fit, best first, and for each one why. Pass their zip_code values as zip_codes to search_homes. It knows where places are and what kind they are, how many students a public school has, each ZIP code's school district, and for the ZIP code as a whole its typical home value, rent and property tax, commute, walkability, reported crime, flood and other natural risks, and climate (facts). It does not know a school's rating or attendance zone: say so if asked, and never guess. It does not search by who lives in an area.",
-    inputSchema: {
+    inputSchema: z.object({
       state: z.string().length(2).optional().describe("Two-letter state code. Needed unless around is given."),
       city: z.string().min(1).optional().describe("Only ZIP codes of this city. Leave out to look at the whole state."),
       around: z.object({ label: z.string(), latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), within_miles: z.number().positive().max(50) }).optional()
@@ -105,8 +105,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       facts: z.array(factAsk).max(6).default([]).describe("What must be true of the ZIP code as a whole, e.g. rent_usd max 1800, flood_risk max 40. A ZIP code where the fact is not known is left out."),
       school_district: z.string().min(2).optional().describe("Words the name of the ZIP code's school district must contain, e.g. 'Eanes'."),
       limit: z.number().int().min(1).max(12).default(6).describe("How many ZIP codes to return. Each one is then fetched from the listing sites, so keep it small."),
-    },
-    outputSchema: { areas: z.array(areaFound), zip_codes_fitting: z.number(), zip_codes_looked_at: z.number() },
+    }),
+    outputSchema: z.object({ areas: z.array(areaFound), zip_codes_fitting: z.number(), zip_codes_looked_at: z.number() }),
     annotations: readOnly,
     _meta: { "openai/toolInvocation/invoking": "Looking at the map…", "openai/toolInvocation/invoked": "Areas found" },
   }, async ({ state, city, around, places, facts, school_district, limit }) => {
@@ -122,8 +122,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   server.registerTool("get_home", {
     title: "Get one home",
     description: "Use this when someone asks about one home from the results. Returns every fact on file, its source and the date it was read.",
-    inputSchema: { home_id: z.string() },
-    outputSchema: { home },
+    inputSchema: z.object({ home_id: z.string() }),
+    outputSchema: z.object({ home }),
     annotations: readOnly,
   }, async ({ home_id }) => {
     const [found] = await homes.byIds([home_id]);
@@ -134,17 +134,17 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   registerAppTool(server, "show_homes", {
     title: "Show homes",
     description: "Use this after search_homes, once you have chosen which homes to show. Draws a list with a map in the chat. Pass the same requirements as the search so each home shows how it did, and search if anything was still loading. When nothing fits, call it with no home_ids and with search: it then shows which requirement rules out the most homes. The person can already see the list, so do not repeat it in text; refer to homes by the numbers returned.",
-    inputSchema: {
+    inputSchema: z.object({
       ...wantsShape, home_ids: z.array(z.string()).max(12).default([]).describe("home_id values from search_homes, best first. Empty only when the search found nothing."),
       search: z.object({ ...areaShape, marker: z.number() }).optional().describe("The area and looking_to of the search, and the marker it returned. With it the list goes on adding homes while they load."),
-    },
-    outputSchema: { view: z.literal("list"), homes: z.array(line) },
+    }),
+    outputSchema: z.object({ view: z.literal("list"), homes: z.array(line) }),
     annotations: { ...readOnly, openWorldHint: true }, // with no home_ids it searches, and a search reads the listing sites
     _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Drawing the list…", "openai/toolInvocation/invoked": "Homes shown" },
-  }, async ({ home_ids, search, ...asked }, extra) => {
+  }, async ({ home_ids, search, ...asked }, ctx) => {
     if (!home_ids.length && !search) return problem("Pass home_ids from search_homes, or search when it found nothing.");
     const { marker: _, ...where } = search ?? { marker: 0 };
-    const fresh = !home_ids.length && search ? await homes.search(where as Omit<typeof search, "marker">, asked, 12, { signal: extra.signal }) : null;
+    const fresh = !home_ids.length && search ? await homes.search(where as Omit<typeof search, "marker">, asked, 12, { signal: ctx.mcpReq.signal }) : null;
     const found = fresh?.homes ?? await homes.byIds(home_ids, asked);
     if (!found.length && !fresh) return problem("Those homes are not on file. Use home_id values from search_homes.");
     const missing = Math.max(0, home_ids.length - found.length);
@@ -158,8 +158,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   registerAppTool(server, "compare_homes", {
     title: "Compare homes",
     description: "Use this when someone is choosing between 2 to 4 homes from the results. Draws them side by side on the person's own requirements, what differs first. Pass the same requirements as the search. The person can already see the table, so do not repeat it: say which one you would pick and why.",
-    inputSchema: { home_ids: homeIds(2, 4), ...wantsShape },
-    outputSchema: { view: z.literal("compare"), homes: z.array(line) },
+    inputSchema: z.object({ home_ids: homeIds(2, 4), ...wantsShape }),
+    outputSchema: z.object({ view: z.literal("compare"), homes: z.array(line) }),
     annotations: readOnly,
     _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Comparing homes…", "openai/toolInvocation/invoked": "Homes compared" },
   }, async ({ home_ids, ...asked }) => {
@@ -172,8 +172,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   registerAppTool(server, "home_details", {
     title: "Homes in full",
     description: "Used by the list on screen for everything on file about a home, with the nearest place of every kind.",
-    inputSchema: { home_ids: homeIds(1, 12), ...wantsShape },
-    outputSchema: { found: z.number() },
+    inputSchema: z.object({ home_ids: homeIds(1, 12), ...wantsShape }),
+    outputSchema: z.object({ found: z.number() }),
     annotations: readOnly,
     _meta: { ui: { resourceUri: WIDGET_URI, visibility: ["app"] } },
   }, async ({ home_ids, ...asked }) => {
@@ -184,8 +184,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   registerAppTool(server, "map_places", {
     title: "Places on the map",
     description: "Used by the map on screen for the schools, stations, parks and shops inside its edges.",
-    inputSchema: { box, kinds: z.array(placeAsk.shape.kind).min(1).max(8) },
-    outputSchema: { found: z.number() },
+    inputSchema: z.object({ box, kinds: z.array(placeAsk.shape.kind).min(1).max(8) }),
+    outputSchema: z.object({ found: z.number() }),
     annotations: readOnly,
     _meta: { ui: { resourceUri: WIDGET_URI, visibility: ["app"] } },
   }, async ({ box, kinds }) => {
@@ -198,15 +198,15 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   registerAppTool(server, "homes_updates", {
     title: "Homes that arrived since",
     description: "Used by the list on screen to add homes as they load.",
-    inputSchema: {
+    inputSchema: z.object({
       ...wantsShape, search: z.object({ ...areaShape, marker: z.number() }),
       shown: z.record(z.string(), z.string()).describe("home_id to version, for every home on screen."), limit: z.number().int().min(1).max(25).default(12),
-    },
-    outputSchema: { homes: z.array(home), order: z.array(z.string()), replaced: z.record(z.string(), z.string()), total_matches: z.number(), done: z.boolean(), ...loadingShape },
+    }),
+    outputSchema: z.object({ homes: z.array(home), order: z.array(z.string()), replaced: z.record(z.string(), z.string()), total_matches: z.number(), done: z.boolean(), ...loadingShape }),
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { ui: { resourceUri: WIDGET_URI, visibility: ["app"] } },
-  }, async ({ search: { marker, ...where }, shown, limit, ...asked }, extra) => {
-    const update = await homes.updates(where, asked, limit, marker, shown, extra.signal);
+  }, async ({ search: { marker, ...where }, shown, limit, ...asked }, ctx) => {
+    const update = await homes.updates(where, asked, limit, marker, shown, ctx.mcpReq.signal);
     return { structuredContent: update, _meta: versions(update.homes), content: [{ type: "text", text: `${update.homes.length} homes are new or changed.` }] };
   });
 

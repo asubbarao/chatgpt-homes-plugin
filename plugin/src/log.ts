@@ -1,9 +1,7 @@
 // What the server says about itself: one JSON line per event on standard output, which the host keeps. The fields, and what
 // must never be among them (what was asked, addresses, home ids), are in docs/evaluation/telemetry.md. Nothing reads these
 // lines to decide anything.
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage, McpServer, RequestId, Transport } from "@modelcontextprotocol/server";
 
 export type Event = Record<string, string | number | boolean | string[] | null | undefined>;
 type Severity = "INFO" | "WARN" | "ERROR";
@@ -24,7 +22,7 @@ export function reason(error: unknown): string {
 export function noteThrows(server: McpServer, threw: (request: RequestId, error: unknown) => void) {
   const register = server.registerTool.bind(server) as (name: string, config: object, handler: (...given: any[]) => unknown) => unknown;
   server.registerTool = ((name: string, config: object, handler: (...given: any[]) => unknown) => register(name, config, async (...given: any[]) => {
-    try { return await handler(...given); } catch (error) { threw(given.at(-1).requestId, error); throw error; }
+    try { return await handler(...given); } catch (error) { threw(given.at(-1).mcpReq.id, error); throw error; }
   })) as typeof server.registerTool;
 }
 

@@ -1,8 +1,7 @@
 // One conversation from the golden set, held with a model that has the plugin's tools. This is the middle one of the three
 // levels in docs/evaluation/agentic.md: the model and the plugin are real, the chat around them is not ChatGPT's.
 import { readFileSync } from "node:fs";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { Homes } from "../src/homes.js";
 import { createServer } from "../src/server.js";
 import type { Call, Turn } from "./grade.js";

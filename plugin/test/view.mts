@@ -1,8 +1,8 @@
 // The view in a stand-in for ChatGPT, for looking at it and for test/view.check.mts. Made-up homes in Austin land in three
 // steps; the map's places are the real ones. npx tsx test/view.mts, then http://127.0.0.1:3200/?scene=list
 import { build } from "esbuild";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
+import { createMcpExpressApp } from "@modelcontextprotocol/express";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Homes, versionOf, type Coverage } from "../src/homes.js";
 import { createServer } from "../src/server.js";
 import { database } from "./database.js";
@@ -46,7 +46,7 @@ export async function serve(port = 3200) {
   const page = (await build({ entryPoints: ["test/view.host.ts"], bundle: true, format: "esm", target: "es2022", write: false })).outputFiles[0]!.text;
   const app = createMcpExpressApp({ host: "127.0.0.1" });
   app.post("/mcp/:mode", async (req, res) => {
-    const server = createServer(new Landing(instance, req.params.mode!)), transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const server = createServer(new Landing(instance, req.params.mode!)), transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => { void transport.close(); void server.close(); });
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
