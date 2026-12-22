@@ -1,5 +1,5 @@
 -- Layer 2, landed: what each source said, in one shape per kind of fact. A fetch task only ever writes its own rows
--- (its page, its ZIP code, its map tile), so tasks never wait for each other. Nothing is merged here; db/3_homes.sql
+-- (its page, its ZIP code), so tasks never wait for each other. Nothing is merged here; db/3_homes.sql
 -- does that when somebody searches. Goes online for nothing.
 
 -- Every site's listings, one row per listing per page. NULL means the site did not tell us.
@@ -24,7 +24,3 @@ CREATE TABLE IF NOT EXISTS records (
 
 -- Where an address is, for listings whose site does not say. No location: nobody could place it.
 CREATE TABLE IF NOT EXISTS geocodes (asked VARCHAR, latitude DOUBLE, longitude DOUBLE, zip_code VARCHAR, looked_up_at TIMESTAMPTZ);
-
--- Schools, stations, parks, groceries and hospitals, by map tile, and the tiles that are here.
-CREATE TABLE IF NOT EXISTS points (x INTEGER, y INTEGER, kind VARCHAR, name VARCHAR, latitude DOUBLE, longitude DOUBLE);
-CREATE TABLE IF NOT EXISTS map_tiles (x INTEGER, y INTEGER, loaded_at TIMESTAMPTZ);

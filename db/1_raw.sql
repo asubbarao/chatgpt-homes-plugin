@@ -1,5 +1,5 @@
 -- Layer 1, raw: every page we ever got, exactly as it arrived, one Parquet file each:
---   data/raw/source=zumper/day=2026-12-21/<id>.parquet
+--   data/raw/source=rentable/day=2026-12-21/<id>.parquet
 -- Nothing here is parsed or changed. Needs db/web.sql; run from the repo folder.
 
 -- A page that asks for proof of a browser instead of giving the listings, whatever status it comes with. That is a refusal:

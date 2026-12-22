@@ -3,13 +3,15 @@ import { DuckDBInstance } from "@duckdb/node-api";
 import { readFileSync } from "node:fs";
 import { withConnection } from "../src/runner.js";
 
-export async function database(): Promise<DuckDBInstance> {
+export async function database(realMap = false): Promise<DuckDBInstance> {
   const instance = await DuckDBInstance.create(":memory:");
   await withConnection(instance, async (db) => {
     await db.run("SET GLOBAL file_search_path = '..'"); // the lists that ship with the plugin are named from the repo folder
-    for (const file of ["addresses.sql", "0_control.sql", "2_landed.sql", "sources/pages.sql", "sources/records.sql", "4_map.sql", "3_homes.sql"]) {
+    for (const file of ["static/read.sql", "addresses.sql", "0_control.sql", "2_landed.sql", "sources/pages.sql", "sources/records.sql", "4_map.sql", "3_homes.sql"]) {
       await db.run(readFileSync(`../db/${file}`, "utf8"));
     }
+    // Tests place their own made-up school; the real map of the country is asked only where a test says so.
+    if (!realMap) await db.run("CREATE OR REPLACE VIEW static_points AS FROM read_parquet('db/static/data/points/state=RI/*.parquet', hive_partitioning = true, hive_types = {'state': VARCHAR}) WHERE false");
   });
   return instance;
 }

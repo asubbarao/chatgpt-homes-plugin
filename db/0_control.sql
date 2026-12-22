@@ -9,20 +9,18 @@ CREATE TABLE IF NOT EXISTS fetch_sources (source VARCHAR PRIMARY KEY, at_once IN
   closed_until TIMESTAMPTZ, closed_because VARCHAR);  -- the source refused us: it is asked for nothing until then
 INSERT INTO fetch_sources BY NAME
 SELECT unnest([
-  {'source': 'zumper', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
   {'source': 'apartmentlist', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
   {'source': 'rentable', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
   {'source': 'xome', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
   {'source': 'coldwellbanker', 'at_once': 4, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY}, -- answered 502 to some pages with 7 or 8 open, to none with 6 or fewer
   {'source': 'fsbo', 'at_once': 8, 'pages': 1, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
   {'source': 'realestatedataset', 'at_once': 32, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES}, -- one file per ZIP code, published to be downloaded
-  {'source': 'overture', 'at_once': 32, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES},
   {'source': 'census', 'at_once': 4, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES}], recursive := true)
 ON CONFLICT (source) DO UPDATE SET at_once = excluded.at_once, pages = excluded.pages, fresh_for = excluded.fresh_for, retry_after_failure = excluded.retry_after_failure;
 
 CREATE SEQUENCE IF NOT EXISTS landings;
 CREATE TABLE IF NOT EXISTS fetch_tasks (
-  task VARCHAR PRIMARY KEY,   -- what is fetched, spelled one way: 'page|<url>', 'zip|78704', 'tile|<x>|<y>', 'locate|<checksum>'
+  task VARCHAR PRIMARY KEY,   -- what is fetched, spelled one way: 'page|<url>', 'zip|78704', 'locate|<checksum>'
   source VARCHAR NOT NULL,    -- a row of fetch_sources
   area VARCHAR,               -- 'austin|TX|rent' for what belongs to one city's listings; NULL for what any search may share
   label VARCHAR NOT NULL,     -- what a person is told is still loading

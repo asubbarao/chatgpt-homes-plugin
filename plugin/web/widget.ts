@@ -32,7 +32,7 @@ const facts = (h: Home) => [
 ].filter(Boolean).join(" · ");
 const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", ") || [h.city, h.state].filter(Boolean).join(", ");
 const place = (h: Home) => h.building_name ?? street(h);
-const SITES: Record<string, string> = { zumper: "Zumper", apartmentlist: "Apartment List", rentable: "Rentable", xome: "Xome", coldwellbanker: "Coldwell Banker", fsbo: "FSBO.com" };
+const SITES: Record<string, string> = { apartmentlist: "Apartment List", rentable: "Rentable", xome: "Xome", coldwellbanker: "Coldwell Banker", fsbo: "FSBO.com" };
 
 function check(c: Home["criteria"][number]) {
   const mark = el("span", "", `${MARK[c.result]} `);

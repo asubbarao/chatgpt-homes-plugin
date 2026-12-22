@@ -6,7 +6,6 @@ WITH place AS (
          CASE WHEN p_page > 1 THEN concat('?page=', p_page) ELSE '' END AS later
 ), sites AS (
   SELECT unnest([
-    {'source': 'zumper', 'name': 'Zumper', 'kind': 'rent', 'url': concat('https://www.zumper.com/apartments-for-rent/', city, '-', state, later)},
     {'source': 'apartmentlist', 'name': 'Apartment List', 'kind': 'rent', 'url': concat('https://www.apartmentlist.com/', state, '/', city, CASE WHEN p_page > 1 THEN concat('/page-', p_page) ELSE '' END)},
     {'source': 'rentable', 'name': 'Rentable', 'kind': 'rent', 'url': concat('https://www.rentable.co/', city, '-', state, later)},
     {'source': 'xome', 'name': 'Xome', 'kind': 'sale', 'url': concat('https://www.xome.com/realestate/', state, '/', city, later)},

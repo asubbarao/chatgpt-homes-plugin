@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { DuckDBInstance, type DuckDBValue } from "@duckdb/node-api";
 import { z } from "zod";
 import { liveRunner } from "./fetch.js";
-import { plan, tileTasks, type Area, type Plan, type Question } from "./plan.js";
+import { plan, type Area, type Plan } from "./plan.js";
 import { reader, withConnection, type Runner } from "./runner.js";
 
 // What people ask for, and how listing sites word it. Sites use hundreds of phrasings for the same thing.
@@ -25,6 +25,9 @@ const FEATURES = {
   ev_charging: "\\bev\\b|electric (vehicle|car)",
   yard: "\\byard|backyard",
 } as const;
+// The kinds of place in the static layer (db/static) a home can be asked to be near.
+const KINDS = ["school", "college", "grocery", "small_grocery", "pharmacy", "hospital", "library", "park", "nature_reserve", "playground", "dog_park",
+  "train_station", "bus_stop", "ferry_terminal", "airport"] as const;
 const featureNames = Object.keys(FEATURES) as (keyof typeof FEATURES)[];
 
 export const criteriaShape = {
@@ -49,9 +52,9 @@ export const wantsShape = {
     max_miles: z.number().positive().max(100),
   }).optional().describe("One named place the home should be close to. Straight-line distance. Use a place the person named, never their own location."),
   nearby: z.array(z.object({
-    kind: z.enum(["school", "train_station", "park", "grocery", "hospital"]),
+    kind: z.enum(KINDS),
     max_miles: z.number().positive().max(5).default(1),
-  })).optional().describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance."),
+  })).optional().describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance. school is where a school is, not which one a home is assigned to; having no bus_stop on file is weaker evidence than having one."),
   other_wishes: z.array(z.string()).max(10).optional().describe("Anything else they asked for that no other field covers, in their words, e.g. 'quiet street'. Reported as not_known, so nothing they asked for is lost."),
 };
 const wants = z.object(wantsShape);
@@ -216,7 +219,6 @@ export type Update = Loading & {
 // A short stamp of what a home says, so that a list on screen is only sent what changed.
 export const versionOf = (h: Home) => createHash("md5").update(JSON.stringify(h)).digest("base64url").slice(0, 8);
 
-const KINDS = ["school", "train_station", "park", "grocery", "hospital"];
 const HOMES_NEAR = "homes_near(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ?::JSON::VARCHAR[], ?::JSON::VARCHAR[])";
 
 export class Homes {
@@ -274,29 +276,26 @@ export class Homes {
     };
   }
 
-  // How the question's tasks stand. Asks for the map around the homes that have landed since the last look.
-  private async look(question: Question, { tasks, areas }: Plan): Promise<Loading> {
-    const tiles = question.map ? await tileTasks(this.runner!.rows, question) : [];
-    if (tiles.length) await this.runner!.ask(tiles);
+  // How the question's tasks stand.
+  private async look({ tasks, areas }: Plan): Promise<Loading> {
     const mine = await this.runner!.rows<{ label: string; source: string; state: string; n: number; landed: string | null }>(
       `SELECT label, source, CASE WHEN state IN ('due', 'running') THEN 'loading' ELSE state END AS state, count(*)::INTEGER AS n, max(landed) AS landed
        FROM fetch_tasks WHERE list_contains(?::JSON::VARCHAR[], area) OR task IN (SELECT unnest(?::JSON::VARCHAR[])) GROUP BY ALL ORDER BY min(place), label`,
-      [JSON.stringify(areas), JSON.stringify([...tasks, ...tiles].map((t) => t.task))]);
+      [JSON.stringify(areas), JSON.stringify(tasks.map((t) => t.task))]);
     const say = (state: string) => mine.filter((t) => t.state === state).map((t) =>
-      t.source === "realestatedataset" ? `home records for ${t.n} ZIP code${t.n === 1 ? "" : "s"}` : t.source === "overture" || t.source === "census" ? t.label : `${t.label} (${t.n} page${t.n === 1 ? "" : "s"})`);
+      t.source === "realestatedataset" ? `home records for ${t.n} ZIP code${t.n === 1 ? "" : "s"}` : t.source === "census" ? t.label : `${t.label} (${t.n} page${t.n === 1 ? "" : "s"})`);
     return { marker: Math.max(0, ...mine.map((t) => Number(t.landed ?? 0))), still_loading: say("loading"), could_not_read: say("failed"), done: !mine.some((t) => t.state === "loading") };
   }
 
   // Asks for everything the question needs, then reads again each time some of it lands, until `enough` says so.
   private async follow<T>(where: Area, asked: Wants, enough: (loading: Loading) => Promise<T | undefined>, signal?: AbortSignal): Promise<T> {
-    const question = { ...where, map: Boolean(asked.nearby?.length) };
     if (!this.runner) return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true }))!;
-    const planned = await plan(this.runner.rows, question);
+    const planned = await plan(this.runner.rows, where);
     await this.runner.ask(planned.tasks);
     for (;;) {
       const landing = this.runner.next(planned.mine, signal); // listens before looking, so nothing lands unheard in between
       try {
-        const answer = await enough(await this.look(question, planned));
+        const answer = await enough(await this.look(planned));
         if (answer !== undefined) return answer;
         await landing.heard;
       } finally { landing.stop(); }

@@ -21,16 +21,16 @@ So there are three pieces: **a scraper** that reads many sites, **a table** that
 | Piece | Where | State on 2026-12-21 |
 |---|---|---|
 | Plugin server, five tools except `get_area`, list and compare views | `plugin/` | Built. Answers from real Austin and Raleigh rentals. Not yet connected to ChatGPT |
-| Raw pages, landed rows, homes merged when read | `db/1` to `db/3` | Built. Six listing sites and home records, checked on real pages |
-| Map layer | `db/4_map.sql` | Built. One small map tile at a time, only when a search asks what is nearby |
+| Raw pages, landed rows, homes merged when read | `db/1` to `db/3` | Built. Five listing sites and home records, checked on real pages in all 50 states |
+| Static layer | `db/static/` | Built once from public data and shipped with the plugin: ZIP codes, cities, schools, colleges, transit, parks, groceries, pharmacies, hospitals, libraries. What is near a home is a distance query against it; no listing site and no network is asked |
 | Reading sites when someone asks | `db/0_control.sql`, `plugin/src/plan.ts`, `runner.ts`, `fetch.ts` | Built. Run against the live sites |
 | Homes for sale | `db/sources/` | Xome, Coldwell Banker and FSBO.com |
 
 ### How homes stream in
 
-1. `plan.ts` turns a search into small tasks: one per listing page, per ZIP code of home records, per map tile. It fetches nothing.
+1. `plan.ts` turns a search into small tasks: one per listing page and per ZIP code of home records. It fetches nothing. What is nearby needs no task: it is on disk.
 2. Each task is a row in `fetch_tasks`. Asking for one that is running or still fresh changes nothing.
-3. `runner.ts` starts every new task at once. The only limit is how many requests one site may have open (`fetch_sources`). A first page says how many more there are, and those become tasks too. A site that answers 401, 403 or 429 is left alone for as long as it says, or a day.
+3. `runner.ts` starts every new task at once. The only limit is how many requests one site may have open (`fetch_sources`). A first page says how many more there are, and those become tasks too. A site that answers 401, 403 or 429, or with a page asking for proof of a browser, is left alone for as long as it says, or a day.
 4. Each task writes only its own rows. Homes are merged when they are read (`db/3_homes.sql`), so nothing is ever rebuilt.
 5. `search_homes` answers at the first landing that brings homes. The list on screen then calls `homes_updates`, which answers at the next landing with only what changed, until everything has landed. Nothing waits on a clock.
 
@@ -182,21 +182,21 @@ alok chose this on 2026-12-21: our own scraper, reading many sites, as the core 
 
 ```mermaid
 flowchart TB
-  Z[Zumper] & A[Apartment List] & X[more sites] -->|web_fetch| R["1. RAW<br/>every page, untouched<br/>split by site and day"]
+  Z[Rentable] & A[Apartment List] & X[more sites] -->|web_fetch| R["1. RAW<br/>every page, untouched<br/>split by site and day"]
   R -->|one parser per site| L["2. CLEAN: listings<br/>same columns for every site<br/>each row dated"]
   L -->|same address, or same spot| P["3. MERGE: places<br/>one row per real place<br/>with every site's facts"]
-  O["Overture Maps<br/>schools, stations, parks,<br/>groceries, hospitals"] --> M["4. MAP: points<br/>latitude and longitude"]
+  O["Public data, built once:<br/>Census, NCES schools, transit feeds,<br/>USDA groceries, OpenStreetMap, Overture"] --> M["STATIC: places to be near<br/>on disk, by map tile"]
   P --> H["HOMES<br/>what ChatGPT searches"]
   M -->|joined by distance| H
 ```
 
 | Layer | What it holds | Why |
 |---|---|---|
-| **1. Raw** | Each page exactly as it came, in `data/raw/source=zumper/day=2026-12-21/` | Every site has its own shape, so nothing is forced into columns here. If a parser is wrong, we fix it and rerun it on the saved page with no new request |
+| **1. Raw** | Each page exactly as it came, in `data/raw/source=rentable/day=2026-12-21/` | Every site has its own shape, so nothing is forced into columns here. If a parser is wrong, we fix it and rerun it on the saved page with no new request |
 | **2. Clean** | `listings`: one row per listing per site, all with the same columns and a `fetched_at` time | This is where different schemas become one. `fetched_at` says how recent each row is |
 | **3. Merge** | `places`: one row per real building or house | No site has everything. Each place gets the union of what all of them say |
-| **4. Map** | `points`: schools, train stations, parks, groceries and hospitals, with their locations | "Near a train station" works even if no listing says so |
-| **Homes** | Listings with their gaps filled from layers 3 and 4 | The only table the plugin searches |
+| **Static** | `static_points`: schools, colleges, stations, bus stops, parks, playgrounds, groceries, pharmacies, hospitals, libraries and airports, with their locations; ZIP codes and cities | A home next to a school stays next to it, so this is built once and never fetched during a search. "Near a train station" works even if no listing says so |
+| **Homes** | Listings with their gaps filled from layer 3 and the static layer | The only table the plugin searches |
 
 **Your example, worked through.** Site A says a home costs $2,000 and gives its location. Site B lists the same home and says it has a garage. Neither mentions a station. Layer 3 sees one address and puts price, location and garage on one place. Layer 4 measures from that location to the nearest station. A search for "garage, near a train" then finds it, and the answer names the station and the distance.
 
@@ -222,10 +222,10 @@ One plain request each to a city page, from alok's Mac.
 
 | Result | Sites |
 |---|---|
-| **Rentals, in use** | Zumper, Apartment List, Rentable |
+| **Rentals, in use** | Apartment List, Rentable |
 | **Homes for sale, in use** | Xome, Coldwell Banker, FSBO.com |
 | **Rentals, readable** | Uloop, but its prices are unclear, so it is left out |
-| **Refused us** | Zillow, Redfin, Trulia, HotPads, Movoto, Compass, Apartments.com, Homes.com, Rent.com, RE/MAX, Keller Williams, BHHS, Estately, Point2Homes, Houzeo, PropertyShark, LandWatch, Dwellsy, Rentals.com, RentCafe, Furnished Finder, Auction.com, Rocket Homes |
+| **Refused us** | Zumper (read at first, then answered with a page asking for proof of a browser, so it was dropped), Zillow, Redfin, Trulia, HotPads, Movoto, Compass, Apartments.com, Homes.com, Rent.com, RE/MAX, Keller Williams, BHHS, Estately, Point2Homes, Houzeo, PropertyShark, LandWatch, Dwellsy, Rentals.com, RentCafe, Furnished Finder, Auction.com, Rocket Homes |
 | **`robots.txt` says no** | Realtor.com, HUD Homestore, HomeFinder |
 | **No usable homes on the page** | Century 21, ERA, ForSaleByOwner, eXp, USDA |
 | **Not tried** | Craigslist: its [terms](https://www.craigslist.org/about/terms.of.use/en) set damages of $3,000 a day |
@@ -239,7 +239,7 @@ One plain request each to a city page, from alok's Mac.
 - No agent or owner names, phones or emails. Each home links back to the page it came from.
 - Saved pages and the database stay out of the repo.
 
-**The risk being taken.** Xome, Coldwell Banker, FSBO.com and Rentable all forbid automated collection in their terms, and so does Zillow. We have not read Zumper's or Apartment List's terms. OpenAI's [guideline 3.5](https://developers.openai.com/plugins/plugin-guidelines) bars unauthorised scraping for plugins in its public directory. This is a small take-home demo that isn't being submitted there. Publishing it would mean replacing these sources with licensed ones, which only touches layer 1 and one parser per source.
+**The risk being taken.** Xome, Coldwell Banker, FSBO.com and Rentable all forbid automated collection in their terms, and so does Zillow. We have not read Apartment List's terms. OpenAI's [guideline 3.5](https://developers.openai.com/plugins/plugin-guidelines) bars unauthorised scraping for plugins in its public directory. This is a small take-home demo that isn't being submitted there. Publishing it would mean replacing these sources with licensed ones, which only touches layer 1 and one parser per source.
 
 ## 7. Architecture
 
@@ -263,7 +263,7 @@ flowchart LR
 | SDK versions | `@modelcontextprotocol/sdk` 1.x with `ext-apps` pinned to `~1.7.5` | Matches OpenAI's samples, so their code works as written. A plain install pulls two versions that don't work together, so the pin matters |
 | Database | DuckDB, running inside the TypeScript server | One process to run and host. The old draft put QuackAPI between them, which only added a hop for the plugin |
 | Scraper | DuckDB SQL with `shellfs` and `html_query`; TypeScript starts each fetch on its own connection | Fetches run side by side and none waits for another |
-| Map distances | DuckDB's `spatial` extension | Matches every home to the points around it |
+| Map distances | Plain DuckDB over the static layer's Parquet files, joined by map tile | Matches every home to the places around it with no extension and no network. `spatial` is needed only to build the layer and to draw outlines |
 | Widget | Plain TypeScript, MapLibre for the map | Standard choices, one bundled file |
 | Hosting | One container with a small disk and a permanent HTTPS address | The widget's web origin is derived from the server's exact URL, so the address has to be settled early |
 | `duckdb-mcp` | Not now | A second MCP layer between our server and the database adds a hop and no feature |

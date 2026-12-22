@@ -4,10 +4,9 @@
 -- about (plugin/src/fetch.ts) and keeps those files whole in data/records/. Nothing nationwide is kept.
 -- It has no asking price, no rent and no for-sale status: those come from the listing sites.
 
--- A city's ZIP codes, from the list made by db/build_indexes.sql, in the order worth reading them.
-CREATE OR REPLACE VIEW city_zips AS FROM 'db/city_zips.parquet';
+-- A city's ZIP codes, from the static layer (db/static), in the order worth reading them.
 CREATE OR REPLACE MACRO zips_of(p_city, p_state) AS TABLE
-SELECT zip_code FROM (FROM city_zips WHERE state = upper(p_state) AND city = city_key(p_city) QUALIFY rank = min(rank) OVER ()) ORDER BY turn;
+SELECT zip_code FROM (FROM static_city_zips WHERE state = upper(p_state) AND city = city_key(p_city) QUALIFY rank = min(rank) OVER ()) ORDER BY turn;
 
 -- The fields the plugin understands. A file that lacks one gives NULL for it; one with more is no trouble.
 CREATE OR REPLACE VIEW record_fields AS

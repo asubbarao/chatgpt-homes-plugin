@@ -1,7 +1,7 @@
 // How each kind of task is fetched. Every one has a connection of its own and writes only its own rows, so none waits
 // for another. The SQL in db/ does the parsing.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
 import { pageTasks } from "./plan.js";
 import { message, reader, Refused, taskRunner, withConnection, type Runner, type Task, type Work } from "./runner.js";
@@ -88,16 +88,6 @@ export async function zip(db: DuckDBConnection, zip_code: string, from = RECORDS
   });
 }
 
-// One map tile.
-async function tile(db: DuckDBConnection, x: number, y: number) {
-  const files = (await reader(db)<{ file_name: string }>("FROM tile_files(?::INTEGER, ?::INTEGER)", [x, y])).map((row) => literal(row.file_name));
-  await inTransaction(db, async () => {
-    await db.run("DELETE FROM points WHERE x = ? AND y = ?", [x, y]);
-    if (files.length) await db.run(`INSERT INTO points BY NAME FROM tile_points([${files.join(", ")}], ${x}, ${y})`); // none: open sea
-    await db.run("INSERT INTO map_tiles VALUES (?, ?, now())", [x, y]);
-  });
-}
-
 // Where up to 200 addresses are.
 async function locate(db: DuckDBConnection, checksum: string, addresses: (string | null)[][]) {
   const file = `data/addresses/${checksum.replace(/[^0-9a-f]/g, "")}.csv`; // only this name goes on a command line
@@ -110,7 +100,6 @@ export const fetchWith = (instance: DuckDBInstance): Work => ({ task, source, ar
   const [what, name] = task.split("|") as [string, string];
   if (what === "page") return page(db, source, area!, detail as Page, ask);
   if (what === "zip") return zip(db, name);
-  if (what === "tile") return tile(db, Number(detail.x), Number(detail.y));
   if (what === "locate") return locate(db, name, detail.addresses as (string | null)[][]);
   throw new Error(`nothing knows how to fetch ${task}`);
 });
@@ -118,7 +107,6 @@ export const fetchWith = (instance: DuckDBInstance): Work => ({ task, source, ar
 // Sets up the database and carries on with whatever a stopped server left unfinished. Expects to run in the repo folder.
 export async function liveRunner(instance: DuckDBInstance): Promise<Runner> {
   await withConnection(instance, async (db) => {
-    if (!["db/city_zips.parquet", "db/overture_index.parquet"].every((file) => existsSync(file))) await db.run(script("db/build_indexes.sql"));
     await db.run(script("db/load.sql"));
   });
   const runner = await taskRunner(instance, fetchWith(instance));

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { areaShape, home, versionOf, wantsShape, type Home, type Homes } from "./homes.js";
 
 const WIDGET_URI = "ui://homes/v1.html";
-const INSTRUCTIONS = `Finds US homes anywhere in the country: ones to rent or buy, and with looking_to any, every home on record whether or not it is on the market. Call search_homes, choose the homes that best fit, then call show_homes with their ids. When the person changes anything, call search_homes again with the full set of requirements, not only the change. Use nearby for schools, stations, parks, groceries and hospitals: it works even when no listing mentions them. The first answer comes as soon as there are homes, while more are still loading: show those right away, passing search with the marker to show_homes, and the list on screen then fills itself in. Do not search again just to wait. Tell them what is not_known; never present it as met. Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
+const INSTRUCTIONS = `Finds US homes anywhere in the country: ones to rent or buy, and with looking_to any, every home on record whether or not it is on the market. Call search_homes, choose the homes that best fit, then call show_homes with their ids. When the person changes anything, call search_homes again with the full set of requirements, not only the change. Use nearby for schools, colleges, groceries, pharmacies, hospitals, libraries, parks, playgrounds, dog parks, train stations, bus stops, ferries and airports: it works for every home with a location, even when no listing mentions them. The first answer comes as soon as there are homes, while more are still loading: show those right away, passing search with the marker to show_homes, and the list on screen then fills itself in. Do not search again just to wait. Tell them what is not_known; never present it as met. Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const homeIds = (min: number, max: number) => z.array(z.string()).min(min).max(max).describe("home_id values from search_homes, best first.");
@@ -64,7 +64,8 @@ export function createServer(homes: Homes): McpServer {
     const text = [found,
       result.still_loading.length ? `Still loading: ${result.still_loading.join("; ")}. Pass search with marker ${result.marker} to show_homes and the list adds them as they arrive.` : "",
       result.could_not_read.length ? `Could not read: ${result.could_not_read.join("; ")}.` : "",
-      "Home records: RealEstateDataset.com, CC BY-NC 4.0."].filter(Boolean).join(" ");
+      "Home records: RealEstateDataset.com, CC BY-NC 4.0.",
+      asked.nearby?.length ? "Nearby places: © OpenStreetMap contributors, Overture Maps Foundation, and US public data." : ""].filter(Boolean).join(" ");
     return { structuredContent: result, content: [{ type: "text", text }] };
   });
 
@@ -138,4 +139,4 @@ export function createServer(homes: Homes): McpServer {
 }
 
 // Where each site in db/sources/ keeps its photos. ChatGPT blocks images from anywhere else.
-const PHOTO_DOMAINS = ["https://img.zumpercdn.com", "https://cdn.apartmentlist.com", "https://images.rentable.co", "https://images-listings.coldwellbanker.com", "https://xomesearch.propertiescdn.com", "https://fsbo.com"];
+const PHOTO_DOMAINS = ["https://cdn.apartmentlist.com", "https://images.rentable.co", "https://images-listings.coldwellbanker.com", "https://xomesearch.propertiescdn.com", "https://fsbo.com"];

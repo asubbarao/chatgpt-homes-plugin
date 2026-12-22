@@ -20,20 +20,20 @@ function standIn() {
   return { running, ran, work, started, end: (task: string, error?: unknown) => running.get(task)!.end(error) };
 }
 const file = (name: string, place = 0): Task => ({ task: name, source: "realestatedataset", area: null, label: name, detail: {}, place });
-const page = (name: string, source = "zumper"): Task => ({ task: name, source, area: "testville|TX|rent", label: source, detail: {}, place: 1 });
+const page = (name: string, source = "rentable"): Task => ({ task: name, source, area: "testville|TX|rent", label: source, detail: {}, place: 1 });
 const states = async (instance: DuckDBInstance) => Object.fromEntries((await new Homes(instance).query("SELECT task, state FROM fetch_tasks")).map((t) => [t.task, t.state]));
 
 // One city with two ZIP codes, so that a whole search can be followed.
 async function city() {
   const instance = await database(), db = new Homes(instance), fetches = standIn();
-  await db.query("CREATE OR REPLACE VIEW city_zips AS SELECT 'TX' AS state, 'testville' AS city, 1 AS rank, unnest(['00001', '00002']) AS zip_code, 1 AS turn");
+  await db.query("CREATE OR REPLACE VIEW static_city_zips AS SELECT 'TX' AS state, 'testville' AS city, 1 AS rank, unnest(['00001', '00002']) AS zip_code, 1 AS turn");
   const runner = await taskRunner(instance, fetches.work), homes = new Homes(instance, runner);
-  const lists = (id: string, price: number) => db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'zumper' AS source, 'https://${id}' AS source_url, now() AS fetched_at,
+  const lists = (id: string, price: number) => db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source, 'https://${id}' AS source_url, now() AS fetched_at,
     'for_rent' AS status, 'unit' AS listing_level, '${id} Test St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 30 AS latitude, -97 AS longitude, ${price} AS price_usd, 'rent_monthly' AS price_kind`);
   return { instance, homes, lists, ...fetches };
 }
 const RENT = { city: "Testville", state: "TX", looking_to: "rent" } as const;
-const ZUMPER = "page|https://www.zumper.com/apartments-for-rent/testville-tx", RENTABLE = "page|https://www.rentable.co/testville-tx", APARTMENTLIST = "page|https://www.apartmentlist.com/tx/testville";
+const RENTABLE = "page|https://www.rentable.co/testville-tx", APARTMENTLIST = "page|https://www.apartmentlist.com/tx/testville";
 
 test("everything asked for is running before any of it ends, up to each source's ceiling", async () => {
   const instance = await database(), { work, started, ran, end, running } = standIn();
@@ -109,18 +109,18 @@ test("a search answers at the first landing that brings homes, and says what is 
   const { homes, lists, started, end, running } = await city();
   let answered = false;
   const answer = homes.search(RENT, {}, 10).then((r) => { answered = true; return r; });
-  await started(5); // three sites and two ZIP codes, all at once
+  await started(4); // two sites and two ZIP codes, all at once
   const heard: string[][] = [];
   const watching = homes.search(RENT, {}, 10, { heard: (l) => heard.push(l.still_loading) });
   end("zip|00002"); // landed, but brings nothing to rent
-  await expect.poll(() => heard.at(-1)).toEqual(["home records for 1 ZIP code", "Apartment List (1 page)", "Rentable (1 page)", "Zumper (1 page)"]);
+  await expect.poll(() => heard.at(-1)).toEqual(["home records for 1 ZIP code", "Apartment List (1 page)", "Rentable (1 page)"]);
   expect(answered).toBe(false);
   await lists("z:1", 1000);
-  end(ZUMPER);
+  end(RENTABLE);
   expect((await answer).homes.map((h) => h.home_id)).toEqual(["z:1"]);
-  expect((await answer).still_loading).toEqual(expect.arrayContaining(["home records for 1 ZIP code", "Apartment List (1 page)", "Rentable (1 page)"]));
+  expect((await answer).still_loading).toEqual(expect.arrayContaining(["home records for 1 ZIP code", "Apartment List (1 page)"]));
   await watching;
-  expect(running.size).toBe(3); // nobody waited for the rest
+  expect(running.size).toBe(2); // nobody waited for the rest
   // Asked again, with homes there: answers at once, with nothing landing in between.
   expect((await homes.search(RENT, {}, 10)).homes).toHaveLength(1);
 });
@@ -128,9 +128,9 @@ test("a search answers at the first landing that brings homes, and says what is 
 test("a search that finds nothing answers when all of its tasks have ended", async () => {
   const { homes, started, running, end } = await city();
   const answer = homes.search(RENT, {}, 10);
-  await started(5);
-  for (const task of [...running.keys()]) end(task, task === ZUMPER ? new Error("no answer") : undefined);
-  expect(await answer).toMatchObject({ homes_in_area: 0, still_loading: [], could_not_read: ["Zumper (1 page)"] });
+  await started(4);
+  for (const task of [...running.keys()]) end(task, task === RENTABLE ? new Error("no answer") : undefined);
+  expect(await answer).toMatchObject({ homes_in_area: 0, still_loading: [], could_not_read: ["Rentable (1 page)"] });
 });
 
 test("the list on screen is told at each landing, only what changed, until everything has landed", async () => {
@@ -139,10 +139,10 @@ test("the list on screen is told at each landing, only what changed, until every
   const first = await homes.search(RENT, {}, 10);
   const { versionOf } = await import("../src/homes.js");
   const shown = Object.fromEntries(first.homes.map((h) => [h.home_id, versionOf(h)]));
-  await started(5);
+  await started(4);
   const second = homes.updates(RENT, {}, 10, first.marker, shown);
   await lists("z:2", 900);
-  end(ZUMPER);
+  end(APARTMENTLIST);
   const update = await second;
   expect(update.homes.map((h) => h.home_id)).toEqual(["z:2"]); // z:1 has not changed
   expect(update.order).toEqual(["z:2", "z:1"]);
@@ -150,8 +150,8 @@ test("the list on screen is told at each landing, only what changed, until every
   // A later page is found while one is read: it belongs to this search too.
   for (const h of update.homes) shown[h.home_id] = versionOf(h);
   await running.get(RENTABLE)!.ask([{ ...page("page|rentable 2", "rentable"), label: "Rentable" }]);
-  await started(6);
-  for (const task of [RENTABLE, APARTMENTLIST, "zip|00001", "zip|00002"]) end(task);
+  await started(5);
+  for (const task of [RENTABLE, "zip|00001", "zip|00002"]) end(task);
   let marker = update.marker, last = update;
   while (last.still_loading.length !== 1) { last = await homes.updates(RENT, {}, 10, marker, shown); marker = last.marker; }
   expect(last).toMatchObject({ homes: [], done: false, still_loading: ["Rentable (1 page)"] });
@@ -164,7 +164,7 @@ test("a list that is closed stops waiting", async () => {
   const { homes, lists, started } = await city();
   await lists("z:1", 1000);
   const { marker } = await homes.search(RENT, {}, 10);
-  await started(5);
+  await started(4);
   const closing = new AbortController();
   const waiting = homes.updates(RENT, {}, 10, marker, {}, closing.signal);
   closing.abort(new Error("closed"));

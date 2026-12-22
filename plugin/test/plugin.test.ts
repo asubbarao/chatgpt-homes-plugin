@@ -30,9 +30,9 @@ beforeAll(async () => {
     CASE WHEN bedrooms_max > bedrooms THEN 'building' ELSE 'unit' END AS listing_level,
     'Testville' AS city, 'TX' AS state, 'rent_monthly' AS price_kind, now() AS fetched_at
     FROM (VALUES ${ROWS}) t(${COLUMNS})`);
-  // The map is here for the homes around 30.0, not for the one at 30.5. One school, 0.4 miles south of a:1.
-  await homes.query("INSERT INTO map_tiles SELECT tile_x(-97) + dx, tile_y(30) + dy, now() FROM around");
-  await homes.query("INSERT INTO points SELECT tile_x(-97), tile_y(29.9942), 'school', 'Test School', 29.9942, -97");
+  // One school, 0.4 miles south of a:1, in the next tile down.
+  await homes.query(`CREATE OR REPLACE VIEW static_points AS SELECT 'TX' AS state, tile_x(-97) AS x, tile_y(29.9942) AS y, 'school' AS kind, 'Test School' AS name,
+    NULL::VARCHAR AS detail, 29.9942 AS latitude, -97 AS longitude, false AS outline, '00001' AS zip_code, 'test' AS source`);
   const [near, far] = InMemoryTransport.createLinkedPair();
   await createServer(homes).connect(far);
   client = new Client({ name: "test", version: "0" });
@@ -80,9 +80,9 @@ test("different units at one address stay apart, and a renamed street does not",
   expect(rows).toEqual([{ same: true, different: false }]);
 });
 
-test("near a school works though no listing says so; unmapped places are not_known", async () => {
+test("near a school works though no listing says so; a home with no location is not_known", async () => {
   const found = await homes.byIds(["a:1", "a:2", "a:3", "a:4"], { nearby: [{ kind: "school", max_miles: 0.5 }] });
-  expect(found.map((h) => h.criteria[0]!.result)).toEqual(["met", "missed", "not_known", "not_known"]);
+  expect(found.map((h) => h.criteria[0]!.result)).toEqual(["met", "missed", "missed", "not_known"]);
   expect(found[0]!.criteria[0]!.detail).toBe("Test School, 0.4 mi");
 });
 
@@ -221,4 +221,19 @@ test("an empty lot for sale is not a home, a house with no details is one once i
     concat(street_key('2 Bare Rd'), '|00001') AS address_key, 'testville' AS city_key`);
   const found = await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, {}, 10);
   expect(found.homes.map((h) => h.home_id).sort()).toEqual(["s:2", "s:3"]);
+});
+
+test("what is near a home is measured against the map that ships with the plugin, across a state line too", async () => {
+  const load = new Homes(await database(true)), home = (id: string, city: string, state: string, latitude: number, longitude: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page,
+    '${id}' AS home_id, 's' AS source, 'https://s' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '${id} Test St' AS address, '${city}' AS city, '${state}' AS state,
+    '00001' AS zip_code, ${latitude} AS latitude, ${longitude} AS longitude, 900 AS price_usd, 'rent_monthly' AS price_kind`);
+  await home("s:1", "New York", "NY", 40.7527, -73.9772); // by Grand Central
+  await home("s:2", "Texarkana", "TX", 33.4251, -94.0440); // a few yards from Arkansas
+  const [[central], [border]] = await Promise.all([load.byIds(["s:1"], { nearby: [{ kind: "train_station", max_miles: 0.3 }, { kind: "park", max_miles: 0.5 }] }),
+    load.byIds(["s:2"], { nearby: [{ kind: "school", max_miles: 2 }] })]);
+  expect(central!.criteria.map((c) => c.result)).toEqual(["met", "met"]);
+  expect(border!.criteria[0]!.result).toBe("met");
+  const [{ states }] = await load.query(`SELECT list_sort(list_distinct(list(state))) AS states FROM static_points
+    WHERE kind = 'school' AND (x, y) IN (SELECT (tile_x(-94.0440) + dx, tile_y(33.4251) + dy) FROM around) AND static_miles(33.4251, -94.0440, latitude, longitude) <= 2`) as [{ states: string[] }];
+  expect(states).toEqual(["AR", "TX"]);
 });

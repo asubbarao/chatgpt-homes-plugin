@@ -5,8 +5,8 @@
 .read db/0_control.sql
 .read db/1_raw.sql
 .read db/2_landed.sql
+.read db/static/read.sql
 .read db/sources/pages.sql
-.read db/sources/zumper.sql
 .read db/sources/apartmentlist.sql
 .read db/sources/rentable.sql
 .read db/sources/xome.sql

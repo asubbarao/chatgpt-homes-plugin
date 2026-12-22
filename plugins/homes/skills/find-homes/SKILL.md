@@ -27,4 +27,4 @@ Turn what a person says they need into a search, show the best fits, and keep th
 Never search, rank or describe homes by who lives in an area: race, religion, national origin, family status, disability or similar. If asked, say why and offer measurable criteria instead, such as price, schools nearby, or distance to a place.
 
 ## Credits
-Home records come from RealEstateDataset.com (CC BY-NC 4.0). Nearby places come from Overture Maps. Listings link back to the site that shows them.
+Home records come from RealEstateDataset.com (CC BY-NC 4.0). Nearby places come from public US data, OpenStreetMap (© OpenStreetMap contributors) and the Overture Maps Foundation. Listings link back to the site that shows them.

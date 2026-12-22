@@ -90,30 +90,22 @@ SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, f
 FROM records WHERE state = upper(p_state) AND CASE WHEN p_zip IS NULL THEN city_key = city_key(p_city) ELSE zip_code = p_zip END
   AND address_key NOT IN (SELECT address_key FROM listed);
 
--- The same with the nearest place of each kind in p_kinds, within five miles. map_known false: the map around the home is not
--- here yet, so nothing is claimed about it. p_ids: only these homes, or NULL for all.
+-- The same with the nearest place of each kind in p_kinds, within five miles, measured against the static layer.
+-- map_known false: the home has no location, so nothing is claimed about what is near it. p_ids: only these homes, or
+-- NULL for all. Joined by tile and never by state: the nearest school may be across the state line.
 CREATE OR REPLACE MACRO homes_near(p_city, p_state, p_zip, p_kinds, p_ids) AS TABLE
 WITH area AS MATERIALIZED (
   SELECT *, map_square(latitude, longitude) AS square FROM homes_in(p_city, p_state, p_zip) WHERE p_ids IS NULL OR list_contains(p_ids, home_id)
 ), squares AS (  -- homes within about 100 metres of each other share an answer
   SELECT square, avg(latitude) AS lat, avg(longitude) AS lon FROM area
-  WHERE len(p_kinds) > 0 AND latitude IS NOT NULL AND (tile_x(longitude), tile_y(latitude)) IN (SELECT (x, y) FROM mapped_tiles) GROUP BY square
+  WHERE len(p_kinds) > 0 AND latitude IS NOT NULL GROUP BY square
 ), nearest AS (
   SELECT square, t.kind, arg_min(t.name, miles_between(lat, lon, t.latitude, t.longitude)) AS name, round(min(miles_between(lat, lon, t.latitude, t.longitude)), 1) AS miles
-  FROM (SELECT square, lat, lon, tile_x(lon) + dx AS x, tile_y(lat) + dy AS y FROM squares, around) s JOIN points t USING (x, y)
+  FROM (SELECT square, lat, lon, tile_x(lon) + dx AS x, tile_y(lat) + dy AS y FROM squares, around) s JOIN static_points t USING (x, y)
   WHERE list_contains(p_kinds, t.kind) GROUP BY square, t.kind HAVING miles <= 5
 ), nearby AS (SELECT square, list({'kind': kind, 'name': name, 'miles': miles} ORDER BY kind) AS nearby FROM nearest GROUP BY square)
 SELECT area.* EXCLUDE (square), coalesce(nearby, []) AS nearby, squares.square IS NOT NULL AS map_known
 FROM area LEFT JOIN squares USING (square) LEFT JOIN nearby USING (square);
-
--- The tiles around one area's homes, those with most homes first. Leaves out the odd home placed far away.
-CREATE OR REPLACE MACRO tiles_wanted(p_city, p_state, p_zip, p_all) AS TABLE
-WITH spots AS (
-  SELECT tile_x(longitude) AS x, tile_y(latitude) AS y, count(*) AS homes FROM homes_in(p_city, p_state, p_zip)
-  WHERE latitude IS NOT NULL AND (p_all OR status <> 'not_listed') GROUP BY ALL
-)
-SELECT x + dx AS x, y + dy AS y, sum(homes)::INTEGER AS homes FROM spots, around WHERE homes >= 0.002 * (SELECT sum(homes) FROM spots)
-GROUP BY ALL ORDER BY homes DESC, x, y;
 
 -- Where to look for homes named by id: their ZIP code, or their city if the site gives no ZIP code.
 CREATE OR REPLACE MACRO areas_of(p_ids) AS TABLE
