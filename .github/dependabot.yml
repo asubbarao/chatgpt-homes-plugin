@@ -1,0 +1,13 @@
+# One grouped pull request a week for each, tested like any other.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /plugin
+    schedule: { interval: weekly }
+    groups: { npm: { patterns: ["*"] } }
+    ignore: # these two move together: ext-apps 2 needs the MCP SDK's own v2 packages
+      - { dependency-name: "@modelcontextprotocol/*", update-types: ["version-update:semver-major"] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups: { actions: { patterns: ["*"] } }

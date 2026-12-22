@@ -8,6 +8,7 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "tsc --noEmit",
+    "lint": "oxlint",
     "test": "node build.mjs && vitest run",
     "view": "node build.mjs && tsx test/view.mts",
     "extensions": "tsx src/extensions.ts",
@@ -26,6 +27,7 @@
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
+    "oxlint": "^1.99.0",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
