@@ -1,0 +1,70 @@
+# The data layer: DuckDB behind Quack API
+
+The rule: **the plugin never calls DuckDB. DuckDB is a server, and the plugin asks it over HTTP.** [Quack API](https://github.com/asubbarao/quackapi) (the `quackapi` extension) is what makes it one. `LOAD quackapi`, write `CREATE ROUTE`, and the database answers HTTP requests, checks their types and describes itself at `/openapi.json`. It does what FastAPI and Pydantic do for a Python service, from inside the database.
+
+```mermaid
+flowchart LR
+  C([ChatGPT]) -->|MCP| N["Node<br/>MCP protocol, the view, the words"]
+  N -->|HTTP, typed routes| H["Quack API: homes<br/>map, homes, fetching"]
+  N -->|"HTTP, /map/ask"| M["Quack API: the map alone<br/>SQL that ChatGPT wrote"]
+  H <-->|curl| L[Listing sites, records, Census]
+```
+
+## What each piece is
+
+| Piece | What it is | Why it is there |
+|---|---|---|
+| **DuckDB** | The database. A library, not a server | Reads pages and Parquet files, merges homes, measures distances: all of it is SQL in `db/` |
+| **Quack API** | A web server inside DuckDB. A route is one SQL statement with typed inputs | Many callers at once, each request checked by the types of the database. No layer of handlers that only pass rows along |
+| **Node** | The program ChatGPT talks to. One thread that waits for many things at once, which is what async means | MCP: the official TypeScript SDK, the tools' descriptions and the page drawn in the chat |
+
+A DTO (data transfer object) is the agreed shape of what crosses between two programs. In FastAPI it is a Pydantic model; here it is a route's `BODY TYPE` going in and its `SELECT` list coming out. A wrong type is answered 422 before any SQL runs, so nothing repeats the check in Node.
+
+```sql
+CREATE ROUTE map_areas POST '/areas' GROUP map BODY TYPE '{"areas":["VARCHAR"]}' AS SELECT …;
+```
+
+There is no Fastify. It would add a second web server between ChatGPT and the first one, with nothing to do: the MCP SDK already speaks HTTP to ChatGPT, and Quack API speaks it to the database.
+
+## Is Node needed at all?
+
+Only for MCP, and that is all it should do. Quack API has an unmerged branch, `feat/native-mcp`, that serves tools at `POST /mcp` straight from routes. Read on 2026-12-22 it returns text only and answers `resources/list` with "Method not found". ChatGPT needs both of the missing parts here: the structured answer, and the page (a resource) that draws the list and the map. Once it has them, the Node process can go. Until then Node stays, with no SQL and no database in it.
+
+## What calling DuckDB directly had cost
+
+Before this change DuckDB was a library loaded into the Node process (`@duckdb/node-api`), used in six source files: `homes.ts`, `fetch.ts`, `runner.ts`, `query.ts`, `query-worker.ts`, `extensions.ts`. A server does these things by itself. Without one, each had been built by hand:
+
+| Built by hand | Because | Now |
+|---|---|---|
+| `UV_THREADPOOL_SIZE=128` | The library runs each query on one of Node's four shared threads, so fetches went four at a time | The database has its own workers (`worker_threads`) |
+| A child process per map, watched through `/proc` every 25 ms and killed above 1.2 GB | `SELECT len(range(100000000))` takes 7 GB whatever DuckDB's limit says, and it would have taken the homes with it | The map's Quack API process has a ceiling set by the system. The question fails, the map goes on |
+| A timer that interrupts a query, and a second that kills the process if it did not listen | No time limit on a call into a library | `query_timeout_ms`: 504 |
+| Every answer copied to a temporary table and measured | A few rows can be hundreds of megabytes inside Node | `max_response_bytes`: 507 |
+| A protocol of messages between the two processes, with ids and a list of who is waiting | The child process has no address | HTTP |
+| A merged-homes database attached in memory, kept in a map keyed by the open database, dropped by timers | Nobody else could hold what several requests share | *second change* |
+| A chain of promises so that two address lookups do not take the same rows | Two transactions on one library conflict | *second change* |
+
+## Which route answers which tool
+
+| Tool | Routes |
+|---|---|
+| `describe_places` | `GET /map/dictionary`, read once at start |
+| `query_places` | `POST /map/ask` |
+| `show_areas` | `GET /map/tags`, `POST /map/areas` |
+| `show_homes`, `compare_homes`, `search_homes` (what is outside the door) | `POST /map/walks` |
+| `map_places` (the view's map) | `POST /map/places` |
+| `find_areas`, `search_homes`, `get_home`, `homes_updates` | *second change* |
+
+## SQL that ChatGPT writes
+
+`query_places` is the one place where SQL comes from outside. It has a process to itself, so the worst question cannot touch a home:
+
+- DuckDB's own parser reads the text. It must be one `SELECT`, and may not call `query()` or any `quackapi_` function, since those run other SQL or stop the server.
+- The process can open the ten files of the map and nothing else: no network, no other file, no setting, no environment.
+- 200 rows, 200 thousand characters, 10 seconds, and 3 GB of address space.
+
+## Running it
+
+`npm start` starts Node, which starts the Quack API processes (`plugin/src/quack.ts`), each on a free port of `127.0.0.1` with a key made for that start. A process ends when Node does, and one that ends by itself is started at the next request. On Modal it is the same, in **one container**: the list on a screen must ask the server that is reading for it, and a second container would add a network hop and a second cold start for nothing. The routes are the boundary, so moving the database to a container of its own later changes an address and nothing else.
+
+Found on the way, and kept here because it is easy to write: `quackapi_serve(threads := 2)` ended the process in 12 of 60 starts ("Resource deadlock avoided"), because it changes the number of threads from one of them. `SET threads = 2` before serving did not, in 120 starts.
