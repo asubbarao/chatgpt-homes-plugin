@@ -23,7 +23,7 @@ test("a conversation calls the plugin's tools, hands their answers back and keep
   const model: Ask = async (request) => {
     const step = plan[asked.push(request) - 1]!, heard = (request.input[0] as { output?: string }).output;
     if (heard?.includes("total_matches")) ids = JSON.parse(heard).structuredContent.homes.map((h: { home_id: string }) => h.home_id);
-    return { id: `r${asked.length}`, output: [typeof step === "string" ? { type: "message", content: [{ type: "output_text", text: step }] } : { type: "function_call", call_id: "c", name: step[0], arguments: JSON.stringify(step[1] ?? { home_ids: ids.slice(0, 2) }) }], usage: { input_tokens: 10, output_tokens: 1 } };
+    return { id: `r${asked.length}`, output: [typeof step === "string" ? { type: "message", content: [{ type: "output_text", text: step }] } : { type: "function_call", call_id: "c", name: step[0], arguments: JSON.stringify(step[1] ?? { home_ids: ids.slice(0, 2), ...(step[0] === "show_homes" ? { search: { city: "Boise", state: "ID", looking_to: "buy", marker: 0 } } : {}) }) }], usage: { input_tokens: 10, output_tokens: 1 } };
   };
   const { turns, usage } = await converse(["3 bed in boise under 450k", "compare those"], homes, places, "m", model);
   expect(turns.map((t) => [t.calls.map((c) => [c.tool, c.error]), t.text])).toEqual([[[["search_homes", false], ["show_homes", false]], "Here they are."], [[["compare_homes", false]], "The first."]]);

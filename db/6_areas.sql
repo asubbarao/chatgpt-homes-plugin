@@ -29,7 +29,8 @@ WITH scope AS MATERIALIZED (
           AND (f.max IS NULL OR zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank)[f.fact] <= f.max), false))) = 0 AS holds,
          CASE WHEN p_lat IS NOT NULL THEN round(static_miles(p_lat, p_lon, latitude, longitude), 1) END AS miles_from_spot
   FROM static_zips
-  WHERE CASE WHEN p_lat IS NOT NULL THEN static_miles(p_lat, p_lon, latitude, longitude) <= p_within
+  -- around a spot: every ZIP code whose homes can lie within the distance, so its middle may be farther off by as much as it reaches
+  WHERE CASE WHEN p_lat IS NOT NULL THEN static_miles(p_lat, p_lon, latitude, longitude) <= p_within + sqrt(coalesce(land_sq_miles, 0) / pi())
              WHEN p_city IS NOT NULL THEN zip_code IN (SELECT zip_code FROM zips_of(p_city, p_state))
              ELSE state = upper(p_state) END
     AND homes.total IS DISTINCT FROM 0  -- a campus or an office block: nobody can look for a home there

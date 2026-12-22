@@ -87,6 +87,9 @@ doubts AS (
                AND contains(a.home_id, '#') AND b.bedrooms < a.bedrooms AND b.price_usd > a.price_usd * 1.1 GROUP BY a.home_id) smaller USING (home_id)
   WHERE l.price_kind = 'rent_monthly' AND l.bedrooms >= 2 AND l.price_usd IS NOT NULL OR l.price_kind = 'list' AND l.price_usd < t.home_value * 0.1
 ),
+-- What a building's homes of each size cost, where its site was asked size by size ('rentable:3#2' is building 3's two-bedrooms): the
+-- building's own row then knows that its three-bedrooms are over a budget, whatever its studios cost.
+sized AS (SELECT split_part(home_id, '#', 1) AS home_id, list({'bedrooms': bedrooms, 'price_usd': price_usd}) AS unit_prices FROM l WHERE contains(home_id, '#') AND bedrooms IS NOT NULL AND price_usd IS NOT NULL GROUP BY 1),
 places AS (  -- the union of what every site says about a place
   SELECT place_id, avg(latitude) AS latitude, avg(longitude) AS longitude,
          min(building_name) AS building_name, min(property_type) AS property_type, first(photo_url ORDER BY home_id) FILTER (photo_url IS NOT NULL) AS photo_url, min(year_built) AS year_built,
@@ -126,10 +129,10 @@ SELECT l.home_id, l.source, l.source_url, l.fetched_at, l.status, l.listing_leve
        coalesce(l.bathrooms, p.bathrooms, CASE WHEN l.listing_level = 'unit' AND r.bedrooms = coalesce(l.bedrooms, r.bedrooms) THEN r.bathrooms END) AS bathrooms, CASE WHEN l.bathrooms IS NULL THEN p.bathrooms_max ELSE l.bathrooms_max END AS bathrooms_max,
        coalesce(l.sqft, p.sqft, CASE WHEN l.listing_level = 'unit' AND r.bedrooms = coalesce(l.bedrooms, r.bedrooms) THEN r.sqft END) AS sqft, CASE WHEN l.sqft IS NULL THEN p.sqft_max ELSE l.sqft_max END AS sqft_max,
        coalesce(l.lot_sqft, r.lot_sqft) AS lot_sqft, coalesce(l.year_built, p.year_built, r.year_built, b.year_built) AS year_built,
-       l.price_usd, l.price_max_usd, l.price_kind, l.price_includes_fees, d.price_note, coalesce(l.photo_url, p.photo_url) AS photo_url,
+       l.price_usd, l.price_max_usd, l.price_kind, l.price_includes_fees, d.price_note, z.unit_prices, coalesce(l.photo_url, p.photo_url) AS photo_url,
        list_sort(list_distinct(list_concat(p.features, coalesce(r.features, [])))) AS features,
        r.last_sold_usd, r.last_sold_date, l.place_id, l.address_key, r.record_key, s.listed_on
-FROM placed l JOIN places p USING (place_id) JOIN sites s USING (place_id) LEFT JOIN doubts d USING (home_id)
+FROM placed l JOIN places p USING (place_id) JOIN sites s USING (place_id) LEFT JOIN doubts d USING (home_id) LEFT JOIN sized z USING (home_id)
 LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.building = l.building
 -- For sale with no type, bedrooms, bathrooms or size from anybody, and no home on record there: an empty lot, not a home.
 WHERE l.status <> 'for_sale' OR coalesce(l.property_type, p.property_type, r.property_type, b.property_type) IS NOT NULL
@@ -202,7 +205,8 @@ UNION SELECT DISTINCT city, state, zip_code FROM records WHERE list_contains(p_i
 CREATE OR REPLACE VIEW lost_addresses AS
 SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked, regexp_replace(address, ',.*', '') AS street, city, state, zip_code
 FROM listings WHERE address IS NOT NULL AND city IS NOT NULL AND latitude IS NULL AND fetched_at > now() - INTERVAL 2 DAYS
-  AND geocode_key(address, city, state, zip_code) NOT IN (SELECT asked FROM geocodes);
+  -- a quotation mark never reaches the Census Bureau (plugin/src/fetch.ts), so its answer is filed without it
+  AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL);
 
 -- The ones a home record already places: the record at that address in its ZIP code, or with no ZIP code, in its city when
 -- only one ZIP code of the city has such an address. Nobody needs to be asked about these.

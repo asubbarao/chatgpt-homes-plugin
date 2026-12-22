@@ -89,6 +89,7 @@ export class Engine {
 type Reply = { id: number; answer?: Answer; bad?: string; error?: string } | { ready: Column[] } | { failed: string };
 const memoryMb = () => Number(process.env.PLACES_PROCESS_MB ?? 1200); // the worker's whole size; DuckDB's own limit is well under it
 const PAGE = 4096;
+const STOPPED = "The map was stopped and started again, because a question needed more memory or time than it allows. Ask again; select fewer rows or columns, or aggregate.";
 
 // One worker process and the questions waiting on it. It is watched from here, because while DuckDB plans a question the
 // worker's own JavaScript does not run: its size is read from /proc every 25 ms and it is killed past the limit. Where
@@ -128,12 +129,17 @@ class Worker {
         if (reply.answer) asker?.answer(reply.answer);
         else asker?.fail(reply.bad !== undefined ? new BadQuery(reply.bad) : new Error(reply.error));
       });
+      child.on("error", (error) => failed(error)); // a process that cannot be started, or no longer be written to, is not the server's end
+      child.once("disconnect", () => { // it can hear no more questions, even if it has not ended yet
+        if (this.child === child) this.starting = undefined;
+        child.kill("SIGKILL");
+      });
       child.once("exit", (code, signal) => {
         if (this.child === child) this.starting = undefined; // the next question starts another
         failed(new Error(`the map's process ended (${code ?? signal}) before it was ready`));
         for (const [id, asker] of this.waiting) {
           this.waiting.delete(id);
-          asker.fail(new BadQuery("The map was stopped and started again, because a question needed more memory or time than it allows. Ask again; select fewer rows or columns, or aggregate."));
+          asker.fail(new BadQuery(STOPPED));
         }
       });
     });
@@ -146,11 +152,14 @@ class Worker {
       // The worker stops a long question itself; if it cannot even do that, it is ended from here.
       const late = setTimeout(() => child.kill("SIGKILL"), (SECONDS + 5) * 1000);
       this.waiting.set(id, { answer: (a) => { clearTimeout(late); answer(a); }, fail: (e) => { clearTimeout(late); fail(e); } });
-      child.send({ id, sql });
+      child.send({ id, sql }, (error) => { // it ended just now
+        const asker = error && this.waiting.get(id);
+        if (asker) { this.waiting.delete(id); asker.fail(new BadQuery(STOPPED)); }
+      });
     });
   }
 
-  close() { this.child.kill(); }
+  close() { this.child.kill("SIGKILL"); }
 }
 
 // The map as the server sees it. It may be opened more than once: each opening is a process of its own with its own limit,

@@ -93,7 +93,7 @@ OpenAI's [security guide](https://developers.openai.com/plugins/guides/security-
 
 ## Getting the lines into DuckDB
 
-On Modal, `modal app logs homes --since 24h > logs/today.jsonl` saves them ([options](https://modal.com/docs/reference/cli/app)). Modal's Starter plan [keeps logs for one day](https://modal.com/pricing), so save them daily or they are gone.
+On Modal, `modal app logs homes --since 24h > logs/today.jsonl` saves them ([options](https://modal.com/docs/reference/cli/app)). Modal's Starter plan [keeps logs for one day](https://modal.com/pricing), so the Loop workflow reads them every day (`plugin/evals/health.ts` holds the limits below) and opens an issue for what it finds.
 
 Run this once per session. Naming the columns means a field nobody has logged yet is empty rather than an error, and lines that are not JSON are skipped.
 
@@ -184,7 +184,7 @@ These are **starting guesses**. Replace them after a week of real lines. Ignore 
 | Searches where nothing fits | Over 25% in a day | Run the same kinds of search by hand; a parser may be reading nothing |
 | Server start | Over 10 s, or over 20 starts in a day | Starts after 15 idle minutes are normal; others mean a crash |
 
-A server that is down logs nothing. An outside check of `/health` has to catch that (to build).
+A server that is down logs nothing, so the Loop workflow asks `/health` from outside every day.
 
 ## What the server cannot know
 

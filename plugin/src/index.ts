@@ -5,7 +5,7 @@ import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Homes } from "./homes.js";
 import { Places } from "./query.js";
-import { log, reason, watch } from "./log.js";
+import { log, reason, VERSION, watch } from "./log.js";
 import { createServer } from "./server.js";
 
 const port = Number(process.env.PORT ?? 3000);
@@ -41,8 +41,37 @@ app.post(path, async (req, res) => {
   }
 });
 app.all(path, (_req, res) => { res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }); });
-app.get("/health", (_req, res) => { res.type("text").send("ok"); });
-app.listen(port, host, () => {
+// Healthy is when the homes and the map both answer a question. The version says which commit is running.
+app.get("/health", async (_req, res) => {
+  try {
+    await Promise.all([homes.query("SELECT 1"), door?.ask("SELECT 1 AS up")]);
+    res.json({ status: "ok", "service.version": VERSION });
+  } catch (error) {
+    log("health", { outcome: "error", "error.type": reason(error) }, "ERROR");
+    res.status(503).json({ status: "failing", "service.version": VERSION });
+  }
+});
+const listening = app.listen(port, host, (error?: Error) => {
+  if (error) { // somebody else has the port
+    log("server.start", { outcome: "error", "error.type": reason(error) }, "ERROR");
+    console.error(error.message);
+    return end(1);
+  }
   console.log(`http://${host}:${port}`); // not the path: it may be a secret
   log("server.start", { duration_ms: Math.round(performance.now()) });
+});
+function end(code: number) {
+  places?.close();
+  door?.close();
+  process.exit(code);
+}
+// Asked to stop: no new questions, the answers under way are finished, and what takes longer than ten seconds is left.
+let stopping = false;
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => {
+  if (stopping) return end(1); // asked twice
+  stopping = true;
+  log("server.stop", { signal });
+  listening.close(() => end(0));
+  listening.closeIdleConnections();
+  setTimeout(() => end(0), 10_000).unref();
 });

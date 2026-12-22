@@ -9,6 +9,7 @@ export const KIND: Record<string, string> = {
   school: "School", college: "College", grocery: "Grocery", small_grocery: "Small grocery", pharmacy: "Pharmacy", hospital: "Hospital", library: "Library", park: "Park",
   nature_reserve: "Nature reserve", playground: "Playground", dog_park: "Dog park", train_station: "Train station", bus_stop: "Bus stop", ferry_terminal: "Ferry", airport: "Airport",
   restaurant: "Restaurant", coffee_shop: "Coffee shop", farmers_market: "Farmers market", museum: "Museum", movie_theater: "Cinema", live_venue: "Live music",
+  bar: "Bar", gym: "Gym", beach: "Beach", lake: "Lake", daycare: "Daycare", urgent_care: "Urgent care", emergency_room: "Emergency room", veterinarian: "Vet", golf_course: "Golf course", hiking_trail: "Hiking trail", swimming_pool: "Swimming pool", community_center: "Community center",
 };
 export const TYPE: Record<string, string> = { "single-family": "House", condo: "Condo", townhouse: "Townhouse", "multi-family": "Multi-family home", apartment: "Apartment" };
 
@@ -22,11 +23,17 @@ export const miles = (n: number) => (n < 0.1 ? "under 0.1 mi" : `${n.toFixed(1)}
 export const range = (low: number, high: number | null, say = number) => (high !== null && high !== low ? `${say(low)} to ${say(high)}` : say(low));
 export const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
+// A site that failed and brought nothing. One that answered with no homes is another matter: it says that nothing fits.
+export const silent = (site: { name: string; read: number }, failed: string[]) => site.read === 0 && failed.some((text) => text.startsWith(site.name));
+// Not one site answered, so nothing can be said about what there is.
+export const unanswered = (sites: { name: string; read: number }[], failed: string[]) => failed.length > 0 && sites.every((s) => silent(s, failed));
+
 export const letter = (i: number) => String.fromCharCode(65 + i);
 export const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", ") || [h.city, h.state].filter(Boolean).join(", ") || "Address not given";
 export const name = (h: Home) => h.building_name?.replaceAll("*", "").trim() || street(h); // some owners write **like this**
 export const amount = (h: Home) => (h.status === "not_listed" ? "Not on the market" : h.price_usd === null ? "Price not given" : range(h.price_usd, h.price_max_usd, usd));
-export const per = (h: Home) => (h.status !== "not_listed" && h.price_usd !== null && h.price_kind === "rent_monthly" ? " a month" : "");
+// A rent its site says leaves out fees is said to: nobody should take it for what they will pay.
+export const per = (h: Home) => (h.status !== "not_listed" && h.price_usd !== null && h.price_kind === "rent_monthly" ? ` a month${h.price_includes_fees === false ? " before fees" : ""}` : "");
 export const price = (h: Home) => amount(h) + per(h);
 // A rent too low to be for the whole home. In full with its reason, and the few words that fit on a row.
 export const doubt = (h: Home) => capital((h.price_note ?? "").replace(/\$(\d+)/g, (_, n: string) => usd(Number(n))));
@@ -92,6 +99,12 @@ export function fit(h: Home, leaveOut: string[] = []) {
   // A doubtful price says so beside itself, so its budget is not said twice.
   const telling = checks.filter((c) => !(h.price_note && isBudget(c)) && (c.result !== "met" || c.detail || c.ask.startsWith("within "))).sort((a, b) => ORDER[a.result] - ORDER[b.result]);
   return { telling, all: every, text: !checks.length ? "" : every && met > 1 ? `Fits all ${met}` : `Fits ${met} of ${checks.length}` };
+}
+// A building's range starts at its smallest home, which may be smaller than what was asked for.
+export function smallest(h: Home): string {
+  const least = Math.max(0, ...h.criteria.map((c) => Number(/^(\d+)\+ bedrooms$/.exec(c.ask)?.[1] ?? 0)));
+  if (h.price_note || h.price_usd === null || (h.price_max_usd ?? h.price_usd) === h.price_usd || h.bedrooms === null || h.bedrooms >= least) return "";
+  return `The lowest price may be for ${h.bedrooms === 0 ? "a studio" : count(h.bedrooms, "bedroom")}`;
 }
 // What a home is ahead in among those on the list, at most two things: the one line on why to look at it first.
 export function why(h: Home, homes: Home[], near?: string): string {

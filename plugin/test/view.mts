@@ -24,7 +24,7 @@ class Landing extends Homes {
   constructor(instance: ConstructorParameters<typeof Homes>[0], private readonly mode: string) { super(instance); }
   private coverage(step: number): Coverage {
     const partial = step >= 3;
-    return { sites: NAMES.map((name, i) => ({ name, kind: "rent", reported: 40, read: step > i ? 12 * step : 0, complete: false, why_not: null, leaves_out: null })), records: null, looks_wrong: [], partial, summary: partial ? "Apartment List says 40 homes to rent match and 36 were read (we stop at 40 pages of one list)." : "" };
+    return { sites: NAMES.map((name, i) => ({ name, kind: "rent", reported: 40, read: step > i && !(this.mode === "partial" && i === 1) && this.mode !== "nothing" ? 12 * step : 0, complete: false, why_not: null, leaves_out: null })), records: null, looks_wrong: [], partial, summary: partial ? "Apartment List says 40 homes to rent match and 36 were read (we stop at 40 pages of one list)." : "" };
   }
   override updates: Homes["updates"] = async (where, asked, limit, marker, shown) => {
     const step = Math.min(3, marker + 1);
@@ -34,7 +34,7 @@ class Landing extends Homes {
     const now = all.homes.filter((h) => this.mode !== "none" && ids.some((i) => i.home_id === h.home_id) && !(this.mode === "swap" && step >= 2 && h.home_id === "x:3")).slice(0, limit), done = step === 3;
     const replaced: Record<string, string> = this.mode === "swap" && step >= 2 ? { "x:3": "x:4" } : {}; // a better listing of the third home
     return { replaced, homes: now.filter((h) => shown[h.home_id] !== versionOf(h)), order: now.map((h) => h.home_id).reverse(), total_matches: now.length, marker: step, done,
-      still_loading: done ? [] : [`${NAMES[1]} (3 pages)`, ...(step < 2 ? [`${NAMES[0]} (2 pages)`] : [])], could_not_read: done && this.mode === "partial" ? ["Rentable (1 page)"] : [], coverage: this.coverage(step) };
+      still_loading: done ? [] : this.mode === "partial" && step === 2 ? [`${NAMES[0]} (2 pages)`] : [`${NAMES[1]} (3 pages)`, ...(step < 2 ? [`${NAMES[0]} (2 pages)`] : [])], could_not_read: step >= 2 && ["partial", "nothing"].includes(this.mode) ? ["Rentable (1 page)"] : [], coverage: this.coverage(step) };
   };
 }
 
@@ -44,6 +44,7 @@ export async function serve(port = 3200) {
       CASE WHEN has_photo THEN concat('https://cdn.apartmentlist.com/', split_part(home_id, ':', 2), '.png') END AS photo_url, step::VARCHAR AS page, 'apartmentlist' AS source, 'https://www.apartmentlist.com/' || home_id AS source_url,
       'for_rent' AS status, CASE WHEN price_max_usd > price_usd THEN 'building' ELSE 'unit' END AS listing_level, 'Austin' AS city, 'TX' AS state, '78702' AS zip_code, 'rent_monthly' AS price_kind, now() AS fetched_at
     FROM (VALUES ${ROWS}) t(home_id, building_name, address, latitude, longitude, bedrooms, bedrooms_max, bathrooms, sqft, price_usd, price_max_usd, property_type, year_built, has_photo, features, step)`);
+  await new Homes(instance).query("CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE SELECT 30.2672 AS latitude, -97.7431 AS longitude, p_address AS matched"); // the Census Bureau is not asked
   const page = (await build({ entryPoints: ["test/view.host.ts"], bundle: true, format: "esm", target: "es2022", write: false })).outputFiles[0]!.text;
   const app = createMcpExpressApp({ host: "127.0.0.1" });
   app.post("/mcp/:mode", async (req, res) => {
