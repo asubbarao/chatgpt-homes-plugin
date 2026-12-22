@@ -1,11 +1,13 @@
 // How a home is put into words. Shared by the server, which tells ChatGPT, and the view, which shows the person.
 import type { Home } from "./homes.js";
+import type { Step } from "./walk.js";
 
 export type Check = Home["criteria"][number];
 export const SITES: Record<string, string> = { apartmentlist: "Apartment List", rentable: "Rentable", xome: "Xome", coldwellbanker: "Coldwell Banker", fsbo: "FSBO.com" };
 export const KIND: Record<string, string> = {
   school: "School", college: "College", grocery: "Grocery", small_grocery: "Small grocery", pharmacy: "Pharmacy", hospital: "Hospital", library: "Library", park: "Park",
   nature_reserve: "Nature reserve", playground: "Playground", dog_park: "Dog park", train_station: "Train station", bus_stop: "Bus stop", ferry_terminal: "Ferry", airport: "Airport",
+  restaurant: "Restaurant", coffee_shop: "Coffee shop", farmers_market: "Farmers market", museum: "Museum", movie_theater: "Cinema", live_venue: "Live music",
 };
 export const TYPE: Record<string, string> = { "single-family": "House", condo: "Condo", townhouse: "Townhouse", "multi-family": "Multi-family home", apartment: "Apartment" };
 
@@ -37,6 +39,18 @@ export const size = (h: Home) => (h.sqft === null ? null : `${range(h.sqft, h.sq
 export const type = (h: Home) => (h.property_type === null ? null : TYPE[h.property_type] ?? capital(h.property_type));
 export const facts = (h: Home) => [beds(h), baths(h), size(h)].filter(Boolean).join(", ");
 export const sites = (h: Home) => h.listed_on.map((l) => SITES[l.source] ?? l.source);
+
+// What is outside the door, in a sentence: the nearest first, and a grocery or a station by how far it is.
+const PLACE: Record<string, string> = { restaurant: "a restaurant", coffee_shop: "coffee", park: "a park", playground: "a playground", train_station: "a train", grocery: "groceries", farmers_market: "a farmers market", library: "a library",
+  school: "a school", museum: "a museum", movie_theater: "a cinema", live_venue: "live music", pharmacy: "a pharmacy" };
+export function outside(steps: Step[]): string {
+  const near = (from: number, to: number) => steps.filter((s) => s.miles > from && s.miles <= to && PLACE[s.kind]).map((s) => PLACE[s.kind]!);
+  const parts = ([["around the corner", 0, 0.15, 3], ["within a quarter mile", 0.15, 0.25, 3], ["within half a mile", 0.25, 0.5, 2]] as const)
+    .map(([where, from, to, most]) => { const found = near(from === 0 ? -1 : from, to).slice(0, most); return found.length ? `${list(found)} ${where}` : ""; }).filter(Boolean).slice(0, 2);
+  if (parts.length) return `${capital(parts.join(", "))}.`;
+  const [first] = near(0.5, 1);
+  return first ? `Not much on foot: the nearest is ${first}, within a mile.` : "";
+}
 
 export const SAID = { met: "Meets", missed: "Misses", not_known: "Not known" } as const;
 const isBudget = (c: Check) => /^(up to|at least) \$/.test(c.ask);

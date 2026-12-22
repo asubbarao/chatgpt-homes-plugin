@@ -4,6 +4,7 @@ import { build } from "esbuild";
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Homes, versionOf, type Coverage } from "../src/homes.js";
+import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import { database } from "./database.js";
 
@@ -38,7 +39,7 @@ class Landing extends Homes {
 }
 
 export async function serve(port = 3200) {
-  const instance = await database(true);
+  const instance = await database(true), places = await Places.open(undefined, undefined, "..");
   await new Homes(instance).query(`INSERT INTO listings BY NAME SELECT home_id, building_name, address, latitude, longitude, bedrooms, bedrooms_max, bathrooms, sqft, price_usd, price_max_usd, property_type, year_built, features,
       CASE WHEN has_photo THEN concat('https://cdn.apartmentlist.com/', split_part(home_id, ':', 2), '.png') END AS photo_url, step::VARCHAR AS page, 'apartmentlist' AS source, 'https://www.apartmentlist.com/' || home_id AS source_url,
       'for_rent' AS status, CASE WHEN price_max_usd > price_usd THEN 'building' ELSE 'unit' END AS listing_level, 'Austin' AS city, 'TX' AS state, '78702' AS zip_code, 'rent_monthly' AS price_kind, now() AS fetched_at
@@ -46,7 +47,7 @@ export async function serve(port = 3200) {
   const page = (await build({ entryPoints: ["test/view.host.ts"], bundle: true, format: "esm", target: "es2022", write: false })).outputFiles[0]!.text;
   const app = createMcpExpressApp({ host: "127.0.0.1" });
   app.post("/mcp/:mode", async (req, res) => {
-    const server = createServer(new Landing(instance, req.params.mode!)), transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const server = createServer(new Landing(instance, req.params.mode!), undefined, places), transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => { void transport.close(); void server.close(); });
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
