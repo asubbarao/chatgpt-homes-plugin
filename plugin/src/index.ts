@@ -1,15 +1,18 @@
 // HTTP front door: POST to one address. A fresh server per request, so nothing about a conversation is kept.
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Homes } from "./homes.js";
+import { Places } from "./query.js";
 import { log, reason, watch } from "./log.js";
 import { createServer } from "./server.js";
 
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1"; // 0.0.0.0 in a container, whose own front door is the only way in
 const allowedHosts = ["localhost", "127.0.0.1", ...(process.env.PUBLIC_HOST ? [process.env.PUBLIC_HOST] : [])];
+// A request that a web page sends names the page's site. Only our own and ChatGPT's may; ChatGPT's servers and other programs name none.
+const allowedOrigins = [...allowedHosts, "chatgpt.com"];
 process.chdir(fileURLToPath(new URL("../..", import.meta.url))); // the repo folder: db/ holds the SQL, data/ the homes
 mkdirSync("data", { recursive: true });
 // DuckDB runs each query on one of Node's shared worker threads, and Node has four unless told otherwise. Fetches would then
@@ -17,14 +20,16 @@ mkdirSync("data", { recursive: true });
 if (!process.env.UV_THREADPOOL_SIZE) console.warn("UV_THREADPOOL_SIZE is not set: only four fetches can run at once. Use npm start.");
 // READ_SITES=no answers from the homes already saved, for work without the network.
 const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", process.env.READ_SITES !== "no");
+// The map's own tables, for ChatGPT to query: there once the static data has been derived (db/static/ask.sql).
+const places = existsSync("db/static/ask.sql") ? await Places.open() : undefined;
 
-const app = createMcpExpressApp({ host, allowedHosts });
+const app = createMcpExpressApp({ host, allowedHosts, allowedOrigins });
 // MCP_PATH makes the address hard to guess while the server runs on somebody's own computer: it has no sign-in.
 const path = process.env.MCP_PATH ?? "/mcp";
 app.post(path, async (req, res) => {
   const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   const watched = watch(req.body, transport, req.get("user-agent")?.split(/[/ ]/)[0]);
-  const server = createServer(homes, watched.threw);
+  const server = createServer(homes, watched.threw, places);
   res.on("close", () => { watched.left(); void transport.close(); void server.close(); });
   try {
     await server.connect(transport);
