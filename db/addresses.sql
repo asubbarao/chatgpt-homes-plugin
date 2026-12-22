@@ -67,8 +67,9 @@ CREATE OR REPLACE MACRO is_share(words) AS coalesce(regexp_matches(words, '(?i)\
 -- The building an address is in: '304 W 92nd St UNIT 6R' and '304 West 92nd Street' are both '304 92nd st w -'.
 CREATE OR REPLACE MACRO building_key(street) AS regexp_replace(street_key(street), ' [^ ]+$', ' -');
 
--- 'St. Louis' and 'Saint Louis' are both 'st louis'; 'New York City' and 'New York (Manhattan)' are 'new york', 'Montclair Twp.' is 'montclair'.
-CREATE OR REPLACE MACRO city_key(name) AS regexp_replace(regexp_replace(regexp_replace(trim(regexp_replace(regexp_replace(lower(name), '[.'']', '', 'g'), '\s+', ' ', 'g')),
+-- 'St. Louis' and 'Saint Louis' are both 'st louis'; 'New York City' and 'New York (Manhattan)' are 'new york', 'Montclair Twp.' is 'montclair',
+-- 'Winston-Salem' is 'winston salem'. db/static/data holds keys made with this: after a change run db/static/4_build.sql again.
+CREATE OR REPLACE MACRO city_key(name) AS regexp_replace(regexp_replace(regexp_replace(trim(regexp_replace(regexp_replace(lower(name), '[.'']', '', 'g'), '[\s-]+', ' ', 'g')),
   '( twp| \(.*\))$', ''), '^saint ', 'st '), '^new york city$', 'new york');
 
 -- The same names as sites write them in an address: 'st-louis' and 'mo'.

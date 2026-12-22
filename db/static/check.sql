@@ -32,3 +32,22 @@ SELECT must('the museum has its subway stop', bool_or(name LIKE '81 St%' AND det
 SELECT must('Amtrak stations are here', count(*) FILTER (detail LIKE '%Amtrak%') > 300) FROM static_points WHERE kind = 'train_station';
 SELECT must('Union Station in Washington is a station', bool_or(name ILIKE '%union station%' AND miles < 0.2)) FROM nearest_places(38.8977, -77.0063, ['train_station'], 1);
 SELECT must('Yellowstone has no train station within 5 miles of Old Faithful', count(*) = 0) FROM nearest_places(44.4605, -110.8281, ['train_station'], 5);
+
+-- Schools: how big, which district, which grades.
+SELECT must('most public schools have a count of students', count(students) FILTER (public) > 0.9 * count(*) FILTER (public)) FROM static_schools;
+SELECT must('Brooklyn Tech has 5,000 to 6,500 students', count(*) = 1) FROM static_schools WHERE name ILIKE 'brooklyn technical%' AND students BETWEEN 5000 AND 6500;
+SELECT must('New York City and Los Angeles are the biggest school districts', list(name ORDER BY students DESC)[1:2] = ['New York City Department Of Education', 'Los Angeles Unified School District']) FROM static_areas WHERE kind = 'school_district' AND students IS NOT NULL;
+
+-- What areas are like, against numbers known from elsewhere.
+SELECT must('there is every kind of area', bool_and(n BETWEEN low AND high) AND count(*) = 6)
+FROM (SELECT kind, count(*) AS n FROM static_areas GROUP BY kind)
+JOIN (VALUES ('neighborhood', 83000, 86000), ('zip', 33000, 36000), ('city', 31000, 33000), ('county', 3140, 3150), ('school_district', 13000, 13600), ('state', 51, 51)) t(kind, low, high) USING (kind);
+SELECT must('areas are listed once', count(*) = count(DISTINCT geo_id)) FROM static_areas;
+SELECT must('nearly every neighborhood with people knows what it is like', bool_and(share > 0.97))
+FROM (SELECT unnest([count(walkability), count(flood_risk), count(winter_low), count(miles_to), count(school_district)]) / count(*) AS share FROM static_areas WHERE kind = 'neighborhood' AND people > 100);
+SELECT must('shares go from 0 to 1 and risks from 0 to 100', bool_and(coalesce(in_flood_zone, 0) BETWEEN 0 AND 1 AND coalesce(owned_share, 0) BETWEEN 0 AND 1 AND coalesce(transit_share, 0) BETWEEN 0 AND 1 AND coalesce(wildfire_risk, 0) BETWEEN 0 AND 100)) FROM static_areas;
+SELECT must('Miami is hotter than Minneapolis in winter, San Francisco has more earthquakes than Chicago, Newark more transit than Dallas',
+  max(winter_low) FILTER (name = 'Miami' AND state = 'FL') > max(winter_low) FILTER (name = 'Minneapolis' AND state = 'MN') + 30
+  AND max(earthquake_risk) FILTER (name = 'San Francisco' AND state = 'CA') > max(earthquake_risk) FILTER (name = 'Chicago' AND state = 'IL')
+  AND max(transit_share) FILTER (name = 'Newark' AND state = 'NJ') > max(transit_share) FILTER (name = 'Dallas' AND state = 'TX')) FROM static_areas WHERE kind = 'city';
+SELECT must('Ocean Drive is in a flood zone and the Capitol in Denver is not', (SELECT count(*) FROM flood_zone_at(25.7805, -80.1310)) = 1 AND (SELECT count(*) FROM flood_zone_at(39.7393, -104.9848)) = 0);

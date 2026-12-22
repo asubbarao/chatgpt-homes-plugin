@@ -35,7 +35,78 @@ COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT, COLUMNS('_M\d+$')::BIGINT
 COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT, COLUMNS('_M\d+$')::BIGINT
       FROM read_csv(getvariable('raw') || 'acs_b25004.dat', delim = '|', header = true, quote = '', all_varchar = true)) TO 'data/static/landed/acs_b25004.parquet' (FORMAT parquet, COMPRESSION zstd);
 
--- Two government layers that the opendata extension reads by itself. The hospitals' date columns are garbled, and -999 means unknown.
+-- What living there is like, for the country, states, counties, towns, tracts, places, ZIP code areas and school districts.
+SET VARIABLE areas = '^(0100000US|0400000US|0500000US|0600000US|1400000US|1600000US|860Z200US|9700000US|9600000US|9500000US)';
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b01003.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b01003.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b19013.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b19013.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b25077.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b25077.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b25064.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b25064.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b25103.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b25103.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b15003.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b15003.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b08303.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b08303.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b08301.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b08301.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b25035.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b25035.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT GEO_ID, COLUMNS('_E\d+$')::BIGINT FROM read_csv(getvariable('raw') || 'acs_b25024.dat', delim = '|', header = true, quote = '', all_varchar = true) WHERE regexp_matches(GEO_ID, getvariable('areas'))) TO 'data/static/landed/acs_b25024.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- Neighborhoods (tracts), school districts, and where people live.
+COPY (SELECT * REPLACE (ST_SetCRS(geom, 'OGC:CRS84') AS geom) FROM ST_Read(getvariable('raw') || 'tract_shapes/cb_2024_us_tract_500k.shp')) TO 'data/static/landed/tract_shapes.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT * REPLACE (ST_SetCRS(geom, 'OGC:CRS84') AS geom) FROM (
+        SELECT 'unsd' AS kind, * FROM ST_Read(getvariable('raw') || 'district_unsd/cb_2025_us_unsd_500k.shp')
+        UNION ALL BY NAME SELECT 'elsd' AS kind, * FROM ST_Read(getvariable('raw') || 'district_elsd/cb_2025_us_elsd_500k.shp')
+        UNION ALL BY NAME SELECT 'scsd' AS kind, * FROM ST_Read(getvariable('raw') || 'district_scsd/cb_2025_us_scsd_500k.shp'))) TO 'data/static/landed/district_shapes.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT * REPLACE (POPULATION::BIGINT AS POPULATION, LATITUDE::DOUBLE AS LATITUDE, LONGITUDE::DOUBLE AS LONGITUDE)
+      FROM read_csv(getvariable('raw') || 'population_centres.txt', header = true, all_varchar = true)) TO 'data/static/landed/population_centres.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT * REPLACE (POPULATION::BIGINT AS POPULATION, LATITUDE::DOUBLE AS LATITUDE, LONGITUDE::DOUBLE AS LONGITUDE)
+      FROM read_csv(getvariable('raw') || 'population_centres_2010.txt', header = true, all_varchar = true)) TO 'data/static/landed/population_centres_2010.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- Students and teachers of each public school.
+COPY (SELECT NCESSCH, LEAID, SCHOOL_YEAR, STUDENT_COUNT::BIGINT AS STUDENT_COUNT, DMS_FLAG FROM read_csv(getvariable('raw') || 'school_students/*.csv', header = true, all_varchar = true)
+      WHERE TOTAL_INDICATOR = 'Education Unit Total') TO 'data/static/landed/school_students.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT NCESSCH, LEAID, SCHOOL_YEAR, TEACHERS::DOUBLE AS TEACHERS, DMS_FLAG FROM read_csv(getvariable('raw') || 'school_teachers/*.csv', header = true, all_varchar = true)) TO 'data/static/landed/school_teachers.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- Walkability by block group. The 12-digit code is rounded in the file (4.8113E+11), so it is put together again from its parts.
+COPY (SELECT lpad(STATEFP, 2, '0') || lpad(COUNTYFP, 3, '0') || lpad(TRACTCE, 6, '0') || BLKGRPCE AS GEOID10, * EXCLUDE (OBJECTID, GEOID10, GEOID20, Shape_Length, Shape_Area) REPLACE (lpad(STATEFP, 2, '0') AS STATEFP, lpad(COUNTYFP, 3, '0') AS COUNTYFP, lpad(TRACTCE, 6, '0') AS TRACTCE)
+      FROM read_csv(getvariable('raw') || 'walkability.csv', header = true, sample_size = -1, types = {GEOID10: 'VARCHAR', GEOID20: 'VARCHAR', STATEFP: 'VARCHAR', COUNTYFP: 'VARCHAR', TRACTCE: 'VARCHAR', BLKGRPCE: 'VARCHAR', CSA: 'VARCHAR', CBSA: 'VARCHAR'}))
+TO 'data/static/landed/walkability.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- Natural hazards by tract.
+COPY (SELECT * REPLACE (CFLD_EVNTS::DOUBLE AS CFLD_EVNTS, ERQK_EVNTS::DOUBLE AS ERQK_EVNTS, LNDS_EVNTS::DOUBLE AS LNDS_EVNTS, WFIR_EVNTS::DOUBLE AS WFIR_EVNTS)
+      FROM read_csv(getvariable('raw') || 'risk_index/NRI_Table_CensusTracts.csv', header = true, sample_size = -1, types = {NRI_ID: 'VARCHAR', STATEFIPS: 'VARCHAR', COUNTYFIPS: 'VARCHAR', STCOFIPS: 'VARCHAR', TRACT: 'VARCHAR', TRACTFIPS: 'VARCHAR'}))
+TO 'data/static/landed/risk_index.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- The ground that floods with a chance of one in a hundred or more in any year. Each step on its own, so that shapes of other
+-- zones are never worked on; the few invalid ones are repaired; what is narrower than a metre is gone after the rounding.
+CREATE OR REPLACE TEMP TABLE areas AS SELECT fid, FLD_ZONE, ZONE_SUBTY, geom FROM read_parquet(getvariable('raw') || 'flood_zones.parquet') WHERE SFHA_TF = 'T';
+CREATE OR REPLACE TEMP TABLE simple AS SELECT * REPLACE (ST_SimplifyPreserveTopology(geom, 0.0001) AS geom) FROM areas;
+CREATE OR REPLACE TEMP TABLE flood AS SELECT * REPLACE (ST_ReducePrecision(CASE WHEN ST_IsValid(geom) THEN geom ELSE ST_MakeValid(geom) END, 0.00001) AS geom) FROM simple;
+COPY (SELECT FLD_ZONE, ZONE_SUBTY, geom FROM flood WHERE NOT ST_IsEmpty(geom)) TO 'data/static/landed/flood' (FORMAT parquet, COMPRESSION zstd, PER_THREAD_OUTPUT, OVERWRITE_OR_IGNORE);
+DROP TABLE areas; DROP TABLE simple; DROP TABLE flood;
+
+-- Crimes reported to the police in 2025. The digits behind some names are the numbers of footnotes.
+INSTALL excel; LOAD excel;
+COPY (SELECT regexp_replace(A, '\d+$', '') AS state, regexp_replace(B, '\d+$', '') AS city, 2025 AS year, C::DOUBLE::BIGINT AS population, D::DOUBLE::BIGINT AS violent_crime, E::DOUBLE::BIGINT AS murder, F::DOUBLE::BIGINT AS rape, G::DOUBLE::BIGINT AS robbery,
+        H::DOUBLE::BIGINT AS aggravated_assault, I::DOUBLE::BIGINT AS property_crime, J::DOUBLE::BIGINT AS burglary, K::DOUBLE::BIGINT AS larceny_theft, L::DOUBLE::BIGINT AS motor_vehicle_theft, M::DOUBLE::BIGINT AS arson
+      FROM read_xlsx(getvariable('raw') || 'crime_table8.xlsx', header = false, all_varchar = true, range = 'A5:M9000', stop_at_empty = false) WHERE B IS NOT NULL) TO 'data/static/landed/crime_city.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT regexp_replace(A, '\d+$', '') AS state, B AS county_type, regexp_replace(C, '\d+$', '') AS county, 2025 AS year, D::DOUBLE::BIGINT AS violent_crime, E::DOUBLE::BIGINT AS murder, F::DOUBLE::BIGINT AS rape, G::DOUBLE::BIGINT AS robbery,
+        H::DOUBLE::BIGINT AS aggravated_assault, I::DOUBLE::BIGINT AS property_crime, J::DOUBLE::BIGINT AS burglary, K::DOUBLE::BIGINT AS larceny_theft, L::DOUBLE::BIGINT AS motor_vehicle_theft, M::DOUBLE::BIGINT AS arson
+      FROM read_xlsx(getvariable('raw') || 'crime_table10.xlsx', header = false, all_varchar = true, range = 'A6:M2560', stop_at_empty = false) WHERE C IS NOT NULL) TO 'data/static/landed/crime_county.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- Airports with airline flights (at least 2,500 passengers a year), without the totals at the end of the sheet.
+COPY (SELECT Locid AS ARPT_ID, ST AS state, City AS city, "Airport Name" AS airport_name, "S/L" AS service_level, Hub AS hub, Rank::BIGINT AS rank, 2025 AS year, "CY 25 Enplanements"::BIGINT AS enplanements
+      FROM read_xlsx(getvariable('raw') || 'airport_passengers.xlsx', header = true, all_varchar = true, stop_at_empty = false) WHERE Rank IS NOT NULL AND ST IS NOT NULL) TO 'data/static/landed/airport_passengers.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- Weather stations: the low of winter nights, the high of summer days (Fahrenheit), rain and snow in a year (inches).
+-- Read as text, because read_csv would open all 15,616 files at once, which is more than a Mac allows.
+COPY (SELECT v['STATION'] AS STATION, v['LATITUDE']::DOUBLE AS LATITUDE, v['LONGITUDE']::DOUBLE AS LONGITUDE, v['ELEVATION']::DOUBLE AS ELEVATION, v['NAME'] AS NAME, trim(v['DJF-TMIN-NORMAL'])::DOUBLE AS "DJF-TMIN-NORMAL", trim(v['JJA-TMAX-NORMAL'])::DOUBLE AS "JJA-TMAX-NORMAL",
+             trim(v['ANN-PRCP-NORMAL'])::DOUBLE AS "ANN-PRCP-NORMAL", trim(v['ANN-SNOW-NORMAL'])::DOUBLE AS "ANN-SNOW-NORMAL"
+      FROM (SELECT map(string_split(trim(split_part(content, chr(10), 1), '"' || chr(13)), '","'), string_split(trim(split_part(content, chr(10), 2), '"' || chr(13)), '","')) AS v
+            FROM read_text(getvariable('raw') || 'climate/*.csv'))) TO 'data/static/landed/climate.parquet' (FORMAT parquet, COMPRESSION zstd);
+-- Superfund sites.
+COPY (SELECT a.Site_Name, a.Site_EPA_ID, a.State, a.City, a.Status, a.Longitude, a.Latitude
+      FROM (SELECT unnest(features).attributes AS a FROM read_json(getvariable('raw') || 'superfund.json', maximum_object_size = 50000000))) TO 'data/static/landed/superfund.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- Three government layers that the opendata extension reads by itself. The hospitals' date columns are garbled, and -999 means unknown.
 INSTALL opendata FROM community; LOAD opendata;
 COPY (SELECT * EXCLUDE (TELEPHONE) FROM hifld_hospitals()) TO 'data/static/landed/hospitals.parquet' (FORMAT parquet, COMPRESSION zstd);
 COPY (FROM bts_amtrak_stations('-180,15,-60,72')) TO 'data/static/landed/amtrak_stations.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (SELECT * EXCLUDE (PHONE_NO, TOLL_FREE_NO, ALT_TOLL_FREE_NO) FROM bts_airports('-180,15,-60,72')) TO 'data/static/landed/airports.parquet' (FORMAT parquet, COMPRESSION zstd);

@@ -6,19 +6,45 @@ from public data, and shipped with the plugin. No listing site is ever asked wha
 ## How it is made
 
 Many sources, one dataset, one transformation. `4_build.sql` puts every source into the same columns, unions them, finds
-the state and ZIP code of each row, counts what each ZIP code has, and writes one table.
+the state and ZIP code of each row, measures what each area is like, and writes one table.
 
 ```mermaid
 flowchart LR
-  A["Census: ZIP codes, cities, states,<br/>and how many homes each has"] --> B
-  C["Dept. of Education: schools, colleges"] --> B
-  D["US DOT: transit stops, lines, Amtrak"] --> B
-  E["USDA: groceries"] --> B
-  F["HIFLD: hospitals"] --> B
-  G["Overture Maps: parks, pharmacies,<br/>libraries, airports, addresses"] --> B
-  B["4_build.sql<br/>same columns, UNION ALL BY NAME,<br/>drop duplicates, locate, count"] --> U["static_us<br/>one table, split by state"]
-  U --> V["static_points, static_zips,<br/>expected_homes, ..."]
+  A["Census: ZIP codes, cities, neighborhoods, districts,<br/>homes, income, rent, commute"] --> B
+  C["Dept. of Education: schools, students, colleges"] --> B
+  D["US DOT, FAA: transit, Amtrak, airports"] --> B
+  E["USDA: groceries. HIFLD: hospitals"] --> B
+  F["FEMA, EPA, NOAA, FBI: flood zones, hazards,<br/>walkability, Superfund, weather, crime"] --> B
+  G["Overture Maps: parks, restaurants, shops,<br/>highways, railways, lakes, beaches, addresses"] --> B
+  B["4_build.sql<br/>same columns, UNION ALL BY NAME,<br/>drop duplicates, locate, measure"] --> U["static_us<br/>one table, split by state"]
+  U --> V["static_points, static_schools,<br/>static_zips, static_areas, ..."]
 ```
+
+What an area is like is measured on small dots, one for each Census block group, and averaged by how many people live at
+each, so empty land counts for nothing. Distances of an area are from where its people live.
+
+## What it can answer
+
+`questions.sql` asks it 61 things people want to know about a place, with no home and no listing site involved, and
+compares each answer with something known to be true. It answers 55:
+
+| About | For example |
+|---|---|
+| Schools | Which ZIP codes around Austin are within a mile of a public high school with 1,000 or more students? |
+| Getting around | Which Chicago neighborhoods are a 15 minute walk from both a train and a supermarket? |
+| Risk and quiet | Which Houston ZIP codes have under 2 percent of their buildings in a flood zone? |
+| Money | Where is rent under 1,300 dollars in a place where one can walk to most things? |
+| Safety | Which cities of 100,000 or more report the least violent crime? |
+| Close by | Which Denver neighborhoods have a dog park, a park and a vet within a mile? |
+| Outdoors and weather | Where are winters mild and summers not hot? |
+
+It cannot answer six, and they stay in the file so that nobody claims it can: how good a school's test results are (the
+Education Department's download refuses scripts), which school an address is assigned to (there is no current national
+file), how long the drive is at rush hour, how loud it is in decibels, how much crime one street has (police report by
+city or county), and what an owners' association charges.
+
+It says nothing about who lives in an area by race, religion, age or family, and has no places of worship. Homes are not
+to be chosen by that.
 
 ## Read it
 
@@ -28,12 +54,39 @@ dataset. Its `kind` says what a row is, and columns that don't apply to a kind a
 | View | One row per | Columns |
 |---|---|---|
 | `static_us` | anything below | all of them |
-| `static_points` | place to be near | `state`, `x`, `y` (the map tile, as `tile_x` and `tile_y` in `db/4_map.sql`), `kind`, `name`, `detail`, `latitude`, `longitude`, `outline`, `zip_code`, `source` |
-| `static_zips` | ZIP code | `zip_code`, `state`, `post_city` (on an envelope), `place` (on the map), `county`, `latitude`, `longitude` (where its addresses are, not the middle of its land), `land_sq_miles`, `addresses`, `homes`, how many schools, parks, groceries and so on it has, and the nearest station, hospital and airport |
+| `static_points` | place to be near | `state`, `x`, `y` (the map tile, as `tile_x` and `tile_y` in `db/4_map.sql`), `kind`, `name`, `detail`, `latitude`, `longitude`, `outline`, `zip_code`, `source`, and for schools the columns of the next row |
+| `static_schools` | school | `name`, `level`, `low_grade`, `high_grade`, `students`, `students_per_teacher`, `run_by` (its district), `public`, `charter`, and where it is |
+| `static_areas` | neighborhood (Census tract), ZIP code, city, town, county, school district, state, the country | every fact about what it is like, one column each; see below |
+| `static_zips` | ZIP code | `zip_code`, `state`, `post_city` (on an envelope), `place` (on the map), `county`, `latitude`, `longitude` (where its people live, not the middle of its land), `land_sq_miles`, `addresses`, `homes`, how many schools, parks, groceries and so on it has, the nearest station, hospital and airport, and the facts of `static_areas` in groups: `living`, `crime`, `risk`, `climate`, `getting_around`, `miles_to`, `within_mile` |
 | `static_city_zips` | ZIP code of a city | `state`, `city` (as `city_key` spells it), `rank`, `zip_code`, `turn` |
 | `static_zip_shapes` | ZIP code | `zip_code`, `state`, `shape` |
 | `static_places` | city, town or CDP | `place_id`, `city`, `city_key`, `state`, `latitude`, `longitude`, `homes`, `shape` |
 | `static_transit_lines` | train or ferry route | `agency`, `name`, `short_name`, `mode`, `color`, `state`, `shape` |
+
+What `static_areas` knows. `NULL` always means not known, never none.
+
+| Columns | Meaning |
+|---|---|
+| `people`, `homes`, `owned_share`, `homes_for_rent`, `homes_for_sale` | counts; shares go from 0 to 1 |
+| `household_income`, `home_value`, `rent`, `property_tax` | medians in dollars; income and tax a year, rent a month with utilities. The survey stops counting at 250,001, 2,000,001, 3,501 and 10,001 |
+| `tax_rate`, `rent_to_price` | property tax, and a year of rent, as a share of the home's worth |
+| `college_share`, `commute_minutes`, `transit_share`, `walk_share`, `home_office_share` | adults with a bachelor's degree; the average way to work, and how it is made |
+| `year_built`, `detached_share`, `townhouse_share`, `apartment_share` | the middle home's year; apartments are in buildings of five or more |
+| `violent_crime`, `property_crime`, `crime_reported_by` | reported to the police in a year for 1,000 people, and by which police |
+| `walkability` | 1 to 20, the EPA's index; above 15.25 is most walkable |
+| `jobs_by_car`, `jobs_by_transit` | jobs within 45 minutes |
+| `in_flood_zone` | share of buildings in a zone with a chance of flood of one in a hundred a year |
+| `flood_risk`, `coastal_flood_risk`, `wildfire_risk`, `hurricane_risk`, `tornado_risk`, `earthquake_risk`, `heat_risk`, `winter_storm_risk`, `hail_risk` | 90 means a worse expected loss than in 90 of 100 neighborhoods |
+| `winter_low`, `summer_high`, `rain_inches`, `snow_inches` | an average winter night, summer day and year |
+| `school_district`, `students`, `students_per_teacher` | the district most of its people live in; the last two for school districts |
+| `miles_to.<kind>`, `within_mile.<kind>` | for neighborhoods and ZIP codes: miles to the nearest, and how many within a mile |
+
+`.read db/static/at.sql` adds `area_at(30.2649, -97.7475)`: the neighborhood, ZIP code, city, school district and county a
+spot is in, each with all of the above. It needs the `spatial` extension. `FROM flood_zone_at(25.7805, -80.1310)` needs none.
+
+`.read db/static/semantic.sql` adds the semantic layer: named dimensions and metrics over areas and places, so a question
+becomes a choice of names (`typical_rent` by `name` where `kind = 'city'`) and not SQL over nested columns. It needs the
+community extension `semantic_views`; the plugin runs without it.
 
 `FROM expected_homes('Austin', 'TX', NULL)` says how many homes there should be: `total`, `owned`, `rented`, and the empty
 ones that were `for_rent` or `for_sale`. It takes a city, a ZIP code, a state, or nothing for the whole country. A search
@@ -43,11 +96,17 @@ can hold its result against it: 37 homes for a city of 480,000 means something w
 homes, join `static_points` on `x` and `y` for a home's tile and the eight around it. Do not filter by `state`: the
 nearest school may be across the line.
 
-Kinds: `school`, `college`, `grocery`, `small_grocery`, `pharmacy`, `hospital`, `library`, `park`, `nature_reserve`,
-`playground`, `dog_park`, `train_station`, `bus_stop`, `ferry_terminal`, `airport`.
+Kinds of places: `school`, `college`, `daycare`, `library`, `grocery`, `small_grocery`, `farmers_market`, `pharmacy`,
+`hospital`, `emergency_room`, `urgent_care`, `veterinarian`, `restaurant` (`detail` is the kitchen: `ethiopian`), `coffee_shop`,
+`bar`, `movie_theater`, `museum`, `live_venue`, `gym`, `swimming_pool`, `community_center`, `golf_course`, `ski_resort`,
+`marina`, `hiking_trail`, `hardware_store`, `post_office`, `fire_station`, `police_station`, `park`, `nature_reserve`,
+`playground`, `dog_park`, `train_station`, `bus_stop`, `ferry_terminal`, `airport` (only those with airline flights),
+`superfund_site`.
 
-Parks and nature reserves have extra rows with `outline = true` along their edge, so that the nearest row is the
-distance to the park and not to its middle. Leave them in to measure, take them out to count or to draw pins.
+Lines and edges have `outline = true` and no pin: `highway`, `main_road`, `railway`, `lake`, `ocean`, `beach`, `flood_zone`
+(one row for each 100 metre square with buildings), and the edges of parks and nature reserves. The nearest row is then the
+distance to the park and not to its middle. Leave them in to measure, take them out to count or to draw pins. They are
+most of the rows, so always filter `static_points` by `kind`.
 
 ## Rebuild it
 
@@ -55,15 +114,16 @@ Run from the repo folder. The Census Bureau's and Overture's release names are i
 online for about two months, so change it there first.
 
 ```bash
-bash db/static/1_download.sh                      # 1.2 GB into data/static/raw
+bash db/static/1_download.sh                      # about 6 GB into data/static/raw
 duckdb -bail -c ".read db/static/2_land.sql"      # every file as Parquet, untouched, into data/static/landed
 duckdb -bail -c ".read db/static/3_overture.sql"  # the US part of Overture Maps, the same way
 duckdb -bail -c ".read db/static/4_build.sql"     # the transformation: all of it into one dataset
 duckdb -bail -c ".read db/static/check.sql"       # stops if anything is off
 ```
 
-The first three steps take a while on a home connection (Overture is read over the network); the transformation takes a
-minute or two.
+The first three steps take a while on a home connection (Overture is read over the network); the transformation takes
+about ten minutes. Then run `duckdb < db/static/questions.sql` to see which questions pass. Keys such as `city_key` are
+stored, so a change to that macro in `db/addresses.sql` needs step 4 again.
 
 ## Which DuckDB extensions, and why
 
@@ -71,11 +131,13 @@ The whole list of community extensions was read on 2026-12-22. The plugin needs 
 
 | Extension | From | What it does here |
 |---|---|---|
-| `spatial` | core | Reads the shapefiles and GeoPackages, finds the ZIP code and state of 2.4 million points, draws the park edges, simplifies outlines |
+| `spatial` | core | Reads the shapefiles and GeoPackages, finds the ZIP code, neighborhood, city and school district of each point, draws the edges of parks, lakes and highways, simplifies outlines |
 | `httpfs` | core | Reads only the US part of Overture's files, over the network |
-| `opendata` | community | Hospitals and Amtrak stations, ready-made from US government services |
+| `excel` | core | Reads the FBI's and the FAA's spreadsheets |
+| `opendata` | community | Hospitals, Amtrak stations and airports, ready-made from US government services |
 | `rapidfuzz` | query.farm | Finds one library or pharmacy listed under two names |
 | `us_address_standardizer` | community | `standard_address(...)` in `standardize.sql`: '304 W 92nd St UNIT 6R' and '304 West 92nd Street #6R' come out the same |
+| `semantic_views` | community | The semantic layer in `semantic.sql` |
 
 Tried and left out: `gridpin_ext` finds the location of an address without a network (6 of 10 test addresses to the exact
 house, one wrong road that it flagged as weak), but needs a 1.45 GB file next to the plugin. Looked at and not needed: `h3` and `a5` (the map tiles
@@ -87,17 +149,23 @@ Worth adding with real travel times: `valhalla_routing`.
 
 | Source | Gives | Terms |
 |---|---|---|
-| US Census Bureau, American Community Survey 2020-2024 | how many homes, rented, owned, for rent, for sale | Public domain |
+| US Census Bureau, American Community Survey 2020-2024 | how many homes, rented, owned, for rent, for sale; income, home value, rent, property tax, commute, age and type of homes | Public domain |
+| US Census Bureau, 2020 centres of population, 2024 tracts, 2025 school districts | where people live, neighborhoods, districts | Public domain |
+| FEMA, National Risk Index 1.20 and National Flood Hazard Layer (as one file by the Boettiger lab, UC Berkeley) | hazards, flood zones | Public domain |
+| EPA, Smart Location Database 3 (2021) and Superfund National Priorities List | walkability, jobs in reach, Superfund sites | Public domain |
+| FBI, Crime in the Nation, tables 8 and 10 | crimes reported by city and county police | Public domain |
+| NOAA, climate normals 1991-2020 | weather | Public domain |
+| FAA, passengers by airport 2025; US DOT airports | airports with airline flights | Public domain |
 | HIFLD Open, August 2025 | hospitals | Public domain |
 | US Census Bureau, 2020 ZCTAs, 2025 places and counties, 2026 Gazetteer | ZIP code areas, places, counties | Public domain |
-| National Center for Education Statistics, 2025-26 (private schools 2023-24) | schools, grades, colleges | Public domain |
+| National Center for Education Statistics, 2025-26 (private schools 2023-24) | schools, grades, students, teachers, colleges | Public domain |
 | US DOT National Transit Map, September 2026 | stops, stations, train and ferry lines; Amtrak stations | Public domain |
 | USDA SNAP Retailer Locator, December 2026 | groceries | Public domain |
-| Overture Maps 2026-12-16, places and addresses | pharmacies, libraries, addresses per ZIP code | CDLA Permissive 2.0 and the address sources' own terms. Credit: Overture Maps Foundation |
-| Overture Maps 2026-12-16, base (OpenStreetMap) | parks, playgrounds, airports, stops the feeds miss | ODbL. Credit: © OpenStreetMap contributors, Overture Maps Foundation |
+| Overture Maps 2026-12-16, places and addresses | restaurants, shops, gyms, daycare and the other places not named above; addresses per ZIP code | CDLA Permissive 2.0 and the address sources' own terms. Credit: Overture Maps Foundation |
+| Overture Maps 2026-12-16, base (OpenStreetMap) | parks, playgrounds, highways, railways, lakes, beaches, buildings, stops the feeds miss | ODbL. Credit: © OpenStreetMap contributors, Overture Maps Foundation |
 
-Show both credits where the map or nearby places are shown. The OpenStreetMap rows (`source = 'overture'`, except
-pharmacies and libraries) stay under the ODbL.
+Show both credits where the map or nearby places are shown. The OpenStreetMap rows (parks, playgrounds,
+roads, railways, water, some stops) stay under the ODbL.
 
 ## Know its limits
 
@@ -106,9 +174,10 @@ pharmacies and libraries) stay under the ODbL.
 - `expected_homes` has no answer for 108 of the 33,748 ZIP codes: 106 made since 2020, and 11717 and 11798 in New York. It
   also has none for 41 of the 32,058 cities, all small or renamed since the survey. No row means unknown, not zero homes.
 - Use `expected_homes` and not `static_zips.addresses` to judge whether a search is complete. `addresses` comes from the open
-  address lists that counties publish, and in 14 states more than half of the ZIP codes have none.
+  address lists that counties publish; where they hold under half of an area's homes it is
+  the Census Bureau's count of homes instead.
 - Hospitals leave out psychiatric, rehabilitation and long-term care. `detail` says which kind each is: general, critical
-  access (small and rural), children, women, or military or veterans. The source does not say which have an emergency room.
+  access (small and rural), children, women, or military or veterans, and its trauma level or emergency room where known.
 - Distances are straight lines, not walks or drives.
 - Census ZIP code areas are close to, but not the same as, the Postal Service's routes. ZIP codes made since 2020 have no
   outline, and their counts are `NULL` (unknown), not 0.
@@ -116,3 +185,11 @@ pharmacies and libraries) stay under the ODbL.
   weaker evidence than a bus stop nearby. Amtrak has stations here but no lines.
 - `school` says where schools are, not which one a home is assigned to.
 - Playgrounds and small parks are often unnamed (`name` is `NULL`).
+- Neighborhoods are Census tracts of about 4,000 people. Their names are numbers; everyday names such as Wicker Park have no
+  public source with borders.
+- Crime is what the police reported to the FBI for a whole city or county, not for a neighborhood. Cities count differently and
+  some do not report, so it compares badly and says little about one street.
+- Walkability and jobs in reach are of 2021 or older. Flood zones are FEMA's, true to about 100 metres and only where there
+  are buildings; FEMA's own map decides for a home near the line.
+- `students` is `NULL` where a state did not report it (729 public schools) and for private schools. It is 0 for 2,711 that
+  report no students of their own, such as career centers that students of other schools attend.
