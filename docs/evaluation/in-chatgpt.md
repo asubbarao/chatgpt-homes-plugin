@@ -50,6 +50,21 @@ One new chat per row unless it says "same chat". Write down pass or fail, the to
 |---|---|---|---|
 | 2026-12-22 | the live one, before 8203f3e (the version was not checked that day) | Free, web, Chrome, light | 10 passed, 6 and 9 in part, 5 and 10 failed, 15 was not run |
 | 2026-12-22, after 20:49Z | 0233d0f, as its deploy reported | Free, web, Chrome, light | 12 of 16 passed, 9 in part, 5 and 10 failed again, 15 was not run |
+| 2026-12-22, after 22:17Z | e42e2c1, as its deploy reported | Free, web, Chrome, light | Only 1, 2, 5, 7, 10 and the last run's faults: 1, 2 and 7 passed, 10 in part, 5 failed again |
+
+### Third run, e42e2c1: what had failed
+
+| # | Result | What was seen |
+|---|---|---|
+| 1 | Pass | 19 s |
+| 2 | Pass | 6 homes became 256. An earlier chat, begun before the refresh had surely ended, went from 12 to 1,414 |
+| 5 | **Fail** | No Homes tool was called: ChatGPT made its own table and searched the web. "@Homes compare the first and third side by side", in the same chat, called `compare_homes` and drew it in 5 s. The tool works; ChatGPT does not choose it unless Homes is named |
+| 7 | Pass | It asked for exactly 2 bedrooms, as in the first search. 11 homes became 15 |
+| 10 | Pass in part | ChatGPT first asked which Manhattan, and if $900 was the rent. Then `show_homes` drew "No home in Manhattan fits all of that", 2 homes without "5+ bedrooms" and a button to drop it. The text itself names nothing to give up |
+
+Gone since the second run: the map that stayed on one home after "All homes", elementary schools marked for a high school (Boise, "within a mile of a high school"), and the warning on the settings page.
+
+New fault: scroll the card out of sight while homes land, and its map came back 400 pixels wide, grey beside it, with marks piled in the corner. ChatGPT takes such a card off the page, so the map was measured at no size. Fixed in `web/map.ts` in the commit that added this run, with a browser check that failed before it; not yet seen in ChatGPT, as it needs a deploy.
 
 ### Second run, 0233d0f
 
