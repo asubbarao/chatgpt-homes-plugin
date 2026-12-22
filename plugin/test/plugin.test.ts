@@ -130,7 +130,7 @@ test("every tool declares all three hints, and only show and compare draw the wi
   }
   type Ui = { resourceUri?: string; visibility?: string[] } | undefined;
   const ui = (t: (typeof tools)[number]) => t._meta?.ui as Ui, forModel = tools.filter((t) => ui(t)?.visibility?.includes("model") ?? true);
-  expect(forModel.map((t) => t.name).sort()).toEqual(["compare_homes", "get_home", "search_homes", "show_homes"]);
+  expect(forModel.map((t) => t.name).sort()).toEqual(["compare_homes", "find_areas", "get_home", "search_homes", "show_homes"]);
   expect(forModel.filter((t) => ui(t)?.resourceUri).map((t) => t.name).sort()).toEqual(["compare_homes", "show_homes"]);
   expect(ui(tools.find((t) => t.name === "homes_updates")!)?.visibility).toEqual(["app"]);
   const { contents } = await client.readResource({ uri: "ui://homes/v1.html" });
@@ -308,4 +308,34 @@ test("the unions give a page's own site's homes and numbers, and read the page f
     const scans = async (from: string) => JSON.stringify(await homes.query(`EXPLAIN FROM ${from}`)).match(/PARQUET/g)?.length;
     expect(await scans(`page_homes('${source}', '${file}')`)).toBe(await scans(`${source}_homes('${file}')`));
   }
+});
+
+test("a question about places is answered from the map alone, as ZIP codes and why", async () => {
+  const real = new Homes(await database(true));
+  const { areas, zip_codes_fitting, zip_codes_looked_at } = await real.findAreas({ state: "TX", city: "Austin" }, [{ kind: "school", detail: "high", max_miles: 1 }, { kind: "park", min_count: 3 }], 5);
+  expect(areas.length).toBe(5);
+  expect(zip_codes_fitting).toBeLessThan(zip_codes_looked_at);
+  for (const area of areas) {
+    expect(area).toMatchObject({ state: "TX", city: "Austin" });
+    expect(area.why.map((w) => w.ask)).toEqual(["high school in it or within 1 mi", "3+ park in it or within 1 mi"]);
+    expect(area.why[0]!.detail).toContain("high");
+    expect(area.why[1]!.places).toBeGreaterThanOrEqual(3);
+    expect(area.homes).toBeGreaterThan(0);
+  }
+  // Around a spot on a state line, ZIP codes of both states answer; and nothing asked gives every ZIP code in scope.
+  const border = await real.findAreas({ around: { latitude: 33.4251, longitude: -94.0440, within_miles: 10 } }, [{ kind: "school" }], 12);
+  expect([...new Set(border.areas.map((a) => a.state))].sort()).toEqual(["AR", "TX"]);
+  expect((await real.findAreas({ state: "VT", city: "Stowe" }, [], 5)).areas.map((a) => a.zip_code)).toContain("05672");
+  expect((await real.findAreas({ state: "TX", city: "Nowhere" }, [], 5))).toEqual({ areas: [], zip_codes_fitting: 0, zip_codes_looked_at: 0 });
+});
+
+test("a search of several ZIP codes holds only their homes, each still measured by itself", async () => {
+  const found = await search({ city: undefined, zip_codes: ["00002"] });
+  expect(ids(found).sort()).toEqual(["a:4", "b:5"]);
+  const both = await search({ zip_codes: ["00001", "00002"], nearby: [{ kind: "school", max_miles: 0.5 }] });
+  expect(both.homes_in_area).toBe(5);
+  expect(both.homes[0]).toMatchObject({ zip_code: "00001", criteria: [{ result: "met", detail: "Test School, 0.4 mi" }] });
+  expect((await call("search_homes", { state: "TX", looking_to: "rent" })).isError).toBe(true);
+  const { structuredContent } = await call("find_areas", { state: "RI", city: "Newport" });
+  expect((structuredContent as { areas: { zip_code: string }[] }).areas.map((a) => a.zip_code)).toContain("02840");
 });

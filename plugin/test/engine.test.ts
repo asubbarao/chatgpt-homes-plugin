@@ -262,3 +262,14 @@ test("asked what is near, a search waits for a home it can place", async () => {
   end("locate|1");
   expect((await answer).homes[0]).toMatchObject({ home_id: "z:0", criteria: [{ result: "not_known" }] }); // nobody could place it, and that was the last hope
 });
+
+test("ZIP codes chosen from the map are fetched by themselves, each page once, and nothing of the rest of the city", async () => {
+  const { homes, lists, started, ran, end, running } = await city();
+  const answer = homes.search({ state: "TX", city: "Testville", zip_codes: ["00001", "00002"], looking_to: "rent" }, {}, 10);
+  await started(3);
+  // Rentable has a page for each ZIP code; Apartment List has only the city's, asked for once though two ZIP codes need it.
+  expect(ran.sort()).toEqual([APARTMENTLIST, `${RENTABLE}/zip-codes/00001`, `${RENTABLE}/zip-codes/00002`]);
+  await lists("z:1", 1000);
+  for (const task of [...running.keys()]) end(task);
+  expect((await answer).homes.map((h) => h.home_id)).toEqual(["z:1"]);
+});

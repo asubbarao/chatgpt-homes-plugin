@@ -18,3 +18,4 @@
 .read db/4_map.sql
 .read db/3_homes.sql
 .read db/5_coverage.sql
+.read db/6_areas.sql

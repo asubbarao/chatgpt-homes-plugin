@@ -20,11 +20,11 @@ Everything alok has asked for, in their words where short, with where it stands 
 | # | Requirement | State | Where |
 |---|---|---|---|
 | 8 | Raw: every page untouched, split by source and day | Done | `db/1_raw.sql`, `data/raw/source=…/day=…/` |
-| 9 | Landed: everything each source gives, in a VARIANT column, so a new field needs no schema change | Partial: home record files are kept whole and survive new fields; listing pages are parsed straight into fixed columns, so a field no parser reads stays only in the raw page | `db/sources/records.sql`; listings: being built |
+| 9 | Landed: everything each source gives, in a VARIANT column, so a new field needs no schema change | Done: `listings.facts` (VARIANT) keeps every field a site gives, contact details removed first; home record files are kept whole | `db/2_landed.sql`, `db/sources/facts.sql`, `db/sources/records.sql` |
 | 10 | Transformed: one clean shape for every source, each row dated | Done | `db/2_landed.sql` (`listings`, `records`) |
 | 11 | Merged: one row per real home with the union of every source's facts | Done | `db/3_homes.sql` |
 | 12 | Many sources, not one paid API | Done: five listing sites plus home records. Zillow, Redfin and 20 others refuse plain requests and are not worked around; Zumper started refusing and was dropped | `db/sources/`, `docs/design.md` |
-| 13 | One adapter per listing site, identical shape, joined by a plain UNION ALL | Partial: one file per site with the same output exists; the unions and a uniform set of functions are being built | `db/sources/*.sql`, `db/sources/pages.sql` |
+| 13 | One adapter per listing site, identical shape, joined by a plain UNION ALL | Done: each site has the same five functions; `pages.sql` holds only UNION ALLs | `db/sources/*.sql`, `db/sources/pages.sql` |
 
 ## Static dataset
 
@@ -42,9 +42,9 @@ Everything alok has asked for, in their words where short, with where it stands 
 |---|---|---|---|
 | 19 | Control table of small tasks | Done | `db/0_control.sql` |
 | 20 | Async, lazy, everything concurrent; no page-at-a-time reading, no fixed pauses, no queue shared across searches, no forced waits, no clock in a search | Done | `plugin/src/runner.ts`, `plugin/test/engine.test.ts` |
-| 21 | Caching with freshness, reused across overlapping searches | Partial: a page or ZIP code that is fresh is never fetched again (tested); reuse between a broad reading and a narrower question is being built with 22 | `db/0_control.sql`, `plugin/src/runner.ts` |
-| 22 | Predicate pushdown everywhere: the question's filters go into each site's request and into the file reads | Missing, being built: today a search reads a city's pages, up to 20 per site, and filters afterwards | |
-| 23 | Know how many homes there should be, and say so when a search came back short | Missing, being built: each site's reported total and the expected homes per area, compared with what was read | |
+| 21 | Caching with freshness, reused across overlapping searches | Done: a fresh page or ZIP code is never fetched again, and a site read whole for a broader question is not asked for a narrower one (tested, and checked live) | `db/0_control.sql`, `db/5_coverage.sql` |
+| 22 | Predicate pushdown: resolve the place first on the static dataset, fetch homes only for the ZIP codes that fit, measure exact distance last | Done in code and unit tests: `find_areas` answers place questions from the static layer alone and `search_homes` takes its `zip_codes`; each site is also asked only for what it can filter on. Not yet run against the live sites. The static layer lacks school size, districts, income, flood and crime | `db/6_areas.sql`, `plugin/src/server.ts`, `plugin/src/plan.ts` |
+| 23 | Know how many homes there should be, and say so when a search came back short | Done: each site's own total and the Census count of homes per ZIP code are compared with what was read; `coverage` in every answer | `db/5_coverage.sql`, `db/static/read.sql` (`expected_homes`) |
 | 24 | Stops when a site says no; no evasion | Done: 401, 403, 429 or a bot-check page closes the site for as long as it says, or a day | `plugin/src/fetch.ts` |
 
 ## In ChatGPT
@@ -62,7 +62,7 @@ Everything alok has asked for, in their words where short, with where it stands 
 
 | # | Requirement | State |
 |---|---|---|
-| 31 | Reliability | Partial: 32 unit tests; the 50-state run |
+| 31 | Reliability | Partial: 45 unit tests; the 50-state run |
 | 32 | Evals | Missing |
 | 33 | Submission, due 2026-12-27 | Missing |
 

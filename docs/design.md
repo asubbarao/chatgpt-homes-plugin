@@ -27,6 +27,18 @@ So there are three pieces: **a scraper** that reads many sites, **a table** that
 | Reading sites when someone asks | `db/0_control.sql`, `plugin/src/plan.ts`, `runner.ts`, `fetch.ts` | Built. Run against the live sites |
 | Homes for sale | `db/sources/` | Xome, Coldwell Banker and FSBO.com |
 
+### The order of a search
+
+A search narrows the place first and fetches homes last, so that only homes that can fit are ever read.
+
+1. **ChatGPT** works out what the person means.
+2. **The static layer** answers everything about places, with no home involved. `find_areas` (`db/6_areas.sql`) takes asks such as "a public high school within a mile" or "three parks" and returns the few ZIP codes that have them, and why. It reads only files on disk.
+3. **The listing sites** are asked for those ZIP codes alone. `search_homes` takes `zip_codes`; each one is a small reading of its own, and a site that cannot filter by ZIP code is asked for its city once.
+4. **Exact distances** are measured on the homes that come back, each from where it is.
+5. **The list on screen** is for browsing what was found.
+
+A city or ZIP code named outright skips step 2. The static layer does not yet hold school size, districts, income, flood zones or crime; `find_areas` says so, and they are being added to it.
+
 ### How homes stream in
 
 1. `plan.ts` turns a search into small tasks: one per listing page, and per ZIP code of home records. It fetches nothing. What is nearby needs no task: it is on disk.
@@ -116,7 +128,8 @@ This is OpenAI's [tools step](https://developers.openai.com/plugins/plan/tools).
 
 | Tool | Use it when | Main inputs | Gives back | Shows UI |
 |---|---|---|---|---|
-| `search_homes` | The person describes homes they want, or changes a search | `city`, `state`, `looking_to` (rent, buy), `must_have`, `nice_to_have`, `near` (a named place), `nearby` (a school, station, park, grocery or hospital), `other_wishes` | Up to 25 homes with met / missed / not known, the total, and what to loosen if nothing fits | No |
+| `find_areas` | The person describes where by what is there (kinds of school, parks, groceries, stations, a distance from a place), or names a whole state | `state`, `city`, `around` (a named place and a distance), `places` (kind, a word its description or name must contain, distance, how many) | Up to 12 ZIP codes that fit, best first, each with why and how many homes it has. Fetches nothing | No |
+| `search_homes` | The person describes homes they want, or changes a search | `city`, `state` or the `zip_codes` from `find_areas`, `looking_to` (rent, buy, any), `must_have`, `nice_to_have`, `near` (a named place), `nearby` (a school, station, park, grocery or hospital), `other_wishes` | Up to 25 homes with met / missed / not known, the total, and what to loosen if nothing fits | No |
 | `get_home` | They ask about one home | `home_id` | Everything we hold on it, with source and date | No |
 | `get_area` | They ask what is nearby or whether a price is normal | `home_id` or `zip_code` | Parks, groceries and transit by distance; typical rent and value | No |
 | `show_homes` | Results are ready to show | `home_ids`, the same criteria, `view` (list or map) | The homes, drawn | **Yes** |

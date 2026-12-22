@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
-import { areaShape, coverageShape, home, versionOf, wantsShape, type Home, type Homes } from "./homes.js";
+import { areaFound, areaShape, coverageShape, home, placeAsk, versionOf, wantsShape, type Home, type Homes } from "./homes.js";
 
 const WIDGET_URI = "ui://homes/v1.html";
-const INSTRUCTIONS = `Finds US homes anywhere in the country: ones to rent or buy, and with looking_to any, every home on record whether or not it is on the market. Call search_homes, choose the homes that best fit, then call show_homes with their ids. When the person changes anything, call search_homes again with the full set of requirements, not only the change. Use nearby for schools, colleges, groceries, pharmacies, hospitals, libraries, parks, playgrounds, dog parks, train stations, bus stops, ferries and airports: it works for every home with a location, even when no listing mentions them. The first answer comes as soon as there are homes, while more are still loading: show those right away, passing search with the marker to show_homes, and the list on screen then fills itself in. Do not search again just to wait. Tell them what is not_known; never present it as met. Read coverage too: when partial is true and nothing is still loading, tell them in a sentence what is missing, and never call the list everything there is. Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
+const INSTRUCTIONS = `Finds US homes anywhere in the country: ones to rent or buy, and with looking_to any, every home on record whether or not it is on the market. Work in this order, so that only the homes that can fit are ever fetched. First the place: when the person names a city or a ZIP code and nothing about what is around, go straight to search_homes. When they describe where by what is there (near a public high school, several parks, a grocery and a station close by, within ten miles of somewhere) or name a whole state, call find_areas first: it answers from a map of the whole country that ships with the plugin, fetches no home, and returns the few ZIP codes that fit and why. Then the homes: call search_homes with those zip_codes and the same nearby asks, so that each home's own distance is measured, choose the homes that best fit, then call show_homes with their ids. When the person changes anything, call search_homes again with the full set of requirements, not only the change. Use nearby for schools, colleges, groceries, pharmacies, hospitals, libraries, parks, playgrounds, dog parks, train stations, bus stops, ferries and airports: it works for every home with a location, even when no listing mentions them. The first answer comes as soon as there are homes, while more are still loading: show those right away, passing search with the marker to show_homes, and the list on screen then fills itself in. Do not search again just to wait. Tell them what is not_known; never present it as met. Read coverage too: when partial is true and nothing is still loading, tell them in a sentence what is missing, and never call the list everything there is. Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const homeIds = (min: number, max: number) => z.array(z.string()).min(min).max(max).describe("home_id values from search_homes, best first.");
@@ -46,7 +46,8 @@ export function createServer(homes: Homes): McpServer {
     },
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { "openai/toolInvocation/invoking": "Searching homes…", "openai/toolInvocation/invoked": "Homes searched" },
-  }, async ({ city, state, zip_code, looking_to, limit, ...asked }, extra) => {
+  }, async ({ city, state, zip_code, zip_codes, looking_to, limit, ...asked }, extra) => {
+    if (!city && !zip_code && !zip_codes?.length) return problem("Say where: a city, a zip_code, or the zip_codes from find_areas.");
     // Says what is still on its way each time something lands, to hosts that asked to be told.
     const progressToken = extra._meta?.progressToken;
     let progress = 0;
@@ -54,8 +55,8 @@ export function createServer(homes: Homes): McpServer {
       const message = still_loading.length ? `Still loading ${still_loading.join(", ")}` : "Everything has been read";
       extra.sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++progress, message } }).catch(() => undefined);
     };
-    const result = await homes.search({ city, state, zip_code, looking_to }, asked, limit, { signal: extra.signal, heard });
-    const place = `${city}, ${state}${zip_code ? ` ${zip_code}` : ""}`;
+    const result = await homes.search({ city, state, zip_code, zip_codes, looking_to }, asked, limit, { signal: extra.signal, heard });
+    const place = zip_codes?.length ? `ZIP code${zip_codes.length === 1 ? "" : "s"} ${zip_codes.join(", ")}` : `${city ? `${city}, ` : ""}${state}${zip_code ? ` ${zip_code}` : ""}`;
     const asked_for = looking_to === "any" ? "on record" : `to ${looking_to}`;
     const found = result.homes_in_area === 0
       ? `No homes ${asked_for} found in ${place}${looking_to === "any" ? "" : ". Try looking_to any to see every home on record there"}.`
@@ -69,6 +70,30 @@ export function createServer(homes: Homes): McpServer {
       "Home records: RealEstateDataset.com, CC BY-NC 4.0.",
       asked.nearby?.length ? "Nearby places: © OpenStreetMap contributors, Overture Maps Foundation, and US public data." : ""].filter(Boolean).join(" ");
     return { structuredContent: result, content: [{ type: "text", text }] };
+  });
+
+  server.registerTool("find_areas", {
+    title: "Find areas",
+    description: "Use this before search_homes when someone describes where they want to live by what is there, not by a city's name alone: near a public high school, several parks, a grocery and a train station close by, within some miles of a place, anywhere in a state. Answers from the map of the whole country that ships with the plugin, so it fetches no home and is immediate. Returns ZIP codes that fit, best first, and for each one why. Pass their zip_code values as zip_codes to search_homes. It knows where places are and what kind they are; it does not yet know a school's size, rating or attendance zone, nor crime, income or flood risk: say so if asked, and never guess.",
+    inputSchema: {
+      state: z.string().length(2).optional().describe("Two-letter state code. Needed unless around is given."),
+      city: z.string().min(1).optional().describe("Only ZIP codes of this city. Leave out to look at the whole state."),
+      around: z.object({ label: z.string(), latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), within_miles: z.number().positive().max(50) }).optional()
+        .describe("Only ZIP codes within this distance of a place the person named. May cross state lines."),
+      places: z.array(placeAsk).max(6).default([]).describe("What must be in the ZIP code or close to it. Every one must hold. Empty: every ZIP code in scope, largest first."),
+      limit: z.number().int().min(1).max(12).default(6).describe("How many ZIP codes to return. Each one is then fetched from the listing sites, so keep it small."),
+    },
+    outputSchema: { areas: z.array(areaFound), zip_codes_fitting: z.number(), zip_codes_looked_at: z.number() },
+    annotations: readOnly,
+    _meta: { "openai/toolInvocation/invoking": "Looking at the map…", "openai/toolInvocation/invoked": "Areas found" },
+  }, async ({ state, city, around, places, limit }) => {
+    if (!state && !around) return problem("Say where to look: a state, a city and its state, or around a place.");
+    const found = await homes.findAreas({ state, city, around }, places, limit);
+    const scope = around ? `within ${around.within_miles} mi of ${around.label}` : city ? `in ${city}, ${state}` : `in ${state}`;
+    const text = found.zip_codes_looked_at === 0 ? `No ZIP codes on file ${scope}. Check the spelling of the city, or look at the whole state.`
+      : found.areas.length === 0 ? `None of the ${found.zip_codes_looked_at} ZIP codes ${scope} has all of that. Ask for fewer things, or a larger max_miles.`
+      : `${found.zip_codes_fitting} of the ${found.zip_codes_looked_at} ZIP codes ${scope} fit; these are the ${found.areas.length} closest fits: ${found.areas.map((a) => `${a.zip_code} (${a.city}, ${a.state})`).join(", ")}. Now call search_homes with zip_codes and the same nearby asks. Places: US Department of Education, Census Bureau, © OpenStreetMap contributors, Overture Maps Foundation.`;
+    return { structuredContent: found, content: [{ type: "text", text }] };
   });
 
   server.registerTool("get_home", {
