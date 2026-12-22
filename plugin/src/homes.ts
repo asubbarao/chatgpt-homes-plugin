@@ -356,6 +356,10 @@ export const versionOf = (h: Home) => createHash("md5").update(JSON.stringify(h)
 const ASKS = "?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[]";
 const HOMES_NEAR = `homes_near(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ${ASKS}, ?::JSON::VARCHAR[])`;
 
+// The merged homes kept for each open database (Homes.merged): attached once, however many first searches come together.
+type Store = { attached: Promise<unknown>; kept: Map<string, { stamp: string; table: Promise<string> }>; tables: number };
+const STORES = new WeakMap<DuckDBInstance, Store>();
+
 export class Homes {
   // Without a runner, only the homes already in the file are searched.
   constructor(private readonly instance: DuckDBInstance, private readonly runner?: Runner) {}
@@ -368,23 +372,24 @@ export class Homes {
 
   // The merged homes of some areas, kept as a table until anything they are made from changes. Merging a big city takes
   // seconds and gigabytes; everybody who looks at the same areas meanwhile shares one merge, and afterwards reads the table.
-  private readonly kept = new Map<string, { stamp: string; table: Promise<string> }>();
-  private tables = 0;
   private async merged(areas: string, listed: boolean): Promise<string> {
+    let store = STORES.get(this.instance);
+    if (!store) STORES.set(this.instance, store = { attached: this.query("ATTACH ':memory:' AS merged"), kept: new Map(), tables: 0 });
+    const { kept } = store;
+    await store.attached;
     // What the homes are made from, counted: a landing, a lookup or new records change it. Ten minutes at most, since a listing also grows too old to show.
     const [now] = await this.query(`SELECT (SELECT count(*) FROM listings) AS listings, (SELECT max(fetched_at)::VARCHAR FROM listings) AS newest, (SELECT count(*) FROM records) AS records,
-      (SELECT count(*) FROM geocodes WHERE looked_up_at IS NOT NULL) AS placed, (SELECT max(looked_up_at)::VARCHAR FROM geocodes) AS looked_up, (SELECT count(*) FROM duckdb_databases() WHERE database_name = 'merged') AS attached`);
-    if (!Number(now!.attached)) await this.query("ATTACH IF NOT EXISTS ':memory:' AS merged");
+      (SELECT count(*) FROM geocodes WHERE looked_up_at IS NOT NULL) AS placed, (SELECT max(looked_up_at)::VARCHAR FROM geocodes) AS looked_up`);
     const key = `${areas}|${listed}`, stamp = JSON.stringify([now!.listings, now!.newest, now!.records, now!.placed, now!.looked_up].map(String)) + Math.floor(Date.now() / 600_000);
-    const held = this.kept.get(key);
+    const held = kept.get(key);
     if (held?.stamp === stamp) return held.table;
-    const name = `merged.homes_${++this.tables}`;
+    const name = `merged.homes_${++store.tables}`;
     const table = this.query(`CREATE TABLE ${name} AS FROM homes_among(?::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ${listed})`, [areas]).then(() => name);
-    this.kept.delete(key); // so that the newest is last
-    this.kept.set(key, { stamp, table });
-    table.catch(() => { if (this.kept.get(key)?.table === table) this.kept.delete(key); });
+    kept.delete(key); // so that the newest is last
+    kept.set(key, { stamp, table });
+    table.catch(() => { if (kept.get(key)?.table === table) kept.delete(key); });
     // The table it replaces, and the oldest beyond a few areas, go once nobody can still be reading them.
-    const old = [...(held ? [held.table] : []), ...[...this.kept.entries()].slice(0, -12).map(([k, v]) => (this.kept.delete(k), v.table))];
+    const old = [...(held ? [held.table] : []), ...[...kept.entries()].slice(0, -12).map(([k, v]) => (kept.delete(k), v.table))];
     for (const gone of old) void gone.then((was) => setTimeout(() => void this.query(`DROP TABLE IF EXISTS ${was}`).catch(() => undefined), 60_000).unref(), () => undefined);
     return table;
   }
