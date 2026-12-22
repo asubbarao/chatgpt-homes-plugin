@@ -35,7 +35,7 @@ So narrow the place first and fetch homes last. A question such as "near a publi
 - A price that "may be the rent for one bedroom" is a guess from how low it is: say it with the price, and never call the budget met.
 - Distances are straight lines, not travel times.
 - What `homes:find_areas` says in `facts`, and every number from `homes:query_places`, is typical of the whole ZIP code, not measured at one home: a home can be on a flood plain in a ZIP code with little flood risk, so never call a home safe from floods; its own address has to be looked up on FEMA's flood map. Crime is one figure for a whole police force, so it cannot tell parts of a city apart. Not every force reports; a ZIP code with no figure is left out, so say that some may be missing.
-- It knows how many students a public school has, but no school's rating or attendance zone, nor household income. Being near a school or in a district's ZIP code does not mean that a home is assigned to it. Say so; do not guess.
+- It knows how many students a public school has, but no school's rating or attendance zone, nor household income. Being near a school or in a district's ZIP code does not mean that a home is assigned to it. Say so; do not guess. What it does know, as `school_rank`, is how the public schools around a ZIP code did in the state's tests of 2018-19 against others in that state: say the year and that it is about the area's schools together.
 - If `find_areas` returns nothing, drop the least important ask or raise `max_miles`, and tell the person which one you dropped.
 
 ## Fair housing
