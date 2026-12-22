@@ -1,0 +1,7 @@
+-- The tests' process where the webbed extension cannot be downloaded. Nothing can stand in for it: the SQL loads, and finds nothing in a
+-- page of Apartment List, FSBO.com, Xome or Coldwell Banker. A test that reads one is left out.
+.bail on
+CREATE MACRO html_extract_text(html, xpath) AS []::VARCHAR[];
+CREATE MACRO xml_extract_elements(html, xpath) AS []::VARCHAR[];
+CREATE MACRO parse_html(html) AS html;
+.read plugin/test/serve.sql

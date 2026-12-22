@@ -3,7 +3,8 @@
 -- Goes online for nothing itself.
 
 -- at_once: the most requests open to one source at the same moment, so that a burst cannot open hundreds. Not a queue:
--- everything starts at once up to that number. pages: the most pages of one reading. A question's own filters are what keeps
+-- everything starts at once up to that number. The Census Bureau's is low so that requests are full: each takes every address still without
+-- a place, so what lands while two are under way goes together in the next, and a task that finds nothing left ends at once. pages: the most pages of one reading. A question's own filters are what keeps
 -- a reading short (db/sources/filters.sql); this is only a safety bound, and the answer says so when it is reached.
 CREATE TABLE IF NOT EXISTS fetch_sources (source VARCHAR PRIMARY KEY, at_once INTEGER NOT NULL, pages INTEGER,
   fresh_for INTERVAL NOT NULL, retry_after_failure INTERVAL NOT NULL,
@@ -16,7 +17,7 @@ SELECT unnest([
   {'source': 'coldwellbanker', 'at_once': 4, 'pages': 40, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 10 MINUTES}, -- answered 502 to some pages with 7 or 8 open, to none with 6 or fewer
   {'source': 'fsbo', 'at_once': 8, 'pages': 1, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 10 MINUTES},
   {'source': 'realestatedataset', 'at_once': 32, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES}, -- one file per ZIP code, published to be downloaded
-  {'source': 'census', 'at_once': 4, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES}], recursive := true);
+  {'source': 'census', 'at_once': 2, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES}], recursive := true);
 INSERT INTO fetch_sources BY NAME FROM source_list
 ON CONFLICT (source) DO UPDATE SET at_once = excluded.at_once, pages = excluded.pages, fresh_for = excluded.fresh_for, retry_after_failure = excluded.retry_after_failure;
 

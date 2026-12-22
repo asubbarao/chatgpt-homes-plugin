@@ -4,6 +4,7 @@
 SET threads = 2;  -- here and not in quackapi_serve(threads := 2), which ends the process one start in five: it changes the threads from one of them
 LOAD quackapi;
 .read db/static/ask.sql
+.read db/routes/plugin.sql
 .read db/routes/map.sql
 .read db/routes/ask.sql
 SELECT subject FROM quackapi_add_api_key('plugin', getenv('QUACK_KEY'), 'plugin');

@@ -5,10 +5,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { Homes } from "../src/homes.js";
 import { BadQuery, MOST_ROWS, Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
-import { database } from "./database.js";
+import { database, Homes } from "./database.js";
 
 // A made-up map in a repo folder of its own, served by the same SQL as the real one.
 let places: Places, outside: string, root: string;

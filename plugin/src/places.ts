@@ -21,10 +21,6 @@ export async function placesIn(map: Places, { south, west, north, east }: Box, k
 
 // Where to point the map before any home has landed: around the middles of the search's ZIP codes.
 export async function boxOf(homes: Homes, { city, state, zip_code, zip_codes }: Partial<Where>): Promise<Box | null> {
-  const zips = zip_codes?.length ? zip_codes : zip_code ? [zip_code] : null;
-  const [found] = await homes.query<{ [K in keyof Box]: number | null }>(`
-    SELECT min(latitude) - 0.02 AS south, min(longitude) - 0.02 AS west, max(latitude) + 0.02 AS north, max(longitude) + 0.02 AS east FROM static_zips
-    WHERE CASE WHEN ?::VARCHAR IS NOT NULL THEN list_contains(?::JSON::VARCHAR[], zip_code) ELSE zip_code IN (SELECT zip_code FROM zips_of(?::VARCHAR, ?::VARCHAR)) END`,
-    [zips && "zips", JSON.stringify(zips ?? []), city ?? "", state ?? ""]);
-  return found && found.south !== null ? found as Box : null;
+  const { addresses: _, ...found } = await homes.extent(zip_codes?.length ? zip_codes : zip_code ? [zip_code] : null, city, state);
+  return found.south !== null ? found as Box : null;
 }

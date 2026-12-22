@@ -1,4 +1,4 @@
--- Set up every layer. The plugin server runs this at start (plugin/src/fetch.ts). Run from the repo folder.
+-- Set up every layer. db/serve_homes.sql runs this at start. Run from the repo folder.
 .read db/setup.sql
 .read db/web.sql
 .read db/addresses.sql
@@ -19,3 +19,4 @@
 .read db/3_homes.sql
 .read db/5_coverage.sql
 .read db/6_areas.sql
+.read db/7_criteria.sql

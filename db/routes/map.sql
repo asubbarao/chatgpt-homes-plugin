@@ -1,8 +1,7 @@
 -- The map of the country over Quack API: every question the plugin itself asks of it is one of these routes, each a SELECT over
 -- the tables of db/static/ask.sql. A route's BODY TYPE is what a request must hold and its SELECT list is what comes back: a
 -- value of another type is answered 422 before any SQL runs, and /openapi.json is written from the same two things.
--- Needs quackapi loaded and db/static/ask.sql read. Goes online for nothing.
-CREATE OR REPLACE AUTH plugin AS API_KEY;
+-- Needs db/routes/plugin.sql and db/static/ask.sql. Goes online for nothing.
 CREATE OR REPLACE GROUP map WITH (prefix='/map', auth=plugin, tags='map');
 
 -- Every table, its columns, what each means and its unit.

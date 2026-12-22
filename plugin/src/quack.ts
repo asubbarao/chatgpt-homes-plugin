@@ -3,8 +3,9 @@
 // per file db/serve_*.sql, and calls its routes. What a route takes and returns is typed there, by the database.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 // The route answered, and said no. The status is Quack API's: 422 for a value of the wrong type or SQL that cannot run, 504 for
 // a question stopped for taking too long, 507 for an answer larger than the server sends.
@@ -30,21 +31,26 @@ export function detail(body: string): string {
 export class Quack {
   private running?: Promise<Running>;
   private child?: ChildProcess;
-  // `serve` is the file that sets the server up, `root` the repo folder it runs in, `env` what that file reads with getenv.
-  // `megabytes` is all the memory the process may ever ask the system for. DuckDB's own limit does not cover every function
+  // `serve` is the file that sets the server up, `root` the repo folder it runs in, `env` what that file reads with getenv,
+  // `database` the file it keeps its tables in (in memory if left out). `megabytes` is all the memory the process may ever ask the system for. DuckDB's own limit does not cover every function
   // (len(range(100000000)) alone takes 7 GB); past this one the question fails and the server goes on. A Mac has no such limit.
-  constructor(private readonly serve: string, private readonly root = ".", private readonly env: Record<string, string> = {}, private readonly megabytes?: number) {}
+  constructor(private readonly serve: string, private readonly set: { root?: string; env?: Record<string, string>; database?: string; megabytes?: number } = {}) {}
+
+  // The process that answers now. What is kept in its memory goes with it: another one knows nothing of it.
+  get answering(): object | undefined { return this.child; }
 
   start(): Promise<unknown> {
     return this.running ??= this.begin().catch((error: unknown) => { this.running = undefined; throw error; });
   }
 
   private async begin(): Promise<Running> {
-    const port = await free(), key = randomUUID(), folder = resolve(this.root);
-    const limits = this.megabytes ? `ulimit -v ${this.megabytes * 1000} 2>/dev/null; echo 1000 2>/dev/null >/proc/$$/oom_score_adj; ` : "";
+    const { root = ".", env = {}, database = ":memory:", megabytes } = this.set;
+    const port = await free(), key = randomUUID(), folder = resolve(root);
+    const limits = megabytes ? `ulimit -v ${megabytes * 1000} 2>/dev/null; echo 1000 2>/dev/null >/proc/$$/oom_score_adj; ` : "";
+    if (database !== ":memory:") mkdirSync(dirname(resolve(folder, database)), { recursive: true });
     // Its input stays open for as long as this process lives, and it ends when that closes: none is ever left behind.
-    const child = spawn("/bin/sh", ["-c", `${limits}exec "$0" -no-agent -batch -noheader -list :memory:`, process.env.DUCKDB ?? "duckdb"],
-      { cwd: folder, stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, ...this.env, QUACK_PORT: String(port), QUACK_KEY: key, QUACK_FOLDER: folder, MALLOC_ARENA_MAX: "2" } });
+    const child = spawn("/bin/sh", ["-c", `${limits}exec "$0" -no-agent -batch -noheader -list "$1"`, process.env.DUCKDB ?? "duckdb", database],
+      { cwd: folder, stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, ...env, QUACK_PORT: String(port), QUACK_KEY: key, QUACK_FOLDER: folder, MALLOC_ARENA_MAX: "2" } });
     let said = "", ended = false;
     child.stderr!.on("data", (text: Buffer) => { said = (said + text.toString()).slice(-2000); });
     child.stdin!.on("error", () => {}); // it ended first

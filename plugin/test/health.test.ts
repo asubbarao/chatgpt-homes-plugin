@@ -7,19 +7,19 @@ import { findings } from "../evals/health.js";
 
 const times = (n: number, line: object) => Array.from({ length: n }, () => line);
 const call = (tool: string, more = {}) => ({ event_name: "mcp.tool_call", severity_text: "INFO", "gen_ai.tool.name": tool, outcome: "ok", duration_ms: 100, "service.version": "abc1234", ...more });
-async function read(lines: object[]) {
+function read(lines: object[]) {
   const file = join(mkdtempSync(join(tmpdir(), "health-")), "day.jsonl");
   writeFileSync(file, ["npm start, not a log line", ...lines.map((line) => JSON.stringify(line))].join("\n"));
-  return (await findings([file])).map((f) => f.finding);
+  return findings([file]).map((f) => f.finding);
 }
 
-test("a good day, a quiet day and a few slow calls are no finding", async () => {
-  expect(await read([...times(30, call("search_homes", { "homes.total_matches": 9 })), ...times(3, call("show_homes", { duration_ms: 900 })), { event_name: "server.start", duration_ms: 2000 }])).toEqual([]);
-  expect(await read([])).toEqual([]);
+test("a good day, a quiet day and a few slow calls are no finding", () => {
+  expect(read([...times(30, call("search_homes", { "homes.total_matches": 9 })), ...times(3, call("show_homes", { duration_ms: 900 })), { event_name: "server.start", duration_ms: 2000 }])).toEqual([]);
+  expect(read([])).toEqual([]);
 });
 
-test("each kind of fault is named, exceptions first", async () => {
-  expect(await read([
+test("each kind of fault is named, exceptions first", () => {
+  expect(read([
     call("get_home", { outcome: "exception", "error.type": "TypeError", severity_text: "ERROR" }),
     ...times(25, call("show_homes", { duration_ms: 900 })),
     ...times(20, call("find_areas")), ...times(5, call("find_areas", { outcome: "tool_error" })),
