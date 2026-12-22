@@ -42,3 +42,5 @@ QUALIFY row_number() OVER (PARTITION BY address_key ORDER BY record_id) = 1;
 -- Records landed before the address key was written in parts: the same key as today's, so that they still meet their listings.
 UPDATE records SET address_key = concat(street_key(concat_ws(' # ', street, unit)), '|', zip_code), building = concat(building_key(street), '|', zip_code)
 WHERE street IS NOT NULL AND zip_code IS NOT NULL AND address_key NOT LIKE '% % % % %|%';
+-- And before a hyphen in a city's name became a space ('winston salem').
+UPDATE records SET city_key = city_key(city) WHERE city_key IS DISTINCT FROM city_key(city);
