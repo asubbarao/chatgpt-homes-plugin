@@ -229,6 +229,26 @@ test("two homes side by side, when ChatGPT compares them", async ({ chat }) => {
   await expect(chat.view.locator("thead .num")).toHaveText(["Home A", "Home B"]); // a number belongs to the list
 });
 
+// ChatGPT on the web opens the view in its side panel at once, which it calls full screen (seen 2026-12-22).
+test("a comparison that opens in ChatGPT's side panel is still side by side, and leads to the map and back to the chat", async ({ chat }) => {
+  await chat.open("scene=compare&full=1");
+  await expect(chat.view.getByRole("row", { name: /^Price/ })).toContainText("$2,395 a month");
+  await expect(chat.view.locator("thead .num")).toHaveText(["Home A", "Home B"]);
+  await chat.button("Larkspur Flats").click();
+  await expect(chat.heading(/Larkspur Flats$/)).toBeVisible();
+  await chat.button("Comparison").click();
+  await chat.button("On the map").click();
+  await expect(chat.rows()).toHaveCount(2);
+});
+
+test("a comparison in the chat stays side by side when it is made larger", async ({ chat }) => {
+  await chat.open("scene=compare");
+  await expect(chat.view.getByRole("row", { name: /^Price/ })).toBeVisible();
+  await chat.page.evaluate(() => (window as unknown as { enlarge: () => void }).enlarge());
+  await expect(chat.view.getByRole("heading", { name: "2 homes side by side" })).toBeVisible();
+  await expect(chat.view.getByRole("row", { name: /^Price/ })).toBeVisible();
+});
+
 test("a site that could not be read is named", async ({ chat }) => {
   await chat.open("scene=partial");
   await expect(chat.view.getByText("Could not read Rentable. Homes found only there are missing.")).toBeVisible();
