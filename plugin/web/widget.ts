@@ -49,7 +49,7 @@ const narrow = () => innerWidth < 560;
 // ---- data
 
 function hold(to: Listing, found: Home[], said: Record<string, string> = {}) {
-  for (const h of found) {
+  for (const h of found) if (h.home_id !== to.like) { // a home is not like itself
     to.homes.set(h.home_id, h);
     to.versions.set(h.home_id, said[h.home_id] ?? "");
   }
@@ -216,9 +216,8 @@ async function moreLike(h: Home) {
   try {
     const { data } = await call<SearchResult>("search_homes", { ...search, ...wants, limit: LIMIT });
     if (like !== mine) return;
-    const others = data.homes.filter((o) => o.home_id !== h.home_id);
-    hold(mine, others);
-    join(mine, others.map((o) => o.home_id));
+    hold(mine, data.homes);
+    join(mine, data.homes.map((o) => o.home_id));
     progress(mine, data, !data.still_loading.length);
     draw();
     if (data.still_loading.length) await fillIn(mine, { ...search, marker: data.marker }, wants);

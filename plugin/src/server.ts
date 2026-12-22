@@ -56,16 +56,15 @@ function registerPlaces(server: McpServer, places: Places) {
     annotations: readOnly,
     _meta: { "openai/toolInvocation/invoking": "Reading the map's dictionary…", "openai/toolInvocation/invoked": "Dictionary read" },
   }, async ({ tables: wanted }) => {
-    const columns = places.dictionary.filter((c) => wanted.includes(c.table_name));
+    const columns = places.dictionary.filter((c) => wanted.includes(c.table_name)), missing = wanted.filter((t) => !tables.has(t));
     if (!columns.length) return problem(`No such table. Tables: ${[...tables.keys()].join(", ")}.`);
-    return { structuredContent: { columns }, content: [{ type: "text", text: `${columns.length} columns of ${[...new Set(columns.map((c) => c.table_name))].join(", ")}.` }] };
+    return { structuredContent: { columns }, content: [{ type: "text", text: `${columns.length} columns of ${wanted.filter((t) => tables.has(t)).join(", ")}.${missing.length ? ` No such table: ${missing.join(", ")}. Tables: ${[...tables.keys()].join(", ")}.` : ""}` }] };
   });
   server.registerTool("query_places", {
     title: "Query the map",
-    description: `Use this for any question about places that find_areas cannot put: rankings, comparisons, counts, "the ten ZIP codes in Ohio with the lowest property tax and a hospital within 5 miles", "how does 78704 compare with the rest of Texas". Runs one read-only DuckDB SELECT over the map of the country that ships with the plugin; it holds no homes and fetches nothing. Call describe_places for a table before the first query on it, and never guess a column. Returns at most ${MOST_ROWS} rows, so aggregate or filter (a state, a ZIP code). Select zip_code when homes are wanted next, and pass those to search_homes as zip_codes. The numbers are typical of an area, not measured at a home: say so. Do not rank or choose areas by who lives there. Tables: ${about}`,
+    description: `Use this for any question about places that find_areas cannot put: rankings, comparisons, counts, "the ten ZIP codes in Ohio with the lowest property tax and a hospital within 5 miles", "how does 78704 compare with the rest of Texas". Runs one read-only DuckDB SELECT over the map of the country that ships with the plugin; it holds no homes and fetches nothing. Call describe_places for a table before the first query on it, and never guess a column. Returns at most ${MOST_ROWS} rows, so aggregate or filter (a state, a ZIP code). Labels such as walkable or near_beach are in the array areas.tags: every one of several is list_has_all(tags, ['walkable', 'by_the_train']), any one of them is list_has_any(tags, [...]), and one of several values is IN (...). Never write OR. Select zip_code when homes are wanted next, and pass those to search_homes as zip_codes. The numbers are typical of an area, not measured at a home: say so. Do not rank or choose areas by who lives there. Tables: ${about}`,
     inputSchema: z.object({
       sql: z.string().min(8).max(4000).describe("One SELECT in DuckDB's SQL. No semicolon-separated statements."),
-      why: z.string().max(200).describe("In a few words, what the person wants to know. Shown to them while it runs."),
     }),
     outputSchema: z.object({ columns: z.array(z.object({ name: z.string(), type: z.string() })), rows: z.array(z.record(z.string(), z.unknown())), more: z.boolean().describe("There were more rows than returned.") }),
     annotations: readOnly,
