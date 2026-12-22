@@ -1,6 +1,5 @@
 // Asks a running server one question and follows it the way the list in the chat does, until everything has landed.
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { SearchResult, Update } from "../src/homes.js";
 
 export async function connect(): Promise<Client> {
@@ -11,7 +10,7 @@ export async function connect(): Promise<Client> {
 
 export async function follow(client: Client, args: Record<string, unknown>) {
   const call = async (name: string, input: Record<string, unknown>) => {
-    const answer = await client.callTool({ name, arguments: input }, undefined, { timeout: 180_000 });
+    const answer = await client.callTool({ name, arguments: input }, { timeout: 180_000 });
     if (answer.isError) throw new Error(`${name}: ${JSON.stringify(answer.content)}`);
     return answer;
   };

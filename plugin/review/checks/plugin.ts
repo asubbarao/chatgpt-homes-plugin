@@ -1,7 +1,6 @@
 // Read off the server itself, as ChatGPT gets it. The rule numbers are those of docs/research/plugin-docs/rules-part-a.md (A)
 // and rules-part-b.md (B). test/contract.test.ts already fails on missing hints, schemas and directory limits.
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { Homes } from "../../src/homes.js";
 import { createServer } from "../../src/server.js";

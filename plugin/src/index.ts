@@ -1,8 +1,8 @@
 // HTTP front door: POST to one address. A fresh server per request, so nothing about a conversation is kept.
 import { existsSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
+import { createMcpExpressApp } from "@modelcontextprotocol/express";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Homes } from "./homes.js";
 import { Places } from "./query.js";
 import { log, reason, watch } from "./log.js";
@@ -25,7 +25,7 @@ const app = createMcpExpressApp({ host, allowedHosts });
 // MCP_PATH makes the address hard to guess while the server runs on somebody's own computer: it has no sign-in.
 const path = process.env.MCP_PATH ?? "/mcp";
 app.post(path, async (req, res) => {
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+  const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   const watched = watch(req.body, transport, req.get("user-agent")?.split(/[/ ]/)[0]);
   const server = createServer(homes, watched.threw, places);
   res.on("close", () => { watched.left(); void transport.close(); void server.close(); });
