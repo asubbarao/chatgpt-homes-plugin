@@ -1,0 +1,43 @@
+{
+  "name": "homes",
+  "version": "0.1.0",
+  "description": "Find US homes by any criteria: price, size, features and what is nearby, whether or not they are on the market.",
+  "author": {
+    "name": "alok"
+  },
+  "repository": "https://github.com/asubbarao/greybeam-founding-takehome",
+  "license": "UNLICENSED",
+  "keywords": [
+    "homes",
+    "real estate",
+    "rentals",
+    "apartments",
+    "houses",
+    "home search",
+    "schools",
+    "neighborhoods"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Doorstep Homes",
+    "shortDescription": "Find US homes that fit you",
+    "longDescription": "Search homes anywhere in the US by price, bedrooms, size, year built, features and what is nearby, such as schools, train stations, parks and groceries. Results come from public home records and live listings, merged so each home appears once, and every requirement is marked met, missed or not known.",
+    "developerName": "alok",
+    "category": "Other",
+    "capabilities": [
+      "Interactive",
+      "Read"
+    ],
+    "defaultPrompt": [
+      "Find a 2 bedroom rental in Austin under $2,500 that allows pets",
+      "Show homes in 78704 with 3+ bedrooms built after 2000, near a school",
+      "Where in Denver should I live, near a train and a park, with rent under $2,000?"
+    ],
+    "brandColor": "#1F6F5C",
+    "composerIcon": "./assets/homes-small.svg",
+    "logo": "./assets/homes.svg",
+    "logoDark": "./assets/homes.svg",
+    "screenshots": []
+  }
+}

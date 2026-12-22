@@ -1,0 +1,57 @@
+// What every review check is made of. A check reads a Scope and gives leads: lines worth a look, each with the question to
+// ask of it. A lead is not a finding. The reviewer reads the code and proves it, or drops it.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+export type Lead = { file: string; line: number; text: string; ask: string };
+// `text` is the file as it is now; `added` the numbers of the lines this branch wrote; `removed` the lines it took out.
+export type File = { path: string; text: string; added: Set<number>; removed: string[] };
+export type Scope = { files: File[]; read: (path: string) => string };
+export type Check = (scope: Scope) => Lead[] | Promise<Lead[]>;
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const git = (...args: string[]) => execFileSync("git", ["-C", ROOT, "-c", "core.quotePath=false", ...args], { encoding: "utf8", maxBuffer: 1 << 28 });
+// Not code: notes, data, and what tools write.
+const SKIP = /^docs\/|\.(md|parquet|lock|svg|png)$|package-lock\.json$/;
+
+// Everything since the branch left `base`, committed or not.
+export function branch(base: string): Scope {
+  const from = git("merge-base", base, "HEAD").trim(), files = new Map<string, File>();
+  const file = (path: string) => {
+    const at = `${ROOT}/${path}`, made = files.get(path) ?? { path, text: existsSync(at) ? readFileSync(at, "utf8") : "", added: new Set<number>(), removed: [] };
+    files.set(path, made);
+    return made;
+  };
+  for (const path of git("diff", "--no-renames", "--name-only", "-z", from).split("\0").filter((p) => p && !SKIP.test(p))) {
+    let line = 0;
+    const one = file(path);
+    for (const row of git("diff", "--no-renames", "--no-ext-diff", "--unified=0", from, "--", path).split(/^(?=@@ )/m).slice(1).join("").split("\n")) {
+      const hunk = /^@@ -\S+ \+(\d+)/.exec(row);
+      if (hunk) line = Number(hunk[1]);
+      else if (row.startsWith("+")) one.added.add(line++);
+      else if (row.startsWith("-")) one.removed.push(row.slice(1));
+    }
+  }
+  for (const path of git("ls-files", "--others", "--exclude-standard", "-z").split("\0").filter((p) => p && !SKIP.test(p))) {
+    const one = file(path);
+    one.text.split("\n").forEach((_, i) => one.added.add(i + 1));
+  }
+  return { files: [...files.values()], read: (path) => readFileSync(`${ROOT}/${path}`, "utf8") };
+}
+
+// Files made up on the spot, all of it new: how the checks are tested.
+export function madeUp(texts: Record<string, string>, removed: Record<string, string[]> = {}): Scope {
+  return {
+    files: Object.entries(texts).map(([path, text]) => ({ path, text, added: new Set(text.split("\n").map((_, i) => i + 1)), removed: removed[path] ?? [] })),
+    read: (path) => { if (!(path in texts)) throw new Error(`no ${path}`); return texts[path]!; },
+  };
+}
+
+export const lead = (file: string, line: number, text: string, ask: string): Lead => ({ file, line, text: text.trim().slice(0, 300), ask });
+// The check most checks are: new lines of some files that match a pattern.
+export const linesLike = (paths: RegExp, pattern: RegExp, ask: string, except?: RegExp): Check => ({ files }) => files.filter((f) => paths.test(f.path)).flatMap((f) =>
+  f.text.split("\n").flatMap((text, i) => f.added.has(i + 1) && pattern.test(text) && !except?.test(text) ? [lead(f.path, i + 1, text, ask)] : []));
+// Several checks as one.
+export const all = (...checks: Check[]): Check => async (scope) => (await Promise.all(checks.map((check) => check(scope)))).flat();
+export const lineOf = (text: string, at: number) => text.slice(0, at).split("\n").length;

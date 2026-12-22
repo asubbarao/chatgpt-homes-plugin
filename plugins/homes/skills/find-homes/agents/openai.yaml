@@ -1,0 +1,6 @@
+interface:
+  display_name: "Find homes"
+  short_description: "Find and compare US homes by any criteria"
+  icon_small: "./assets/homes-small.svg"
+  icon_large: "./assets/homes.svg"
+  default_prompt: "Find homes that fit what I need, show the best fits, and tell me what is not known about each."

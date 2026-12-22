@@ -1,0 +1,31 @@
+// The running server as its host sees it: whether it is healthy, and how it ends.
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test } from "vitest";
+
+const PORT = 3177, started: ChildProcess[] = [];
+function start() {
+  const child = spawn("node_modules/.bin/tsx", ["src/index.ts"], { env: { ...process.env, PORT: String(PORT), READ_SITES: "no", SERVICE_VERSION: "abc1234", HOMES_DB: join(mkdtempSync(join(tmpdir(), "homes-")), "h.duckdb") }, stdio: ["ignore", "pipe", "pipe"] });
+  started.push(child);
+  const ended = new Promise<number | null>((resolve) => child.once("exit", resolve));
+  return { child, ended };
+}
+const health = () => fetch(`http://127.0.0.1:${PORT}/health`).then((r) => r.json(), () => null);
+const childrenOf = (pid: number): string[] => readdirSync("/proc").filter((p) => /^\d+$/.test(p)).filter((p) => { try { return readFileSync(`/proc/${p}/stat`, "utf8").split(") ").at(-1)!.split(" ")[1] === String(pid); } catch { return false; } }).flatMap((p) => [p, ...childrenOf(Number(p))]);
+// One that has ended but was never collected, as in a container without an init, still has an entry.
+const alive = (pid: string) => { try { return !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return false; } };
+afterEach(() => { for (const child of started.splice(0)) child.kill("SIGKILL"); });
+
+test("health asks the databases and names the version; a taken port ends the second server; a stop leaves no process behind", async () => {
+  const first = start();
+  await expect.poll(health, { timeout: 30_000 }).toEqual({ status: "ok", "service.version": "abc1234" });
+  expect(await start().ended).toBe(1);
+  expect(await health()).toEqual({ status: "ok", "service.version": "abc1234" }); // the first is untouched
+  const maps = existsSync("/proc") ? childrenOf(first.child.pid!) : [];
+  if (existsSync("/proc")) expect(maps.length).toBeGreaterThan(2);
+  first.child.kill("SIGTERM");
+  expect(await first.ended).toBe(0);
+  await expect.poll(() => maps.filter(alive)).toEqual([]);
+}, 60_000);

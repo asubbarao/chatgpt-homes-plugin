@@ -1,0 +1,364 @@
+// How fetching runs. The fetches here are stand-ins that end when the test says so, so what is proven is the order of
+// events, never a duration.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import type { DuckDBInstance } from "@duckdb/node-api";
+import { Homes } from "../src/homes.js";
+import { reader, Refused, taskRunner, withConnection, type Task } from "../src/runner.js";
+import { database } from "./database.js";
+
+type Running = { task: string; end: (error?: unknown) => void; ask: (tasks: Task[]) => Promise<void> };
+// Fetches that run until told to end. `started` settles once `n` have ever started.
+function standIn() {
+  const running = new Map<string, Running>(), ran: string[] = [];
+  let heard: (() => void)[] = [];
+  const work = (t: { task: string }, ask: Running["ask"]) => new Promise<void>((resolve, reject) => {
+    ran.push(t.task);
+    running.set(t.task, { task: t.task, ask, end: (error) => { running.delete(t.task); if (error) reject(error); else resolve(); } });
+    for (const tell of heard) tell();
+  });
+  const started = async (n: number) => { while (ran.length < n) await new Promise<void>((tell) => { heard = [tell]; }); };
+  return { running, ran, work, started, end: (task: string, error?: unknown) => running.get(task)!.end(error) };
+}
+const file = (name: string, place = 0): Task => ({ task: name, source: "realestatedataset", area: null, label: name, detail: {}, place });
+const page = (name: string, source = "rentable"): Task => ({ task: name, source, area: "testville|TX|rent", label: source, detail: {}, place: 1 });
+const states = async (instance: DuckDBInstance) => Object.fromEntries((await new Homes(instance).query("SELECT task, state FROM fetch_tasks")).map((t) => [t.task, t.state]));
+
+// One city with two ZIP codes, so that a whole search can be followed.
+async function city() {
+  const instance = await database(), db = new Homes(instance), fetches = standIn();
+  await db.query("CREATE OR REPLACE VIEW static_city_zips AS SELECT 'TX' AS state, 'testville' AS city, 1 AS rank, unnest(['00001', '00002']) AS zip_code, 1 AS turn");
+  const runner = await taskRunner(instance, fetches.work), homes = new Homes(instance, runner);
+  const lists = (id: string, price: number) => db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source, 'https://${id}' AS source_url, now() AS fetched_at,
+    'for_rent' AS status, 'unit' AS listing_level, '${id} Test St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 30 AS latitude, -97 AS longitude, ${price} AS price_usd, 'rent_monthly' AS price_kind`);
+  return { instance, homes, lists, ...fetches };
+}
+const RENT = { city: "Testville", state: "TX", looking_to: "rent" } as const;
+// The names db/sources/pages.sql gives to a reading.
+const reading = (source: string, filters: Record<string, unknown> = {}, kind = "rent") =>
+  `testville|TX|${kind}|${source}|${JSON.stringify({ zip_code: null, min_price: null, max_price: null, min_bedrooms: null, max_bedrooms: null, property_types: null, ...filters })}`;
+const later: Task = { ...page("page|rentable 2"), area: reading("rentable"), label: "Rentable", place: 2 };
+const RENTABLE = "page|https://www.rentable.co/testville-tx", APARTMENTLIST = "page|https://www.apartmentlist.com/tx/testville";
+
+test("everything asked for is running before any of it ends, up to each source's ceiling", async () => {
+  const instance = await database(), { work, started, ran, end, running } = standIn();
+  const runner = await taskRunner(instance, work);
+  await runner.ask([...Array.from({ length: 20 }, (_, i) => file(`zip|${i}`, i)), ...Array.from({ length: 10 }, (_, i) => page(`page|${i}`)), page("page|x", "xome")]);
+  await started(29); // 20 files, 8 of the 10 pages, and the other site
+  expect(running.size).toBe(29);
+  expect(ran.filter((t) => t.startsWith("page|"))).toHaveLength(9);
+  end("page|0");
+  await started(30); // one ended, so one more starts
+  expect(running.size).toBe(29);
+});
+
+test("a search does not wait behind another one", async () => {
+  const instance = await database(), { work, started, ran, end } = standIn();
+  const runner = await taskRunner(instance, work);
+  await runner.ask(Array.from({ length: 60 }, (_, i) => file(`zip|big${i}`, i))); // more than the ceiling
+  await started(32);
+  await runner.ask([file("zip|small", 0), page("page|small")]);
+  await started(33);
+  expect(ran.at(-1)).toBe("page|small"); // another source has room of its own
+  end("zip|big0");
+  await started(34);
+  expect(ran.at(-1)).toBe("zip|small"); // and here it is next, before the other search's remaining 28
+});
+
+test("what is running or fresh is not fetched again; what failed is, once it may be", async () => {
+  const instance = await database(), { work, started, ran, end } = standIn();
+  const runner = await taskRunner(instance, work);
+  const landed = (task: string) => runner.next((t) => t.task === task).heard;
+  await runner.ask([file("zip|1"), file("zip|2")]);
+  await started(2);
+  await runner.ask([file("zip|1")]);
+  const both = Promise.all([landed("zip|1"), landed("zip|2")]);
+  end("zip|1"); end("zip|2", new Error("no answer"));
+  await both;
+  await runner.ask([file("zip|1"), file("zip|2")]);
+  expect(await states(instance)).toEqual({ "zip|1": "done", "zip|2": "failed" });
+  expect(ran).toHaveLength(2);
+  await runner.rows("UPDATE fetch_tasks SET due_again = now()");
+  await runner.ask([file("zip|1"), file("zip|2")]);
+  await started(4);
+  expect(ran.slice(2).sort()).toEqual(["zip|1", "zip|2"]);
+});
+
+test("a site that refuses is asked for nothing more, and other sites carry on", async () => {
+  const instance = await database(), { work, started, ran, end } = standIn();
+  const runner = await taskRunner(instance, work);
+  await runner.ask([...Array.from({ length: 10 }, (_, i) => page(`page|${i}`)), page("page|x", "xome")]);
+  await started(9);
+  const last = runner.next((t) => t.task === "page|9").heard;
+  end("page|0", new Refused(429, new Date(Date.now() + 36e5)));
+  await last; // it was still due, and is told no without being fetched
+  await runner.ask([page("page|new"), page("page|y", "xome")]);
+  await started(10);
+  expect(ran.at(-1)).toBe("page|y");
+  expect(await states(instance)).toMatchObject({ "page|0": "failed", "page|8": "failed", "page|9": "failed", "page|new": "failed", "page|1": "running", "page|x": "running" });
+  const [why] = await runner.rows("SELECT error FROM fetch_tasks WHERE task = 'page|new'");
+  expect(why!.error).toContain("not asked: the site refused (429)");
+});
+
+test("a server that stopped half way carries on when it starts again", async () => {
+  const instance = await database(), before = standIn(), after = standIn();
+  await (await taskRunner(instance, before.work)).ask([file("zip|1"), file("zip|2")]);
+  await before.started(2);
+  await withConnection(instance, async (db) => db.run((await import("node:fs")).readFileSync("../db/0_control.sql", "utf8")));
+  (await taskRunner(instance, after.work)).start();
+  await after.started(2);
+  expect(after.ran.sort()).toEqual(["zip|1", "zip|2"]);
+});
+
+test("a search answers at the first landing that brings homes, and says what is still loading", async () => {
+  const { homes, lists, started, end, running } = await city();
+  let answered = false;
+  const answer = homes.search(RENT, {}, 10).then((r) => { answered = true; return r; });
+  await started(2); // both sites at once, and no home records yet: there is no listing for them to add to
+  const heard: string[][] = [];
+  const watching = homes.search(RENT, {}, 10, { heard: (l) => heard.push(l.still_loading) });
+  end(APARTMENTLIST); // landed, but brings nothing to rent
+  await expect.poll(() => heard.at(-1)).toEqual(["Rentable (1 page)"]);
+  expect(answered).toBe(false);
+  await running.get(RENTABLE)!.ask([later]); // its first page says there is a second
+  await lists("z:1", 1000);
+  end(RENTABLE);
+  expect((await answer).homes.map((h) => h.home_id)).toEqual(["z:1"]);
+  await watching;
+  await started(4);
+  expect([...running.keys()].sort()).toEqual(["page|rentable 2", "zip|00001"]); // nobody waited for the rest; 00002 has no listing, so its records are never asked for
+  // Asked again, with homes there: answers at once, with nothing landing in between.
+  expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: [{ home_id: "z:1" }], still_loading: ["home records for 1 ZIP code", "Rentable (1 page)"] });
+});
+
+test("a search that finds nothing answers when all of its tasks have ended", async () => {
+  const { homes, started, running, end } = await city();
+  const answer = homes.search(RENT, {}, 10);
+  await started(2);
+  for (const task of [...running.keys()]) end(task, task === RENTABLE ? new Error("no answer") : undefined);
+  expect(await answer).toMatchObject({ homes_in_area: 0, still_loading: [], could_not_read: ["Rentable (1 page)"] });
+});
+
+test("the list on screen is told at each landing, only what changed, until everything has landed", async () => {
+  const { homes, lists, started, end, running } = await city();
+  await lists("z:1", 1000);
+  const first = await homes.search(RENT, {}, 10);
+  const { versionOf } = await import("../src/homes.js");
+  const shown = Object.fromEntries(first.homes.map((h) => [h.home_id, versionOf(h)]));
+  await started(3); // two sites, and the records of the one ZIP code with a listing
+  const second = homes.updates(RENT, {}, 10, first.marker, shown);
+  await lists("z:2", 900);
+  end(APARTMENTLIST);
+  const update = await second;
+  expect(update.homes.map((h) => h.home_id)).toEqual(["z:2"]); // z:1 has not changed
+  expect(update.order).toEqual(["z:2", "z:1"]);
+  expect(update.done).toBe(false);
+  // A later page is found while one is read: it belongs to this search too.
+  for (const h of update.homes) shown[h.home_id] = versionOf(h);
+  await running.get(RENTABLE)!.ask([later]);
+  await started(4);
+  for (const task of [RENTABLE, "zip|00001"]) end(task);
+  let marker = update.marker, last = update;
+  while (last.still_loading.length !== 1) { last = await homes.updates(RENT, {}, 10, marker, shown); marker = last.marker; }
+  expect(last).toMatchObject({ homes: [], done: false, still_loading: ["Rentable (1 page)"] });
+  const final = homes.updates(RENT, {}, 10, marker, shown);
+  end("page|rentable 2");
+  expect(await final).toMatchObject({ homes: [], done: true, still_loading: [] });
+});
+
+test("a better listing of a home on screen says which one it replaces", async () => {
+  const { homes, lists, started, end } = await city();
+  await lists("z:1", 1000);
+  const first = await homes.search(RENT, {}, 10);
+  await started(3);
+  await homes.query("UPDATE listings SET address = '1 Same Street' WHERE home_id = 'z:1'");
+  await lists("z:2", 900);
+  await homes.query("UPDATE listings SET address = '1 Same St' WHERE home_id = 'z:2'");
+  end(APARTMENTLIST);
+  expect(await homes.updates(RENT, {}, 10, first.marker, { "z:1": "" })).toMatchObject({ order: ["z:2"], replaced: { "z:1": "z:2" } });
+});
+
+test("a list that is closed stops waiting", async () => {
+  const { homes, lists, started } = await city();
+  await lists("z:1", 1000);
+  const { marker } = await homes.search(RENT, {}, 10);
+  await started(3);
+  const closing = new AbortController();
+  const waiting = homes.updates(RENT, {}, 10, marker, {}, closing.signal);
+  closing.abort(new Error("closed"));
+  await expect(waiting).rejects.toThrow("closed");
+});
+
+// A reading as it stands in the tables once it has landed: what the site said, and what came of each page.
+async function landed(db: Homes, source: string, filters: Record<string, unknown>, { reported, pages, read = reported ?? 0, failed = 0, kind = "sale" }: { reported: number | null; pages: number; read?: number; failed?: number; kind?: string }) {
+  const name = reading(source, filters, kind);
+  const [first] = await db.query("SELECT url FROM site_pages('Testville', 'TX', ?::VARCHAR, 1, filters_from(?::JSON)) WHERE source = ?", [kind, JSON.stringify(filters), source]);
+  const address = (n: string) => `CASE WHEN ${n} = 1 THEN '${first!.url}' ELSE concat('${first!.url}#', ${n}) END`;
+  await db.query("INSERT INTO site_totals BY NAME SELECT ? AS reading, ? AS area, ? AS source, ? AS filters, ?::INTEGER AS reported, ?::INTEGER AS pages, now() AS read_at", [name, `testville|TX|${kind}`, source, name.split("|")[4]!, reported, pages]);
+  await db.query(`INSERT INTO fetch_tasks BY NAME SELECT concat('page|', ${address("n")}) AS task, ? AS source, ? AS area, ? AS label, {'kind': '${kind}', 'leaves_out': NULL}::JSON AS detail, n AS place,
+    CASE WHEN n > ${pages - failed} THEN 'failed' ELSE 'done' END AS state, now() AS asked_at, nextval('landings') AS landed, now() + INTERVAL 1 DAY AS due_again FROM range(1, ${pages} + 1) t(n)`, [source, name, source]);
+  await db.query(`INSERT INTO listings BY NAME SELECT ${address(`1 + n % ${pages - failed}`)} AS page, concat('${source}:', n) AS home_id, '${source}' AS source, concat('https://${source}/', n) AS source_url, now() AS fetched_at,
+    '${kind === "sale" ? "for_sale" : "for_rent"}' AS status, 'unit' AS listing_level, 'condo' AS property_type, concat(n, ' Test St') AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 100000 + n AS price_usd, 'list' AS price_kind, 1 + n % 5 AS bedrooms FROM range(${read}) t(n)`);
+  await db.query("INSERT OR IGNORE INTO fetch_tasks BY NAME SELECT 'zip|00001' AS task, 'realestatedataset' AS source, 'home records' AS label, '{}' AS detail, 0 AS place, 'done' AS state, now() AS asked_at, now() + INTERVAL 1 DAY AS due_again");
+}
+const BUY = { city: "Testville", state: "TX", looking_to: "buy" } as const;
+
+test("a site read whole for a broader question is asked nothing for a narrower one", async () => {
+  const { homes, ran } = await city();
+  for (const source of ["xome", "coldwellbanker"]) await landed(homes, source, {}, { reported: 60, pages: 2 });
+  await landed(homes, "fsbo", {}, { reported: 5, pages: 1 });
+  const found = await homes.search(BUY, { must_have: { min_bedrooms: 3, max_price_usd: 100020 } }, 10);
+  expect(found.still_loading).toEqual([]);
+  expect(found.homes.length).toBeGreaterThan(0);
+  expect(found.coverage).toMatchObject({ partial: false, looks_wrong: [] });
+  expect((await homes.search({ ...BUY, zip_code: "00001" }, {}, 10)).still_loading).toEqual([]);
+  expect(ran).toEqual([]);
+});
+
+test("a broader reading that is not whole, or is of something narrower, does not stand in", async () => {
+  const { homes, started, ran } = await city();
+  await landed(homes, "xome", {}, { reported: 90, pages: 2, failed: 1 }); // a page is missing
+  await landed(homes, "coldwellbanker", { max_price: 50000 }, { reported: 30, pages: 1 }); // cheaper homes only
+  await landed(homes, "fsbo", {}, { reported: 5, pages: 1 });
+  await homes.search(BUY, { must_have: { max_price_usd: 100020 }, nice_to_have: { min_bedrooms: 4 } }, 10);
+  await started(2);
+  expect(ran.sort()).toEqual([
+    "page|https://www.coldwellbanker.com/city/tx/testville?propertyType=SFR,MFR,MFD,TOWNHOUSE,CONDO,COOP,FARM&status=ACTIVE,COMING_SOON&maxPrice=100020",
+    "page|https://www.xome.com/realestate/tx/testville?homes,multifamily&status=for-sale&price_max=100020"]); // and what is only nice to have is not asked of a site
+});
+
+test("a site with no page for a town has none there; a page with neither a count nor a home is not read in full", async () => {
+  const { homes } = await city();
+  await landed(homes, "xome", {}, { reported: 0, pages: 1 }); // what a 404 records
+  await landed(homes, "fsbo", {}, { reported: null, pages: 1 }); // the page came, and nothing on it could be read
+  const sites = Object.fromEntries((await homes.query<{ source: string; complete: boolean; why_not: string | null }>("FROM site_coverage((SELECT list(reading) FROM site_totals))")).map((s) => [s.source, [s.complete, s.why_not]]));
+  expect(sites).toEqual({ xome: [true, null], fsbo: [false, "its page gave neither a count nor a home: it has none here, or its page has changed"] });
+});
+
+test("the answer says how much of what each site has was read, and why not all", async () => {
+  const { homes } = await city();
+  await landed(homes, "xome", {}, { reported: 2300, pages: 48, read: 400, failed: 8 });
+  await homes.query("DELETE FROM fetch_tasks WHERE state = 'failed'"); // never asked for: over the ceiling
+  await landed(homes, "coldwellbanker", {}, { reported: 90, pages: 3, failed: 1, read: 60 });
+  await landed(homes, "fsbo", {}, { reported: 5, pages: 1 });
+  const { coverage } = await homes.search(BUY, {}, 10);
+  expect(coverage.sites).toEqual([
+    { name: "coldwellbanker", kind: "sale", reported: 90, read: 60, complete: false, why_not: "1 of its pages could not be read", leaves_out: null },
+    { name: "fsbo", kind: "sale", reported: 5, read: 5, complete: true, why_not: null, leaves_out: null },
+    { name: "xome", kind: "sale", reported: 2300, read: 400, complete: false, why_not: "we stop at 40 pages of one list", leaves_out: null }]);
+  expect(coverage).toMatchObject({ partial: true, looks_wrong: [] });
+  expect(coverage.summary).toContain("xome says 2,300 homes for sale match and 400 were read (we stop at 40 pages of one list)");
+});
+
+test("numbers that cannot be right are called out", async () => {
+  const { homes } = await city();
+  await homes.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00001' AS zip_code, 'TX' AS state, 'Test' AS county, {'total': 90000} AS homes, {'rent': NULL::DOUBLE, 'home_value': NULL::DOUBLE} AS living");
+  await landed(homes, "xome", {}, { reported: 60, pages: 2, read: 3 }); // every page read, and nearly nothing on them
+  const { coverage } = await homes.search(BUY, {}, 10);
+  expect(coverage.partial).toBe(true);
+  expect(coverage.looks_wrong).toEqual([]); // other sites are still loading: too early to judge
+  const { judge } = await import("../src/homes.js");
+  const site = { name: "Xome", kind: "sale" as const, reported: 60, read: 3, complete: false, why_not: "every page was read, but some of what it lists came twice or is not a home", leaves_out: null, whole_city: true };
+  const wrong = (s: object, records: { expected: number; read: number; complete: boolean } | null, done = true) => judge([{ ...site, ...s }], records, 90000, "Testville", done).looks_wrong;
+  expect(wrong({}, null)).toEqual(["Xome says 60 homes and every page was read, but only 3 were on them", "only 3 listings were found in Testville, which has about 90,000 homes"]);
+  expect(wrong({ read: 58 }, { expected: 90000, read: 1200, complete: true })).toEqual(["only 1,200 home records were found for about 90,000 homes"]);
+  expect(wrong({ read: 58 }, { expected: 90000, read: 80000, complete: true })).toEqual([]);
+  expect(wrong({ reported: 3, whole_city: false }, null)).toEqual([]); // a narrow question may well have few
+  expect(wrong({}, null, false)).toEqual([]);
+});
+
+test("asked what is near, a search waits for a home it can place", async () => {
+  const { homes, started, end, running } = await city();
+  await homes.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'z:0' AS home_id, 'rentable' AS source, 'https://z0' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '1 Lost Ln' AS address, 'Testville' AS city, 'TX' AS state`);
+  const near = { nearby: [{ kind: "school" as const, max_miles: 1 }] };
+  expect((await homes.search(RENT, {}, 10)).homes).toHaveLength(1); // nothing to place it for
+  let answered = false;
+  const answer = homes.search(RENT, near, 10).then((r) => { answered = true; return r; });
+  await started(2);
+  await running.get(RENTABLE)!.ask([{ task: "locate|1", source: "census", area: reading("rentable"), label: "where some of the homes are", detail: {}, place: 1 }]);
+  await started(3);
+  end(RENTABLE); end(APARTMENTLIST);
+  await expect.poll(async () => (await homes.query("SELECT state FROM fetch_tasks WHERE task = ?", [RENTABLE]))[0]!.state).toBe("done");
+  expect(answered).toBe(false);
+  end("locate|1");
+  expect((await answer).homes[0]).toMatchObject({ home_id: "z:0", criteria: [{ result: "not_known" }] }); // nobody could place it, and that was the last hope
+});
+
+test("ZIP codes chosen from the map are fetched by themselves, each page once, and nothing of the rest of the city", async () => {
+  const { homes, lists, started, ran, end, running } = await city();
+  const answer = homes.search({ state: "TX", city: "Testville", zip_codes: ["00001", "00002"], looking_to: "rent" }, {}, 10);
+  await started(3);
+  // Rentable has a page for each ZIP code; Apartment List has only the city's, asked for once though two ZIP codes need it.
+  expect(ran.sort()).toEqual([APARTMENTLIST, `${RENTABLE}/zip-codes/00001`, `${RENTABLE}/zip-codes/00002`]);
+  await lists("z:1", 1000);
+  for (const task of [...running.keys()]) end(task);
+  expect((await answer).homes.map((h) => h.home_id)).toEqual(["z:1"]);
+});
+
+test("a big city's home records place its addresses at once, and one that could be in two ZIP codes is not guessed", async () => {
+  const instance = await database();
+  await withConnection(instance, async (db) => {
+    // 200,000 records and 1,300 addresses: pairing each with each took two minutes and filled the disk.
+    await db.run(`INSERT INTO records (record_id, street, city, state, zip_code, latitude, longitude, address_key, city_key)
+      SELECT i::VARCHAR, i || ' Oak St', 'Austin', 'TX', (78700 + i % 50)::VARCHAR, 30, -97, concat(street_key(i || ' Oak St'), '|', 78700 + i % 50), city_key('Austin') FROM range(200000) t(i)
+      UNION ALL SELECT 'twice', '1 Oak St', 'Austin', 'TX', '78749', 30, -97, concat(street_key('1 Oak St'), '|78749'), city_key('Austin')`);
+    await db.run(`INSERT INTO listings (page, home_id, source, source_url, fetched_at, address, city, state, zip_code)
+      SELECT 'p', i::VARCHAR, 's', 'u', now(), i || ' Oak Street', 'Austin', 'TX', CASE WHEN i % 2 = 0 THEN (78700 + i % 50)::VARCHAR END FROM range(1300) t(i)`);
+    const placed = await reader(db)<{ asked: string; zip_code: string }>("SELECT asked, zip_code FROM placed_by_records");
+    expect(placed).toHaveLength(1299);
+    expect(placed).toContainEqual({ asked: "2 oak street|austin|tx|78702", zip_code: "78702" });
+    expect(placed).toContainEqual({ asked: "3 oak street|austin|tx", zip_code: "78703" });
+    expect(placed.filter((p) => p.asked.startsWith("1 oak"))).toEqual([]);
+  });
+});
+
+test("first searches that come together all answer, also when each has its own Homes on one database", async () => {
+  const instance = await database(), areas = ["Testville", "Othertown", "Thirdton"];
+  const answers = await Promise.all([1, 2].flatMap(() => { const homes = new Homes(instance); return areas.map((city) => homes.search({ city, state: "TX", looking_to: "rent" }, {}, 10)); }));
+  expect(answers.map((a) => a.total_matches)).toEqual([0, 0, 0, 0, 0, 0]);
+});
+
+// ---- The third audit (docs/reviews/2026-12-22-third.md) ----
+
+test("a reading of a whole city stands in for one ZIP code only when its homes say their ZIP codes", async () => {
+  const { homes } = await city();
+  await landed(homes, "rentable", {}, { reported: 5, pages: 1, kind: "rent" });
+  const covered = async () => (await homes.query("SELECT covered_by FROM first_pages('Testville', 'TX', 'rent', site_filters('00001', NULL, NULL, NULL, NULL, NULL)) WHERE source = 'rentable'"))[0]!.covered_by;
+  expect(await covered()).toBe(reading("rentable"));
+  await homes.query("UPDATE listings SET zip_code = NULL WHERE source = 'rentable'"); // as the site's cards really are
+  expect(await covered()).toBeNull(); // so its page for the ZIP code is asked for
+});
+
+test("Rentable's homes keep their city however it was typed", async () => {
+  const { homes } = await city(), folder = mkdtempSync(join(tmpdir(), "cards-"));
+  const read = async (asked: string, state: string, on_card: string) => {
+    const file = join(folder, `${asked.replaceAll(" ", "")}.parquet`);
+    const body = `<div>1 - 1 of 1 Results</div><div id="serp-item-property-id-7"><div class="property-name "> <a href="/x/one">One</a></div><div class="property-address">12 Main St ${on_card}, ${state}</div><div class="rent-range-item"> $950 </div></div>`;
+    await homes.query(`COPY (SELECT 'https://www.rentable.co/x' AS url, ?::VARCHAR AS city, ?::VARCHAR AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [asked, state, body]);
+    return (await homes.query(`SELECT address, city FROM rentable_homes('${file}')`))[0];
+  };
+  expect(await read("New York City", "NY", "New York")).toEqual({ address: "12 Main St", city: "New York City" });
+  expect(await read("Winston Salem", "NC", "Winston-Salem")).toEqual({ address: "12 Main St", city: "Winston Salem" });
+  expect(await read("Austin", "TX", "Austin")).toEqual({ address: "12 Main St", city: "Austin" });
+});
+
+test("a page for a ZIP code that does not name its city is one reading, whichever city the person put beside it", async () => {
+  const { homes } = await city();
+  const readings = async (named: string) => Object.fromEntries((await homes.query("SELECT source, url, reading FROM site_pages(?, 'TX', 'sale', 1, site_filters('78746', NULL, NULL, NULL, NULL, NULL))", [named])).map((p) => [p.source, [p.url, p.reading]]));
+  const austin = await readings("Austin"), hills = await readings("West Lake Hills");
+  for (const source of Object.keys(austin)) expect(austin[source]![0] === hills[source]![0], source).toBe(austin[source]![1] === hills[source]![1]); // the same address, the same reading; another address, another
+  expect(austin.coldwellbanker).toEqual(hills.coldwellbanker);
+});
+
+test("a task whose ending cannot be written is put down as failed, and nobody waits for it for good", async () => {
+  const instance = await database(), { work, started, end } = standIn(), runner = await taskRunner(instance, work);
+  await runner.ask([page("page|a")]);
+  await started(1);
+  await runner.rows("DROP SEQUENCE landings"); // what the ending is counted with
+  const landing = runner.next((t) => t.task === "page|a").heard;
+  end("page|a");
+  await landing;
+  expect(await new Homes(instance).query("SELECT state, error LIKE 'its ending could not be written%' AS said, due_again <= now() AS again FROM fetch_tasks")).toEqual([{ state: "failed", said: true, again: true }]);
+});

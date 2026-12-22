@@ -1,0 +1,6 @@
+interface:
+  display_name: "Doorstep Homes"
+  short_description: "Find US homes that fit what you need"
+  icon_small: "./assets/homes-small.svg"
+  icon_large: "./assets/homes.svg"
+  default_prompt: "Use Homes to search US homes by price, size, features and what is nearby, then show and compare the best fits."

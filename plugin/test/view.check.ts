@@ -1,0 +1,351 @@
+// What a person does in the view, done in a real browser against the real tools with made-up homes. The stand-in passes
+// messages the way ChatGPT does; what only ChatGPT itself can show is in docs/evaluation/in-chatgpt.md.
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test as base, type FrameLocator, type Page } from "@playwright/test";
+
+type Seen = { messages: { content: { text: string }[] }[]; context: { content: { text: string }[] }[]; links: { url: string }[]; unanswered: string[] };
+const DOT = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+class Chat {
+  readonly view: FrameLocator;
+  readonly problems: string[] = [];
+  constructor(readonly page: Page) {
+    this.view = page.frameLocator("iframe");
+    page.on("pageerror", (e) => this.problems.push(e.message));
+    page.on("console", (m) => { if (/Content Security Policy/.test(m.text())) this.problems.push(m.text()); });
+    page.on("dialog", (d) => { this.problems.push(`dialog: ${d.message()}`); void d.dismiss(); });
+  }
+  open(query: string) { return this.page.goto(`/?${query}`); }
+  seen() { return this.page.evaluate(() => (window as unknown as { seen: Seen }).seen); }
+  onScreen() { return this.seen().then((s) => s.context.at(-1)?.content[0]?.text ?? ""); }
+  heading(name: string | RegExp) { return this.view.getByRole("heading", { name }); }
+  button(name: string | RegExp) { return this.view.getByRole("button", { name }); }
+  rows() { return this.view.locator("ol.rows > li:not([aria-hidden])"); }
+  landed() { return expect(this.heading(/^\d+ homes fit$/)).toBeVisible(); }
+}
+// Nothing leaves the machine: photos are a dot, and the street map does not answer.
+const test = base.extend<{ chat: Chat }>({
+  chat: async ({ page }, use) => {
+    await page.route((url) => url.hostname !== "127.0.0.1", (route) => (route.request().resourceType() === "image" ? route.fulfill({ contentType: "image/png", body: DOT }) : route.abort()));
+    const chat = new Chat(page);
+    await use(chat);
+    expect(chat.problems).toEqual([]);
+  },
+});
+
+test("the list fills itself in, and a home keeps its number and place while others land", async ({ chat }) => {
+  await chat.open("scene=list");
+  await expect(chat.rows()).toHaveCount(3);
+  const first = await chat.rows().locator(".name").allTextContents();
+  await chat.landed();
+  expect(await chat.rows().locator(".name").allTextContents()).toEqual(first);
+  await chat.button(/^Show \d+ more$/).click();
+  expect((await chat.rows().locator(".name").allTextContents()).slice(0, 3)).toEqual(first);
+  const numbers = await chat.rows().locator(".num").allTextContents();
+  expect(numbers).toEqual(numbers.map((_, i) => `Home ${i + 1}`));
+});
+
+test("better homes that land later wait below until the person sorts again, and every home keeps its number", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  const names = () => chat.rows().locator(".name").allTextContents(), before = await names();
+  await expect(chat.view.getByText(/^\d+ better match(es)? arrived below\.$/)).toBeVisible();
+  const late = Number(/^\d+/.exec((await chat.view.getByText(/better match(es)? arrived below\.$/).textContent())!)![0]);
+  expect(late).toBe(before.length - 3); // ChatGPT showed three: only what came after them is counted
+  await chat.button("Sort again").click();
+  await expect(chat.button("Sort again")).toHaveCount(0);
+  const after = await names(), numbers = await chat.rows().locator(".num").allTextContents();
+  expect(after).not.toEqual(before);
+  expect(numbers).toEqual(after.map((name) => `Home ${before.indexOf(name) + 1}`));
+});
+
+test("the list sorts by price, by size and by what was asked to be near, and ChatGPT is told the order", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  const sort = chat.view.getByRole("combobox", { name: "Sort" }), prices = async () => (await chat.rows().locator(".price").allTextContents()).map((t) => Number(/\$([\d,]+)/.exec(t)![1]!.replace(",", "")));
+  await sort.selectOption("Lowest price");
+  const cheapest = await prices();
+  expect(cheapest).toEqual(cheapest.toSorted((a, b) => a - b));
+  await sort.selectOption("Nearest to Downtown");
+  await expect(chat.rows().first()).toContainText("Red River Lofts");
+  await expect.poll(() => chat.onScreen()).toMatch(/fit\.[^\n]*\n\d+\. Red River Lofts/);
+  await expect(chat.rows().first()).toContainText(/closest to Downtown/);
+});
+
+test("a place given only as an address is drawn on the map, and homes sort by it", async ({ chat }) => {
+  await chat.open("scene=list&full=1&address");
+  await chat.landed();
+  await expect(chat.view.locator(".target")).toContainText("600 Congress Ave");
+  await chat.view.getByRole("combobox", { name: "Sort" }).selectOption("Nearest to 600 Congress Ave, Austin, TX");
+  await expect(chat.rows().first()).toContainText("Red River Lofts");
+});
+
+test("each home says how long the way to work is, and the open one is joined to it on the map", async ({ chat }) => {
+  await chat.open("scene=list&full=1&minutes");
+  await chat.landed();
+  await expect(chat.rows().first()).toContainText(/About \d+ min by bike to work/);
+  await expect(chat.view.locator(".way line")).toBeHidden();
+  await chat.rows().first().getByRole("button").first().click();
+  await expect(chat.view.locator(".way line")).toBeVisible();
+});
+
+test("anything asked can be given up with a tap, and put back", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await chat.view.getByText("What you asked for").click();
+  await chat.button(/^Pets allowed: give it up/).click();
+  await expect(chat.view.getByText("Searched without: pets allowed.")).toBeVisible();
+  await expect.poll(() => chat.onScreen()).toContain("the person gave up: pets allowed.");
+  await chat.button(/^Pets allowed: put it back/).click();
+  await chat.landed();
+  await expect(chat.view.getByText("Searched without: pets allowed.")).toHaveCount(0);
+  await expect(chat.button(/^Pets allowed: give it up/)).toBeVisible();
+});
+
+test("the street map is drawn once its library and its style have come, under the marks of homes and areas", async ({ chat }) => {
+  await chat.page.route("https://tiles.openfreemap.org/styles/**", (route) => route.fulfill({ json: { version: 8, sources: {}, layers: [{ id: "land", type: "background", paint: { "background-color": "#dde" } }] } }));
+  await chat.open("scene=areas");
+  await expect(chat.view.locator(".ground canvas")).toBeVisible();
+  await expect(chat.view.getByText("Streets could not be drawn here.")).toHaveCount(0);
+  const [pin, shade] = [chat.view.locator(".areapin").filter({ hasText: "78704" }), chat.view.locator(".shapes g").nth(1)];
+  await expect.poll(async () => { const p = (await pin.boundingBox())!, s = (await shade.boundingBox())!; return p.x + p.width / 2 > s.x && p.x + p.width / 2 < s.x + s.width && p.y + p.height / 2 > s.y && p.y + p.height / 2 < s.y + s.height; }).toBe(true);
+});
+
+test("areas are drawn on a map, each leads to its homes with everything asked, and back", async ({ chat }) => {
+  await chat.open("scene=areas&rent");
+  await expect(chat.heading("5 areas to look at")).toBeVisible();
+  const areas = chat.view.locator("li.area"), east = areas.filter({ hasText: "78702" });
+  await expect(areas).toHaveCount(3);
+  await expect(chat.view.locator(".areapin")).toHaveCount(5);
+  await expect(east).toContainText(/\$[\d,]+ a month, typical rent/);
+  await expect(east).toContainText("Meets: Walkable");
+  await expect(east).toContainText(/Meets: [\d.]+\smi to Plaza Saltillo Station/);
+  await expect(areas.filter({ hasText: "78704" })).toContainText("Not known: Not marked “near a lake”"); // never said to be so or not so
+  await expect(chat.button(/for sale/)).toHaveCount(0); // they want to rent
+  await chat.button("See homes to rent in 78702").click();
+  await expect(chat.heading(/^\d+ homes? fits?$/)).toBeVisible();
+  await expect(chat.view.getByText(/No listing says anything about: quiet street/)).toBeVisible(); // the wishes came along
+  await expect.poll(() => chat.onScreen()).toMatch(/asked for the homes in 78702[^]*^1\. /m);
+  await chat.button("All 5 areas").click();
+  await expect(chat.heading("5 areas to look at")).toBeVisible();
+  await expect.poll(() => chat.onScreen()).toMatch(/areas on a map in this order: 78702, Austin, TX; 78704/);
+});
+
+test("in full screen an area pressed on the map is brought into sight, with the keyboard too", async ({ chat }) => {
+  await chat.open("scene=areas");
+  await chat.button("Open map").click();
+  await expect(chat.view.locator("li.area")).toHaveCount(5);
+  await chat.view.locator(".areapin").filter({ hasText: "78741" }).focus();
+  await chat.page.keyboard.press("Enter");
+  const row = chat.view.locator("li.area.on");
+  await expect(row).toContainText("78741");
+  await expect(row).toBeInViewport();
+  await expect.poll(() => chat.onScreen()).toContain("They are looking at 78741.");
+  await chat.button("See homes for sale in 78741").click();
+  await expect(chat.button("All 5 areas")).toBeVisible();
+});
+
+test("ChatGPT is told what is on screen by the numbers the person sees", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await expect.poll(() => chat.onScreen()).toMatch(/^2\. 1912 Holly St \(x:2\), \$2,195 a month/m);
+});
+
+test("what no listing says is called not known, never met", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await expect(chat.view.getByText(/No listing says anything about: quiet street/)).toBeVisible();
+  const holly = chat.rows().filter({ hasText: "1912 Holly St" });
+  await expect(holly).toContainText("Fits 5 of 6");
+  await expect(holly).toContainText("Not known: Pets allowed: not mentioned");
+});
+
+test("words from a listing are shown as words, never run", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await chat.button(/^Show \d+ more$/).click();
+  await expect(chat.button("<img src=x onerror=alert(1)>").last()).toBeVisible();
+  await expect(chat.view.locator('img[src="x"]')).toHaveCount(0);
+});
+
+test("a home opens in full screen, says what fits and links to its listing", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await chat.rows().getByRole("button", { name: "Larkspur Flats" }).click();
+  await expect(chat.page.locator("body")).toHaveClass(/full/);
+  await expect(chat.heading("1. Larkspur Flats")).toBeVisible();
+  await expect(chat.heading("What you asked for")).toBeVisible();
+  await chat.view.getByRole("link", { name: "See it on Apartment List" }).click();
+  await expect.poll(async () => (await chat.seen()).links.map((l) => l.url)).toEqual(["https://www.apartmentlist.com/x:1"]);
+  await expect.poll(() => chat.onScreen()).toContain("They are looking at home 1.");
+  await chat.button("All homes").click();
+  await expect(chat.heading(/homes fit$/)).toBeVisible();
+});
+
+test("ticked homes are compared inside the view, and ChatGPT can be asked to pick", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  await chat.view.getByRole("checkbox", { name: "Compare Larkspur Flats" }).check();
+  await chat.view.getByRole("checkbox", { name: "Compare 1912 Holly St" }).check();
+  await chat.button("Compare 2 homes").click();
+  await expect(chat.view.getByRole("columnheader", { name: /Larkspur Flats/ })).toBeVisible();
+  await expect(chat.view.getByRole("row", { name: /^Price/ })).toContainText("$2,195 a month");
+  await chat.button("Ask ChatGPT to pick").click();
+  await expect.poll(async () => (await chat.seen()).messages[0]?.content[0]?.text).toBe("Which would you pick for me, and why: Larkspur Flats and 1912 Holly St?");
+});
+
+test("“More like this” searches again and leaves out the home itself", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  await chat.button("More like this Larkspur Flats").click();
+  await expect(chat.heading(/like Larkspur Flats/)).toBeVisible();
+  await expect(chat.rows().getByRole("button", { name: "Larkspur Flats", exact: true })).toHaveCount(0);
+  await chat.button("All homes").click();
+  await expect(chat.rows().getByRole("button", { name: "Larkspur Flats", exact: true })).toBeVisible();
+});
+
+test("homes like one keep the budget and the wishes, and the ticks made before", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  await chat.view.getByRole("checkbox", { name: "Compare 1912 Holly St" }).check();
+  await chat.button("More like this Medina House").click();
+  await expect(chat.heading(/like Medina House/)).toBeVisible();
+  await chat.view.getByText("What was checked").click();
+  await expect(chat.view.getByText(/up to \$2,400.*pets allowed/i)).toBeVisible();
+  await chat.button("All homes").click();
+  await expect(chat.view.getByRole("checkbox", { name: "Compare 1912 Holly St" })).toBeChecked();
+  await expect.poll(() => chat.onScreen()).not.toContain("homes like Medina House");
+});
+
+test("ChatGPT is told when a home is closed, and the keyboard goes on from that home", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await chat.rows().getByRole("button", { name: "Larkspur Flats" }).focus();
+  await chat.page.keyboard.press("Enter");
+  await expect.poll(() => chat.onScreen()).toContain("They are looking at home 1.");
+  await expect(chat.button("All homes")).toBeFocused();
+  await chat.page.keyboard.press("Enter");
+  await expect.poll(() => chat.onScreen()).not.toContain("They are looking at");
+  await expect(chat.rows().getByRole("button", { name: "Larkspur Flats", exact: true })).toBeFocused();
+});
+
+test("when nothing fits, dropping one wish searches again and ChatGPT hears of it", async ({ chat }) => {
+  await chat.open("scene=none");
+  await expect(chat.heading("No home in Austin fits all of that")).toBeVisible();
+  await chat.button(/^Drop “/).first().click();
+  await expect(chat.view.getByText(/^Searched without: /)).toBeVisible();
+  await expect(chat.rows().first()).toBeVisible();
+  await expect.poll(() => chat.onScreen()).toContain("In the view the person gave up:");
+});
+
+test("two homes side by side, when ChatGPT compares them", async ({ chat }) => {
+  await chat.open("scene=compare");
+  await expect(chat.view.getByRole("row", { name: /^Price/ })).toContainText("$2,395 a month");
+  await expect(chat.heading("The same for both")).toBeVisible();
+  await expect(chat.view.getByRole("cell", { name: "$2,250 a month Lowest" })).toBeVisible();
+  await expect(chat.view.locator("thead .num")).toHaveText(["Home A", "Home B"]); // a number belongs to the list
+});
+
+// ChatGPT on the web opens the view in its side panel at once, which it calls full screen (seen 2026-12-22).
+test("a comparison that opens in ChatGPT's side panel is still side by side, and leads to the map and back to the chat", async ({ chat }) => {
+  await chat.open("scene=compare&full=1");
+  await expect(chat.view.getByRole("row", { name: /^Price/ })).toContainText("$2,395 a month");
+  await expect(chat.view.locator("thead .num")).toHaveText(["Home A", "Home B"]);
+  await chat.button("Larkspur Flats").click();
+  await expect(chat.heading(/Larkspur Flats$/)).toBeVisible();
+  await chat.button("Comparison").click();
+  await chat.button("On the map").click();
+  await expect(chat.rows()).toHaveCount(2);
+});
+
+test("a comparison in the chat stays side by side when it is made larger", async ({ chat }) => {
+  await chat.open("scene=compare");
+  await expect(chat.view.getByRole("row", { name: /^Price/ })).toBeVisible();
+  await chat.page.evaluate(() => (window as unknown as { enlarge: () => void }).enlarge());
+  await expect(chat.view.getByRole("heading", { name: "2 homes side by side" })).toBeVisible();
+  await expect(chat.view.getByRole("row", { name: /^Price/ })).toBeVisible();
+});
+
+test("when no home would fit even with one thing less, each thing can still be given up", async ({ chat }) => {
+  await chat.open("scene=nothing&full=1");
+  await expect(chat.heading("No home in Austin fits all of that")).toBeVisible();
+  await expect(chat.view.getByText("Could not read Rentable. Homes found only there are missing.")).toBeVisible(); // the other site answered, with nothing
+  await expect(chat.view.getByText(/Even with one thing less, none of the homes read so far would fit/)).toBeVisible();
+  await expect(chat.button("Drop “2+ bedrooms”")).toBeVisible();
+  await chat.button("Drop “up to $500”").click();
+  await expect(chat.view.getByText("Searched without: up to $500.")).toBeVisible();
+});
+
+test("a site that could not be read is named", async ({ chat }) => {
+  await chat.open("scene=partial");
+  await expect(chat.view.getByText("Rentable, could not be read")).toBeVisible(); // while the other is still read, and with no tick
+  await expect(chat.view.getByText("Could not read Rentable. Homes found only there are missing.")).toBeVisible();
+});
+
+test("a chat app that hides the view-only part of an answer still gets the homes", async ({ chat }) => {
+  await chat.open("scene=bare");
+  await expect(chat.rows().first()).toContainText("Larkspur Flats");
+});
+
+test("a failed call says so in the view", async ({ chat }) => {
+  await chat.open("scene=error");
+  await expect(chat.view.getByText("No homes to show. Ask ChatGPT to search again.")).toBeVisible();
+});
+
+test("updates that fail end in words, with the homes still there", async ({ chat }) => {
+  await chat.open("scene=broken");
+  await expect(chat.view.getByText("The rest could not be loaded here. Ask ChatGPT to search again for more.")).toBeVisible({ timeout: 30_000 });
+  await expect(chat.rows()).toHaveCount(3);
+});
+
+// Reported of ChatGPT (community.openai.com 1393276): calls the view makes are never passed on.
+test("a view that is never handed an answer says so within a minute", async ({ chat }) => {
+  await chat.page.clock.install();
+  await chat.open("scene=waiting");
+  await expect(chat.view.locator(".bone").first()).toBeVisible();
+  await chat.page.clock.runFor(61_000);
+  await expect(chat.view.getByText("No homes to show. Ask ChatGPT to search again.")).toBeVisible();
+});
+
+test("a chat app that never answers the view's calls says so within about a minute, homes still there", async ({ chat }) => {
+  await chat.page.clock.install();
+  await chat.open("scene=list&deaf");
+  await expect(chat.rows()).toHaveCount(3);
+  await expect.poll(async () => (await chat.seen()).unanswered).toContain("homes_updates"); // the minute starts when it asks
+  await chat.page.clock.runFor(65_000);
+  await expect(chat.view.getByText("The rest could not be loaded here. Ask ChatGPT to search again for more.")).toBeVisible();
+  await expect(chat.rows()).toHaveCount(3);
+});
+
+test("a reloaded view is as the person left it, where the chat app keeps it", async ({ chat }) => {
+  await chat.open("scene=list&full=1&keep");
+  await chat.landed();
+  await chat.view.getByRole("checkbox", { name: "Compare Larkspur Flats" }).check();
+  await expect.poll(() => chat.page.evaluate(() => sessionStorage.getItem("kept"))).toContain('"picked":["x:1"]');
+  await chat.page.reload();
+  await expect(chat.view.getByRole("checkbox", { name: "Compare Larkspur Flats" })).toBeChecked();
+});
+
+test("everything can be reached with the keyboard", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await chat.rows().getByRole("button", { name: "Larkspur Flats" }).focus();
+  await chat.page.keyboard.press("Enter");
+  await expect(chat.heading("1. Larkspur Flats")).toBeVisible();
+  await chat.button("All homes").focus();
+  await chat.page.keyboard.press("Enter");
+  await expect(chat.view.getByRole("checkbox", { name: "Compare Larkspur Flats" })).toBeVisible();
+});
+
+for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1", "areas", "compare", "none"])
+  test(`no accessibility fault and nothing cut off: ${scene}, ${theme}`, async ({ chat }) => {
+    await chat.open(`scene=${scene}&theme=${theme}`);
+    if (scene.startsWith("list")) await chat.landed();
+    else await expect(chat.view.getByRole("heading").first()).toBeVisible();
+    // The view is see-through and lies on the chat's own colour, which axe takes for white. A pin sits where its home is, and
+    // every home and area on the map is in the list too, so pins may touch.
+    await chat.view.locator("body").evaluate((body) => { body.style.background = "var(--bg)"; });
+    const { violations } = await new AxeBuilder({ page: chat.page as never }).include("iframe").exclude(["iframe", ".pin"]).exclude(["iframe", ".areapin"]).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`)).toEqual([]);
+    expect(await chat.view.locator("html").evaluate((html) => html.scrollWidth - html.clientWidth), "wider than the screen").toBeLessThanOrEqual(0);
+  });
