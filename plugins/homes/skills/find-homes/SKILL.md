@@ -17,7 +17,7 @@ So narrow the place first and fetch homes last. A question such as "near a publi
 ## Quick start
 1) Work out whether they want to rent, buy, or see every home there, and where. Ask at most one question before the first search; a missing budget is not a reason to wait.
    - A city or a ZIP code and nothing about its surroundings: go to step 2 with `city` and `state`, or `zip_code`.
-   - Where described by what is there (kinds of school, parks, groceries, stations, hospitals, distance from a named place), or a whole state: call `homes:find_areas` first, with each thing in `places`. Use `detail` for the sort of place ("high", "charter", "elementary", "children") and `min_count` for "several". Then go to step 2 with the returned `zip_codes`, and repeat the same asks in `nearby` so each home's own distance is measured.
+   - Where described by what is there (kinds of school, parks, groceries, stations, hospitals, distance from a named place), by what it is like (cheap, walkable, short commute, low flood risk, mild winters), by a school district, or a whole state: call `homes:find_areas` first. Put each thing that must be close by in `places`, with `detail` for the sort of place ("high", "charter", "elementary", "children"), `min_count` for "several", and `min_students` and `max_students` for a school's size. Put what must be true of the ZIP code as a whole in `facts`, and a district's name in `school_district`. When they give a word and not a number ("low crime", "walkable"), choose a limit and say which one you used. Then go to step 2 with the returned `zip_codes`, and repeat the places in `nearby` so each home's own distance is measured. `nearby` takes no school size, facts or district: those are settled by the ZIP codes.
 2) Call `homes:search_homes` with requirements in `must_have`, preferences in `nice_to_have`, places to be close to in `near` or `nearby`, and anything else in `other_wishes`, in their words.
 3) Choose the homes that fit best and call `homes:show_homes` with their ids and the same requirements. The list appears in the chat, so do not repeat it in text; say what stands out and refer to homes by the `number` returned, which is the number on screen. If nothing fits, call `homes:show_homes` with no `home_ids` and with `search`: the person sees what giving up each requirement would allow.
 4) When they are deciding between two to four homes, call `homes:compare_homes`.
@@ -30,7 +30,8 @@ So narrow the place first and fetch homes last. A question such as "near a publi
 - The person can ask the list on screen for homes like one of them, open a home, and tick homes to compare. What is on screen now, with its numbers, comes back to you as context: use those ids.
 - A price range means a whole building: say the price depends on the unit.
 - Distances are straight lines, not travel times.
-- `homes:find_areas` knows where places are and what kind they are. It does not know a school's size, rating or attendance zone, nor crime, income or flood risk. Say so; do not guess, and do not use it to describe who lives somewhere.
+- What `homes:find_areas` says in `facts` is typical of the whole ZIP code, not measured at one home: a home can be on a flood plain in a ZIP code with little flood risk. Crime is what the police report, and not every place reports it; a ZIP code with no figure is left out, so say that some may be missing.
+- It knows how many students a public school has, but no school's rating or attendance zone, nor household income. Being near a school or in a district's ZIP code does not mean that a home is assigned to it. Say so; do not guess.
 - If `find_areas` returns nothing, drop the least important ask or raise `max_miles`, and tell the person which one you dropped.
 
 ## Fair housing
