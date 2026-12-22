@@ -12,6 +12,7 @@
     "test": "node build.mjs && vitest run",
     "view": "node build.mjs && tsx test/view.mts",
     "review": "tsx review/run.ts",
+    "eval:ci": "tsx evals/places.ts",
     "extensions": "tsx src/extensions.ts",
     "start": "node build.mjs && UV_THREADPOOL_SIZE=128 tsx src/index.ts"
   },
