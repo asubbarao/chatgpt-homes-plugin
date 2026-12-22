@@ -1,18 +1,21 @@
 -- Rentable city page -> homes columns. One row per building, 30 on the first page, so price and beds are
 -- ranges: the plain column is the lowest, the _max column the highest. No bathrooms, sqft or
--- coordinates, and a ZIP code only when the page was asked for one.
+-- coordinates, and a ZIP code only when the page was asked for one. Under a short list the site adds a second, headed
+-- "Apartments near 68117": real homes, but not in that ZIP code nor of that size, so nothing of the question is said of them.
 -- Data: the cards' own markup. The cards also carry phone numbers; they are never landed.
 CREATE OR REPLACE MACRO rentable_homes(p_file) AS TABLE
 WITH pages AS (
-  SELECT fetched_at, city, state, body, nullif(regexp_extract(url, '/zip-codes/(\d{5})', 1), '') AS asked_zip, nullif(regexp_extract(url, '/(\d)-bedroom-', 1), '') AS asked_bedrooms
+  SELECT fetched_at, url, city, state, body, nullif(regexp_extract(url, '/zip-codes/(\d{5})', 1), '') AS asked_zip, nullif(regexp_extract(url, '/(\d)-bedroom-', 1), '') AS asked_bedrooms
   FROM read_parquet(p_file)
 ), cards AS (
-  SELECT * EXCLUDE (piece), split_part(piece, 'class="prop-page-link', 1) AS card  -- the last piece runs on to the end of the page
-  FROM (SELECT * EXCLUDE (body), unnest(string_split(body, 'id="serp-item-property-id-')[2:]) AS piece FROM pages)
+  SELECT * EXCLUDE (piece, n, asked_for), split_part(piece, 'class="prop-page-link', 1) AS card,  -- the last piece runs on to the end of the page
+         n > asked_for AS from_nearby
+  FROM (SELECT * EXCLUDE (body), unnest(string_split(body, 'id="serp-item-property-id-')[2:]) AS piece, generate_subscripts(string_split(body, 'id="serp-item-property-id-')[2:], 1) AS n,
+               len(string_split(string_split_regex(body, '<h2 class="[^"]*search-subheader">\s*[^<]* near ')[1], 'id="serp-item-property-id-')) - 1 AS asked_for FROM pages)
 ), landed AS (  -- step one: everything the card says, with each of its texts, so that a new line on it is kept too
-  SELECT fetched_at, city AS asked_city, state AS asked_state, asked_zip, asked_bedrooms, without_contacts({
-         'listing_id': regexp_extract(card, '^(\d+)', 1),
-         'link': regexp_extract(card, '(?s)<div class="property-name ">\s*<a href="([^"]+)"[^>]*>\s*([^<]*?)\s*</a>', ['path', 'name']),
+  SELECT fetched_at, url, city AS asked_city, state AS asked_state, CASE WHEN NOT from_nearby THEN asked_zip END AS asked_zip, CASE WHEN NOT from_nearby THEN asked_bedrooms END AS asked_bedrooms, without_contacts({
+         'listing_id': regexp_extract(card, '^(\d+)', 1), 'from_nearby': from_nearby,
+         'link': regexp_extract(card, '(?s)<div class="property-name ">\s*(?:<a href="([^"]+)"[^>]*>)?\s*([^<]*?)\s*<', ['path', 'name']),
          'full_address': html_unescape(regexp_extract(card, '(?s)<div class="property-address">\s*([^<]*?)\s*</div>', 1)),
          'rent': regexp_extract(card, '(?s)<div class="rent-range-item">\s*\$([0-9,]+)(?:\s*-\s*\$?([0-9,]+))?', ['low', 'high']),
          'rent_per_room': regexp_matches(card, '(?s)<div class="rent-types">\s*PER'),
@@ -35,7 +38,7 @@ WITH pages AS (
                      from_json(facts->'$.keywords', '["VARCHAR"]') AS keywords FROM landed))
 )
 -- Asked for one number of bedrooms, a card gives only the rents of those: another fact about the building, so a row of its own.
-SELECT concat('rentable:', listing_id, '#' || asked_bedrooms) AS home_id, 'rentable' AS source, concat('https://www.rentable.co', path) AS source_url,
+SELECT concat('rentable:', listing_id, '#' || asked_bedrooms) AS home_id, 'rentable' AS source, CASE WHEN path <> '' THEN concat('https://www.rentable.co', path) ELSE concat(url, '#serp-item-property-id-', listing_id) END AS source_url,
        fetched_at, 'for_rent' AS status, 'building' AS listing_level, CASE WHEN NOT name_is_street THEN name END AS building_name, NULL::VARCHAR AS unit,
        CASE WHEN name_is_street THEN name WHEN no_street THEN NULL WHEN in_asked_city THEN array_to_string(street_part, ' ') ELSE full_address END AS address,
        CASE WHEN in_asked_city THEN asked_city END AS city, nullif(st, '') AS state, asked_zip AS zip_code,
@@ -48,7 +51,7 @@ SELECT concat('rentable:', listing_id, '#' || asked_bedrooms) AS home_id, 'renta
        CASE WHEN NOT per_room THEN TRY_CAST(replace(p.low, ',', '') AS INTEGER) END AS price_usd,
        CASE WHEN NOT per_room THEN coalesce(TRY_CAST(replace(p.high, ',', '') AS INTEGER), price_usd) END AS price_max_usd,
        'rent_monthly' AS price_kind, NULL::BOOLEAN AS price_includes_fees, nullif(photo, '') AS photo_url,
-       nullif(CASE WHEN per_room THEN list_append(keywords, 'Rent quoted per room') ELSE keywords END, []) AS features, facts::VARIANT AS facts
+       nullif(CASE WHEN per_room THEN list_append(keywords, 'Rent quoted per room') ELSE keywords END, []) AS features, (facts->>'$.from_nearby')::BOOLEAN AS from_nearby, facts::VARIANT AS facts
 FROM parsed;
 
 -- The page says "1 - 30 of 766 Results".
