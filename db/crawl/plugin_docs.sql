@@ -2,8 +2,9 @@
 --   duckdb docs.duckdb -c ".read db/crawl/plugin_docs.sql"
 -- A page fetched in the last day is not fetched again, so a rerun only picks up what is new.
 .bail on
-.read db/setup.sql
+.read db/crawl/setup.sql
 .read db/web.sql
+.read db/crawl/web.sql
 
 CREATE TABLE IF NOT EXISTS web_pages (
   fetched_at TIMESTAMPTZ, requested_url VARCHAR, url VARCHAR, status INTEGER, content_type VARCHAR,
@@ -39,7 +40,7 @@ SELECT unnest([page_key(requested_url), page_key(url)]) FROM web_pages WHERE fet
 CREATE OR REPLACE VIEW fetch_due AS
 SELECT d.url, r.status, r.error
 FROM (SELECT array_agg(struct_pack(url := url, r := dispatch(tera_render(
-        'INSERT INTO web_pages BY NAME SELECT now() AS fetched_at, * FROM web_fetch(''{{ url }}'')',
+        'INSERT INTO web_pages BY NAME SELECT now() AS fetched_at, * FROM web_page(''{{ url }}'')',
         json_object('url', replace(url, '''', '''''')), autoescape := false)))) AS receipts FROM due)
 CROSS JOIN UNNEST(receipts) t(x), LATERAL (SELECT x.url, x.r) d(url, r);
 

@@ -320,6 +320,7 @@ export type SearchResult = Omit<Loading, "done" | "first_round"> & {
 export type Update = Omit<Loading, "first_round"> & {
   homes: Home[];    // the ones that are new or changed
   order: string[];  // every home to show now, best first
+  replaced: Record<string, string>; // home on screen to the better listing of the same place that takes its row
   total_matches: number;
 };
 // A short stamp of what a home says, so that a list on screen is only sent what changed.
@@ -381,10 +382,13 @@ export class Homes {
        counts AS (
          SELECT ${count("true")} AS homes_in_area, ${count("fits")} AS total_matches,
            [${musts.map((i) => count(passes(criteria, i))).join(", ")}]::INTEGER[] AS without FROM candidates)
-       SELECT counts.*, (SELECT list(showing ORDER BY ${order}) FROM showing) AS found FROM counts`, [...checked.values, JSON.stringify(shown)]);
+       SELECT counts.*, (SELECT list(showing ORDER BY ${order}) FROM showing) AS found,
+         (SELECT list({'was': c.home_id, 'now': b.home_id}) FROM candidates c JOIN best b USING (place_id) WHERE c.home_id <> b.home_id AND list_contains(?::JSON::VARCHAR[], c.home_id)) AS replaced
+       FROM counts`, [...checked.values, JSON.stringify(shown), JSON.stringify(shown)]);
     const total_matches = Number(totals!.total_matches);
     return {
       homes: ((totals!.found ?? []) as Record<string, any>[]).map((row) => this.toHome(row, criteria)),
+      replaced: Object.fromEntries(((totals!.replaced ?? []) as { was: string; now: string }[]).map(({ was, now }) => [was, now])),
       total_matches,
       homes_in_area: Number(totals!.homes_in_area),
       if_you_drop: total_matches > 0 ? [] : musts
@@ -454,7 +458,7 @@ export class Homes {
     const placed = asked.near !== undefined || (asked.nearby ?? []).length > 0;
     return this.follow(where, asked, async (loading, areas) => {
       heard?.(loading);
-      const { done, first_round, ...rest } = loading, found = await this.rank(areas, asked, limit);
+      const { done, first_round, ...rest } = loading, { replaced: _, ...found } = await this.rank(areas, asked, limit);
       const enough = found.homes.some((h) => !placed || h.latitude !== null) || (first_round && found.homes_in_area > 0) || done;
       return enough ? { ...found, ...rest } : undefined;
     }, signal);
@@ -464,8 +468,8 @@ export class Homes {
   updates(where: Where, asked: Wants, limit: number, marker: number, shown: Record<string, string>, signal?: AbortSignal): Promise<Update> {
     return this.follow(where, asked, async ({ first_round: _, ...loading }, areas) => {
       if (loading.marker <= marker && !loading.done) return undefined;
-      const { homes, total_matches } = await this.rank(areas, asked, limit, Object.keys(shown));
-      return { ...loading, total_matches, order: homes.map((h) => h.home_id), homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
+      const { homes, total_matches, replaced } = await this.rank(areas, asked, limit, Object.keys(shown));
+      return { ...loading, total_matches, replaced, order: homes.map((h) => h.home_id), homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
     }, signal);
   }
 
