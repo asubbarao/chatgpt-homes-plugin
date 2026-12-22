@@ -563,4 +563,8 @@ test("a rent that looks like one bedroom's is kept, says so, and does not meet a
   expect(similar(cheap).wants.must_have).not.toHaveProperty("max_price_usd");
   expect(said["20#2"]).toEqual([null, "met"]);
   expect(said["40#1"]).toEqual([null, "met"]); // a cheap one-bedroom is just cheap
+  // with no ZIP code, what is typical in the city is used: Austin's is well over $1,000
+  await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '50#3' AS home_id, 'rentable' AS source, 'https://r/50' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'building' AS listing_level,
+    '50 Nowhere St' AS address, 'Austin' AS city, 'TX' AS state, 3 AS bedrooms, 609 AS price_usd, 'rent_monthly' AS price_kind`);
+  expect((await load.byIds(["50#3"]))[0]!.price_note).toMatch(/^may be the rent for one bedroom: \$609 for 3 bedrooms, where \$\d{4} is typical/);
 });
