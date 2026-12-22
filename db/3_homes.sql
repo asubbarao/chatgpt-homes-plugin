@@ -226,7 +226,7 @@ UNION SELECT DISTINCT city, state, zip_code FROM records WHERE list_contains(p_i
 CREATE OR REPLACE VIEW lost_addresses AS
 SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked, regexp_replace(address, ',.*', '') AS street, city, state, zip_code
 FROM listings WHERE address IS NOT NULL AND city IS NOT NULL AND latitude IS NULL AND fetched_at > now() - INTERVAL 2 DAYS
-  -- a quotation mark never reaches the Census Bureau (plugin/src/fetch.ts), so its answer is filed without it
+  -- a quotation mark never reaches the Census Bureau (the take route, db/routes/fetch.sql), so its answer is filed without it
   AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL AND placed_by IS DISTINCT FROM 'records');
 
 -- Where each ZIP code's middle is and how far it reaches from there, as a circle of its size would. A small table made when

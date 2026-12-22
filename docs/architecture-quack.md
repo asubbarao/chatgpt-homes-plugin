@@ -32,7 +32,7 @@ Only for MCP, and that is all it should do. Quack API has an unmerged branch, `f
 
 ## What calling DuckDB directly had cost
 
-Before this change DuckDB was a library loaded into the Node process (`@duckdb/node-api`), used in six source files: `homes.ts`, `fetch.ts`, `runner.ts`, `query.ts`, `query-worker.ts`, `extensions.ts`. A server does these things by itself. Without one, each had been built by hand:
+Before these changes DuckDB was a library loaded into the Node process (`@duckdb/node-api`), used in six source files: `homes.ts`, `fetch.ts`, `runner.ts`, `query.ts`, `query-worker.ts`, `extensions.ts`. A server does these things by itself. Without one, each had been built by hand:
 
 | Built by hand | Because | Now |
 |---|---|---|
@@ -41,8 +41,8 @@ Before this change DuckDB was a library loaded into the Node process (`@duckdb/n
 | A timer that interrupts a query, and a second that kills the process if it did not listen | No time limit on a call into a library | `query_timeout_ms`: 504 |
 | Every answer copied to a temporary table and measured | A few rows can be hundreds of megabytes inside Node | `max_response_bytes`: 507 |
 | A protocol of messages between the two processes, with ids and a list of who is waiting | The child process has no address | HTTP |
-| A merged-homes database attached in memory, kept in a map keyed by the open database, dropped by timers | Nobody else could hold what several requests share | *second change* |
-| A chain of promises so that two address lookups do not take the same rows | Two transactions on one library conflict | *second change* |
+| A merged-homes database attached in memory, kept in a map keyed by the open database, dropped by timers | Nobody else could hold what several requests share | The process holds them. `/homes/merge` makes one, `/homes/rank` reads it, and all of them go when the process does |
+| A chain of promises so that two address lookups do not take the same rows | Two transactions on one library conflict | One statement (`POST /fetch/take`) takes the rows and marks them. Node still sends the few routes that write to the same table one after the other |
 
 ## Which route answers which tool
 
@@ -53,7 +53,20 @@ Before this change DuckDB was a library loaded into the Node process (`@duckdb/n
 | `show_areas` | `GET /map/tags`, `POST /map/areas` |
 | `show_homes`, `compare_homes`, `search_homes` (what is outside the door) | `POST /map/walks` |
 | `map_places` (the view's map) | `POST /map/places` |
-| `find_areas`, `search_homes`, `get_home`, `homes_updates` | *second change* |
+| `find_areas` | `POST /places/areas` |
+| `search_homes`, `homes_updates`: what the place is | `POST /places/named`, `/areas`, `/zips`, `/extent`, `/address` |
+| the same: what to read, and what was read | `POST /fetch/first_pages`, `/ask`, `/claim`, `/page`, `/land`, `/end`, `/state`, `/coverage` |
+| the same: which homes, in which order | `POST /homes/stamp`, `/merge`, `/nearest`, `/rank` |
+| `get_home`, `show_homes`, `compare_homes` | `POST /homes/by_id` |
+
+## How a search goes
+
+1. Node asks which ZIP codes the place is, and which pages answer the question. Both are SELECTs over the map and the list of sites.
+2. `/fetch/ask` writes those pages down as tasks and leaves out what is running or still fresh. `/fetch/claim` hands them out up to what each site may have open.
+3. Each task is one request to `/fetch/page`, which reads the page with `curl` and lands its homes. Forty pages are forty requests under way, each on a worker of the database. Node waits for all of them and holds none of what they read.
+4. At a landing `/homes/merge` makes one table of the homes in those ZIP codes, shared by everybody who looks there, and `/homes/rank` answers the question from it.
+
+What a home must have goes to `/homes/rank` as typed rows (`{"what":"max_price","most":2000}`) and is judged by one macro, `home_meets` in `db/7_criteria.sql`. Before, Node wrote that part of the SQL as text for every question.
 
 ## SQL that ChatGPT writes
 
@@ -67,4 +80,6 @@ Before this change DuckDB was a library loaded into the Node process (`@duckdb/n
 
 `npm start` starts Node, which starts the Quack API processes (`plugin/src/quack.ts`), each on a free port of `127.0.0.1` with a key made for that start. A process ends when Node does, and one that ends by itself is started at the next request. On Modal it is the same, in **one container**: the list on a screen must ask the server that is reading for it, and a second container would add a network hop and a second cold start for nothing. The routes are the boundary, so moving the database to a container of its own later changes an address and nothing else.
 
-Found on the way, and kept here because it is easy to write: `quackapi_serve(threads := 2)` ended the process in 12 of 60 starts ("Resource deadlock avoided"), because it changes the number of threads from one of them. `SET threads = 2` before serving did not, in 120 starts.
+Found on the way, and kept here because it is easy to write: `quackapi_serve(threads := 2)` ended the process in 12 of 60 starts ("Resource deadlock avoided"), because it changes the number of threads from one of them. `SET threads = 2` before serving did not, in 120 starts. The fix is [quackapi 75](https://github.com/asubbarao/quackapi/pull/75); until it is released the plugin sets the number first.
+
+Two things to know when writing a route: a variable (`SET VARIABLE`) is seen only by the connection that set it, so a route must read a table instead; and a statement a route cannot hold (`CREATE TABLE`, `COPY`, a transaction) goes through `quackapi_selfdispatch`, whose failure must be passed on (`answered` in `db/routes/plugin.sql`).

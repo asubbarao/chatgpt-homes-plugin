@@ -1,5 +1,6 @@
 // The homes' Quack API process as the tests use it (test/serve.sql): the plugin's own tables, macros and routes on an empty database,
 // and one route more that runs the SQL a test makes its homes with. The plugin itself has no such route.
+import { spawnSync } from "node:child_process";
 import { onTestFinished } from "vitest";
 import { fileURLToPath } from "node:url";
 import { Homes as Served } from "../src/homes.js";
@@ -19,9 +20,12 @@ export class Data extends Quack {
   };
 }
 
+// Whether pages of Apartment List, FSBO.com, Xome and Coldwell Banker can be read here: they are read with the webbed extension.
+export const webbed = spawnSync(process.env.DUCKDB ?? "duckdb", ["-no-agent", "-c", "LOAD webbed"], { stdio: "ignore" }).status === 0;
+
 // Ends with the test that opened it, or with the file if it was opened for all of them.
 export async function database(realMap = false): Promise<Data> {
-  const data = new Data("plugin/test/serve.sql", { root: fileURLToPath(new URL("../..", import.meta.url)), env: { REAL_MAP: realMap ? "yes" : "no" } });
+  const data = new Data(`plugin/test/${webbed ? "with" : "without"}_webbed.sql`, { root: fileURLToPath(new URL("../..", import.meta.url)), env: { REAL_MAP: realMap ? "yes" : "no" } });
   try { onTestFinished(() => data.close()); } catch { /* not inside a test */ }
   await data.start();
   return data;
