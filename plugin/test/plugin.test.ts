@@ -519,3 +519,14 @@ test("a phone number or an email after a line break is taken out, and the facts 
   const [row] = await homes.query<{ facts: string }>(`SELECT without_contacts('{"description":"Call\\n512-555-0188 or\\nsam@example.com today","beds":2}'::JSON)::VARCHAR AS facts`);
   expect(JSON.parse(row!.facts)).toEqual({ description: "Call\n or\n today", beds: 2 });
 });
+
+test("a home is measured to a school of the size asked for, not to the nearest school of any size", async () => {
+  const load = new Homes(await database());
+  await load.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(latitude) AS y, 'school' AS kind, name, 'public, high' AS detail, latitude, -97.0 AS longitude, students
+    FROM (VALUES ('Small High', 30.001, 200), ('Big High', 30.01, 1100)) t(name, latitude, students)`);
+  await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:1' AS home_id, 's' AS source, 'https://s' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level,
+    '1 Size St' AS address, 'Sizeville' AS city, 'TX' AS state, '00004' AS zip_code, 30.0 AS latitude, -97.0 AS longitude, 1500 AS price_usd, 'rent_monthly' AS price_kind`);
+  const ask = (school: object) => load.search({ city: "Sizeville", state: "TX", looking_to: "rent" }, { nearby: [{ kind: "school", max_miles: 2, ...school }] }, 5).then((found) => found.homes[0]!.criteria[0]);
+  expect(await ask({})).toMatchObject({ result: "met", detail: "Small High, 0.07 mi" });
+  expect(await ask({ min_students: 800, max_students: 1200 })).toMatchObject({ ask: expect.stringContaining("800 to 1200 students"), result: "met", detail: "Big High, 0.69 mi" });
+});

@@ -116,20 +116,21 @@ FROM records WHERE state = upper(p_state) AND CASE WHEN p_zip IS NULL THEN city_
   AND address_key NOT IN (SELECT address_key FROM listed) AND address_key NOT IN (SELECT record_key FROM listed WHERE record_key IS NOT NULL);
 
 -- The same with the nearest place for each of p_asks, within five miles, measured against the static layer. An ask is a kind
--- and, or NULL, words the place's detail and name must contain, as in db/6_areas.sql; `ask` in the answer is its number.
+-- and, or NULL, words the place's detail and name must contain and a school's fewest and most students, as in db/6_areas.sql; `ask` in the answer is its number.
 -- map_known false: the home has no location, so nothing is claimed about what is near it. p_ids: only these homes, or
 -- NULL for all. Joined by tile and never by state: the nearest school may be across the state line.
 CREATE OR REPLACE MACRO homes_near(p_city, p_state, p_zip, p_asks, p_ids) AS TABLE
 WITH area AS MATERIALIZED (
   SELECT *, map_square(latitude, longitude) AS square FROM homes_in(p_city, p_state, p_zip) WHERE p_ids IS NULL OR list_contains(p_ids, home_id)
-), asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, ask::INTEGER AS ask FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS ask)
+), asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS ask)
 ), squares AS (  -- homes within about 100 metres of each other share the search for the nearest place
   SELECT square, avg(latitude) AS lat, avg(longitude) AS lon FROM area
   WHERE len(p_asks) > 0 AND latitude IS NOT NULL GROUP BY square
 ), nearest AS (
   SELECT square, a.ask, t.kind, arg_min({'name': t.name, 'lat': t.latitude, 'lon': t.longitude}, miles_between(lat, lon, t.latitude, t.longitude)) AS spot, min(miles_between(lat, lon, t.latitude, t.longitude)) AS miles
   FROM (SELECT square, lat, lon, tile_x(lon) + dx AS x, tile_y(lat) + dy AS y FROM squares, around) s JOIN static_points t USING (x, y) JOIN asks a ON a.kind = t.kind
-  WHERE (a.detail IS NULL OR contains(lower(t.detail), a.detail)) AND (a.name IS NULL OR contains(lower(t.name), a.name)) GROUP BY square, a.ask, t.kind HAVING miles <= 5
+  WHERE (a.detail IS NULL OR contains(lower(t.detail), a.detail)) AND (a.name IS NULL OR contains(lower(t.name), a.name))
+    AND (a.min_students IS NULL OR t.students >= a.min_students) AND (a.max_students IS NULL OR t.students BETWEEN 1 AND a.max_students) GROUP BY square, a.ask, t.kind HAVING miles <= 5
 ), nearby AS (SELECT square, list({'ask': ask, 'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind, ask) AS spots FROM nearest GROUP BY square)
 SELECT area.* EXCLUDE (square),  -- the distance is each home's own, not its square's: "within half a mile" is held to
        coalesce(list_transform(spots, lambda s: {'ask': s.ask, 'kind': s.kind, 'name': s.name, 'miles': round(miles_between(latitude, longitude, s.lat, s.lon), 2)}), []) AS nearby,
