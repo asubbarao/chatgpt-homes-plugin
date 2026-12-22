@@ -133,6 +133,22 @@ test("a search answers at the first landing that brings homes, and says what is 
   expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: [{ home_id: "z:1" }], still_loading: ["home records for 1 ZIP code", "Rentable (1 page)"] });
 });
 
+test("homes in new ZIP codes that land while the first answer is made do not hold it back", async () => {
+  const { homes, lists, started } = await city(), query = homes.query;
+  await lists("z:1", 1000);
+  let answers = 0;
+  homes.query = (async (sql: string, values?: never[]) => {
+    if (sql.startsWith("WITH candidates")) { // a page of another ZIP code lands each time
+      const zip_code = `0001${++answers}`;
+      await query(`INSERT INTO listings BY NAME SELECT * REPLACE ('z:' || ? AS home_id, ? AS zip_code) FROM listings WHERE home_id = 'z:1'`, [zip_code, zip_code]);
+    }
+    return query(sql, values);
+  }) as typeof query;
+  expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: [{ home_id: "z:1" }] });
+  expect(answers).toBe(1);
+  await started(4); // both sites, and the records of both ZIP codes: the late one's were asked for as well
+});
+
 test("a search that finds nothing answers when all of its tasks have ended", async () => {
   const { homes, started, running, end } = await city();
   const answer = homes.search(RENT, {}, 10);

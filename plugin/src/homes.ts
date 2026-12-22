@@ -631,10 +631,11 @@ export class Homes {
       try {
         const records = async () => (where.looking_to === "any" ? 0 : this.askRecords(areas, planned));
         await records();
-        const answer = await enough(await this.look(place, planned, city!.addresses), areas);
+        const loading = await this.look(place, planned, city!.addresses), answer = await enough(loading, areas);
         // A listing that landed since the records were asked for is in the answer: its ZIP code's records are asked for before
-        // it leaves, and the answer is made again so that it says they are loading.
-        if (answer !== undefined) { if (await records()) continue; return answer; }
+        // it leaves. An answer that says something is loading leaves as it is: made again each time, it would wait until a whole
+        // city had landed. Only one that says all is here is made again, to say that records are loading.
+        if (answer !== undefined) { if (await records() && loading.done) continue; return answer; }
         await landing.heard;
       } finally { landing.stop(); }
     }
