@@ -164,8 +164,8 @@ export class HomesMap {
       if (key.startsWith("ring")) { node.style.setProperty("--r", `${Math.round(y - at({ ...spot, latitude: spot.latitude + Number(node.dataset.miles) / DEGREE }).y)}px`); continue; }
       node.style.visibility = out ? "hidden" : "";
       if (out) continue;
-      // Two places on top of each other cannot be read: the first stays.
-      if (place && !free(x - 7, y - 7, x + 7, y + 7, false)) { node.style.visibility = "hidden"; continue; }
+      // Two places on top of each other cannot be read: the first stays. One that is told beside the map always shows.
+      if (place && !key.startsWith("place step") && !free(x - 7, y - 7, x + 7, y + 7, false)) { node.style.visibility = "hidden"; continue; }
       if (name) {
         const right = x + 14 + name.textContent!.length * 6.6, fits = free(x + 10, y - 9, right, y + 9);
         name.hidden = !fits;
