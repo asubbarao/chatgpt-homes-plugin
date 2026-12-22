@@ -89,11 +89,11 @@ const pause = (ms: number) => new Promise((resume) => setTimeout(resume, ms));
 async function fillIn(to: Listing, search: Search, wants: Asked) {
   let marker = search.marker ?? 0;
   to.done = false;
-  for (let failures = 0; alive && !to.done && (to === main || to === like);) {
+  for (let failures = 0, heard = false; alive && !to.done && (to === main || to === like);) {
     try {
       const { data, extra } = await call<Update>("homes_updates", { ...wants, limit: Math.min(25, Math.max(LIMIT, to.ids.length)), search: { ...search, marker }, shown: Object.fromEntries(to.ids.map((id) => [id, to.versions.get(id) ?? ""])) });
       if (!alive) return;
-      failures = 0;
+      failures = 0; heard = true;
       marker = data.marker;
       hold(to, data.homes, extra.versions);
       swap(to, data.replaced);
@@ -101,8 +101,10 @@ async function fillIn(to: Listing, search: Search, wants: Asked) {
       openAgain();
       progress(to, data, data.done);
       draw();
-    } catch {
-      if (++failures >= TRIES) { Object.assign(to, { done: true, broken: true, loading: [] }); draw(); return; }
+    } catch (error) {
+      // Some chat apps never answer a view's calls. When not one was answered, more tries only keep the person waiting.
+      const deaf = !heard && (error as { code?: unknown }).code === "REQUEST_TIMEOUT";
+      if (deaf || ++failures >= TRIES) { Object.assign(to, { done: true, broken: true, loading: [] }); draw(); return; }
       await pause(1000 * 3 ** failures);
     }
   }
