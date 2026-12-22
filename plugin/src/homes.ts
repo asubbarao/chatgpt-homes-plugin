@@ -25,6 +25,9 @@ const FEATURES = {
   ev_charging: "\\bev\\b|electric (vehicle|car)",
   yard: "\\byard|backyard",
 } as const;
+// What was asked cannot be searched as it stands: an ordinary answer to the person, not a fault of the server.
+export class NoPlace extends Error {}
+
 // The kinds of place in the static layer (db/static) a home can be asked to be near.
 const KINDS = ["school", "college", "grocery", "small_grocery", "pharmacy", "hospital", "library", "park", "nature_reserve", "playground", "dog_park",
   "train_station", "bus_stop", "ferry_terminal", "airport"] as const;
@@ -60,6 +63,8 @@ export const wantsShape = {
     kind: z.enum(KINDS),
     detail: z.string().optional().describe("As in find_areas: a word its description must contain, e.g. 'high', 'public', 'elementary'."),
     name: z.string().optional().describe("Words its name must contain, e.g. 'whole foods'."),
+    min_students: z.number().int().min(1).optional().describe("Schools only, as in find_areas: pass the same numbers here, so that the distance is to a school of that size."),
+    max_students: z.number().int().min(1).optional(),
     max_miles: z.number().positive().max(5).default(1),
   })).optional().describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance. school is where a school is, not which one a home is assigned to; having no bus_stop on file is weaker evidence than having one."),
   other_wishes: z.array(z.string()).max(10).optional().describe("Anything else they asked for that no other field covers, in their words, e.g. 'quiet street'. Reported as not_known, so nothing they asked for is lost."),
@@ -191,8 +196,9 @@ export function filtersFor(where: Where, { must_have: must }: Wants): Filters {
 const MILES = "miles_between(latitude, longitude, ?::DOUBLE, ?::DOUBLE)";
 
 // "public high school", and the asks as db/3_homes.sql numbers them.
-const called = ({ kind, detail, name }: { kind: string; detail?: string; name?: string }) => [name, detail, kind.replaceAll("_", " ")].filter(Boolean).join(" ");
-const nearbyAsks = (asked: Wants) => (asked.nearby ?? []).map(({ kind, detail, name }) => ({ kind: kind as string, detail: detail ?? null, name: name ?? null }));
+const called = ({ kind, detail, name, min_students: min, max_students: max }: { kind: string; detail?: string; name?: string; min_students?: number; max_students?: number }) =>
+  [name, detail, kind.replaceAll("_", " "), min && max ? `of ${min} to ${max} students` : min ? `of ${min}+ students` : max ? `of up to ${max} students` : ""].filter(Boolean).join(" ");
+const nearbyAsks = (asked: Wants) => (asked.nearby ?? []).map(({ kind, detail, name, min_students, max_students }) => ({ kind: kind as string, detail: detail ?? null, name: name ?? null, min_students: min_students ?? null, max_students: max_students ?? null }));
 
 function criteriaFor(asked: Wants): Criterion[] {
   const near = asked.near;
@@ -336,7 +342,7 @@ export type Update = Omit<Loading, "first_round"> & {
 // A short stamp of what a home says, so that a list on screen is only sent what changed.
 export const versionOf = (h: Home) => createHash("md5").update(JSON.stringify(h)).digest("base64url").slice(0, 8);
 
-const HOMES_NEAR = "homes_near(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR)[], ?::JSON::VARCHAR[])";
+const HOMES_NEAR = "homes_near(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[], ?::JSON::VARCHAR[])";
 
 export class Homes {
   // Without a runner, only the homes already in the file are searched.
@@ -364,7 +370,7 @@ export class Homes {
   // city the person named with their ZIP code stands.
   private async areas(where: Where): Promise<Area[]> {
     const { looking_to } = where, city = where.city ?? "", zip_codes = where.zip_codes?.length ? where.zip_codes : where.zip_code && !city ? [where.zip_code] : [];
-    if (!zip_codes.length && !city.trim()) throw new Error("Name a city or a ZIP code: a state alone is too wide to search for homes. find_areas narrows a state to ZIP codes.");
+    if (!zip_codes.length && !city.trim()) throw new NoPlace("Name a city or a ZIP code: a state alone is too wide to search for homes. find_areas narrows a state to ZIP codes.");
     if (!zip_codes.length) return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
     const known = new Map((await this.query<{ zip_code: string; city: string; state: string }>("FROM zip_places(?::JSON::VARCHAR[])", [JSON.stringify(zip_codes)])).map((z) => [z.zip_code, z]));
     return [...new Set(zip_codes)].map((zip_code) => ({ city: known.get(zip_code)?.city ?? city, state: known.get(zip_code)?.state ?? where.state, zip_code, looking_to }));
@@ -502,7 +508,7 @@ export class Homes {
   // The homes asked for, in the order asked. An id we do not hold is simply absent.
   async byIds(ids: string[], asked: Wants = {}): Promise<Home[]> {
     const criteria = criteriaFor(asked), wanted = JSON.stringify(ids), mine = nearbyAsks(asked);
-    const asks = [...mine, ...KINDS.filter((kind) => !mine.some((a) => a.kind === kind && !a.detail && !a.name)).map((kind) => ({ kind, detail: null, name: null }))];
+    const asks = [...mine, ...KINDS.filter((kind) => !mine.some((a) => a.kind === kind && !a.detail && !a.name && !a.min_students && !a.max_students)).map((kind) => ({ kind, detail: null, name: null, min_students: null, max_students: null }))];
     const areas = await this.query<{ city: string; state: string; zip_code: string | null }>("FROM areas_of(?::JSON::VARCHAR[])", [wanted]);
     const found = new Map((await Promise.all(areas.map(async (a) => {
       const checked = checkedHomes(criteria, asked, HOMES_NEAR, [a.city, a.state, a.zip_code, JSON.stringify(asks), wanted]);
