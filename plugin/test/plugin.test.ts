@@ -1,14 +1,16 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Homes, type Home, type SearchResult, type Wants, without } from "../src/homes.js";
+import { Homes, type Home, type SearchResult, type Wants, wantsShape, without } from "../src/homes.js";
 import { boxOf } from "../src/places.js";
 import { refusedUntil, zip } from "../src/fetch.js";
 import { withConnection } from "../src/runner.js";
 import * as words from "../src/words.js";
 import { createServer } from "../src/server.js";
+import { similar } from "../web/like.js";
 import { database } from "./database.js";
 
 // Made-up homes in a made-up city. No listing-site data belongs in this repo.
@@ -173,6 +175,8 @@ test("every tool declares all three hints, and only show and compare draw the wi
   expect(forModel.map((t) => t.name).sort()).toEqual(["compare_homes", "find_areas", "get_home", "search_homes", "show_homes"]);
   expect(forModel.filter((t) => ui(t)?.resourceUri).map((t) => t.name).sort()).toEqual(["compare_homes", "show_homes"]);
   expect(ui(tools.find((t) => t.name === "homes_updates")!)?.visibility).toEqual(["app"]);
+  // Every tool that can end in a request to a listing site says so.
+  expect(tools.filter((t) => t.annotations?.openWorldHint).map((t) => t.name).sort()).toEqual(["homes_updates", "search_homes", "show_homes"]);
   expect(tools.filter((t) => !forModel.includes(t)).map((t) => t.name).sort()).toEqual(["home_details", "homes_updates", "map_places"]);
   const uri = ui(tools.find((t) => t.name === "show_homes")!)!.resourceUri!, { contents } = await client.readResource({ uri });
   expect(contents[0]!.mimeType).toBe("text/html;profile=mcp-app");
@@ -180,6 +184,19 @@ test("every tool declares all three hints, and only show and compare draw the wi
   expect(uri).toMatch(/^ui:\/\/homes\/[0-9a-f]{12}\.html$/);
   const { contents: [old] } = await client.readResource({ uri: "ui://homes/v2.html" });
   expect(old).toEqual({ ...contents[0], uri: "ui://homes/v2.html" });
+});
+
+test("more like this only asks for what a search can be asked", () => {
+  const h = { status: "for_sale", city: "Testville", state: "TX", bedrooms: 0, bedrooms_max: null, price_usd: 100000, price_max_usd: null, property_type: "manufactured", latitude: null, longitude: null } as Home;
+  for (const property_type of ["manufactured", "other", "condo", null]) z.object(wantsShape).strict().parse(similar({ ...h, property_type }).wants);
+  expect(similar(h)).toEqual({ search: { city: "Testville", state: "TX", looking_to: "buy" }, wants: { must_have: { min_bedrooms: 0, max_bedrooms: 0, min_price_usd: 80000, max_price_usd: 120000 } } });
+  expect(similar({ ...h, property_type: "condo" }).wants.must_have).toMatchObject({ property_types: ["condo"] });
+});
+
+test("only the place the person named is measured, not a wish that starts the same way", () => {
+  const h = { miles_away: 1.5 } as Home, c = (ask: string, result: "met" | "not_known") => ({ ask, result, detail: null, must_have: true });
+  expect(words.away(c("within 4 mi of Downtown", "met"), h)).toBe("1.5\u00a0mi");
+  expect([words.away(c("within walking distance of cafes", "not_known"), h), words.away(c("within 1 mi of a lake", "not_known"), h)]).toEqual([null, null]);
 });
 
 test("a row counts plain matches and spells out what is missed, not known or measured, in that order", () => {
