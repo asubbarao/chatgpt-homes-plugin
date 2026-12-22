@@ -56,7 +56,7 @@ test("anything but one SELECT is refused, and so is every file and setting outsi
     "INSTALL httpfs", "PRAGMA database_list", "SELEC 1", "SELECT 1) UNION ALL (SELECT 2", `SELECT * FROM read_csv('${outside}')`, "SELECT * FROM read_text('/etc/passwd')", "SELECT * FROM glob('/etc/*')",
     "SELECT * FROM read_parquet('https://example.com/x.parquet')", "SELECT * FROM '/etc/hostname'",
     // A SELECT can call what acts: these run any SQL, end the server, or hide either in a text.
-    "SELECT quackapi_selfdispatch('CREATE TABLE t AS SELECT 1')", "SELECT * FROM QuackAPI_stop()", "SELECT 'a'.quackapi_selfdispatch()", "SELECT * FROM query('SELECT 1')", "SELECT (SELECT max(url) FROM quackapi_servers())", "SELECT getenv('QUACK_KEY')"])
+    "SELECT quackapi_selfdispatch('CREATE TABLE t AS SELECT 1')", "SELECT * FROM QuackAPI_stop()", "SELECT 'a'.quackapi_selfdispatch()", "SELECT * FROM query('SELECT 1')", "SELECT * FROM json_execute_serialized_sql(json_serialize_sql('SELECT * FROM quackapi_servers()'))", "SELECT (SELECT max(url) FROM quackapi_servers())", "SELECT getenv('QUACK_KEY')"])
     await expect(places.ask(sql), sql).rejects.toBeInstanceOf(BadQuery);
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]); // and the map is as it was
 });
