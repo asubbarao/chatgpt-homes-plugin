@@ -426,9 +426,12 @@ export class Homes {
     for (;;) {
       const landing = this.runner.next(planned.mine, signal); // listens before looking, so nothing lands unheard in between
       try {
-        if (where.looking_to !== "any") for (const area of areas) await this.askRecords(area, planned);
+        const records = async () => { let asked = 0; if (where.looking_to !== "any") for (const area of areas) asked += await this.askRecords(area, planned); return asked; };
+        await records();
         const answer = await enough(await this.look(place, planned, city!.addresses), areas);
-        if (answer !== undefined) return answer;
+        // A listing that landed since the records were asked for is in the answer: its ZIP code's records are asked for before
+        // it leaves, and the answer is made again so that it says they are loading.
+        if (answer !== undefined) { if (await records()) continue; return answer; }
         await landing.heard;
       } finally { landing.stop(); }
     }
@@ -442,6 +445,7 @@ export class Homes {
     zips.push(...found.map((row) => row.zip_code));
     for (const { task } of tasks) named.add(task);
     await this.runner!.ask(tasks);
+    return tasks.length;
   }
 
   // Answers as soon as there is a home that fits, and one we can place if they asked what is near it; or when every site
