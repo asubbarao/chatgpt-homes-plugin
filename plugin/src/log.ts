@@ -5,7 +5,7 @@ import type { JSONRPCMessage, McpServer, RequestId, Transport } from "@modelcont
 
 export type Event = Record<string, string | number | boolean | string[] | null | undefined>;
 type Severity = "INFO" | "WARN" | "ERROR";
-const VERSION = process.env.SERVICE_VERSION || "dev";
+export const VERSION = process.env.SERVICE_VERSION || "dev";
 
 export function log(event_name: string, fields: Event, severity_text: Severity = "INFO") {
   console.log(JSON.stringify({ timestamp: new Date().toISOString(), severity_text, event_name, "service.version": VERSION, ...fields }));

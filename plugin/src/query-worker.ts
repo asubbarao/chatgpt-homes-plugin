@@ -3,9 +3,11 @@
 import { BadQuery, Engine } from "./query.js";
 import { message } from "./runner.js";
 
+// process.exit waits for DuckDB, which may be minutes into a question: this does not.
+const end = () => process.kill(process.pid, "SIGKILL");
 const [ask, folder, root] = process.argv.slice(2), most = Number(process.env.PLACES_PROCESS_MB) * 1e6;
 // DuckDB works on other threads, so this keeps running while a question does.
-setInterval(() => { if (process.memoryUsage.rss() > most) process.exit(137); }, 25).unref();
+setInterval(() => { if (process.memoryUsage.rss() > most) end(); }, 25).unref();
 
 try {
   const engine = await Engine.open(ask, folder, root);
@@ -13,7 +15,7 @@ try {
     engine.ask(sql).then((answer) => process.send!({ id, answer }),
       (error: unknown) => process.send!(error instanceof BadQuery ? { id, bad: error.message } : { id, error: message(error) }));
   });
-  process.on("disconnect", () => process.exit(0)); // the server has gone
+  process.on("disconnect", end); // the server has gone
   process.send!({ ready: engine.dictionary });
 } catch (error) {
   process.send!({ failed: message(error) });

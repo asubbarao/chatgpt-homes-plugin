@@ -30,7 +30,7 @@ jobs:
         run: |
           npm run extensions
           npm start > server.log 2>&1 &
-          curl -sS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/health || { cat server.log; exit 1; }
+          curl -sSf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/health || { cat server.log; exit 1; }
           MCP_URL=http://127.0.0.1:3000/mcp npx vitest run test/contract.test.ts || { cat server.log; exit 1; }
       - run: npm run eval:ci
       - id: modal
@@ -87,7 +87,7 @@ jobs:
       - name: Check that what is live is this commit, and works
         working-directory: plugin
         run: |
-          timeout 180 bash -c 'until [ "$(curl -sf "https://$PUBLIC_HOST/health" | jq -r ".[\"service.version\"]")" = "${GITHUB_SHA::7}" ]; do sleep 5; done' ||
+          timeout 180 bash -c 'until [ "$(curl -sf "https://$PUBLIC_HOST/health" | jq -r ".version")" = "${GITHUB_SHA::7}" ]; do sleep 5; done' ||
             { echo "::error::/health does not name this commit"; exit 1; }
           MCP_URL=https://$PUBLIC_HOST/mcp npx vitest run test/contract.test.ts
       - name: Put the version before back

@@ -130,7 +130,7 @@ test("quotes in what people type are data, not SQL", async () => {
 test("show and compare keep the order asked, and unknown ids are an error", async () => {
   const shown = await call("compare_homes", { home_ids: ["a:3", "a:1"], must_have: { min_bedrooms: 2 } });
   expect(shown.structuredContent).toMatchObject({ view: "compare", homes: [{ home_id: "a:3" }, { home_id: "a:1" }] });
-  expect((await call("show_homes", { home_ids: ["nope"] })).isError).toBe(true);
+  expect((await call("show_homes", { home_ids: ["nope"], search: { city: "Testville", state: "TX", looking_to: "rent", marker: 0 } })).isError).toBe(true);
   expect((await call("get_home", { home_id: "nope" })).isError).toBe(true);
 });
 
@@ -159,7 +159,9 @@ test("a search that found nothing is shown as what giving up each requirement wo
   expect(shown.structuredContent).toEqual({ view: "list", homes: [] });
   expect(shown._meta).toMatchObject({ if_you_drop: [{ ask: "up to $1,000", homes: 5, wants: { must_have: { min_bedrooms: 1 } } }] });
   expect((shown._meta as any).if_you_drop[0].wants.must_have).not.toHaveProperty("max_price_usd");
-  expect((await call("show_homes", {})).isError).toBe(true);
+  expect((await call("show_homes", { home_ids: ["a:1"] })).isError).toBe(true); // without the search the list would stop at these
+  const none = await call("search_homes", { city: "Nowhere", state: "TX", looking_to: "rent", must_have: { max_price_usd: 900 } });
+  expect(JSON.stringify(none.content)).not.toMatch(/give up/); // a city nobody knows is another matter
 });
 
 test("the map in the view is given the places inside its edges, and starts where the search looks", async () => {
