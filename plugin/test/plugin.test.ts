@@ -485,6 +485,9 @@ test("a search of several ZIP codes holds only their homes, each still measured 
   expect(ids(await search({ zip_code: "00002" })).sort()).toEqual(["a:4", "b:5"]);
   const { structuredContent } = await call("find_areas", { state: "RI", city: "Newport" });
   expect((structuredContent as { areas: { zip_code: string }[] }).areas.map((a) => a.zip_code)).toContain("02840");
+  // the Census Bureau records no home value above $2,000,001: asked for more, the places at that top are the answer
+  const dear = (await call("find_areas", { state: "CA", facts: [{ fact: "home_value_usd", min: 2_500_000 }] })).structuredContent as { zip_codes_fitting: number };
+  expect(dear.zip_codes_fitting).toBeGreaterThan(10);
 });
 
 test("an apartment does not take the size of its whole building from the record at its street address", async () => {
@@ -540,6 +543,8 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
     (SELECT list(DISTINCT leaves_out) FROM site_pages('Austin', 'TX', 'rent', 1, site_filters(NULL, NULL, NULL, 3, NULL, NULL)) WHERE source = 'rentable') AS warning`))
     .toEqual([{ lists: 3, warning: ["homes with 5 or more bedrooms"] }]);
   expect(Object.values((await load.query("SELECT on_street(street_key('350 5th Avenue'), street_key('5th Avenue')) AS a, on_street(street_key('12 E 5th Ave'), street_key('Fifth Ave')) AS b, on_street(street_key('350 6th Avenue'), street_key('5th Avenue')) AS c"))[0]!)).toEqual([true, true, false]);
+  expect(Object.values((await load.query("SELECT street_key('13021 N Highway 183 #205') AS a, street_key('13021 N Highway 95 #205') AS b, on_street(street_key('13021 N Highway 183 #205'), street_key('Highway 183')) AS c"))[0]!))
+    .toEqual(["13021 183 hwy n 205", "13021 95 hwy n 205", true]);
   expect(await ask({ features: ["pets_allowed"] })).toEqual(["1400 Elm St"]);
   await expect(load.search({ state: "TX", looking_to: "rent" }, {}, 10)).rejects.toThrow("Name a city or a ZIP code");
   expect(await load.query(`SELECT street_key('34 14th St') <> street_key('341 4th St') AS apart, street_key('120 Broadway') <> street_key('120 Broad') AS two`)).toEqual([{ apart: true, two: true }]);
