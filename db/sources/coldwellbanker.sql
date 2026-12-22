@@ -3,7 +3,7 @@
 -- Every listing links to its own page; brokerage and agent fields are never landed.
 CREATE OR REPLACE MACRO coldwellbanker_homes(p_file) AS TABLE
 WITH pages AS (
-  SELECT fetched_at, regexp_extract(body, '(?s)<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', 1) AS state
+  SELECT fetched_at, first_text(body, '//script[@id="__NEXT_DATA__"]') AS state
   FROM read_parquet(p_file)
 ), listings AS (
   SELECT fetched_at, unnest(from_json(json_extract(state, '$.props.pageProps.propertiesData.properties'), '["JSON"]')) AS l

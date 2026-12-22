@@ -33,6 +33,7 @@ volume = modal.Volume.from_name("homes-map", create_if_missing=True)
 # Sites that refuse a cloud machine are not asked from one. Their files were fetched once from a computer at home and put in the
 # volume under raw/. This one has its version in its address, so it never changes; newer.sh does not see a new version.
 REFUSED = {"risk_index.zip"}
+THREADS, MEMORY = 4, "12GB"  # of the 16 GB asked for; the spatial extension takes some outside this limit
 SAME_RUN = 2 * 86400  # seconds: younger downloads are from a run that failed, not from last week's
 
 STEPS = ["2_land", "3_overture", "4_build", "check", "5_derive"]
@@ -51,7 +52,9 @@ def note(**fields):
 
 
 def duckdb(*commands: str):
-    subprocess.run(["duckdb", "-bail", *(part for command in commands for part in ("-c", command))], cwd=REPO, check=True)
+    """DuckDB sizes itself by the whole machine, not by the share of it this job has, so it is told: each thread takes memory of its own."""
+    limits = f"SET threads = {THREADS}; SET memory_limit = '{MEMORY}'"
+    subprocess.run(["duckdb", "-bail", *(part for command in (limits, *commands) for part in ("-c", command))], cwd=REPO, env={**os.environ, "MAP_MEMORY": MEMORY}, check=True)
 
 
 def downloads(folder: Path) -> set[str]:
@@ -90,7 +93,7 @@ def download():
         copy(downloads(raw) - ready - old, raw, kept)
 
 
-@app.function(schedule=modal.Cron("0 8 * * 1"), volumes={str(KEPT): volume}, cpu=4.0, memory=16384, timeout=6 * 3600, max_containers=1)
+@app.function(schedule=modal.Cron("0 8 * * 1"), volumes={str(KEPT): volume}, cpu=float(THREADS), memory=16384, timeout=6 * 3600, max_containers=1)
 def refresh():
     began, step = time.time(), "1_download"
     try:

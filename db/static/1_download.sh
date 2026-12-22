@@ -68,7 +68,7 @@ fetch food_stores.csv "https://usda-snap-retailers-usda-fns.hub.arcgis.com/api/d
 ACS=https://www2.census.gov/programs-surveys/acs/summary_file/2024/table-based-SF/data/5YRData
 # ... and what living there is like: people, income, home value, rent, property tax, schooling, commute, age and type of the homes
 for table in b25001 b25003 b25004 b01003 b19013 b25077 b25064 b25103 b15003 b08303 b08301 b25035 b25024 b25141 b25132 b25031 b28002 b25041; do fetch acs_$table.dat $ACS/acsdt5y2024-$table.dat; done
-# Census: neighborhoods (tracts), school districts, and where in each block group its people live
+# Census: neighborhoods (tracts, in the same year as the ACS tables above), school districts, and where in each block group its people live
 fetch tract_shapes.zip     $CENSUS/tiger/GENZ2024/shp/cb_2024_us_tract_500k.zip
 for kind in unsd elsd scsd; do fetch district_$kind.zip $CENSUS/tiger/GENZ2025/shp/cb_2025_us_${kind}_500k.zip; done
 fetch population_centres.txt      $CENSUS/docs/reference/cenpop2020/blkgrp/CenPop2020_Mean_BG.txt
