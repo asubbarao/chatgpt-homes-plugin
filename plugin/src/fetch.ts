@@ -45,7 +45,7 @@ async function page(db: DuckDBConnection, source: string, reading: string, p: Pa
   const [answer] = await rows<{ status: number; retry_after: string | null; challenge: boolean }>("SELECT status, headers->>'$.retry-after[0]' AS retry_after, is_challenge(body) AS challenge FROM read_parquet(?)", [file]);
   const { status, retry_after, challenge } = answer!;
   if (status === 401 || status === 403 || status === 429 || challenge) throw new Refused(challenge ? "it asked for proof of a browser" : status, refusedUntil(retry_after));
-  if (status === 404 || status === 410) return firstPageSays(rows, source, reading, p, null, 1); // the site has no such page: nothing listed there
+  if (status === 404 || status === 410) return firstPageSays(rows, source, reading, p, 0, 1); // the site has no such page: it says it lists nothing there, which is not a page that changed
   if (status !== 200) throw new Error(`the site answered ${status}`);
   await readPage(db, source, reading, p, file, ask);
 }
