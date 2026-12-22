@@ -214,7 +214,8 @@ FROM (  -- a ZIP code mistyped in a far away county must not move the middle: ke
   SELECT *, median(latitude) OVER z AS mid_lat, median(longitude) OVER z AS mid_lon FROM 'data/static/landed/overture_addresses.parquet' WINDOW z AS (PARTITION BY zip_code)
 ) WHERE abs(latitude - mid_lat) < 0.45 AND abs(longitude - mid_lon) < 0.6 GROUP BY zip_code;
 CREATE OR REPLACE TEMP TABLE post_cities AS  -- what the addresses call the city; NULL city: they don't say
-SELECT zip_code, city FROM (SELECT zip_code, city, sum(addresses) AS n FROM 'data/static/landed/overture_addresses.parquet' WHERE length(city) > 1 GROUP BY ALL)
+SELECT zip_code, city FROM (SELECT zip_code, regexp_replace(city, '^(city|town|village) of (the )?', '', 'i') AS city, sum(addresses) AS n FROM 'data/static/landed/overture_addresses.parquet'
+                            WHERE length(city) > 1 AND NOT regexp_matches(city, '^(un)?incorporated| county$', 'i') GROUP BY ALL)
 QUALIFY row_number() OVER (PARTITION BY zip_code ORDER BY n DESC, city) = 1;
 CREATE OR REPLACE TEMP TABLE place_cities AS  -- the Census place that holds most of the ZIP code area
 SELECT GEOID_ZCTA5_20 AS zip_code, NAME AS city FROM 'data/static/landed/zcta_place.parquet' JOIN (SELECT GEOID, NAME FROM 'data/static/landed/place_shapes.parquet') ON GEOID = GEOID_PLACE_20
@@ -228,7 +229,8 @@ WHERE regexp_matches(GEO_ID, '^(0100000US|0400000US\d\d|0500000US\d{5}|1400000US
 CREATE OR REPLACE TEMP TABLE zips AS
 SELECT zip_code, coalesce(c.state, a.state) AS state,
        -- 'Bozeman' on an envelope, 'Four Corners' on the map: people use both
-       array_to_string(list_transform(string_split(lower(o.city), ' '), lambda w: upper(w[1]) || w[2:]), ' ') AS post_city, regexp_replace(p.city, '^Urban ', '') AS place, c.county,
+       array_to_string(list_transform(string_split(lower(CASE WHEN length(o.city) = 3 AND starts_with(lower(p.city), lower(o.city)) THEN p.city ELSE o.city END), ' '), lambda w: upper(w[1]) || w[2:]), ' ') AS post_city,  -- 'Atl' is Atlanta
+        regexp_replace(p.city, '^Urban ', '') AS place, c.county,
        round(coalesce(a.latitude, z.INTPTLAT), 5) AS latitude, round(coalesce(a.longitude, z.INTPTLONG), 5) AS longitude,
        round(z.ALAND_SQMI, 2) AS land_sq_miles, coalesce(a.addresses, 0) AS addresses, z.INTPTLAT IS NOT NULL AS has_shape
 FROM (SELECT GEOID AS zip_code, INTPTLAT, INTPTLONG, ALAND_SQMI FROM 'data/static/landed/zcta_points.parquet' SEMI JOIN zip_county ON zip_code = GEOID) z
@@ -477,8 +479,11 @@ city_rows AS (
   FROM 'data/static/landed/place_shapes.parquet' SEMI JOIN states ON fips = STATEFP LEFT JOIN (SELECT GEOID, INTPTLAT, INTPTLONG FROM 'data/static/landed/place_points.parquet') USING (GEOID)
 ),
 neighborhood_rows AS (
-  SELECT 'neighborhood' AS kind, t.name || ', ' || t.county AS name, t.state, round(l.latitude, 5) AS latitude, round(l.longitude, 5) AS longitude, 'census' AS source, map_shape(shape) AS shape, '1400000US' || tract AS geo_id
+  SELECT 'neighborhood' AS kind, concat_ws(', ', t.name, c.name, t.county) AS name, c.name AS in_city, h.zip_code, t.state, round(l.latitude, 5) AS latitude, round(l.longitude, 5) AS longitude, 'census' AS source, map_shape(t.shape) AS shape, '1400000US' || tract AS geo_id
   FROM tracts t LEFT JOIN likeness l ON l.geo_id = '1400000US' || tract
+  -- the city and the ZIP code most of its people are in
+  LEFT JOIN (SELECT tract, arg_max(place, people) AS place FROM (SELECT tract, place, sum(people) AS people FROM dots JOIN dot_areas USING (dot) WHERE of = 'people' GROUP BY ALL) GROUP BY tract) m USING (tract) LEFT JOIN cities c ON c.place = m.place
+  LEFT JOIN (SELECT tract, arg_max(zip_code, people) AS zip_code FROM (SELECT tract, zip_code, sum(people) AS people FROM dots JOIN dot_areas USING (dot) WHERE of = 'people' GROUP BY ALL) GROUP BY tract) h USING (tract)
 ),
 county_rows AS (
   SELECT 'county' AS kind, county AS name, c.state, round(l.latitude, 5) AS latitude, round(l.longitude, 5) AS longitude, 'census' AS source, map_shape(shape) AS shape, '0500000US' || county_id AS geo_id
@@ -488,8 +493,10 @@ district_rows AS (
   SELECT 'school_district' AS kind, d.name, CASE d.kind WHEN 'unsd' THEN 'unified' WHEN 'elsd' THEN 'elementary' ELSE 'secondary' END AS detail, d.state, round(l.latitude, 5) AS latitude, round(l.longitude, 5) AS longitude, 'census' AS source, map_shape(shape) AS shape,
          CASE d.kind WHEN 'unsd' THEN '9700000US' WHEN 'elsd' THEN '9500000US' ELSE '9600000US' END || district AS geo_id, ltrim(LOGRADE, '0') AS low_grade, ltrim(HIGRADE, '0') AS high_grade, n.students, n.students_per_teacher
   FROM districts d LEFT JOIN likeness l ON l.geo_id = CASE d.kind WHEN 'unsd' THEN '9700000US' WHEN 'elsd' THEN '9500000US' ELSE '9600000US' END || district
-  LEFT JOIN (SELECT LEAID, sum(STUDENT_COUNT)::INTEGER AS students, round(sum(STUDENT_COUNT) FILTER (TEACHERS > 0) / nullif(sum(TEACHERS) FILTER (STUDENT_COUNT > 0), 0), 1) AS students_per_teacher
-             FROM 'data/static/landed/school_students.parquet' LEFT JOIN (SELECT NCESSCH, TEACHERS FROM 'data/static/landed/school_teachers.parquet') USING (NCESSCH) GROUP BY LEAID) n ON n.LEAID = d.district
+  -- New York City's schools report under 32 parts of the city, which are one district on the map
+  LEFT JOIN (SELECT CASE WHEN LEA_NAME LIKE 'NEW YORK CITY GEOGRAPHIC DISTRICT%' THEN '3620580' ELSE LEAID END AS LEAID, sum(STUDENT_COUNT)::INTEGER AS students, round(sum(STUDENT_COUNT) FILTER (TEACHERS > 0) / nullif(sum(TEACHERS) FILTER (STUDENT_COUNT > 0), 0), 1) AS students_per_teacher
+             FROM (SELECT NCESSCH, LEAID, STUDENT_COUNT FROM 'data/static/landed/school_students.parquet') LEFT JOIN (SELECT LEAID, any_value(LEA_NAME) AS LEA_NAME FROM 'data/static/landed/school_grades.parquet' GROUP BY LEAID) USING (LEAID)
+             LEFT JOIN (SELECT NCESSCH, TEACHERS FROM 'data/static/landed/school_teachers.parquet') USING (NCESSCH) GROUP BY ALL) n ON n.LEAID = d.district
 ),
 state_rows AS (SELECT 'state' AS kind, state_name AS name, state, 'census' AS source, '0400000US' || fips AS geo_id FROM states),
 everything AS (
@@ -513,7 +520,7 @@ SELECT e.kind, e.name, e.detail, e.state, zip_code, e.latitude, e.longitude, x, 
        CASE WHEN l.geo_id IS NOT NULL THEN {'winter_low': round(l.winter_low)::SMALLINT, 'summer_high': round(l.summer_high)::SMALLINT, 'rain_inches': round(l.rain_inches)::SMALLINT, 'snow_inches': round(l.snow_inches)::SMALLINT} END AS climate,
        level, low_grade, high_grade, students, students_per_teacher, run_by,
        CASE WHEN shape IS NOT NULL AND kind <> 'transit_line' THEN {'west': ST_XMin(shape)::FLOAT, 'south': ST_YMin(shape)::FLOAT, 'east': ST_XMax(shape)::FLOAT, 'north': ST_YMax(shape)::FLOAT} END AS box,
-       zip_facts, city_key, also_called, rank, zip_codes, agency, short_name, color, shape
+       in_city, zip_facts, city_key, also_called, rank, zip_codes, agency, short_name, color, shape
 FROM everything e LEFT JOIN housing USING (geo_id) LEFT JOIN survey USING (geo_id) LEFT JOIN crime USING (geo_id) LEFT JOIN nearest USING (geo_id) LEFT JOIN likeness l USING (geo_id)
 LEFT JOIN of_district o USING (geo_id) LEFT JOIN (SELECT district, any_value(name) AS district_name FROM districts GROUP BY district) d USING (district);
 

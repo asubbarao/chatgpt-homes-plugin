@@ -12,7 +12,7 @@ CREATE OR REPLACE VIEW static_zips AS SELECT zip_code, state, latitude, longitud
 -- miles_to and within_mile are for neighborhoods and ZIP codes, from where their people live; the risks are percentiles of all
 -- neighborhoods (90: a home there loses more to it in a typical year than in 90 of 100); in_flood_zone and the shares go from 0 to 1.
 CREATE OR REPLACE VIEW static_areas AS
-SELECT kind, name, CASE WHEN kind = 'zip' THEN coalesce(zip_facts.post_city, zip_facts.place) WHEN kind IN ('city', 'town') THEN name END AS city, zip_facts.county AS county, state, geo_id, latitude, longitude, school_district, people,
+SELECT kind, name, CASE WHEN kind = 'zip' THEN coalesce(zip_facts.post_city, zip_facts.place) WHEN kind IN ('city', 'town') THEN name ELSE in_city END AS city, zip_code, zip_facts.county AS county, state, geo_id, latitude, longitude, school_district, people,
        homes.total AS homes, homes.owned::DOUBLE / nullif(homes.owned + homes.rented, 0) AS owned_share, homes.for_rent AS homes_for_rent, homes.for_sale AS homes_for_sale,
        living.*, living.property_tax / nullif(living.home_value, 0) AS tax_rate, 12.0 * living.rent / nullif(living.home_value, 0) AS rent_to_price,
        crime.violent AS violent_crime, crime.property AS property_crime, crime.reported_by AS crime_reported_by, getting_around.*,
