@@ -1,33 +1,26 @@
 -- FSBO.com city page -> homes columns. One row per listing sold by its owner; the page holds about 30.
--- Data: the page's own data stream. The page shows no coordinates or property type. The ZIP code comes
+-- Data: the cards' own markup, and the listing's number from the page's data stream. No coordinates or property type. The ZIP code comes
 -- from the listing's link or its photo caption.
 CREATE OR REPLACE MACRO fsbo_homes(p_file) AS TABLE
 WITH pages AS (
-  SELECT url, fetched_at,
-         array_to_string(list_transform(
-           regexp_extract_all(body, 'self\.__next_f\.push\((\[1,"(?:[^"\\]|\\.)*"\])\)', 1), lambda c: c::JSON->>'$[1]'), '') AS stream
-  FROM read_parquet(p_file)
-), chunks AS (
-  -- a card's parts may be streamed later: "$L4a" in the card stands for the line that starts with 4a:
-  SELECT url, regexp_extract(line, '^([0-9a-f]+):', 1) AS chunk_id, line
-  FROM (SELECT url, unnest(string_split(stream, E'\n')) AS line FROM pages)
-), items AS (
-  SELECT url, fetched_at, regexp_extract(piece, '^(c[a-z0-9]{20,})"', 1) AS listing_id, regexp_extract(piece, '"href":"(/search/[^"]+)"', 1) AS path,
-         regexp_extract(piece, '^(.*?)(?:\n|$)', 1) AS own
-  FROM (SELECT url, fetched_at, unnest(string_split(stream, '["$","li","')[2:]) AS piece FROM pages)
-  WHERE listing_id <> '' AND path <> ''
+  SELECT url, fetched_at, body, next_stream(body) AS stream FROM read_parquet(p_file)
+), lines AS (SELECT url, unnest(string_split(stream, E'\n')) AS line FROM pages
+), ids AS (  -- the page shows no listing number; its data has it beside the same link: ["$","li","<number>",{... "href":"/search/..."}]
+  -- What the item holds may be sent later: "$L4a" in it stands for the line that starts with 4a:
+  SELECT DISTINCT url, listing_id, coalesce(path, (SELECT any_value(json_extract_string(TRY_CAST(line[strpos(line, ':') + 1:] AS JSON), '$..href')[1]) FROM lines l WHERE l.url = i.url AND starts_with(l.line, concat(i.later[3:], ':')))) AS path
+  FROM (SELECT url, item->>'$[2]' AS listing_id, json_extract_string(item, '$..href')[1] AS path, item->>'$[3].children' AS later
+        FROM lines, LATERAL (SELECT value AS item FROM json_tree(CASE WHEN contains(line, '["$","li","') THEN TRY_CAST(line[strpos(line, ':') + 1:] AS JSON) END) WHERE type = 'ARRAY' AND value->>'$[1]' = 'li')) i
+  WHERE listing_id IS NOT NULL
 ), cards AS (
-  SELECT listing_id, path, fetched_at, concat(any_value(own), string_agg(line, '' ORDER BY chunk_id)) AS card
-  FROM (SELECT *, regexp_extract(own, 'transition-all[^"]*","children":\["\$L([0-9a-f]+)","\$L([0-9a-f]+)"\]', ['photo', 'text']) AS ref FROM items) i
-  LEFT JOIN chunks c ON c.url = i.url AND c.chunk_id IN (i.ref.photo, i.ref."text")
-  GROUP BY listing_id, path, fetched_at
+  SELECT fetched_at, url, with_parts(unnest(xml_extract_elements(page, '//a[starts-with(@href, "/search/") and not(starts-with(@href, "/search/list/"))]')::VARCHAR[]), late_parts(page)) AS card
+  FROM (SELECT fetched_at, url, parse_html(body) AS page FROM pages)
 ), landed AS (  -- step one: everything the card says, with each of its texts, so that a new line on it is kept too
-  SELECT fetched_at, without_contacts({'listing_id': listing_id, 'path': path, 'address': regexp_extract(card, 'text-offerInk truncate","children":"([^"]*)"', 1),
-         'place': regexp_extract(card, 'text-offerInkMuted truncate","children":"([^"]*)"', 1),
-         'price': regexp_extract(card, 'text-fsboGold","children":"\$*([0-9,]+)"', 1),
-         'size': regexp_extract(card, 'text-xs text-offerInkMuted","children":"([^"]*)"', 1),
-         'photo': regexp_extract(card, '"src":"([^"]+)"', 1), 'photo_caption': regexp_extract(card, '"alt":"([^"]*)"', 1), 'texts': regexp_extract_all(card, '"children":"([^"$][^"]*)"', 1)}::JSON) AS facts
-  FROM cards
+  SELECT fetched_at, without_contacts({'listing_id': listing_id, 'path': path, 'address': first_text(card, '//*[contains(@class, "text-offerInk truncate")]'),
+         'place': first_text(card, '//*[contains(@class, "text-offerInkMuted truncate")]'),
+         'price': ltrim(first_text(card, '//*[contains(@class, "text-fsboGold")]'), '$'),
+         'size': first_text(card, '//*[@class="text-xs text-offerInkMuted"]'),
+         'photo': first_text(card, '//img/@src'), 'photo_caption': first_text(card, '//img/@alt'), 'texts': html_extract_text(card, '//*[not(*) and normalize-space()]')}::JSON) AS facts
+  FROM (SELECT *, first_text(card, '//a/@href') AS path FROM cards) JOIN ids USING (url, path)
 ), parsed AS (  -- step two: the columns read from it
   SELECT fetched_at, facts, facts->>'$.listing_id' AS listing_id, facts->>'$.path' AS path, facts->>'$.address' AS address, facts->>'$.place' AS place,
          facts->>'$.price' AS price, facts->>'$.size' AS size, facts->>'$.photo' AS photo,
