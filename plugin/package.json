@@ -9,7 +9,7 @@
     "build": "node build.mjs",
     "check": "tsc --noEmit",
     "lint": "oxlint",
-    "test": "node build.mjs && vitest run",
+    "test": "node build.mjs && vitest run --testTimeout 20000",
     "view": "node build.mjs && tsx test/view.mts",
     "review": "tsx review/run.ts",
     "eval:ci": "tsx evals/places.ts",

@@ -60,7 +60,7 @@ test("a wrong name comes back with the nearest names in the dictionary, and the 
   const tools = (await client.listTools()).tools;
   expect(tools.find((t) => t.name === "query_places")!.description).toContain("areas: One row per ZIP code.");
   const described = await client.callTool({ name: "describe_places", arguments: { tables: ["areas"] } });
-  const some = await client.callTool({ name: "describe_places", arguments: { tables: ["tags", "weather"] } });
+  const some = await client.callTool({ name: "describe_places", arguments: { tables: ["areas", "weather"] } });
   expect(some.content).toMatchObject([{ text: expect.stringContaining("No such table: weather.") }]);
   expect((described.structuredContent as { columns: { column_name: string; unit: string | null }[] }).columns).toContainEqual(expect.objectContaining({ column_name: "rent", unit: "dollars a month" }));
   const answer = await client.callTool({ name: "query_places", arguments: { sql: "SELECT zip_code FROM areas WHERE state = 'OH' ORDER BY rent LIMIT 2" } });
