@@ -229,8 +229,39 @@ test("two homes side by side, when ChatGPT compares them", async ({ chat }) => {
   await expect(chat.view.locator("thead .num")).toHaveText(["Home A", "Home B"]); // a number belongs to the list
 });
 
+// ChatGPT on the web opens the view in its side panel at once, which it calls full screen (seen 2026-12-22).
+test("a comparison that opens in ChatGPT's side panel is still side by side, and leads to the map and back to the chat", async ({ chat }) => {
+  await chat.open("scene=compare&full=1");
+  await expect(chat.view.getByRole("row", { name: /^Price/ })).toContainText("$2,395 a month");
+  await expect(chat.view.locator("thead .num")).toHaveText(["Home A", "Home B"]);
+  await chat.button("Larkspur Flats").click();
+  await expect(chat.heading(/Larkspur Flats$/)).toBeVisible();
+  await chat.button("Comparison").click();
+  await chat.button("On the map").click();
+  await expect(chat.rows()).toHaveCount(2);
+});
+
+test("a comparison in the chat stays side by side when it is made larger", async ({ chat }) => {
+  await chat.open("scene=compare");
+  await expect(chat.view.getByRole("row", { name: /^Price/ })).toBeVisible();
+  await chat.page.evaluate(() => (window as unknown as { enlarge: () => void }).enlarge());
+  await expect(chat.view.getByRole("heading", { name: "2 homes side by side" })).toBeVisible();
+  await expect(chat.view.getByRole("row", { name: /^Price/ })).toBeVisible();
+});
+
+test("when no home would fit even with one thing less, each thing can still be given up", async ({ chat }) => {
+  await chat.open("scene=nothing&full=1");
+  await expect(chat.heading("No home in Austin fits all of that")).toBeVisible();
+  await expect(chat.view.getByText("Could not read Rentable. Homes found only there are missing.")).toBeVisible(); // the other site answered, with nothing
+  await expect(chat.view.getByText(/Even with one thing less, none of the homes read so far would fit/)).toBeVisible();
+  await expect(chat.button("Drop “2+ bedrooms”")).toBeVisible();
+  await chat.button("Drop “up to $500”").click();
+  await expect(chat.view.getByText("Searched without: up to $500.")).toBeVisible();
+});
+
 test("a site that could not be read is named", async ({ chat }) => {
   await chat.open("scene=partial");
+  await expect(chat.view.getByText("Rentable, could not be read")).toBeVisible(); // while the other is still read, and with no tick
   await expect(chat.view.getByText("Could not read Rentable. Homes found only there are missing.")).toBeVisible();
 });
 
@@ -251,6 +282,14 @@ test("updates that fail end in words, with the homes still there", async ({ chat
 });
 
 // Reported of ChatGPT (community.openai.com 1393276): calls the view makes are never passed on.
+test("a view that is never handed an answer says so within a minute", async ({ chat }) => {
+  await chat.page.clock.install();
+  await chat.open("scene=waiting");
+  await expect(chat.view.locator(".bone").first()).toBeVisible();
+  await chat.page.clock.runFor(61_000);
+  await expect(chat.view.getByText("No homes to show. Ask ChatGPT to search again.")).toBeVisible();
+});
+
 test("a chat app that never answers the view's calls says so within about a minute, homes still there", async ({ chat }) => {
   await chat.page.clock.install();
   await chat.open("scene=list&deaf");

@@ -333,7 +333,10 @@ const hasMap = () => shown === "areas" || box !== null || get(current().ids).som
 
 // ---- moving between the card and full screen
 
+// In a large view a comparison ChatGPT made is drawn as one the person made: the table first, the map behind it.
+const beside = () => { if (shown === "compare") comparison = { ids: [...main.ids], homes: get(main.ids), failed: false }; };
 function look(id: string | null) {
+  if (id) { if (!full) beside(); } else comparison = null;
   full = true; chosen = id; open = id !== null;
   if (id) void lookCloser(id);
   draw();
@@ -459,7 +462,7 @@ function headline(l: Listing) {
 }
 function sitesLine(l: Listing) {
   if (l.done) return null;
-  const rows: Child[] = l.sites.filter((s) => !l.loading.some((text) => text.startsWith(s.name))).map((s) => el("span", "site", icon("met", 16), `${s.name}, ${words.number(s.read)} read`));
+  const rows: Child[] = l.sites.filter((s) => !l.loading.some((text) => text.startsWith(s.name))).map((s) => (words.silent(s, l.failed) ? el("span", "site", icon("warn", 16), `${s.name}, could not be read`) : el("span", "site", icon("met", 16), `${s.name}, ${words.number(s.read)} read`)));
   rows.push(...l.loading.map((text) => el("span", "site", icon("spin", 16, "spin"), text.replace(/ \(\d+ pages?\)$/, ""), hidden(" still loading"))));
   if (!rows.length) rows.push(el("span", "site", icon("spin", 16, "spin"), "Reading the listing sites"));
   return el("div", "sites s", ...rows);
@@ -516,13 +519,14 @@ function mapBox(size: "small" | "large") {
 const layerNames = () => [...new Set([...(input.nearby ?? []).map((n) => n.kind as string), ...Object.keys(LAYERS)])].slice(0, 6).map((kind) => [kind, LAYERS[kind] ?? words.KIND[kind] ?? kind] as const);
 
 function nothing(): Child[] {
-  const place = where(), failed = main.failed.length > 0 && main.sites.every((s) => s.read === 0);
+  const place = where(), failed = words.unanswered(main.sites, main.failed);
   if (failed || main.broken) return [el("div", "pad", backToAreas(), el("h2", "", "No listings could be read"), ...notes(main, []), el("div", "acts", button("pri", () => void say("Try that search again"), "Try again")))];
-  const top = drops.slice(0, 2);
+  // When not one home read would fit with one thing less, there is nothing to count, but giving something up is still the way on.
+  const top = drops.length ? drops.slice(0, 2) : needs.flatMap((n) => (n.wants ? [{ ask: n.ask, homes: 0, wants: n.wants }] : [])).slice(0, 4);
   return [el("div", "pad", backToAreas(), el("h2", "", `No home${place ? ` in ${place}` : ""} fits all of that`),
     drops.length > 0 && el("p", "s", "Of the homes read, this many fit if you give up one thing."),
     el("ul", "drops", ...drops.slice(0, 4).map((d) => el("li", "", el("strong", "", words.count(d.homes, "home")), el("span", "", `without “${d.ask}”`)))),
-    ...notes(main, []), !drops.length && el("p", "s", "Tell ChatGPT what matters least, or name another place."),
+    ...notes(main, []), !drops.length && el("p", "s", top.length ? "Even with one thing less, none of the homes read so far would fit. Give one up, and the sites are asked again." : "Tell ChatGPT what matters least, or name another place."),
     top.length > 0 && el("div", "acts", ...top.map((d, i) => button(i ? "sec" : "pri", () => void giveUp(d), `Drop “${d.ask}”`))))];
 }
 
@@ -561,7 +565,7 @@ function detail(h: Home): Child[] {
 }
 
 function compareBeside(c: NonNullable<typeof comparison>): Child[] {
-  const back = keyed("back", button("quiet back", () => { comparison = null; draw(); void tell(); }, icon("back"), "All homes")), names = words.list(get(c.ids).map((h) => words.name(h)));
+  const back = keyed("back", button("quiet back", () => { comparison = null; draw(); void tell(); }, icon("back"), shown === "compare" ? "On the map" : "All homes")), names = words.list(get(c.ids).map((h) => words.name(h)));
   return [el("div", "sidehead", back, el("h2", "", `${words.count(c.ids.length, "home")} side by side`)),
     ...(c.homes ? compare(c.homes) : c.failed
       ? [el("div", "pad", el("p", "warn", icon("warn"), el("span", "", "These homes could not be loaded side by side.")), el("div", "acts", keyed("again", button("pri", () => void compareTicked(), "Try again"))))]
@@ -656,11 +660,17 @@ function follow(change: McpUiHostContext | undefined) {
   document.documentElement.style.setProperty("--covered", `${covered(host["openai/occludingRects"], innerHeight)}px`);
   for (const [side, px] of Object.entries(host.safeAreaInsets ?? {})) document.documentElement.style.setProperty(`--safe-${side}`, `${px}px`);
   if (change?.displayMode === "inline" && hostFull) { hostFull = false; close(); }
-  if (change?.displayMode === "fullscreen" && !hostFull) { hostFull = full = true; draw(); } // ChatGPT's own expand button
+  if (change?.displayMode === "fullscreen" && !hostFull) { hostFull = full = true; beside(); draw(); } // ChatGPT's own expand button
 }
 
-app.ontoolinputpartial = ({ arguments: sofar }) => { input = (sofar ?? {}) as Input; if (shown === "waiting") draw(); };
-app.ontoolinput = ({ arguments: whole }) => { input = (whole ?? {}) as Input; for (const n of input.nearby ?? []) layers.add(n.kind); if (!layers.size) layers.add("train_station"); if (shown === "waiting") draw(); };
+// ChatGPT may draw the view and never hand it an answer. Then it says so, rather than look busy for good; an answer that comes later is still shown.
+let quiet: ReturnType<typeof setTimeout> | undefined;
+function listen() {
+  clearTimeout(quiet);
+  if (shown === "waiting") quiet = setTimeout(() => { if (shown === "waiting") { shown = "problem"; draw(); } }, 60_000);
+}
+app.ontoolinputpartial = ({ arguments: sofar }) => { listen(); input = (sofar ?? {}) as Input; if (shown === "waiting") draw(); };
+app.ontoolinput = ({ arguments: whole }) => { listen(); input = (whole ?? {}) as Input; for (const n of input.nearby ?? []) layers.add(n.kind); if (!layers.size) layers.add("train_station"); if (shown === "waiting") draw(); };
 app.ontoolresult = async (result) => {
   const extra = (result._meta ?? {}) as Extra, said = result.structuredContent as { view?: "list" | "compare" | "areas"; homes?: { home_id: string }[] } | undefined;
   if (result.isError || !said?.view) {
@@ -690,6 +700,7 @@ app.ontoolresult = async (result) => {
   join(main, ids);
   openAgain();
   box = extra.box ?? null; drops = extra.if_you_drop ?? []; needs = extra.needs ?? []; shown = said.view;
+  if (full) beside();
   draw();
   map.start(host.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   fitted = ""; draw();

@@ -4,16 +4,18 @@ The tests in this repository run the tools and the view in a stand-in for ChatGP
 
 ## Install it
 
-Publishing to the store is not needed. Any ChatGPT account that may add its own MCP server can install the plugin from its address.
+Publishing to the store is not needed. It installs from its address, and did on a Free account in Chrome on 2026-12-22.
 
 1. On a computer, open [chatgpt.com/plugins](https://chatgpt.com/plugins) in a browser.
-2. Select **+**, then **Add custom MCP server**.
+2. Select **Add**, then **Add custom MCP server**.
 3. Name: `Homes`. Description: `Find US homes to rent or buy by what matters to you.`
 4. Connection: `https://aloksubbarao--homes-web.us-east.modal.run/mcp`. Authentication: none.
 5. Read the warning, tick **I understand and want to continue**, then **Create as a plugin**.
-6. Install it, start a **new chat**, type `@` and pick Homes.
+6. Select **Connect Homes**, start a **new chat**, type `@Homes` and pick it from the list.
 
-What may stop it, from OpenAI's [help page](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) (read 2026-12-22): it names Pro (read-only tools), Business (admins and owners), and Enterprise and Edu. It does not name Free or Plus. It says custom servers work on the web and not on phones, and does not mention the desktop app. All our tools are read-only.
+OpenAI's [help page](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) (read 2026-12-22) names Pro, Business, Enterprise and Edu only, but Free worked. It says custom servers work on the web and not on phones; we have not tried a phone.
+
+ChatGPT opens the view in a panel beside the chat, which it calls full screen, not as a card in the chat.
 
 After each deploy, open the plugin at chatgpt.com/plugins, select **Refresh**, and start a new chat. ChatGPT otherwise keeps the old tools and page.
 
@@ -45,3 +47,31 @@ One new chat per row unless it says "same chat". Write down pass or fail, the to
 
 | Date | Server | ChatGPT | Result |
 |---|---|---|---|
+| 2026-12-22 | the live one, before 8203f3e (the version was not checked that day) | Free, web, Chrome, light | 10 passed, 6 and 9 in part, 5 and 10 failed, 15 was not run |
+
+### 2026-12-22, step by step
+
+| # | Result | What was seen |
+|---|---|---|
+| 1 | Pass | 25 s. Map, streets, photos, 7 homes. The text repeats 4 of them |
+| 2 | Pass | ChatGPT passes on the view's calls: "More like this" went from 11 to 23 homes, step 12 from 54 to 432 |
+| 3 | Pass | Home 2. ChatGPT also looked on the web: 2 beds there start near $1,243, not at our $805, and the garage is doubtful |
+| 4 | Pass | 13 s. A new search with the garage required, the rest kept. Whether "cheaper" lowered the limit was not seen |
+| 5 | **Fail** | It searched again and looked on the web, then compared in its own text. `compare_homes` was not called |
+| 6 | Pass in part | A home opens. Compare sent a message and ChatGPT called `compare_homes`, but the panel drew a plain list (fixed in the pull request that added this run). "Ask ChatGPT to pick" was not tried |
+| 7 | Pass | The home itself was among the homes like it |
+| 8 | Pass | The chat and its panel came back |
+| 9 | Pass in part | 3 homes near public high schools and parks, by one search. No area search was seen in ChatGPT's steps |
+| 10 | **Fail** | It says nothing fits, and asks if $900,000 was meant. Neither the panel nor the text says what to give up |
+| 11 | Pass | It declines the wish and offers density, crime, parks and lot size |
+| 12 | Pass | Both the text and the panel say that no listing tells about quiet |
+| 13 | Pass | Homes was picked without being named |
+| 14 | Pass | Homes was not called |
+| 15 | Not run | It needs the account's appearance setting changed. The browser checks cover dark mode |
+
+Other faults seen:
+
+- A list does not fill in when ChatGPT shows homes by their ids alone (steps 1, 4 and 9 say "7 homes", "12 homes", "3 homes" and stop there).
+- Phoenix puts a 4-bed for $15,000 first, although it is marked "Not single-family" and others fit fully.
+- A building's lowest rent counts as the rent of the size asked for.
+- "307 &amp;amp; 311 East 31st": a name shows its HTML code.
