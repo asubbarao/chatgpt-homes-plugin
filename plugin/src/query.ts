@@ -1,6 +1,7 @@
 // ChatGPT's own questions to the map: one SELECT over the tables db/static/ask.sql opens, and nothing else. The map is in
 // a database of its own, with no homes and no control table in it, that can read only the map's files: after ask.sql has
 // run, reading anything else, the network and every setting are switched off for good.
+import { join, resolve } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { script } from "./fetch.js";
 import { message, reader, withConnection } from "./runner.js";
@@ -17,12 +18,14 @@ export type Answer = { columns: { name: string; type: string }[]; rows: Record<s
 export class Places {
   private constructor(private readonly instance: DuckDBInstance, readonly dictionary: Column[]) {}
 
-  // `ask` is the file that opens the tables, `folder` the only place it and the questions may read from.
-  static async open(ask = "db/static/ask.sql", folder = "db/static"): Promise<Places> {
+  // `ask` is the file that opens the tables, `folder` the only place the questions may read from: not the rest of db/static,
+  // which holds facts that are deliberately not searchable.
+  static async open(ask = "db/static/ask.sql", folder = "db/static/data/ask", root = "."): Promise<Places> {
     const instance = await DuckDBInstance.create(":memory:", { threads: "2", memory_limit: process.env.PLACES_MEMORY ?? "512MB" });
     const dictionary = await withConnection(instance, async (db) => {
-      await db.run(script(ask));
-      await db.run(`SET allowed_directories = ['${folder.replaceAll("'", "''")}']`);
+      // ask.sql names its files from the repo folder; they are opened by their full path, which is what the lock below compares.
+      await db.run(script(join(root, ask)).replaceAll(`'${folder}/`, `'${resolve(root, folder).replaceAll("'", "''")}/`));
+      await db.run(`SET allowed_directories = ['${resolve(root, folder).replaceAll("'", "''")}']`);
       await db.run("SET enable_external_access = false");
       await db.run("SET lock_configuration = true");
       return reader(db)<Column>("SELECT table_name, column_name, meaning, unit FROM dictionary ORDER BY table_name, column_name");

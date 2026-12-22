@@ -214,7 +214,7 @@ FROM (  -- a ZIP code mistyped in a far away county must not move the middle: ke
   SELECT *, median(latitude) OVER z AS mid_lat, median(longitude) OVER z AS mid_lon FROM 'data/static/landed/overture_addresses.parquet' WINDOW z AS (PARTITION BY zip_code)
 ) WHERE abs(latitude - mid_lat) < 0.45 AND abs(longitude - mid_lon) < 0.6 GROUP BY zip_code;
 CREATE OR REPLACE TEMP TABLE post_cities AS  -- what the addresses call the city; NULL city: they don't say
-SELECT zip_code, city FROM (SELECT zip_code, regexp_replace(city, '^(city|town|village) of (the )?', '', 'i') AS city, sum(addresses) AS n FROM 'data/static/landed/overture_addresses.parquet'
+SELECT zip_code, city, n FROM (SELECT zip_code, regexp_replace(city, '^(city|town|village) of (the )?', '', 'i') AS city, sum(addresses) AS n FROM 'data/static/landed/overture_addresses.parquet'
                             WHERE length(city) > 1 AND NOT regexp_matches(city, '^(un)?incorporated| county$', 'i') GROUP BY ALL)
 QUALIFY row_number() OVER (PARTITION BY zip_code ORDER BY n DESC, city) = 1;
 CREATE OR REPLACE TEMP TABLE place_cities AS  -- the Census place that holds most of the ZIP code area
@@ -234,7 +234,7 @@ SELECT zip_code, coalesce(c.state, a.state) AS state,
        round(coalesce(a.latitude, z.INTPTLAT), 5) AS latitude, round(coalesce(a.longitude, z.INTPTLONG), 5) AS longitude,
        round(z.ALAND_SQMI, 2) AS land_sq_miles, coalesce(a.addresses, 0) AS addresses, z.INTPTLAT IS NOT NULL AS has_shape
 FROM (SELECT GEOID AS zip_code, INTPTLAT, INTPTLONG, ALAND_SQMI FROM 'data/static/landed/zcta_points.parquet' SEMI JOIN zip_county ON zip_code = GEOID) z
-FULL JOIN address_zips a USING (zip_code) LEFT JOIN zip_county c USING (zip_code) LEFT JOIN place_cities p USING (zip_code) LEFT JOIN post_cities o USING (zip_code)
+FULL JOIN address_zips a USING (zip_code) LEFT JOIN zip_county c USING (zip_code) LEFT JOIN place_cities p USING (zip_code) LEFT JOIN (SELECT zip_code, o.city FROM post_cities o LEFT JOIN housing ON geo_id = '860Z200US' || zip_code WHERE n >= 0.05 * coalesce(homes, 0)) o USING (zip_code)  -- not one stray address in downtown Denver
 WHERE coalesce(c.state, a.state) IN (SELECT state FROM states) AND (z.INTPTLAT IS NOT NULL OR a.addresses >= 50);  -- fewer, without an outline: typing mistakes
 
 -- 3. NAMES: which ZIP codes a city has, from the Census Bureau's lists of how ZIP code areas and places overlap.

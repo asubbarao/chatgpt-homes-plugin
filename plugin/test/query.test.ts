@@ -19,7 +19,7 @@ beforeAll(async () => {
   await db.run(`COPY (SELECT * FROM (VALUES ('areas', '*', 'One row per ZIP code.', NULL), ('areas', 'zip_code', 'The ZIP code.', NULL), ('areas', 'state', 'Two-letter state.', NULL),
     ('areas', 'rent', 'Typical rent.', 'dollars a month')) t(table_name, column_name, meaning, unit)) TO '${folder}/dictionary.parquet' (FORMAT parquet)`);
   writeFileSync(join(folder, "ask.sql"), `CREATE VIEW areas AS FROM read_parquet('${folder}/areas.parquet');\nCREATE VIEW dictionary AS FROM read_parquet('${folder}/dictionary.parquet');\n`);
-  places = await Places.open(join(folder, "ask.sql"), folder);
+  places = await Places.open(join(folder, "ask.sql"), folder, "/");
 });
 
 test("a SELECT over the map is answered, with its columns, and never more than the most rows", async () => {
@@ -62,4 +62,15 @@ test("a wrong name comes back with the nearest names in the dictionary, and the 
   const refused = await client.callTool({ name: "query_places", arguments: { sql: "DELETE FROM areas", why: "x" } });
   expect(refused).toMatchObject({ isError: true, content: [{ text: "Only a SELECT is allowed here." }] });
   await client.close();
+});
+
+test("the real map opens, its dictionary names every table, and the data it was made from cannot be read", async () => {
+  const real = await Places.open(undefined, undefined, ".."), tables = [...new Set(real.dictionary.map((c) => c.table_name))];
+  for (const table of tables) expect((await real.ask(`SELECT count(*)::INTEGER AS n FROM ${table}`)).rows[0]!.n, table).toBeGreaterThan(0);
+  expect(real.dictionary.filter((c) => c.column_name === "*").map((c) => c.table_name).sort()).toEqual([...tables].sort());
+  expect(real.dictionary.filter((c) => /income|college_share/.test(c.column_name))).toEqual([]);
+  for (const sql of ["SELECT * FROM read_parquet('../db/static/data/us/state=TX/us0.parquet') LIMIT 1", "SELECT * FROM '../db/static/data/us/*/*.parquet' LIMIT 1", "SELECT * FROM glob('../db/static/data/us/*')"])
+    await expect(real.ask(sql), sql).rejects.toThrow(/Permission Error/);
+  const cheap = await real.ask("SELECT zip_code FROM areas WHERE state = 'OH' AND zip_code IS NOT NULL LIMIT 3");
+  expect(cheap.rows).toHaveLength(3);
 });

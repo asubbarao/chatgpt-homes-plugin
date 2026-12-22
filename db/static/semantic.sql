@@ -4,9 +4,10 @@
 --   FROM semantic_view('areas', dimensions := ['name', 'state'], metrics := ['typical_rent', 'typical_walkability'],
 --                      where_clause := 'kind = ''city'' AND people_here > 200000') ORDER BY typical_walkability DESC LIMIT 10;
 --   FROM semantic_view('places', dimensions := ['zip_city', 'place_kind'], metrics := ['how_many'], where_clause := 'zip_state = ''VT''');
+-- SHOW COLUMNS IN SEMANTIC VIEW areas; lists all that can be asked of it. places counts pins, not the edges of parks and lakes.
 -- A typical_ metric over several areas is their average, weighted by people. Always name one kind of area: they overlap.
 INSTALL semantic_views FROM community; LOAD semantic_views;
-CREATE OR REPLACE VIEW semantic_areas AS SELECT *, people AS people_here, miles_to.park::DOUBLE AS miles_to_park, miles_to.grocery::DOUBLE AS miles_to_grocery, miles_to.school::DOUBLE AS miles_to_school, miles_to.train_station::DOUBLE AS miles_to_train_station, miles_to.bus_stop::DOUBLE AS miles_to_bus_stop, miles_to.highway::DOUBLE AS miles_to_highway, miles_to.railway::DOUBLE AS miles_to_railway, miles_to.airport::DOUBLE AS miles_to_airport, miles_to.hospital::DOUBLE AS miles_to_hospital, miles_to.beach::DOUBLE AS miles_to_beach, miles_to.ocean::DOUBLE AS miles_to_ocean, miles_to.lake::DOUBLE AS miles_to_lake, miles_to.ski_resort::DOUBLE AS miles_to_ski_resort, miles_to.coffee_shop::DOUBLE AS miles_to_coffee_shop, miles_to.restaurant::DOUBLE AS miles_to_restaurant, miles_to.daycare::DOUBLE AS miles_to_daycare, miles_to.library::DOUBLE AS miles_to_library, miles_to.gym::DOUBLE AS miles_to_gym FROM static_areas;
+CREATE OR REPLACE VIEW semantic_areas AS SELECT *, people AS people_here, miles_to.park::DOUBLE AS miles_to_park, miles_to.grocery::DOUBLE AS miles_to_grocery, miles_to.school::DOUBLE AS miles_to_school, miles_to.bus_stop::DOUBLE AS miles_to_bus_stop, miles_to.coffee_shop::DOUBLE AS miles_to_coffee_shop, miles_to.restaurant::DOUBLE AS miles_to_restaurant, miles_to.daycare::DOUBLE AS miles_to_daycare, miles_to.library::DOUBLE AS miles_to_library, miles_to.gym::DOUBLE AS miles_to_gym FROM static_areas;
 CREATE OR REPLACE VIEW semantic_places AS SELECT kind AS place_kind, name AS place_name, detail, state AS place_state, zip_code, level AS school_level, students, students_per_teacher FROM static_points WHERE NOT outline;
 CREATE OR REPLACE VIEW semantic_zips AS SELECT name AS zip_code, city AS zip_city, county AS zip_county, state AS zip_state, people AS zip_people, household_income, rent, home_value FROM static_areas WHERE kind = 'zip';
 
@@ -74,6 +75,8 @@ CREATE OR REPLACE SEMANTIC VIEW areas AS
     a.typical_tornado_risk AS sum(a.tornado_risk * a.people) / nullif(sum(a.people) FILTER (a.tornado_risk IS NOT NULL), 0),
     a.typical_earthquake_risk AS sum(a.earthquake_risk * a.people) / nullif(sum(a.people) FILTER (a.earthquake_risk IS NOT NULL), 0),
     a.typical_heat_risk AS sum(a.heat_risk * a.people) / nullif(sum(a.people) FILTER (a.heat_risk IS NOT NULL), 0),
+    a.typical_winter_storm_risk AS sum(a.winter_storm_risk * a.people) / nullif(sum(a.people) FILTER (a.winter_storm_risk IS NOT NULL), 0),
+    a.typical_hail_risk AS sum(a.hail_risk * a.people) / nullif(sum(a.people) FILTER (a.hail_risk IS NOT NULL), 0),
     a.typical_winter_low AS sum(a.winter_low * a.people) / nullif(sum(a.people) FILTER (a.winter_low IS NOT NULL), 0),
     a.typical_summer_high AS sum(a.summer_high * a.people) / nullif(sum(a.people) FILTER (a.summer_high IS NOT NULL), 0),
     a.typical_rain_inches AS sum(a.rain_inches * a.people) / nullif(sum(a.people) FILTER (a.rain_inches IS NOT NULL), 0),
