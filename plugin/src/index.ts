@@ -1,4 +1,4 @@
-// HTTP front door: POST /mcp. A fresh server per request, so nothing about a conversation is kept.
+// HTTP front door: POST to one address. A fresh server per request, so nothing about a conversation is kept.
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -17,12 +17,20 @@ if (!process.env.UV_THREADPOOL_SIZE) console.warn("UV_THREADPOOL_SIZE is not set
 const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", process.env.READ_SITES !== "no");
 
 const app = createMcpExpressApp({ host: "127.0.0.1", allowedHosts });
-app.post("/mcp", async (req, res) => {
+// MCP_PATH makes the address hard to guess while the server runs on somebody's own computer: it has no sign-in.
+const path = process.env.MCP_PATH ?? "/mcp";
+app.post(path, async (req, res) => {
   const server = createServer(homes);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on("close", () => { void transport.close(); void server.close(); });
-  await server.connect(transport);
-  await transport.handleRequest(req, res, req.body);
+  try {
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (error) {
+    console.error(error);
+    if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "The server could not answer." }, id: null });
+  }
 });
-app.all("/mcp", (_req, res) => { res.status(405).json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }); });
-app.listen(port, "127.0.0.1", () => console.log(`http://127.0.0.1:${port}/mcp`));
+app.all(path, (_req, res) => { res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }); });
+app.get("/health", (_req, res) => { res.type("text").send("ok"); });
+app.listen(port, "127.0.0.1", () => console.log(`http://127.0.0.1:${port}${path}`));

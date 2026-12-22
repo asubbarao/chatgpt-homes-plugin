@@ -1,0 +1,151 @@
+// One map, moved between the card and full screen. Streets come from OpenFreeMap. Where they cannot be drawn (no WebGL, or
+// the host blocks the address) the homes and places still show, on a plain ground.
+import { Map as StreetMap, AttributionControl, type StyleSpecification } from "maplibre-gl";
+import type { Box, MapPlace } from "../src/places.js";
+import { button, el, hidden, icon, iconOf, label } from "./dom.js";
+
+export type Pin = { id: string; number: number; name: string; latitude: number; longitude: number };
+type Spot = { latitude: number; longitude: number };
+const STYLES = { light: "https://tiles.openfreemap.org/styles/positron", dark: "https://tiles.openfreemap.org/styles/dark" };
+
+const mercator = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+export const around = (spots: Spot[]): Box | null => (spots.length ? {
+  south: Math.min(...spots.map((s) => s.latitude)), north: Math.max(...spots.map((s) => s.latitude)),
+  west: Math.min(...spots.map((s) => s.longitude)), east: Math.max(...spots.map((s) => s.longitude)),
+} : null);
+
+export class HomesMap {
+  readonly element = el("div", "map");
+  private readonly ground = el("div", "ground");
+  private readonly marks = el("div", "marks");
+  private readonly note = el("p", "mapnote soft");
+  private streets?: StreetMap;
+  private view: Box = { south: 24, west: -125, north: 49.5, east: -66 }; // the plain ground's own view; the whole country until told
+  private pins: Pin[] = [];
+  private places: MapPlace[] = [];
+  private spot: (Spot & { label: string }) | null = null;
+  private chosen: string | null = null;
+  private drawn = new Map<string, { node: HTMLElement; at: Spot }>();
+  private touched = false;
+  private theme: "light" | "dark" = "light";
+
+  constructor(private readonly on: { pick: (id: string) => void; moved: (box: Box) => void; link: (url: string) => void }) {
+    label(this.element, "Map of the homes").setAttribute("role", "group");
+    this.element.append(this.ground, this.marks, this.note);
+    this.note.hidden = true;
+    new ResizeObserver(() => { if (this.touched) this.streets?.resize(); else this.frame(); this.place(); }).observe(this.element);
+    // Links in the map's credits leave through ChatGPT like every other link.
+    this.element.addEventListener("click", (event) => {
+      const link = (event.target as Element).closest?.("a");
+      if (link?.href.startsWith("https://")) { event.preventDefault(); this.on.link(link.href); }
+    });
+  }
+
+  start(theme: "light" | "dark") {
+    this.theme = theme;
+    if (this.streets) return void this.streets.setStyle(STYLES[theme]);
+    try {
+      const { south, west, north, east } = this.view;
+      const streets = new StreetMap({ container: this.ground, style: STYLES[theme], bounds: [west, south, east, north], attributionControl: false, interactive: true, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 18, fadeDuration: 0 });
+      this.streets = streets;
+      streets.touchZoomRotate.disableRotation();
+      streets.addControl(new AttributionControl({ compact: true }), "bottom-left");
+      streets.on("move", () => this.place());
+      streets.on("moveend", () => this.on.moved(this.bounds()));
+      streets.on("dragstart", () => { this.touched = true; });
+      let styled = false;
+      streets.on("style.load", () => { styled = true; });
+      streets.on("error", () => { if (!styled) this.plain(); });
+      this.interactive(false);
+    } catch { this.plain(); }
+  }
+  private plain() {
+    this.streets?.remove();
+    this.streets = undefined;
+    this.ground.replaceChildren();
+    this.note.textContent = "Streets could not be drawn here.";
+    this.note.hidden = false;
+    this.place();
+  }
+  setTheme(theme: "light" | "dark") { if (theme !== this.theme) { this.theme = theme; this.streets?.setStyle(STYLES[theme] as string | StyleSpecification); } }
+
+  // In the chat the page must scroll past the map, so only full screen can be dragged.
+  interactive(on: boolean) {
+    for (const handler of ["dragPan", "scrollZoom", "doubleClickZoom", "touchZoomRotate", "keyboard", "boxZoom"] as const) this.streets?.[handler][on ? "enable" : "disable"]();
+    this.element.classList.toggle("still", !on);
+    if (!on) this.touched = false;
+  }
+  bounds(): Box {
+    const b = this.streets?.getBounds();
+    return b ? { south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() } : this.view;
+  }
+  // Shows all of a box, unless the person has moved the map themselves.
+  fit(box: Box | null, force = false) {
+    if (force) this.touched = false;
+    if (!box || this.touched) return;
+    const pad = Math.max(0, 0.012 - (box.north - box.south)) / 2, to = { south: box.south - pad, north: box.north + pad, west: box.west - pad, east: box.east + pad };
+    this.view = to;
+    this.frame();
+    this.place();
+  }
+  private frame() {
+    const { south, west, north, east } = this.view;
+    this.streets?.resize();
+    if (this.element.clientHeight) this.streets?.fitBounds([west, south, east, north], { padding: { top: this.element.classList.contains("still") ? 32 : 84, bottom: 32, left: 36, right: 36 }, animate: false, maxZoom: 15 });
+  }
+  goTo(spot: Spot) { this.touched = true; if (this.streets) this.streets.jumpTo({ center: [spot.longitude, spot.latitude], zoom: Math.max(this.streets.getZoom(), 13.5) }); else this.zoomBy(1, spot); }
+  zoom(by: 1 | -1) { this.touched = true; if (this.streets) this.streets.zoomTo(this.streets.getZoom() + by, { animate: false }); else this.zoomBy(by === 1 ? 0.6 : 1.7); }
+  private zoomBy(times: number, spot?: Spot) {
+    const v = this.view, lat = spot?.latitude ?? (v.south + v.north) / 2, lon = spot?.longitude ?? (v.west + v.east) / 2, h = ((v.north - v.south) / 2) * times, w = ((v.east - v.west) / 2) * times;
+    this.view = { south: lat - h, north: lat + h, west: lon - w, east: lon + w };
+    this.place();
+    this.on.moved(this.view);
+  }
+
+  show({ pins, places, spot, chosen }: { pins?: Pin[]; places?: MapPlace[]; spot?: (Spot & { label: string }) | null; chosen?: string | null }) {
+    this.pins = pins ?? this.pins; this.places = places ?? this.places;
+    if (spot !== undefined) this.spot = spot;
+    if (chosen !== undefined) this.chosen = chosen;
+    const now = new Map<string, { node: HTMLElement; at: Spot }>();
+    const keep = (key: string, at: Spot, make: () => HTMLElement) => { const node = this.drawn.get(key)?.node ?? make(); now.set(key, { node, at }); return node; };
+    for (const p of this.places) keep(`place ${p.kind} ${p.latitude} ${p.longitude}`, p, () => {
+      const node = el("div", `spot ${iconOf(p.kind)}`, icon(iconOf(p.kind), 12), p.name ? el("span", "", p.name) : null);
+      node.title = p.name ?? p.kind.replaceAll("_", " ");
+      return node;
+    });
+    if (this.spot) { const { label: text } = this.spot; keep(`near ${text}`, this.spot, () => el("div", "target", el("span", "", text))); }
+    for (const p of this.pins) {
+      const node = keep(`pin ${p.id}`, p, () => button("pin", () => this.on.pick(p.id), el("span", "num", String(p.number)), hidden(` Home ${p.number}, ${p.name}`)));
+      node.classList.toggle("on", p.id === this.chosen);
+    }
+    for (const [key, { node }] of this.drawn) if (!now.has(key)) node.remove();
+    for (const [key, { node }] of now) if (!this.drawn.has(key)) this.marks.append(node);
+    this.drawn = now;
+    this.place();
+  }
+  // Puts every mark where its spot is on the map now.
+  private place() {
+    const { clientWidth: w, clientHeight: h } = this.element, v = this.view;
+    if (!w || !h) return;
+    const top = mercator(v.north), tall = top - mercator(v.south), wide = ((v.east - v.west) * Math.PI) / 180, scale = Math.min((w - 72) / wide, (h - 80) / tall);
+    const at = ({ latitude, longitude }: Spot) => this.streets ? this.streets.project([longitude, latitude])
+      : { x: w / 2 + ((longitude - (v.west + v.east) / 2) * Math.PI / 180) * scale, y: h / 2 + (top - tall / 2 - mercator(latitude)) * scale };
+    // Homes always show. A place's name shows only where it covers nothing: the homes come first, then the places in turn.
+    const taken: [number, number, number, number][] = [], free = (l: number, t: number, r: number, b: number, inside = true) => (!inside || (l > 0 && r < w)) && taken.every(([l2, t2, r2, b2]) => r < l2 || l > r2 || b < t2 || t > b2);
+    for (const [key, { node, at: spot }] of [...this.drawn].reverse()) {
+      const { x, y } = at(spot), out = x < -20 || y < -20 || x > w + 20 || y > h + 20, name = key.startsWith("place") && node.querySelector("span"), place = key.startsWith("place");
+      node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+      node.style.visibility = out ? "hidden" : "";
+      if (out) continue;
+      // Two places on top of each other cannot be read: the first stays.
+      if (place && !free(x - 7, y - 7, x + 7, y + 7, false)) { node.style.visibility = "hidden"; continue; }
+      if (name) {
+        const right = x + 14 + name.textContent!.length * 6.6, fits = free(x + 10, y - 9, right, y + 9);
+        name.hidden = !fits;
+        if (fits) taken.push([x - 9, y - 9, right, y + 9]);
+      } else if (key.startsWith("near")) taken.push([x - 36, y - 28, x + 36, y + 6]);
+      if (!place) taken.push([x - 14, y - 14, x + 14, y + 14]);
+      else taken.push([x - 9, y - 9, x + 9, y + 9]);
+    }
+  }
+}

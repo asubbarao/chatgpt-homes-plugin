@@ -3,9 +3,12 @@ import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
+import { boxOf, box, placesIn } from "./places.js";
+import * as words from "./words.js";
 import { areaFound, areaShape, coverageShape, home, placeAsk, versionOf, wantsShape, type Home, type Homes } from "./homes.js";
 
-const WIDGET_URI = "ui://homes/v1.html";
+// ChatGPT keeps a page by this address: give it a new one whenever the page changes in a way an old chat could not use.
+const WIDGET_URI = "ui://homes/v2.html";
 const INSTRUCTIONS = `Finds US homes anywhere in the country: ones to rent or buy, and with looking_to any, every home on record whether or not it is on the market. Work in this order, so that only the homes that can fit are ever fetched. First the place: when the person names a city or a ZIP code and nothing about what is around, go straight to search_homes. When they describe where by what is there (near a public high school, several parks, a grocery and a station close by, within ten miles of somewhere) or name a whole state, call find_areas first: it answers from a map of the whole country that ships with the plugin, fetches no home, and returns the few ZIP codes that fit and why. Then the homes: call search_homes with those zip_codes and the same nearby asks, so that each home's own distance is measured, choose the homes that best fit, then call show_homes with their ids. When the person changes anything, call search_homes again with the full set of requirements, not only the change. Use nearby for schools, colleges, groceries, pharmacies, hospitals, libraries, parks, playgrounds, dog parks, train stations, bus stops, ferries and airports: it works for every home with a location, even when no listing mentions them. The first answer comes as soon as there are homes, while more are still loading: show those right away, passing search with the marker to show_homes, and the list on screen then fills itself in. Do not search again just to wait. Tell them what is not_known; never present it as met. Read coverage too: when partial is true and nothing is still loading, tell them in a sentence what is missing, and never call the list everything there is. Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
@@ -24,16 +27,18 @@ function problem(text: string) {
   return { isError: true, content: [{ type: "text" as const, text }] };
 }
 
-function shown(view: "list" | "compare", found: Home[], asked: number) {
-  const missing = asked - found.length;
-  return {
-    structuredContent: { view, homes: found }, _meta: versions(found),
-    content: [{ type: "text" as const, text: `Showing ${found.length} homes.${missing ? ` ${missing} ids were not on file.` : ""}` }],
-  };
-}
+// ChatGPT gets one short line per home, with the number the person sees beside it. The homes in full go to the view alone.
+const line = z.object({
+  number: z.number().describe("The number beside this home on screen."), home_id: z.string(), name: z.string(), price: z.string(), facts: z.string(),
+  met: z.array(z.string()), missed: z.array(z.string()), not_known: z.array(z.string()),
+});
+const lines = (homes: Home[]) => homes.map((h, i) => {
+  const asks = (result: string) => h.criteria.filter((c) => c.result === result).map((c) => (c.detail ? `${c.ask} (${c.detail})` : c.ask));
+  return { number: i + 1, home_id: h.home_id, name: words.name(h), price: words.price(h), facts: words.facts(h), met: asks("met"), missed: asks("missed"), not_known: asks("not_known") };
+});
 
 export function createServer(homes: Homes): McpServer {
-  const server = new McpServer({ name: "homes", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "homes", version: "0.2.0" }, { instructions: INSTRUCTIONS });
 
   server.registerTool("search_homes", {
     title: "Search homes",
@@ -110,34 +115,67 @@ export function createServer(homes: Homes): McpServer {
 
   registerAppTool(server, "show_homes", {
     title: "Show homes",
-    description: "Use this after search_homes, once you have chosen which homes to show. Draws a list in the chat. Pass the same requirements as the search so each home shows how it did, and search if anything was still loading. The person can already see the list, so do not repeat it in text.",
+    description: "Use this after search_homes, once you have chosen which homes to show. Draws a list with a map in the chat. Pass the same requirements as the search so each home shows how it did, and search if anything was still loading. When nothing fits, call it with no home_ids and with search: it then shows which requirement rules out the most homes. The person can already see the list, so do not repeat it in text; refer to homes by the numbers returned.",
     inputSchema: {
-      ...wantsShape, home_ids: homeIds(1, 12),
+      ...wantsShape, home_ids: z.array(z.string()).max(12).default([]).describe("home_id values from search_homes, best first. Empty only when the search found nothing."),
       search: z.object({ ...areaShape, marker: z.number() }).optional().describe("The area and looking_to of the search, and the marker it returned. With it the list goes on adding homes while they load."),
     },
-    outputSchema: { view: z.literal("list"), homes: z.array(home) },
+    outputSchema: { view: z.literal("list"), homes: z.array(line) },
     annotations: readOnly,
-    _meta: { ui: { resourceUri: WIDGET_URI } },
-  }, async ({ home_ids, search: _, ...asked }) => {
-    const found = await homes.byIds(home_ids, asked);
-    if (!found.length) return problem("Those homes are not on file. Use home_id values from search_homes.");
-    return shown("list", found, home_ids.length);
+    _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Drawing the list…", "openai/toolInvocation/invoked": "Homes shown" },
+  }, async ({ home_ids, search, ...asked }, extra) => {
+    if (!home_ids.length && !search) return problem("Pass home_ids from search_homes, or search when it found nothing.");
+    const { marker: _, ...where } = search ?? { marker: 0 };
+    const fresh = !home_ids.length && search ? await homes.search(where as Omit<typeof search, "marker">, asked, 12, { signal: extra.signal }) : null;
+    const found = fresh?.homes ?? await homes.byIds(home_ids, asked);
+    if (!found.length && !fresh) return problem("Those homes are not on file. Use home_id values from search_homes.");
+    const missing = Math.max(0, home_ids.length - found.length);
+    return {
+      structuredContent: { view: "list" as const, homes: lines(found) },
+      _meta: { homes: found, ...versions(found), box: search ? await boxOf(homes, where) : null, if_you_drop: fresh?.if_you_drop ?? [] },
+      content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}.${missing ? ` ${words.count(missing, "id was", "ids were")} not on file.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
+    };
   });
 
   registerAppTool(server, "compare_homes", {
     title: "Compare homes",
-    description: "Use this when someone is choosing between 2 to 4 homes from the results. Draws them side by side on the person's own requirements. Pass the same requirements as the search.",
+    description: "Use this when someone is choosing between 2 to 4 homes from the results. Draws them side by side on the person's own requirements, what differs first. Pass the same requirements as the search. The person can already see the table, so do not repeat it: say which one you would pick and why.",
     inputSchema: { home_ids: homeIds(2, 4), ...wantsShape },
-    outputSchema: { view: z.literal("compare"), homes: z.array(home) },
+    outputSchema: { view: z.literal("compare"), homes: z.array(line) },
     annotations: readOnly,
-    _meta: { ui: { resourceUri: WIDGET_URI } },
+    _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Comparing homes…", "openai/toolInvocation/invoked": "Homes compared" },
   }, async ({ home_ids, ...asked }) => {
     const found = await homes.byIds(home_ids, asked);
-    if (found.length < 2) return problem("Those homes are not on file. Use home_id values from search_homes.");
-    return shown("compare", found, home_ids.length);
+    if (found.length < 2) return problem("Fewer than two of those homes are on file. Use home_id values from search_homes.");
+    return { structuredContent: { view: "compare" as const, homes: lines(found) }, _meta: { homes: found, ...versions(found) }, content: [{ type: "text" as const, text: `Comparing ${found.length} homes.` }] };
   });
 
-  // For the list on screen, not for the model. It is answered at the next landing, however long that takes, so the list
+  // The rest is for the view, not for the model.
+  registerAppTool(server, "home_details", {
+    title: "Homes in full",
+    description: "Used by the list on screen for everything on file about a home, with the nearest place of every kind.",
+    inputSchema: { home_ids: homeIds(1, 12), ...wantsShape },
+    outputSchema: { found: z.number() },
+    annotations: readOnly,
+    _meta: { ui: { resourceUri: WIDGET_URI, visibility: ["app"] } },
+  }, async ({ home_ids, ...asked }) => {
+    const found = await homes.byIds(home_ids, asked);
+    return { structuredContent: { found: found.length }, _meta: { homes: found, ...versions(found) }, content: [{ type: "text", text: `${found.length} homes.` }] };
+  });
+
+  registerAppTool(server, "map_places", {
+    title: "Places on the map",
+    description: "Used by the map on screen for the schools, stations, parks and shops inside its edges.",
+    inputSchema: { box, kinds: z.array(placeAsk.shape.kind).min(1).max(8) },
+    outputSchema: { found: z.number() },
+    annotations: readOnly,
+    _meta: { ui: { resourceUri: WIDGET_URI, visibility: ["app"] } },
+  }, async ({ box, kinds }) => {
+    const places = await placesIn(homes, box, kinds);
+    return { structuredContent: { found: places.length }, _meta: { places }, content: [{ type: "text", text: `${places.length} places.` }] };
+  });
+
+  // It is answered at the next landing, however long that takes, so the list
   // asks again as soon as it has an answer and never polls.
   registerAppTool(server, "homes_updates", {
     title: "Homes that arrived since",
@@ -158,12 +196,18 @@ export function createServer(homes: Homes): McpServer {
     contents: [{
       uri: WIDGET_URI, mimeType: RESOURCE_MIME_TYPE,
       text: readFileSync(new URL("../dist/widget.html", import.meta.url), "utf8"),
-      _meta: { ui: { prefersBorder: true, csp: { connectDomains: [], resourceDomains: PHOTO_DOMAINS } } },
+      _meta: {
+        ui: { prefersBorder: true, csp: { connectDomains: [STREETS], resourceDomains: [STREETS, ...PHOTO_DOMAINS] }, ...(process.env.PUBLIC_HOST ? { domain: `https://${process.env.PUBLIC_HOST}` } : {}) },
+        "openai/widgetDescription": "A numbered list of homes with a map, each requirement marked met, missed or not known. In full screen, the map beside the list or one home. The person can already see all of it.",
+        "openai/ui": { availableDisplayModes: ["inline", "fullscreen"] },
+      },
     }],
   }));
 
   return server;
 }
 
+// The streets under the map.
+const STREETS = "https://tiles.openfreemap.org";
 // Where each site in db/sources/ keeps its photos. ChatGPT blocks images from anywhere else.
 const PHOTO_DOMAINS = ["https://cdn.apartmentlist.com", "https://images.rentable.co", "https://images-listings.coldwellbanker.com", "https://xomesearch.propertiescdn.com", "https://fsbo.com"];

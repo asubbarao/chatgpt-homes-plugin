@@ -1,0 +1,47 @@
+// Does what ChatGPT does around the view: calls the tool, frames the page with the page's own content rules, and passes messages.
+import { AppBridge, PostMessageTransport, type McpUiHostContext } from "@modelcontextprotocol/ext-apps/app-bridge";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+
+const query = new URLSearchParams(location.search), scene = query.get("scene") ?? "list", theme = query.get("theme") === "dark" ? "dark" : "light", seen: Record<string, unknown[]> = { messages: [], context: [], links: [] };
+Object.assign(window, { seen });
+document.body.classList.toggle("dark", theme === "dark");
+const client = new Client({ name: "stand-in", version: "0" });
+await client.connect(new StreamableHTTPClientTransport(new URL(`/mcp/${scene}`, location.href)));
+
+const wants = { must_have: { min_bedrooms: 2, max_price_usd: 2400, features: ["pets_allowed"] }, nice_to_have: { features: ["in_unit_laundry"] }, near: { label: "Downtown", latitude: 30.2672, longitude: -97.7431, max_miles: 4 }, nearby: [{ kind: "train_station", max_miles: 2 }], other_wishes: ["quiet street"] };
+const search = { city: "Austin", state: "TX", looking_to: "rent", marker: 0 };
+const [name, args] = scene === "compare" ? ["compare_homes", { ...wants, home_ids: ["x:1", "x:4"] }]
+  : scene === "none" ? ["show_homes", { must_have: { min_bedrooms: 2, max_price_usd: 1500, min_year_built: 2000 }, home_ids: [], search }]
+  : scene === "error" ? ["show_homes", { home_ids: ["nope"] }] : ["show_homes", { ...wants, home_ids: ["x:1", "x:2", "x:3"], search }];
+const { contents: [page] } = await client.readResource({ uri: "ui://homes/v2.html" });
+const csp = (page!._meta as { ui: { csp: { connectDomains: string[]; resourceDomains: string[] } } }).ui.csp, from = csp.resourceDomains.join(" ");
+const rules = `default-src 'none'; script-src 'unsafe-inline' blob: ${from}; worker-src blob:; style-src 'unsafe-inline' ${from}; img-src data: blob: ${from}; font-src data: ${from}; connect-src ${csp.connectDomains.join(" ")}`;
+const frame = document.createElement("iframe");
+frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+document.getElementById("chat")!.append(frame);
+
+const hostContext: McpUiHostContext = { theme, displayMode: "inline", availableDisplayModes: query.get("only") ? ["inline"] : ["inline", "fullscreen"] };
+const bridge = new AppBridge(client, { name: "stand-in", version: "0" }, { openLinks: {}, serverTools: {}, updateModelContext: { text: {} }, message: { text: {} } }, { hostContext });
+bridge.onsizechange = ({ height }) => { if (height) frame.style.height = `${height}px`; };
+bridge.onrequestdisplaymode = async ({ mode }) => {
+  const now = mode === "fullscreen" && !query.get("only") ? "fullscreen" as const : "inline" as const;
+  document.body.classList.toggle("full", now === "fullscreen");
+  await bridge.sendHostContextChange({ displayMode: now });
+  return { mode: now };
+};
+bridge.onmessage = async (message) => { seen.messages!.push(message); return {}; };
+bridge.onupdatemodelcontext = async (update) => { seen.context!.push(update); return {}; };
+bridge.onopenlink = async (link) => { seen.links!.push(link); return {}; };
+bridge.oninitialized = async () => {
+  await bridge.sendToolInput({ arguments: args as Record<string, unknown> });
+  if (scene === "waiting") return;
+  const result = await client.callTool({ name: name as string, arguments: args as Record<string, unknown> }) as CallToolResult;
+  Object.assign(window, { result });
+  if (scene === "bare") delete result._meta;
+  await bridge.sendToolResult(result);
+};
+await bridge.connect(new PostMessageTransport(frame.contentWindow!, frame.contentWindow!));
+const text = (page as { text: string }).text.replace("<head>", () => `<head><meta http-equiv="Content-Security-Policy" content="${rules}">`);
+frame.srcdoc = text;

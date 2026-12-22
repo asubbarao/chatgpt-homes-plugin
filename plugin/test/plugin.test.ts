@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Homes, type SearchResult } from "../src/homes.js";
+import { Homes, type Home, type SearchResult } from "../src/homes.js";
+import { boxOf } from "../src/places.js";
 import { refusedUntil, zip } from "../src/fetch.js";
 import { withConnection } from "../src/runner.js";
 import { createServer } from "../src/server.js";
@@ -123,6 +124,33 @@ test("show and compare keep the order asked, and unknown ids are an error", asyn
   expect((await call("get_home", { home_id: "nope" })).isError).toBe(true);
 });
 
+test("the model gets one short line per home with its number on screen; the view gets the homes in full", async () => {
+  const shown = await call("show_homes", { home_ids: ["a:1", "a:4"], must_have: { min_bedrooms: 2, max_price_usd: 2400 }, search: { city: "Testville", state: "TX", looking_to: "rent", marker: 0 } });
+  expect(shown.structuredContent).toEqual({ view: "list", homes: [
+    { number: 1, home_id: "a:1", name: "One", price: "$2,000 a month", facts: "2 bed", met: ["up to $2,400", "2+ bedrooms"], missed: [], not_known: [] },
+    { number: 2, home_id: "a:4", name: "4 Test St", price: "$1,800 a month", facts: "", met: ["up to $2,400"], missed: [], not_known: ["2+ bedrooms"] }] });
+  const extra = shown._meta as { homes: Home[]; versions: Record<string, string> };
+  expect(extra.homes.map((h) => [h.home_id, h.photo_url])).toEqual([["a:1", "https://a.example/1.jpg"], ["a:4", null]]);
+  expect(Object.keys(extra.versions)).toEqual(["a:1", "a:4"]);
+});
+
+test("a search that found nothing is shown as what giving up each requirement would allow", async () => {
+  const shown = await call("show_homes", { must_have: { max_price_usd: 1000, min_bedrooms: 1 }, search: { city: "Testville", state: "TX", looking_to: "rent", marker: 0 } });
+  expect(shown.structuredContent).toEqual({ view: "list", homes: [] });
+  expect(shown._meta).toMatchObject({ if_you_drop: [{ ask: "up to $1,000", homes: 5 }] });
+  expect((await call("show_homes", {})).isError).toBe(true);
+});
+
+test("the map in the view is given the places inside its edges, and starts where the search looks", async () => {
+  const inside = await call("map_places", { box: { south: 29.9, west: -97.1, north: 30.1, east: -96.9 }, kinds: ["school", "park"] });
+  expect(inside._meta).toEqual({ places: [{ kind: "school", name: "Test School", latitude: 29.9942, longitude: -97 }] });
+  const outside = { south: 31, west: -97.1, north: 31.1, east: -96.9 }, wholeState = { south: 26, west: -106, north: 36, east: -94 };
+  for (const box of [outside, wholeState]) expect((await call("map_places", { box, kinds: ["school"] }))._meta).toEqual({ places: [] });
+  const austin = await boxOf(homes, { city: "Austin", state: "TX" }), one = await boxOf(homes, { zip_codes: ["78702"] });
+  expect(austin!.south < one!.south && austin!.north > one!.north && austin!.west < one!.west && austin!.east > one!.east).toBe(true);
+  expect(await boxOf(homes, { city: "Nowhere", state: "TX" })).toBe(null);
+});
+
 test("every tool declares all three hints, and only show and compare draw the widget", async () => {
   const { tools } = await client.listTools();
   for (const tool of tools) {
@@ -133,7 +161,8 @@ test("every tool declares all three hints, and only show and compare draw the wi
   expect(forModel.map((t) => t.name).sort()).toEqual(["compare_homes", "find_areas", "get_home", "search_homes", "show_homes"]);
   expect(forModel.filter((t) => ui(t)?.resourceUri).map((t) => t.name).sort()).toEqual(["compare_homes", "show_homes"]);
   expect(ui(tools.find((t) => t.name === "homes_updates")!)?.visibility).toEqual(["app"]);
-  const { contents } = await client.readResource({ uri: "ui://homes/v1.html" });
+  expect(tools.filter((t) => !forModel.includes(t)).map((t) => t.name).sort()).toEqual(["home_details", "homes_updates", "map_places"]);
+  const { contents } = await client.readResource({ uri: "ui://homes/v2.html" });
   expect(contents[0]!.mimeType).toBe("text/html;profile=mcp-app");
 });
 

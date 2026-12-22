@@ -1,0 +1,56 @@
+// How a home is put into words. Shared by the server, which tells ChatGPT, and the view, which shows the person.
+import type { Home } from "./homes.js";
+
+export type Check = Home["criteria"][number];
+export const SITES: Record<string, string> = { apartmentlist: "Apartment List", rentable: "Rentable", xome: "Xome", coldwellbanker: "Coldwell Banker", fsbo: "FSBO.com" };
+export const KIND: Record<string, string> = {
+  school: "School", college: "College", grocery: "Grocery", small_grocery: "Small grocery", pharmacy: "Pharmacy", hospital: "Hospital", library: "Library", park: "Park",
+  nature_reserve: "Nature reserve", playground: "Playground", dog_park: "Dog park", train_station: "Train station", bus_stop: "Bus stop", ferry_terminal: "Ferry", airport: "Airport",
+};
+const TYPE: Record<string, string> = { "single-family": "House", condo: "Condo", townhouse: "Townhouse", "multi-family": "Multi-family home", apartment: "Apartment" };
+
+export const number = (n: number) => n.toLocaleString("en-US");
+export const usd = (n: number) => `$${number(Math.round(n))}`;
+export const count = (n: number, one: string, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
+export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const asked = (s: string) => capital(s.replace(/^in unit /, "in-unit ").replace(/^walk in /, "walk-in ").replace(/^ev /, "EV "));
+export const miles = (n: number) => (n < 0.1 ? "under 0.1 mi" : `${n.toFixed(1)} mi`);
+export const range = (low: number, high: number | null, say = number) => (high !== null && high !== low ? `${say(low)} to ${say(high)}` : say(low));
+export const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+export const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", ") || [h.city, h.state].filter(Boolean).join(", ") || "Address not given";
+export const name = (h: Home) => h.building_name ?? street(h);
+export const amount = (h: Home) => (h.status === "not_listed" ? "Not on the market" : h.price_usd === null ? "Price not given" : range(h.price_usd, h.price_max_usd, usd));
+export const per = (h: Home) => (h.status !== "not_listed" && h.price_usd !== null && h.price_kind === "rent_monthly" ? " a month" : "");
+export const price = (h: Home) => amount(h) + per(h);
+export const sold = (h: Home) => (h.last_sold_usd === null ? "" : `Last sold for ${usd(h.last_sold_usd)}${h.last_sold_date ? ` in ${h.last_sold_date.slice(0, 4)}` : ""}`);
+
+const room = (n: number) => (n === 0 ? "studio" : String(n));
+export const beds = (h: Home) => (h.bedrooms === null ? null
+  : h.bedrooms_max !== null && h.bedrooms_max !== h.bedrooms ? `${capital(room(h.bedrooms))} to ${h.bedrooms_max} bed` : h.bedrooms === 0 ? "Studio" : `${h.bedrooms} bed`);
+export const baths = (h: Home) => (h.bathrooms === null ? null : `${range(h.bathrooms, h.bathrooms_max)} bath`);
+export const size = (h: Home) => (h.sqft === null ? null : `${range(h.sqft, h.sqft_max)} sq ft`);
+export const type = (h: Home) => (h.property_type === null ? null : TYPE[h.property_type] ?? capital(h.property_type));
+export const facts = (h: Home) => [beds(h), baths(h), size(h)].filter(Boolean).join(", ");
+export const sites = (h: Home) => h.listed_on.map((l) => SITES[l.source] ?? l.source);
+
+export const SAID = { met: "Meets", missed: "Misses", not_known: "Not known" } as const;
+const isBudget = (c: Check) => /^(up to|at least) \$/.test(c.ask);
+// One requirement on one home, in the fewest words that stand without the mark beside them.
+export function said(c: Check, h: Home): string {
+  if (c.result === "not_known") return isBudget(c) && h.price_usd !== null ? "Price depends on the unit" : isBudget(c) ? "Price not given" : `${asked(c.ask)}: not mentioned`;
+  if (c.detail) return c.detail;
+  const near = /^within [\d.]+ mi of (.+)$/.exec(c.ask);
+  if (near && h.miles_away !== null) return `${miles(h.miles_away)} to ${near[1]}`;
+  return c.result === "met" ? asked(c.ask) : `Not ${c.ask}`;
+}
+// Said once above the list instead of on every row: what no home on it says anything about.
+export function unsaid(homes: Home[]): string[] {
+  if (homes.length < 2) return [];
+  return homes[0]!.criteria.filter((c) => !isBudget(c) && homes.every((h) => h.criteria.find((o) => o.ask === c.ask)?.result === "not_known")).map((c) => c.ask);
+}
+export function fit(h: Home, leaveOut: string[] = []) {
+  const checks = h.criteria.filter((c) => !leaveOut.includes(c.ask)), met = checks.filter((c) => c.result === "met").length;
+  return { checks, all: met === checks.length, text: checks.length ? `Fits ${met} of ${checks.length}` : "" };
+}
+export const list = (words: string[]) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;

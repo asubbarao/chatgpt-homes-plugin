@@ -1,0 +1,33 @@
+// Listing text comes from other sites, so it only ever goes in as text, never as HTML.
+export type Child = Node | string | null | undefined | false;
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", ...children: Child[]): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children.filter((c): c is Node | string => c !== null && c !== undefined && c !== false && c !== ""));
+  return node;
+}
+export function button(className: string, onClick: () => void, ...children: Child[]) {
+  const node = el("button", className, ...children);
+  node.type = "button";
+  node.addEventListener("click", onClick);
+  return node;
+}
+export const label = <T extends Element>(node: T, text: string) => { node.setAttribute("aria-label", text); return node; };
+export const hidden = (text: string) => el("span", "sr", text);
+
+const PATH = {
+  met: "M6 12.6l4.1 4.1L18.2 7.7", missed: "M7 7l10 10M17 7L7 17", not_known: "M8.9 9.1a3.1 3.1 0 1 1 4.4 2.9c-.9.5-1.3 1.1-1.3 2M12 17.5v.01",
+  close: "M6 6l12 12M18 6L6 18", back: "M14 6l-6 6 6 6", plus: "M12 5v14M5 12h14", minus: "M5 12h14", warn: "M12 8v5M12 16.5v.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18", spin: "M12 4a8 8 0 1 1-8 8",
+  train_station: "M7 5h10a2 2 0 0 1 2 2v7a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V7a2 2 0 0 1 2-2zM5 11h14M9 17l-2 3M15 17l2 3M9 14h.01M15 14h.01", park: "M12 21v-6M12 3l5 6h-3l4 6H6l4-6H7z",
+  grocery: "M4 5h2l2 10h9l2-7H7M10 19h.01M16 19h.01", school: "M12 5l9 4-9 4-9-4zM7 11v5c3 2 7 2 10 0v-5", place: "M12 21c4-4.5 6-7.8 6-11a6 6 0 1 0-12 0c0 3.2 2 6.5 6 11zM12 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4",
+} as const;
+export type Icon = keyof typeof PATH;
+const SAME: Record<string, Icon> = { small_grocery: "grocery", college: "school", nature_reserve: "park", playground: "park", dog_park: "park", bus_stop: "train_station" };
+export const iconOf = (kind: string): Icon => (kind in PATH ? kind as Icon : SAME[kind] ?? "place");
+export function icon(name: Icon, size = 18, className = "") {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  for (const [key, value] of Object.entries({ viewBox: "0 0 24 24", width: size, height: size, "aria-hidden": "true", class: `icon ${className}` })) svg.setAttribute(key, String(value));
+  path.setAttribute("d", PATH[name]);
+  svg.append(path);
+  return svg;
+}

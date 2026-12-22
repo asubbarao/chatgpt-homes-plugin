@@ -54,8 +54,8 @@ Everything alok has asked for, in their words where short, with where it stands 
 | 25 | Streaming: homes appear as they land | Done on the server and in the widget; behaviour inside ChatGPT unverified | `homes_updates` in `plugin/src/server.ts`, `plugin/web/widget.ts` |
 | 26 | Use cases and tools planned from the OpenAI plugin docs | Done | `docs/design.md` |
 | 27 | UI designed as a Claude artifact | Done | https://claude.ai/artifact/LuWtZci5KaPRX9RAvUPHMz |
-| 28 | That design built into the widget | Missing: the widget has a list and a compare view in a plainer style; no map view | `plugin/web/` |
-| 29 | Helpers: similar homes here or in another state, what an area is like | Missing | |
+| 28 | That design built into the widget | Done: list with a map, one home and the map side by side in full screen, compare, and the loading, partial, nothing-fits and failed states, in light, dark and phone sizes. Checked in a stand-in for ChatGPT with made-up homes (`npm run view`), not yet inside ChatGPT. Streets come from OpenFreeMap (free, no key); without them the homes still show on a plain ground | `plugin/web/`, `plugin/src/places.ts`, `plugin/test/view.mts` |
+| 29 | Helpers: similar homes here or in another state, what an area is like | Partial: "More like this" on every home finds the same kind and size at about the same price within 3 miles. Another state, and what an area is like, are missing | `plugin/web/widget.ts` |
 | 30 | Run and checked inside ChatGPT | Missing: needs a public HTTPS address for the server and a ChatGPT account that can add a custom MCP server | |
 
 ## At the end
