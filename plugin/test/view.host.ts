@@ -3,7 +3,7 @@ import { AppBridge, PostMessageTransport, type McpUiHostContext } from "@modelco
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 
-const query = new URLSearchParams(location.search), scene = query.get("scene") ?? "list", theme = query.get("theme") === "dark" ? "dark" : "light", seen: Record<string, unknown[]> = { messages: [], context: [], links: [] };
+const query = new URLSearchParams(location.search), scene = query.get("scene") ?? "list", theme = query.get("theme") === "dark" ? "dark" : "light", seen: Record<string, unknown[]> = { messages: [], context: [], links: [], unanswered: [] };
 Object.assign(window, { seen });
 document.body.classList.toggle("dark", theme === "dark");
 const client = new Client({ name: "stand-in", version: "0" });
@@ -30,7 +30,6 @@ if (keeps) hostContext.viewState = JSON.parse(sessionStorage.getItem("kept") ?? 
 if (full) { hostContext.displayMode = "fullscreen"; document.body.classList.add("full"); hostContext["openai/occludingRects"] = [{ x: innerWidth / 2 - 320, y: innerHeight - 90, width: 640, height: 74 }]; }
 const bridge = new AppBridge(client, { name: "stand-in", version: "0" }, { openLinks: {}, serverTools: {}, updateModelContext: { text: {} }, message: { text: {} }, ...(keeps ? { viewState: { maxBytes: 16_000 } } : {}) }, { hostContext });
 if (keeps) bridge.onsetviewstate = async ({ state }) => { sessionStorage.setItem("kept", JSON.stringify(state)); return {}; };
-if (query.has("deaf")) bridge.oncalltool = () => new Promise(() => undefined); // ?deaf: never answers what the view asks
 bridge.onsizechange = ({ height }) => { if (height) frame.style.height = `${height}px`; };
 bridge.onrequestdisplaymode = async ({ mode }) => {
   const now = mode === "fullscreen" && !query.get("only") ? "fullscreen" as const : "inline" as const;
@@ -50,5 +49,6 @@ bridge.oninitialized = async () => {
   await bridge.sendToolResult(result);
 };
 await bridge.connect(new PostMessageTransport(frame.contentWindow!, frame.contentWindow!));
+if (query.has("deaf")) bridge.oncalltool = ({ name: tool }) => { seen.unanswered!.push(tool); return new Promise(() => undefined); }; // ?deaf: never answers what the view asks. Set after connect, which passes calls on by itself
 const text = (page as { text: string }).text.replace("<head>", () => `<head><meta http-equiv="Content-Security-Policy" content="${rules}">`);
 frame.srcdoc = text;

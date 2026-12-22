@@ -3,7 +3,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test as base, type FrameLocator, type Page } from "@playwright/test";
 
-type Seen = { messages: { content: { text: string }[] }[]; context: { content: { text: string }[] }[]; links: { url: string }[] };
+type Seen = { messages: { content: { text: string }[] }[]; context: { content: { text: string }[] }[]; links: { url: string }[]; unanswered: string[] };
 const DOT = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
 class Chat {
@@ -206,6 +206,7 @@ test("a chat app that never answers the view's calls says so within about a minu
   await chat.page.clock.install();
   await chat.open("scene=list&deaf");
   await expect(chat.rows()).toHaveCount(3);
+  await expect.poll(async () => (await chat.seen()).unanswered).toContain("homes_updates"); // the minute starts when it asks
   await chat.page.clock.runFor(65_000);
   await expect(chat.view.getByText("The rest could not be loaded here. Ask ChatGPT to search again for more.")).toBeVisible();
   await expect(chat.rows()).toHaveCount(3);
