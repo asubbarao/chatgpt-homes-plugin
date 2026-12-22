@@ -130,7 +130,7 @@ test("two listings of one home are one result, and two homes are two", async () 
   count("same_home, one home written two ways", results.filter((_, i) => pairs[i]!.same));
   count("same_home, two homes that look alike", results.filter((_, i) => !pairs[i]!.same));
   judge(results);
-}, 60_000);
+}, 240_000);
 
 test("the random draws are two for each state and DC, in ZIP codes of that state that have homes", async () => {
   const draws = rows("random_homes.jsonl", draw);

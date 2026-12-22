@@ -349,7 +349,8 @@ export type Update = Omit<Loading, "first_round"> & {
 // A short stamp of what a home says, so that a list on screen is only sent what changed.
 export const versionOf = (h: Home) => createHash("md5").update(JSON.stringify(h)).digest("base64url").slice(0, 8);
 
-const HOMES_NEAR = "homes_near(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[], ?::JSON::VARCHAR[])";
+const ASKS = "?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[]";
+const HOMES_NEAR = `homes_near(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ${ASKS}, ?::JSON::VARCHAR[])`;
 
 export class Homes {
   // Without a runner, only the homes already in the file are searched.
@@ -389,9 +390,11 @@ export class Homes {
   // Every home in the areas, best first: the best `limit`, and any already on screen.
   private async rank(areas: Area[], asked: Wants, limit: number, shown: string[] = []) {
     const criteria = criteriaFor(asked), asks = nearbyAsks(asked);
-    const values: DuckDBValue[] = areas.flatMap((a) => [a.city, a.state, a.zip_code ?? null, JSON.stringify(asks), null]);
-    const status = areas[0]!.looking_to === "any" ? "" : `WHERE status = '${areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale"}'`;
-    const checked = checkedHomes(criteria, asked, `(${areas.map(() => `FROM ${HOMES_NEAR} ${status}`).join(" UNION ALL BY NAME ")})`, values);
+    // All the areas in one question, and for renting or buying without the homes that are not on the market.
+    const listed = areas[0]!.looking_to !== "any";
+    const values: DuckDBValue[] = [JSON.stringify(areas.map((a) => ({ city: a.city, state: a.state, zip_code: a.zip_code ?? null }))), JSON.stringify(asks)];
+    const status = listed ? `WHERE status = '${areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale"}'` : "";
+    const checked = checkedHomes(criteria, asked, `(FROM homes_near_among(?::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ${ASKS}, NULL, ${listed}) ${status})`, values);
     const count = (condition: string) => `count(DISTINCT place_id) FILTER (WHERE ${condition})::INTEGER`;
     const musts = criteria.flatMap((c, i) => (c.must_have ? [i] : []));
     // On the market first, a price that may not be the home's after the ones that are, then fewest unknowns, most wishes met, nearest, cheapest, and among homes without a price

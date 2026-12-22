@@ -46,7 +46,7 @@ afterAll(() => client.close());
 
 // ---- Speed ----
 
-todo("S1 twelve ZIP codes are one question, not twelve", async () => {
+built("S1 twelve ZIP codes are one question, not twelve", async () => {
   const load = new Homes(await database(true));
   await list(load, crowd(600));
   const ask = (zip_codes: string[]) => () => load.search({ state: "TX", zip_codes, looking_to: "rent" }, {}, 12);
@@ -62,7 +62,7 @@ built("S1 twelve ZIP codes hold the homes that each of them holds", async () => 
   expect([all.homes_in_area, all.total_matches]).toEqual([each.reduce((n, r) => n + r.homes_in_area, 0), each.reduce((n, r) => n + r.total_matches, 0)]);
 }, 90_000);
 
-todo("S2 home records that are not on the market do not slow a search for ones that are", async () => {
+built("S2 home records that are not on the market do not slow a search for ones that are", async () => {
   const load = new Homes(await database(true)), ask = () => load.search({ city: "Austin", state: "TX", looking_to: "rent" }, PARK, 12);
   await list(load, crowd(600));
   const without = await quickest(ask);
