@@ -8,7 +8,7 @@ import { log, reason } from "./log.js";
 import { message, reader, Refused, taskRunner, withConnection, type Rows, type Runner, type Task, type Work } from "./runner.js";
 
 const RECORDS = process.env.RECORDS_URL ?? "https://realestatedataset.com/data/latest";
-const ADDRESSES_AT_ONCE = 1000; // the Census Bureau takes 10,000 in one file; this many come back well inside its time limit
+const ADDRESSES_AT_ONCE = 300; // one request: a request that hangs holds up this many pins and no more. Neither figure is measured yet (fetch.place logs it)
 const literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
 // The db/ files name each other from the repo folder, as the duckdb command line would: follow their .read lines.
@@ -112,7 +112,11 @@ async function locate(db: DuckDBConnection, checksum: string) {
   const file = `data/addresses/${checksum.replace(/[^0-9a-f]/g, "")}.csv`; // only this name goes on a command line
   mkdirSync("data/addresses", { recursive: true });
   writeFileSync(file, addresses.map((a) => [a.asked, a.street, a.city, a.state, a.zip_code].map((value) => `"${(value ?? "").replaceAll('"', "")}"`).join(",")).join("\n"));
-  try { await db.run(`INSERT INTO geocodes BY NAME FROM placed_addresses(${literal(file)})`); } finally {
+  const began = performance.now();
+  let outcome = "ok";
+  try { await db.run(`INSERT INTO geocodes BY NAME FROM placed_addresses(${literal(file)})`); } catch (error) { outcome = "error"; throw error; } finally {
+    // for whoever looks after the server: how long the Census Bureau takes for how many addresses
+    log("fetch.place", { source: "census", outcome, addresses: addresses.length, ms: Math.round(performance.now() - began) });
     rmSync(file);
     await db.run("DELETE FROM geocodes WHERE looked_up_at IS NULL AND list_contains(?::JSON::VARCHAR[], asked)", [JSON.stringify(addresses.map((a) => a.asked))]);
   }
