@@ -347,7 +347,7 @@ function sideRow(h: Home, leaveOut: string[]) {
   return el("li", `siderow${id === chosen ? " on" : ""}`, num(h),
     el("div", "about", money(h), doubt(h), nameButton(h, () => { chosen = id; open = true; draw(); void lookCloser(id); void tell(); }), el("p", "s", words.facts(h)),
       el("div", "checks", text && el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h))),
-      el("div", "tools", el("label", "tick", box, "Compare", hidden(` ${words.name(h)}`)), more)),
+      words.outside(walks.get(id) ?? []) && el("p", "outside", words.outside(walks.get(id) ?? [])), el("div", "tools", el("label", "tick", box, "Compare", hidden(` ${words.name(h)}`)), more)),
     photo(h, "square"));
 }
 
