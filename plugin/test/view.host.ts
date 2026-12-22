@@ -37,6 +37,8 @@ bridge.onrequestdisplaymode = async ({ mode }) => {
   await bridge.sendHostContextChange({ displayMode: now });
   return { mode: now };
 };
+// ChatGPT's own button above the view, which makes it larger.
+Object.assign(window, { enlarge: () => { document.body.classList.add("full"); return bridge.sendHostContextChange({ displayMode: "fullscreen" }); } });
 bridge.onmessage = async (message) => { seen.messages!.push(message); return {}; };
 bridge.onupdatemodelcontext = async (update) => { seen.context!.push(update); return {}; };
 bridge.onopenlink = async (link) => { seen.links!.push(link); return {}; };
