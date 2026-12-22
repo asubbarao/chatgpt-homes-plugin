@@ -1,10 +1,13 @@
 // One map, moved between the card and full screen. Streets come from OpenFreeMap. Where they cannot be drawn (no WebGL, or
 // the host blocks the address) the homes and places still show, on a plain ground.
 import { Map as StreetMap, AttributionControl, type StyleSpecification } from "maplibre-gl";
+import type { Part } from "../src/areas.js";
 import type { Box, MapPlace } from "../src/places.js";
 import { button, dot, el, hidden, icon, iconOf, label } from "./dom.js";
 
 export type Pin = { id: string; number: string; name: string; latitude: number; longitude: number };
+// An area as the circles of its pieces, run together. Not its outline, which the map does not have. Without a label it is only ground.
+export type Ground = Spot & { id: string; label: string | null; name: string; parts: Part[] };
 type Spot = { latitude: number; longitude: number };
 export type Walk = { from: Spot; steps: (Spot & { kind: string; name: string })[] };
 const RINGS = [{ miles: 0.25, text: "¼ mi" }, { miles: 0.5, text: "½ mi" }, { miles: 1, text: "1 mi" }], DEGREE = 69; // miles in a degree of latitude
@@ -15,11 +18,16 @@ export const around = (spots: Spot[]): Box | null => (spots.length ? {
   south: Math.min(...spots.map((s) => s.latitude)), north: Math.max(...spots.map((s) => s.latitude)),
   west: Math.min(...spots.map((s) => s.longitude)), east: Math.max(...spots.map((s) => s.longitude)),
 } : null);
+// The corners of an area's circles, for a view that shows all of it.
+export const corners = (parts: Part[]): Spot[] => parts.flatMap(({ latitude, longitude, miles }) => { const up = miles / DEGREE, along = up / Math.cos((latitude * Math.PI) / 180); return [{ latitude: latitude - up, longitude: longitude - along }, { latitude: latitude + up, longitude: longitude + along }]; });
+const SVG = "http://www.w3.org/2000/svg";
 
 export class HomesMap {
   readonly element = el("div", "map");
   private readonly ground = el("div", "ground");
   private readonly marks = el("div", "marks");
+  private readonly shapes = document.createElementNS(SVG, "svg");
+  private areas: Ground[] = [];
   private readonly note = el("p", "mapnote soft");
   private streets?: StreetMap;
   private view: Box = { south: 24, west: -125, north: 49.5, east: -66 }; // the plain ground's own view; the whole country until told
@@ -33,7 +41,9 @@ export class HomesMap {
 
   constructor(private readonly on: { pick: (id: string) => void; moved: (box: Box) => void; link: (url: string) => void }) {
     label(this.element, "Map of the homes").setAttribute("role", "group");
-    this.element.append(this.ground, this.marks, this.note);
+    this.shapes.setAttribute("class", "shapes");
+    this.shapes.setAttribute("aria-hidden", "true");
+    this.element.append(this.ground, this.shapes, this.marks, this.note);
     this.note.hidden = true;
     new ResizeObserver(() => { if (this.touched) this.streets?.resize(); else this.frame(); this.place(); }).observe(this.element);
     // Links in the map's credits leave through ChatGPT like every other link.
@@ -124,11 +134,16 @@ export class HomesMap {
     this.on.moved(this.view);
   }
 
-  show({ pins, places, spot, chosen, walk = null }: { walk?: Walk | null; pins?: Pin[]; places?: MapPlace[]; spot?: (Spot & { label: string }) | null; chosen?: string | null }) {
+  show({ pins, places, spot, chosen, walk = null, areas = [] }: { areas?: Ground[]; walk?: Walk | null; pins?: Pin[]; places?: MapPlace[]; spot?: (Spot & { label: string }) | null; chosen?: string | null }) {
     this.pins = pins ?? this.pins; this.places = places ?? this.places;
     if (spot !== undefined && Boolean(spot) !== Boolean(this.spot)) { this.spot = spot; this.cities(); }
     if (spot !== undefined) this.spot = spot;
     if (chosen !== undefined) this.chosen = chosen;
+    if (JSON.stringify(areas) !== JSON.stringify(this.areas)) {
+      this.areas = areas;
+      this.shapes.replaceChildren(...areas.map((a) => { const g = document.createElementNS(SVG, "g"); g.append(...a.parts.map(() => document.createElementNS(SVG, "circle"))); return g; }));
+    }
+    areas.forEach((a, i) => this.shapes.children[i]!.classList.toggle("on", a.id === this.chosen));
     const now = new Map<string, { node: HTMLElement; at: Spot }>();
     const keep = (key: string, at: Spot, make: () => HTMLElement) => { const node = this.drawn.get(key)?.node ?? make(); now.set(key, { node, at }); return node; };
     if (walk) for (const { miles, text } of RINGS) keep(`ring ${miles} ${walk.from.latitude} ${walk.from.longitude}`, walk.from, () => { const node = el("div", "ring", el("span", "", text)); node.dataset.miles = String(miles); return node; });
@@ -144,6 +159,11 @@ export class HomesMap {
       const node = keep(`pin ${p.id}`, p, () => button("pin", () => this.on.pick(p.id), el("span", "num", p.number), hidden(` Home ${p.number}, ${p.name}`)));
       node.classList.toggle("on", p.id === this.chosen);
     }
+    // The first is the best fit, so it is put on last and keeps its words where two would overlap.
+    for (const a of areas.toReversed()) if (a.label !== null) {
+      const node = keep(`area ${a.id} ${a.label}`, a, () => button("areapin", () => this.on.pick(a.id), el("span", "", a.label), hidden(`, ${a.name}`)));
+      node.classList.toggle("on", a.id === this.chosen);
+    }
     for (const [key, { node }] of this.drawn) if (!now.has(key)) node.remove();
     for (const [key, { node }] of now) if (!this.drawn.has(key)) this.marks.append(node);
     this.drawn = now;
@@ -156,6 +176,10 @@ export class HomesMap {
     const top = mercator(v.north), tall = top - mercator(v.south), wide = ((v.east - v.west) * Math.PI) / 180, scale = Math.min((w - 72) / wide, (h - 80) / tall);
     const at = ({ latitude, longitude }: Spot) => this.streets ? this.streets.project([longitude, latitude])
       : { x: w / 2 + ((longitude - (v.west + v.east) / 2) * Math.PI / 180) * scale, y: h / 2 + (top - tall / 2 - mercator(latitude)) * scale };
+    this.areas.forEach((a, i) => a.parts.forEach((p, j) => {
+      const { x, y } = at(p), circle = this.shapes.children[i]!.children[j]!;
+      for (const [name, value] of [["cx", x], ["cy", y], ["r", Math.max(3, y - at({ ...p, latitude: p.latitude + p.miles / DEGREE }).y)]] as const) circle.setAttribute(name, value.toFixed(1));
+    }));
     // Homes always show. A place's name shows only where it covers nothing: the homes come first, then the places in turn.
     const taken: [number, number, number, number][] = [], free = (l: number, t: number, r: number, b: number, inside = true) => (!inside || (l > 0 && r < w)) && taken.every(([l2, t2, r2, b2]) => r < l2 || l > r2 || b < t2 || t > b2);
     for (const [key, { node, at: spot }] of [...this.drawn].reverse()) {
@@ -164,6 +188,12 @@ export class HomesMap {
       if (key.startsWith("ring")) { node.style.setProperty("--r", `${Math.round(y - at({ ...spot, latitude: spot.latitude + Number(node.dataset.miles) / DEGREE }).y)}px`); continue; }
       node.style.visibility = out ? "hidden" : "";
       if (out) continue;
+      if (key.startsWith("area")) { // its words where they cover no other's, else a dot that can still be pressed
+        const half = 12 + (node.firstElementChild!.textContent!.length * 7.2) / 2, fits = node.classList.contains("on") || free(x - half + 2, y - 13, x + half - 2, y + 13, false);
+        node.classList.toggle("tiny", !fits);
+        taken.push(fits ? [x - half, y - 15, x + half, y + 15] : [x - 8, y - 8, x + 8, y + 8]);
+        continue;
+      }
       // Two places on top of each other cannot be read: the first stays. One that is told beside the map always shows.
       if (place && !key.startsWith("place step") && !free(x - 7, y - 7, x + 7, y + 7, false)) { node.style.visibility = "hidden"; continue; }
       if (name) {

@@ -45,6 +45,40 @@ test("the list fills itself in, and a home keeps its number and place while othe
   expect(numbers).toEqual(numbers.map((_, i) => `Home ${i + 1}`));
 });
 
+test("areas are drawn on a map, each leads to its homes with everything asked, and back", async ({ chat }) => {
+  await chat.open("scene=areas&rent");
+  await expect(chat.heading("5 areas to look at")).toBeVisible();
+  const areas = chat.view.locator("li.area"), east = areas.filter({ hasText: "78702" });
+  await expect(areas).toHaveCount(3);
+  await expect(chat.view.locator(".areapin")).toHaveCount(5);
+  await expect(east).toContainText(/\$[\d,]+ a month, typical rent/);
+  await expect(east).toContainText("Meets: Walkable");
+  await expect(east).toContainText(/Meets: [\d.]+\smi to Plaza Saltillo Station/);
+  await expect(areas.filter({ hasText: "78704" })).toContainText("Not known: Not marked “near a lake”"); // never said to be so or not so
+  await expect(chat.button(/for sale/)).toHaveCount(0); // they want to rent
+  await chat.button("See homes to rent in 78702").click();
+  await expect(chat.heading(/^\d+ homes? fits?$/)).toBeVisible();
+  await expect(chat.view.getByText(/No listing says anything about: quiet street/)).toBeVisible(); // the wishes came along
+  await expect.poll(() => chat.onScreen()).toMatch(/asked for the homes in 78702[^]*^1\. /m);
+  await chat.button("All 5 areas").click();
+  await expect(chat.heading("5 areas to look at")).toBeVisible();
+  await expect.poll(() => chat.onScreen()).toMatch(/areas on a map in this order: 78702, Austin, TX; 78704/);
+});
+
+test("in full screen an area pressed on the map is brought into sight, with the keyboard too", async ({ chat }) => {
+  await chat.open("scene=areas");
+  await chat.button("Open map").click();
+  await expect(chat.view.locator("li.area")).toHaveCount(5);
+  await chat.view.locator(".areapin").filter({ hasText: "78741" }).focus();
+  await chat.page.keyboard.press("Enter");
+  const row = chat.view.locator("li.area.on");
+  await expect(row).toContainText("78741");
+  await expect(row).toBeInViewport();
+  await expect.poll(() => chat.onScreen()).toContain("They are looking at 78741.");
+  await chat.button("See homes for sale in 78741").click();
+  await expect(chat.button("All 5 areas")).toBeVisible();
+});
+
 test("ChatGPT is told what is on screen by the numbers the person sees", async ({ chat }) => {
   await chat.open("scene=list");
   await chat.landed();
@@ -197,7 +231,7 @@ test("everything can be reached with the keyboard", async ({ chat }) => {
   await expect(chat.view.getByRole("checkbox", { name: "Compare Larkspur Flats" })).toBeVisible();
 });
 
-for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1", "compare", "none"])
+for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1", "areas", "compare", "none"])
   test(`no accessibility fault and nothing cut off: ${scene}, ${theme}`, async ({ chat }) => {
     await chat.open(`scene=${scene}&theme=${theme}`);
     if (scene.startsWith("list")) await chat.landed();
