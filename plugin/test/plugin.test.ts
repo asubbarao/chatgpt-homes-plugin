@@ -304,7 +304,7 @@ test("a listing without a ZIP code or location gets both from its address, and t
   await load.query(`INSERT INTO listings BY NAME ${listing("a:7", "NULL::VARCHAR")} UNION ALL BY NAME ${listing("b:7", "'00001'")}`);
   const area = { city: "Testville", state: "TX", looking_to: "rent" } as const;
   expect((await load.search(area, {}, 10)).homes_in_area).toBe(2);
-  await load.query("INSERT INTO geocodes VALUES (geocode_key('7 Lost Ln', 'Testville', 'TX', NULL), 30, -97, '00001', now())");
+  await load.query("INSERT INTO geocodes (asked, latitude, longitude, zip_code, looked_up_at) VALUES (geocode_key('7 Lost Ln', 'Testville', 'TX', NULL), 30, -97, '00001', now())");
   const found = await load.search(area, {}, 10);
   expect(found.homes_in_area).toBe(1);
   expect(found.homes[0]).toMatchObject({ zip_code: "00001", latitude: 30 });

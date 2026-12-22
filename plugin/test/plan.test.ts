@@ -95,7 +95,7 @@ built("S2 home records that are not on the market do not slow a search for ones 
   expect((await quickest(ask)) / without).toBeLessThan(1.6);
 }, 90_000);
 
-built("S3 an address that a home record already places is not looked up again", async () => {
+built("S3 a home record places an address at once, and the Census Bureau is still asked, as a record's point can be off", async () => {
   const instance = await database(), load = new Homes(instance), file = `${mkdtempSync(join(tmpdir(), "page-"))}/one.parquet`, url = "https://www.rentable.co/testville-tx/zip-codes/00001";
   const body = `<div>1 - 1 of 1 Results</div><div id="serp-item-property-id-7"><div class="property-name "> <a href="/testville-tx/one">One</a></div><div class="property-address">7 Test St Testville, TX</div><div class="rent-range-item"> $950 </div></div>`;
   await load.query(`COPY (SELECT '${url}' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [body]);
@@ -103,7 +103,13 @@ built("S3 an address that a home record already places is not looked up again", 
   const asked: Task[] = [], page: Page = { url, city: "Testville", state: "TX", kind: "rent", page: 1, filters: "{}", area: "testville|TX|rent", leaves_out: null };
   await withConnection(instance, (db) => readPage(db, "rentable", "reading", page, file, async (tasks) => { asked.push(...tasks); }));
   expect((await load.query("SELECT address FROM listings"))).toEqual([{ address: "7 Test St" }]);
-  expect(asked.filter((t) => t.source === "census")).toEqual([]);
+  expect(await load.query("SELECT latitude, placed_by FROM geocodes")).toEqual([{ latitude: 30, placed_by: "records" }]);
+  expect((await load.query("SELECT latitude FROM listings_in('Testville', 'TX', NULL)"))).toEqual([{ latitude: 30 }]);
+  expect(asked.filter((t) => t.source === "census")).toHaveLength(1);
+  // the Census Bureau's answer then stands, and nobody asks again
+  await load.query("INSERT INTO geocodes SELECT asked, 30.01, -97.01, '00001', now(), 'census' FROM geocodes");
+  expect((await load.query("SELECT latitude FROM listings_in('Testville', 'TX', NULL)"))).toEqual([{ latitude: 30.01 }]);
+  expect(await load.query("FROM lost_addresses")).toEqual([]);
 });
 
 todo("S4 planning a search asks the database as many questions for twelve ZIP codes as for one", async () => {

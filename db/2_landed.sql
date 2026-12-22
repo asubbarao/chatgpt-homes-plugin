@@ -28,7 +28,9 @@ CREATE TABLE IF NOT EXISTS records (
   features VARCHAR[], last_sold_usd INTEGER, last_sold_date DATE, address_key VARCHAR, building VARCHAR, city_key VARCHAR);
 
 -- Where an address is, for listings whose site does not say. No location: nobody could place it.
-CREATE TABLE IF NOT EXISTS geocodes (asked VARCHAR, latitude DOUBLE, longitude DOUBLE, zip_code VARCHAR, looked_up_at TIMESTAMPTZ);
+-- `placed_by` says whose point it is: 'records' for a home record's, which stands only until the Census Bureau has answered.
+CREATE TABLE IF NOT EXISTS geocodes (asked VARCHAR, latitude DOUBLE, longitude DOUBLE, zip_code VARCHAR, looked_up_at TIMESTAMPTZ, placed_by VARCHAR);
+ALTER TABLE geocodes ADD COLUMN IF NOT EXISTS placed_by VARCHAR;
 
 -- What a site said about a reading on its first page: how many homes match, and on how many pages. NULL: it does not say.
 CREATE TABLE IF NOT EXISTS site_totals (
