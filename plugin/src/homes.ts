@@ -157,7 +157,7 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
   if (asked.max_bathrooms !== undefined) found.push(atMost(`${asked.max_bathrooms} bathrooms or fewer`, must, "bathrooms", asked.max_bathrooms));
   if (asked.max_sqft !== undefined) found.push(atMost(`up to ${asked.max_sqft.toLocaleString("en-US")} sq ft`, must, "sqft", asked.max_sqft));
   if (asked.max_year_built !== undefined) found.push({ ask: `built ${asked.max_year_built} or earlier`, must_have: must, sql: "year_built <= ?", values: [asked.max_year_built] });
-  if (asked.street !== undefined) found.push({ ask: `on ${asked.street}`, must_have: must, sql: "contains(street_key(address), street_key(?))", values: [asked.street] });
+  if (asked.street !== undefined) found.push({ ask: `on ${asked.street}`, must_have: must, sql: "CASE WHEN address IS NOT NULL THEN on_street(street_key(address), street_key(?)) END", values: [asked.street] });
   if (asked.property_types?.length) {
     found.push({
       ask: asked.property_types.join(" or "), must_have: must,

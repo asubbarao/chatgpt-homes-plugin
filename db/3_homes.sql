@@ -26,22 +26,29 @@ CREATE OR REPLACE MACRO listed_in(p_city, p_state, p_zip) AS TABLE
 WITH RECURSIVE l AS MATERIALIZED (FROM listings_in(p_city, p_state, p_zip)), spots AS (
   SELECT address_key, min(zip_code) AS zip_code,  -- min, not any_value: the same rows must always give the same places
          avg(latitude) AS latitude, avg(longitude) AS longitude,
-         regexp_replace(address_key, '[^0-9]+', ' ', 'g') AS numbers,
-         regexp_replace(regexp_replace(lower(min(building_name)), '\b(the|apartments?|apartment homes|at)\b', '', 'g'), '[^a-z0-9]', '', 'g') AS name_key
+         regexp_replace(regexp_replace(lower(min(building_name)), '\b(the|apartments?|apartment homes|at)\b', '', 'g'), '[^a-z0-9]', '', 'g') AS name_key,
+         contains(address_key, ' ') AS is_address  -- not a listing known only by its id
   FROM l GROUP BY address_key
 ), same AS (
-  -- Same ZIP code, and either the same building name, or the same numbers in the address at the same spot
-  -- with a street spelled nearly the same. Different unit numbers are different homes.
+  -- Same ZIP code, and one of three things. The same building name: close by when both are on the map (a short name
+  -- such as 'Vue' only at the same spot), since two complexes of one name can stand miles apart. Or the same house number, kind of
+  -- street and direction at the same spot, with a street name spelled nearly the same and the same unit: a slip of the finger, never Oak Dr and Oak Ct,
+  -- N Main and S Main, or apartments 6R and 6S. A direction only one of them gives does not count against them.
   SELECT a.address_key AS one, b.address_key AS other
   FROM spots a JOIN spots b ON a.zip_code = b.zip_code AND a.address_key <> b.address_key
-  WHERE (length(a.name_key) >= 5 AND a.name_key = b.name_key)
-     OR (a.numbers = b.numbers AND miles_between(a.latitude, a.longitude, b.latitude, b.longitude) < 0.05
-         AND jaro_winkler_similarity(a.address_key, b.address_key) > 0.85)
+  WHERE (a.name_key = b.name_key AND a.name_key <> '' AND CASE WHEN a.latitude IS NULL OR b.latitude IS NULL THEN length(a.name_key) >= 5
+           ELSE miles_between(a.latitude, a.longitude, b.latitude, b.longitude) < CASE WHEN length(a.name_key) >= 5 THEN 0.5 ELSE 0.05 END END)
+     OR (a.is_address AND b.is_address AND key_house(a.address_key) = key_house(b.address_key) AND key_unit(a.address_key) = key_unit(b.address_key) AND key_kind(a.address_key) = key_kind(b.address_key)
+         AND (key_direction(a.address_key) = key_direction(b.address_key) OR '-' IN (key_direction(a.address_key), key_direction(b.address_key)))
+         AND miles_between(a.latitude, a.longitude, b.latitude, b.longitude) < 0.05 AND jaro_winkler_similarity(key_name(a.address_key), key_name(b.address_key)) > 0.85
+         AND regexp_replace(key_name(a.address_key), '[^0-9]+', ' ', 'g') = regexp_replace(key_name(b.address_key), '[^0-9]+', ' ', 'g'))  -- 92nd is not 93rd
   UNION ALL
   -- One site writes '4633 Douglas' and another '4633 Douglas Street', wherever they put it on the map: the same home, unless
   -- the ZIP code also has a '4633 Douglas Avenue', when nobody can tell which is meant.
   SELECT unnest([one, other]) AS one, unnest([other, one]) AS other
-  FROM (SELECT a.address_key AS one, min(b.address_key) AS other FROM spots a JOIN spots b ON untyped_key(b.address_key) = a.address_key AND b.address_key <> a.address_key
+  FROM (SELECT a.address_key AS one, min(b.address_key) AS other FROM spots a JOIN spots b ON untyped_key(b.address_key) = untyped_key(a.address_key) AND b.address_key <> a.address_key
+        WHERE a.is_address AND b.is_address AND key_kind(a.address_key) = '-' AND key_kind(b.address_key) <> '-'
+          AND (key_direction(a.address_key) = key_direction(b.address_key) OR '-' IN (key_direction(a.address_key), key_direction(b.address_key)))
         GROUP BY a.address_key HAVING count(*) = 1)
 ), reached AS (
   SELECT address_key, address_key AS place_key FROM spots
@@ -63,8 +70,16 @@ places AS (  -- the union of what every site says about a place
   GROUP BY place_id
 ), around_here AS MATERIALIZED (  -- the records of these ZIP codes; asked for by ZIP code, the scan skips the rest of the country
   FROM records WHERE zip_code IN (SELECT DISTINCT zip_code FROM l)
-), record AS (  -- one home's own record
-  SELECT DISTINCT ON (address_key) * REPLACE (nullif(bathrooms, 0) AS bathrooms) FROM around_here WHERE address_key IN (SELECT address_key FROM l) ORDER BY address_key, record_id
+), found AS (  -- a home's own record: the one at its address, or for a listing that leaves out the kind of street, the only one it can mean
+  SELECT address_key, address_key AS record_key FROM around_here WHERE address_key IN (SELECT address_key FROM l)
+  UNION ALL
+  SELECT k.address_key, min(r.address_key) FROM (SELECT DISTINCT address_key FROM l WHERE contains(address_key, ' ') AND key_kind(address_key) = '-') k
+  JOIN around_here r ON untyped_key(r.address_key) = untyped_key(k.address_key) AND r.address_key <> k.address_key
+    AND (key_direction(r.address_key) = key_direction(k.address_key) OR '-' IN (key_direction(r.address_key), key_direction(k.address_key)))
+  GROUP BY k.address_key HAVING count(*) = 1
+), record AS (
+  SELECT DISTINCT ON (f.address_key) r.* REPLACE (nullif(r.bathrooms, 0) AS bathrooms, f.address_key AS address_key), f.record_key
+  FROM found f JOIN around_here r ON r.address_key = f.record_key ORDER BY f.address_key, f.record_key <> f.address_key, r.record_id
 ), buildings AS (  -- what the records of a building's other homes agree on
   SELECT building, mode(property_type) AS property_type, mode(year_built) AS year_built, avg(latitude) AS latitude, avg(longitude) AS longitude
   FROM around_here WHERE building IN (SELECT building FROM placed) GROUP BY building
@@ -82,7 +97,7 @@ SELECT l.home_id, l.source, l.source_url, l.fetched_at, l.status, l.listing_leve
        coalesce(l.lot_sqft, r.lot_sqft) AS lot_sqft, coalesce(l.year_built, p.year_built, r.year_built, b.year_built) AS year_built,
        l.price_usd, l.price_max_usd, l.price_kind, l.price_includes_fees, coalesce(l.photo_url, p.photo_url) AS photo_url,
        list_sort(list_distinct(list_concat(p.features, coalesce(r.features, [])))) AS features,
-       r.last_sold_usd, r.last_sold_date, l.place_id, l.address_key, s.listed_on
+       r.last_sold_usd, r.last_sold_date, l.place_id, l.address_key, r.record_key, s.listed_on
 FROM placed l JOIN places p USING (place_id) JOIN sites s USING (place_id)
 LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.building = l.building
 -- For sale with no type, bedrooms, bathrooms or size from anybody, and no home on record there: an empty lot, not a home.
@@ -92,13 +107,13 @@ WHERE l.status <> 'for_sale' OR coalesce(l.property_type, p.property_type, r.pro
 -- Every home we know of in one area. A home on record that no site lists is here too, as 'not_listed', with no price.
 CREATE OR REPLACE MACRO homes_in(p_city, p_state, p_zip) AS TABLE
 WITH listed AS MATERIALIZED (FROM listed_in(p_city, p_state, p_zip))
-SELECT * EXCLUDE (address_key) FROM listed
+SELECT * EXCLUDE (address_key, record_key) FROM listed
 UNION ALL BY NAME
 SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, fetched_at, 'not_listed' AS status, 'unit' AS listing_level,
        street AS address, unit, city, state, zip_code, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft, year_built,
        features, last_sold_usd, last_sold_date, address_key AS place_id, [] AS listed_on
 FROM records WHERE state = upper(p_state) AND CASE WHEN p_zip IS NULL THEN city_key = city_key(p_city) ELSE zip_code = p_zip END
-  AND address_key NOT IN (SELECT address_key FROM listed);
+  AND address_key NOT IN (SELECT address_key FROM listed) AND address_key NOT IN (SELECT record_key FROM listed WHERE record_key IS NOT NULL);
 
 -- The same with the nearest place for each of p_asks, within five miles, measured against the static layer. An ask is a kind
 -- and, or NULL, words the place's detail and name must contain, as in db/6_areas.sql; `ask` in the answer is its number.
