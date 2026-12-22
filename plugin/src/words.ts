@@ -24,6 +24,9 @@ export const name = (h: Home) => h.building_name ?? street(h);
 export const amount = (h: Home) => (h.status === "not_listed" ? "Not on the market" : h.price_usd === null ? "Price not given" : range(h.price_usd, h.price_max_usd, usd));
 export const per = (h: Home) => (h.status !== "not_listed" && h.price_usd !== null && h.price_kind === "rent_monthly" ? " a month" : "");
 export const price = (h: Home) => amount(h) + per(h);
+// A rent too low to be for the whole home. In full with its reason, and the few words that fit on a row.
+export const doubt = (h: Home) => capital((h.price_note ?? "").replace(/\$(\d+)/g, (_, n: string) => usd(Number(n))));
+export const doubtShort = (h: Home) => doubt(h).split(":")[0]!;
 export const sold = (h: Home) => (h.last_sold_usd === null ? "" : `Last sold for ${usd(h.last_sold_usd)}${h.last_sold_date ? ` in ${h.last_sold_date.slice(0, 4)}` : ""}`);
 
 const room = (n: number) => (n === 0 ? "studio" : String(n));
@@ -41,12 +44,14 @@ const isBudget = (c: Check) => /^(up to|at least) \$/.test(c.ask);
 export const away = (c: Check, h: Home) => (c.result !== "not_known" && h.miles_away !== null && /^within [\d.]+ mi of /.test(c.ask) ? miles(h.miles_away) : null);
 // One requirement on one home, in the fewest words that stand without the mark beside them.
 export function said(c: Check, h: Home): string {
-  if (c.result === "not_known") return isBudget(c) && h.price_usd !== null ? "Price depends on the unit" : isBudget(c) ? "Price not given" : `${asked(c.ask)}: not mentioned`;
+  if (c.result === "not_known") return isBudget(c) && h.price_note ? doubtShort(h) : isBudget(c) && h.price_usd !== null ? "Price depends on the unit" : isBudget(c) ? "Price not given" : `${asked(c.ask)}: not mentioned`;
   if (c.detail) return c.detail.replace(/ mi$/, "\u00a0mi");
   const far = away(c, h);
   if (far) return `${far} to ${c.ask.replace(/^within [\d.]+ mi of /, "")}`;
   return c.result === "met" ? asked(c.ask) : `Not ${c.ask}`;
 }
+// The same for one home on its own page, where the requirement stands beside it.
+export const unsure = (c: Check, h: Home) => (!isBudget(c) || h.price_usd === null ? "No source says." : h.price_note ? `${doubtShort(h)}.` : "The price depends on the unit.");
 // Said once above the list instead of on every row: what no home on it says anything about.
 export function unsaid(homes: Home[]): string[] {
   if (homes.length < 2) return [];
@@ -64,7 +69,8 @@ const ORDER = { missed: 0, not_known: 1, met: 2 } as const;
 // What a row says: how many asks fit, then what is missed, then what is not known, then how far things are. A plain yes is only counted.
 export function fit(h: Home, leaveOut: string[] = []) {
   const checks = h.criteria.filter((c) => !leaveOut.includes(c.ask)), met = checks.filter((c) => c.result === "met").length, every = met === checks.length;
-  const telling = checks.filter((c) => c.result !== "met" || c.detail || c.ask.startsWith("within ")).sort((a, b) => ORDER[a.result] - ORDER[b.result]);
+  // A doubtful price says so beside itself, so its budget is not said twice.
+  const telling = checks.filter((c) => !(h.price_note && isBudget(c)) && (c.result !== "met" || c.detail || c.ask.startsWith("within "))).sort((a, b) => ORDER[a.result] - ORDER[b.result]);
   return { telling, all: every, text: !checks.length ? "" : every && met > 1 ? `Fits all ${met}` : `Fits ${met} of ${checks.length}` };
 }
 export const list = (words: string[]) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;

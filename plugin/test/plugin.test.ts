@@ -557,6 +557,10 @@ test("a rent that looks like one bedroom's is kept, says so, and does not meet a
   expect(said["10#4"]).toEqual(["may be the rent for one bedroom: $650 for 4 bedrooms, where $1500 is typical for a home", "not_known"]);
   // the three-bedroom shares its building's row with the one-bedroom, which is shown; asked for by itself it says the same
   expect((await load.byIds(["30#3"]))[0]!.price_note).toBe("may be the rent for one bedroom: $1150 for 3 bedrooms, less than a smaller home in the same building ($1300)");
+  const cheap = found.homes.find((h) => h.home_id === "10#4")!;
+  expect([words.doubtShort(cheap), words.unsure(cheap.criteria[0]!, cheap), words.fit(cheap).telling]).toEqual(["May be the rent for one bedroom", "May be the rent for one bedroom.", []]); // said once on a row, beside the price
+  expect(words.doubt(cheap)).toContain("where $1,500 is typical");
+  expect(similar(cheap).wants.must_have).not.toHaveProperty("max_price_usd");
   expect(said["20#2"]).toEqual([null, "met"]);
   expect(said["40#1"]).toEqual([null, "met"]); // a cheap one-bedroom is just cheap
 });

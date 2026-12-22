@@ -92,7 +92,7 @@ const line = z.object({
 });
 const lines = (homes: Home[]) => homes.map((h, i) => {
   const asks = (result: string) => h.criteria.filter((c) => c.result === result).map((c) => (c.detail ? `${c.ask} (${c.detail})` : c.ask));
-  return { number: i + 1, home_id: h.home_id, name: words.name(h), price: words.price(h), facts: words.facts(h), met: asks("met"), missed: asks("missed"), not_known: asks("not_known") };
+  return { number: i + 1, home_id: h.home_id, name: words.name(h), price: [words.price(h), h.price_note].filter(Boolean).join(", "), facts: words.facts(h), met: asks("met"), missed: asks("missed"), not_known: asks("not_known") };
 });
 
 export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>[1], places?: Places): McpServer {

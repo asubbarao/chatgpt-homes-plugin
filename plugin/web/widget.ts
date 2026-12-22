@@ -107,7 +107,7 @@ async function fillIn(to: Listing, search: Search, wants: Asked) {
 
 // What ChatGPT should know is on screen, so that "the second one" means the same home to both. Each call replaces the last.
 function tell() {
-  const line = (h: Home) => `${numbers.get(h.home_id)}. ${words.name(h)} (${h.home_id}), ${words.price(h)}, ${words.facts(h)}`;
+  const line = (h: Home) => `${numbers.get(h.home_id)}. ${words.name(h)} (${h.home_id}), ${[words.price(h), h.price_note].filter(Boolean).join(", ")}, ${words.facts(h)}`;
   const list = current(), text = [
     gaveUp.length ? `In the view the person gave up: ${gaveUp.join("; ")}. Leave ${gaveUp.length > 1 ? "them" : "it"} out of any later search.` : "",
     `${list.like ? `The person asked the view for homes like ${words.name(home(list.like)!)}. ` : ""}On screen now, by the number the person sees: ${list.total === null ? "" : `${list.total} homes fit${list.done ? "" : " so far"}.`}${list.done && list.short ? ` This is not everything there is, so tell the person: ${list.short}` : ""}`,
@@ -303,12 +303,13 @@ const checkLine = (c: words.Check, h: Home) => el("span", "check", mark(c.result
 const num = (h: Home) => el("span", "num", hidden("Home "), String(numbers.get(h.home_id)));
 const nameButton = (h: Home, go: () => void) => { const b = button("name", go, words.name(h)); b.dataset.key = `name ${h.home_id}`; return b; };
 const money = (h: Home) => el("p", "price", words.amount(h), words.per(h) && el("span", "per", words.per(h)));
+const doubt = (h: Home) => words.doubtShort(h) && el("p", "s", words.doubtShort(h));
 const under = (h: Home) => [h.building_name ? words.street(h) : null, h.status === "not_listed" ? words.sold(h) : null].filter(Boolean).join(". ");
 
 function cardRow(h: Home, leaveOut: string[]) {
   const { telling, all: every, text } = words.fit(h, leaveOut);
   return el("li", "row", num(h),
-    el("div", "about", money(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h))), photo(h, "thumb"),
+    el("div", "about", money(h), doubt(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h))), photo(h, "thumb"),
     text && el("div", "checks", el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h))));
 }
 function sideRow(h: Home, leaveOut: string[]) {
@@ -319,7 +320,7 @@ function sideRow(h: Home, leaveOut: string[]) {
   const more = button("quiet", () => void moreLike(h), "More like this", hidden(` ${words.name(h)}`));
   more.dataset.key = `like ${id}`;
   return el("li", `siderow${id === chosen ? " on" : ""}`, num(h),
-    el("div", "about", money(h), nameButton(h, () => { chosen = id; open = true; draw(); void lookCloser(id); void tell(); }), el("p", "s", words.facts(h)),
+    el("div", "about", money(h), doubt(h), nameButton(h, () => { chosen = id; open = true; draw(); void lookCloser(id); void tell(); }), el("p", "s", words.facts(h)),
       el("div", "checks", text && el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h))),
       el("div", "tools", el("label", "tick", box, "Compare", hidden(` ${words.name(h)}`)), more)),
     photo(h, "square"));
@@ -417,7 +418,7 @@ function detail(h: Home): Child[] {
   return [el("div", "detail",
     keyed("back", button("quiet back", () => { open = false; draw(); void tell(); }, icon("back"), comparison ? "Comparison" : "All homes")),
     photo(h, "wide") ?? el("p", "s", h.listed_on.length ? "The listing has no photo." : ""),
-    el("p", "big", words.amount(h), words.per(h) && el("span", "per", words.per(h))),
+    el("p", "big", words.amount(h), words.per(h) && el("span", "per", words.per(h))), h.price_note && el("p", "s", `${words.doubt(h)}. Ask before you count on it.`),
     el("h2", "", `${numbers.get(h.home_id)}. ${words.name(h)}`), el("p", "s", [h.building_name && words.street(h), h.city, h.state, h.zip_code].filter(Boolean).join(", ")),
     el("p", "s", [words.facts(h), words.type(h), h.year_built && `built ${h.year_built}`].filter(Boolean).join(", ")), words.sold(h) && el("p", "s", words.sold(h)),
     new Set(prices.map((l) => `${l.price_usd} ${l.price_max_usd}`)).size > 1 && el("p", "s", words.list(prices.map((l) => `${words.SITES[l.source] ?? l.source} says ${words.range(l.price_usd!, l.price_max_usd, words.usd)}`))),
@@ -425,7 +426,7 @@ function detail(h: Home): Child[] {
       button("sec", () => void moreLike(h), "More like this"), ...links.slice(1).map((l) => go(l, "sec"))),
     h.criteria.length > 0 && el("h3", "", "What you asked for"),
     el("ul", "facts", ...h.criteria.map((c) => el("li", "", mark(c.result), el("span", "", hidden(`${words.SAID[c.result]}: `), words.asked(c.ask), !c.must_have && c.result !== "not_known" && el("span", "s", " (nice to have)"),
-      el("span", "s how", c.result === "not_known" ? words.said(c, h) === "Price depends on the unit" ? "The price depends on the unit." : "No source says." : c.detail ?? (words.away(c, h) ? `${words.away(c, h)} away` : "")))))),
+      el("span", "s how", c.result === "not_known" ? words.unsure(c, h) : c.detail ?? (words.away(c, h) ? `${words.away(c, h)} away` : "")))))),
     near.length > 0 && el("h3", "", "What’s nearby"),
     el("ul", "facts", ...[...near].sort((a, b) => rank(a.kind) - rank(b.kind)).slice(0, 8).map((n) => el("li", "", icon(iconOf(n.kind)), el("span", "grow", n.name ?? words.KIND[n.kind] ?? n.kind, n.name && el("span", "s how", words.KIND[n.kind] ?? n.kind)), el("span", "", words.miles(n.miles))))),
     h.features.length > 0 && el("h3", "", "Also mentioned"), h.features.length > 0 && el("p", "s", h.features.slice(0, 16).join(", ")),
@@ -444,7 +445,7 @@ function compare(list: Home[]): Child[] {
   const text = (v: string | null) => v ?? "Not known";
   type Row = { label: string; cells: { text: string; result?: words.Check["result"] }[] };
   const rows: Row[] = [
-    { label: "Price", cells: list.map((h) => ({ text: words.price(h) })) }, { label: "Bedrooms", cells: list.map((h) => ({ text: text(words.beds(h)) })) }, { label: "Bathrooms", cells: list.map((h) => ({ text: text(words.baths(h)) })) },
+    { label: "Price", cells: list.map((h) => ({ text: [words.price(h), words.doubtShort(h)].filter(Boolean).join(". ") })) }, { label: "Bedrooms", cells: list.map((h) => ({ text: text(words.beds(h)) })) }, { label: "Bathrooms", cells: list.map((h) => ({ text: text(words.baths(h)) })) },
     { label: "Size", cells: list.map((h) => ({ text: text(words.size(h)) })) }, { label: "Built", cells: list.map((h) => ({ text: text(h.year_built === null ? null : String(h.year_built)) })) }, { label: "Kind", cells: list.map((h) => ({ text: text(words.type(h)) })) },
     ...(list[0]?.criteria ?? []).map((c, i) => ({ label: words.asked(c.ask), cells: list.map((h) => { const own = h.criteria[i]!; return { result: own.result, text: own.detail?.replace(/ mi$/, "\u00a0mi") ?? words.away(own, h) ?? { met: "Yes", missed: "No", not_known: "Not mentioned" }[own.result] }; }) })),
   ];

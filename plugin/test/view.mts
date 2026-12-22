@@ -15,7 +15,7 @@ const ROWS = `
   ('x:5', 'Rosewood Court', '2300 Rosewood Ave', 30.2712, -97.7155, 1, 2, 1.0, 640, 1890, 2610, 'apartment', 1988, true, ['Pet Friendly'], 2),
   ('x:6', 'Comal Yard', '1103 Comal St', 30.2694, -97.7262, 2, 2, 1.5, 1040, 2380, 2380, 'townhouse', 2009, true, ['Pets allowed', 'Garage'], 3),
   ('x:7', 'Red River Lofts', '610 Red River St', 30.2674, -97.7362, 2, 2, 1.0, 720, 2400, 2400, 'apartment', 2014, true, ['Pet Friendly', 'Elevator'], 3),
-  ('x:8', '<img src=x onerror=alert(1)>', '2110 E 14th St', 30.2782, -97.7190, 2, 2, 1.0, 760, 1975, 1975, 'single-family', 1955, true, ['In-unit laundry'], 3)`;
+  ('x:8', '<img src=x onerror=alert(1)>', '2110 E 14th St', 30.2782, -97.7190, 2, 2, 1.0, 760, 790, 790, 'single-family', 1955, true, ['In-unit laundry'], 3)`;
 const NAMES = ["Apartment List", "Rentable"];
 
 // Lands the rows of one step at each call for updates. `fail` makes a site not answer, as when one is down.

@@ -30,6 +30,7 @@ So narrow the place first and fetch homes last. A question such as "near a publi
 - Results arrive as sources answer. If `still_loading` is not empty, show what there is and say what is still coming; the list on screen fills in by itself.
 - The person can ask the list on screen for homes like one of them, open a home, and tick homes to compare. What is on screen now, with its numbers, comes back to you as context: use those ids.
 - A price range means a whole building: say the price depends on the unit.
+- A price that "may be the rent for one bedroom" is a guess from how low it is: say it with the price, and never call the budget met.
 - Distances are straight lines, not travel times.
 - What `homes:find_areas` says in `facts`, and every number from `homes:query_places`, is typical of the whole ZIP code, not measured at one home: a home can be on a flood plain in a ZIP code with little flood risk, so never call a home safe from floods; its own address has to be looked up on FEMA's flood map. Crime is one figure for a whole police force, so it cannot tell parts of a city apart. Not every force reports; a ZIP code with no figure is left out, so say that some may be missing.
 - It knows how many students a public school has, but no school's rating or attendance zone, nor household income. Being near a school or in a district's ZIP code does not mean that a home is assigned to it. Say so; do not guess.
