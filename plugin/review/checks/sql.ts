@@ -9,6 +9,9 @@ export const null_in_not_in = linesLike(SQL, /\bNOT IN \((SELECT|FROM)\b/i, "Can
 export const unstable_picks = linesLike(/^(db\/(sources\/)?\w+\.sql|plugin\/src\/.*\.ts)$/, /\bany_value\(|\b(first|last|list|string_agg|array_agg)\((?![^()]*(\([^()]*\)[^()]*)*ORDER BY)/i,
   "Is the order fixed, or can two runs over the same rows differ?", /^\s*(--|\/\/)|\.(first|last|list)\(|\bconst\b/i);
 
+// Either/or is asked of a list, not spelled out: alok's rule for every query.
+export const or_in_queries = linesLike(SQL, /(?<!')\bOR\b(?! REPLACE)/, "Either/or without OR: list_has_any(tags, [...]) on a list column, or IN on a plain one. If neither can say it, is there a tag or column missing?", /^\s*(--|\/\/)/);
+
 type Definition = { name: string; body: string; file: string; line: number };
 // The SQL the server loads, following .read from db/load.sql, split into what it defines and what it simply runs.
 function loaded({ read }: Scope) {
