@@ -17,13 +17,18 @@ if (!process.env.UV_THREADPOOL_SIZE) console.warn("UV_THREADPOOL_SIZE is not set
 // READ_SITES=no answers from the homes already saved, for work without the network.
 const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", process.env.READ_SITES !== "no");
 
+// One line per request says which tool was called and how long it took, never what was asked for.
+const called = (message: { method?: string; params?: { name?: string; clientInfo?: { name?: string } } } | undefined) =>
+  JSON.stringify([message?.method, message?.params?.name ?? message?.params?.clientInfo?.name].filter(Boolean).join(" ").slice(0, 80));
+
 const app = createMcpExpressApp({ host, allowedHosts });
 // MCP_PATH makes the address hard to guess while the server runs on somebody's own computer: it has no sign-in.
 const path = process.env.MCP_PATH ?? "/mcp";
 app.post(path, async (req, res) => {
   const server = createServer(homes);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-  res.on("close", () => { void transport.close(); void server.close(); });
+  const began = Date.now(), asked = [req.body].flat().map(called).join(", ");
+  res.on("close", () => { console.log(`${asked} ${res.statusCode} ${Date.now() - began} ms`); void transport.close(); void server.close(); });
   try {
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);

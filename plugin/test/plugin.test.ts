@@ -187,6 +187,9 @@ test("a row counts plain matches and spells out what is missed, not known or mea
   const h = { price_usd: 2000, miles_away: 1.5, criteria: [c("2+ bedrooms", "met"), c("train station within 2 mi", "met", "Plaza, 0.7 mi"), c("pets allowed", "not_known"), c("in unit laundry", "missed", null, false)] } as Home;
   expect(words.fit(h)).toMatchObject({ all: false, text: "Fits 2 of 4", telling: [{ ask: "in unit laundry" }, { ask: "pets allowed" }, { ask: "train station within 2 mi" }] });
   expect(words.checkedFor([h], ["pets allowed"])).toBe("2+ bedrooms, train station within 2 mi and in-unit laundry");
+  const silent = { price_usd: null, criteria: [c("up to $300", "not_known")] } as Home;
+  expect(words.unpriced([silent, silent])).toBe("None of these 2 homes gives a price, so up to $300 could not be checked.");
+  expect([words.unpriced([silent, { ...silent, price_usd: 250 }]), words.unpriced([h]), words.unpriced([])]).toEqual(["", "", ""]);
 });
 
 // Home records arrive as one file per ZIP code. These stand in for the real ones.

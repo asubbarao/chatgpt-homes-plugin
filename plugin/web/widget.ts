@@ -296,12 +296,14 @@ function sitesLine(l: Listing) {
 }
 function notes(l: Listing, unsaid: string[]): Child[] {
   const checked = words.checkedFor(get(l.ids), unsaid);
+  const unpriced = words.unpriced(get(l.ids));
   const failed = l.failed.map((text) => text.replace(/ \(\d+ pages?\)$/, ""));
   return [
     trouble && el("p", "warn", icon("warn"), el("span", "", trouble)),
     l === main && gaveUp.length > 0 && el("p", "s", `Searched without: ${words.list(gaveUp)}.`),
     l.broken && el("p", "warn", icon("warn"), el("span", "", "The rest could not be loaded here. Ask ChatGPT to search again for more.")),
     l.done && failed.length > 0 && el("p", "warn", icon("warn"), el("span", "", `Could not read ${words.list(failed)}. Homes found only there are missing.`)),
+    unpriced && el("p", "s", unpriced),
     unsaid.length > 0 && el("p", "s", `No listing ${l.done ? "" : "so far "}says anything about: ${words.list(unsaid)}.`),
     el("div", "more s", checked && folded("What was checked", `${words.capital(checked)}.`), l.done && l.short && folded("This is not every home there is", words.capital(l.short))),
   ];

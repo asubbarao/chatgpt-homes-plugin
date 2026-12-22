@@ -144,7 +144,7 @@ export function createServer(homes: Homes): McpServer {
     return {
       structuredContent: { view: "list" as const, homes: lines(found) },
       _meta: { homes: found, ...versions(found), box: search ? await boxOf(homes, where) : null, if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
-      content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}.${missing ? ` ${words.count(missing, "id was", "ids were")} not on file.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
+      content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}. ${words.unpriced(found)}${missing ? ` ${words.count(missing, "id was", "ids were")} not on file.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
     };
   });
 
@@ -209,7 +209,7 @@ export function createServer(homes: Homes): McpServer {
       _meta: {
         ui: { prefersBorder: true, csp: { connectDomains: [STREETS], resourceDomains: [STREETS, ...PHOTO_DOMAINS] }, ...(process.env.PUBLIC_HOST ? { domain: `https://${process.env.PUBLIC_HOST}` } : {}) },
         "openai/widgetDescription": "A numbered list of homes with a map, each requirement marked met, missed or not known. In full screen, the map beside the list or one home. The person can already see all of it.",
-        "openai/ui": { availableDisplayModes: ["inline", "fullscreen"] },
+        "openai/ui": { availableDisplayModes: ["inline", "fullscreen"], preferredDisplayMode: "inline" },
       },
     }],
   });

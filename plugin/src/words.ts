@@ -50,6 +50,12 @@ export function unsaid(homes: Home[]): string[] {
   if (homes.length < 2) return [];
   return homes[0]!.criteria.filter((c) => !isBudget(c) && homes.every((h) => h.criteria.find((o) => o.ask === c.ask)?.result === "not_known")).map((c) => c.ask);
 }
+// A price limit that nothing here could be held against: every home shown leaves its price out.
+export function unpriced(homes: Home[]): string {
+  const limits = (homes[0]?.criteria ?? []).filter(isBudget).map((c) => c.ask);
+  if (!limits.length || homes.some((h) => h.price_usd !== null)) return "";
+  return `${homes.length > 1 ? `None of these ${number(homes.length)} homes gives` : "This home does not give"} a price, so ${list(limits)} could not be checked.`;
+}
 // Said once above the list: what every home was checked for. A home's own row then says only what sets it apart.
 export const checkedFor = (homes: Home[], leaveOut: string[] = []) => list((homes[0]?.criteria ?? []).filter((c) => !leaveOut.includes(c.ask)).map((c) => tidy(c.ask)));
 const ORDER = { missed: 0, not_known: 1, met: 2 } as const;
