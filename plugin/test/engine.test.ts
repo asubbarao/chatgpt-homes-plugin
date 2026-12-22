@@ -304,6 +304,8 @@ test("a big city's home records place its addresses at once, and one that could 
     await db.run(`INSERT INTO records (record_id, street, city, state, zip_code, latitude, longitude, address_key, city_key)
       SELECT i::VARCHAR, i || ' Oak St', 'Austin', 'TX', (78700 + i % 50)::VARCHAR, 30, -97, concat(street_key(i || ' Oak St'), '|', 78700 + i % 50), city_key('Austin') FROM range(200000) t(i)
       UNION ALL SELECT 'twice', '1 Oak St', 'Austin', 'TX', '78749', 30, -97, concat(street_key('1 Oak St'), '|78749'), city_key('Austin')`);
+    // each record lies in its ZIP code, where the map knows it: a point far from there places nothing
+    await db.run("UPDATE records SET latitude = z.latitude, longitude = z.longitude FROM static_zips z WHERE z.zip_code = records.zip_code");
     await db.run(`INSERT INTO listings (page, home_id, source, source_url, fetched_at, address, city, state, zip_code)
       SELECT 'p', i::VARCHAR, 's', 'u', now(), i || ' Oak Street', 'Austin', 'TX', CASE WHEN i % 2 = 0 THEN (78700 + i % 50)::VARCHAR END FROM range(1300) t(i)`);
     const placed = await reader(db)<{ asked: string; zip_code: string }>("SELECT asked, zip_code FROM placed_by_records");
