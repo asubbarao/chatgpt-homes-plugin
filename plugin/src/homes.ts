@@ -366,6 +366,29 @@ export class Homes {
     return new Homes(instance, live ? await liveRunner(instance) : undefined);
   }
 
+  // The merged homes of some areas, kept as a table until anything they are made from changes. Merging a big city takes
+  // seconds and gigabytes; everybody who looks at the same areas meanwhile shares one merge, and afterwards reads the table.
+  private readonly kept = new Map<string, { stamp: string; table: Promise<string> }>();
+  private tables = 0;
+  private async merged(areas: string, listed: boolean): Promise<string> {
+    // What the homes are made from, counted: a landing, a lookup or new records change it. Ten minutes at most, since a listing also grows too old to show.
+    const [now] = await this.query(`SELECT (SELECT count(*) FROM listings) AS listings, (SELECT max(fetched_at)::VARCHAR FROM listings) AS newest, (SELECT count(*) FROM records) AS records,
+      (SELECT count(*) FROM geocodes WHERE looked_up_at IS NOT NULL) AS placed, (SELECT max(looked_up_at)::VARCHAR FROM geocodes) AS looked_up, (SELECT count(*) FROM duckdb_databases() WHERE database_name = 'merged') AS attached`);
+    if (!Number(now!.attached)) await this.query("ATTACH IF NOT EXISTS ':memory:' AS merged");
+    const key = `${areas}|${listed}`, stamp = JSON.stringify([now!.listings, now!.newest, now!.records, now!.placed, now!.looked_up].map(String)) + Math.floor(Date.now() / 600_000);
+    const held = this.kept.get(key);
+    if (held?.stamp === stamp) return held.table;
+    const name = `merged.homes_${++this.tables}`;
+    const table = this.query(`CREATE TABLE ${name} AS FROM homes_among(?::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ${listed})`, [areas]).then(() => name);
+    this.kept.delete(key); // so that the newest is last
+    this.kept.set(key, { stamp, table });
+    table.catch(() => { if (this.kept.get(key)?.table === table) this.kept.delete(key); });
+    // The table it replaces, and the oldest beyond a few areas, go once nobody can still be reading them.
+    const old = [...(held ? [held.table] : []), ...[...this.kept.entries()].slice(0, -12).map(([k, v]) => (this.kept.delete(k), v.table))];
+    for (const gone of old) void gone.then((was) => setTimeout(() => void this.query(`DROP TABLE IF EXISTS ${was}`).catch(() => undefined), 60_000).unref(), () => undefined);
+    return table;
+  }
+
   query = <T = Record<string, any>>(sql: string, values: DuckDBValue[] = []) => withConnection(this.instance, (db) => reader(db)<T>(sql, values));
 
   private toHome(row: Record<string, any>, criteria: Criterion[]): Home {
@@ -418,9 +441,10 @@ export class Homes {
     const criteria = criteriaFor(asked), asks = nearbyAsks(asked);
     // All the areas in one question, and for renting or buying without the homes that are not on the market.
     const listed = areas[0]!.looking_to !== "any";
-    const values: DuckDBValue[] = [JSON.stringify(areas.map((a) => ({ city: a.city, state: a.state, zip_code: a.zip_code ?? null }))), JSON.stringify(asks)];
+    const table = await this.merged(JSON.stringify(areas.map((a) => ({ city: a.city, state: a.state, zip_code: a.zip_code ?? null }))), listed);
+    const values: DuckDBValue[] = [table, JSON.stringify(asks)];
     const status = listed ? `WHERE status = '${areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale"}'` : "";
-    const checked = checkedHomes(criteria, asked, `(FROM homes_near_among(?::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ${ASKS}, NULL, ${listed}) ${status})`, values);
+    const checked = checkedHomes(criteria, asked, `(FROM homes_near_from(?::VARCHAR, ${ASKS}, NULL) ${status})`, values);
     const count = (condition: string) => `count(DISTINCT place_id) FILTER (WHERE ${condition})::INTEGER`;
     const musts = criteria.flatMap((c, i) => (c.must_have ? [i] : []));
     // On the market first, a price that may not be the home's after the ones that are, then fewest unknowns, most wishes met, nearest, cheapest, and among homes without a price
