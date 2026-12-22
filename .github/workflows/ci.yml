@@ -14,12 +14,14 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs: { modal: "${{ steps.modal.outputs.token }}" }
     defaults: { run: { working-directory: plugin } }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
       - run: npm ci --no-audit --no-fund
+      - run: npm audit --audit-level=high
       - run: npm run check
       - run: npm run lint
       - name: Build the page, then test the SQL, the search and the MCP contract, all without the network
@@ -30,43 +32,65 @@ jobs:
           npm start > server.log 2>&1 &
           curl -sS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/health || { cat server.log; exit 1; }
           MCP_URL=http://127.0.0.1:3000/mcp npx vitest run test/contract.test.ts || { cat server.log; exit 1; }
-      - name: Evals # runs once package.json has a script named eval:ci
-        run: npm run eval:ci --if-present
+      - run: npm run eval:ci
+      - id: modal
+        name: Is there a Modal token to deploy with?
+        if: github.ref_name == 'main' || github.ref_type == 'tag'
+        env: { TOKEN: "${{ secrets.MODAL_TOKEN_ID != '' && secrets.MODAL_TOKEN_SECRET != '' }}" }
+        run: |
+          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+          $TOKEN || echo "::notice::Not deployed: the repository secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET are not set"
 
   view: # the page ChatGPT draws, used the way a person would, in a real browser
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults: { run: { working-directory: plugin } }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
       - run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
       - run: npm run test:view
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with: { name: view-results, path: plugin/dist/view-results, if-no-files-found: ignore }
 
+  secrets: # no key or password in what was pushed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+
   deploy:
-    needs: [check, view]
-    if: github.ref_name == 'main' || github.ref_type == 'tag'
+    needs: [check, view, secrets]
+    if: needs.check.outputs.modal == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency: deploy
     env:
-      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
-      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
       MODAL_IMAGE_BUILDER_VERSION: "2025.06"
       PUBLIC_HOST: aloksubbarao--homes-web.us-east.modal.run
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
-      - run: pipx run --spec modal==1.7.1 modal deploy deploy/modal_app.py
-      - name: Check that what is live is this commit
+      - run: pip install --quiet -r deploy/requirements.txt && cd plugin && npm ci --no-audit --no-fund && npm run build
+      - id: deploy
+        run: modal deploy deploy/modal_app.py
+        env: &modal
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      - name: Check that what is live is this commit, and works
         working-directory: plugin
         run: |
-          npm ci --no-audit --no-fund
-          npm run build
+          timeout 180 bash -c 'until [ "$(curl -sf "https://$PUBLIC_HOST/health" | jq -r ".[\"service.version\"]")" = "${GITHUB_SHA::7}" ]; do sleep 5; done' ||
+            { echo "::error::/health does not name this commit"; exit 1; }
           MCP_URL=https://$PUBLIC_HOST/mcp npx vitest run test/contract.test.ts
+      - name: Put the version before back
+        if: failure() && steps.deploy.outcome == 'success'
+        run: modal app rollback homes
+        env: *modal
