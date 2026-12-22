@@ -21,12 +21,12 @@ function widget() {
   }
   return built;
 }
-const INSTRUCTIONS = `Finds US homes to rent or buy, or with looking_to any, every home on record. Order: when the person names only a city or a ZIP code, search_homes. When they describe a place by what is there or what it is like, or name a whole state, find_areas first, then search_homes with its zip_codes. When they are still choosing where to live, show_areas draws the areas and its button finds the homes. After a search, show_homes with the ids that fit best and the same search; the person sees the list, so do not repeat it. Never present not_known as met. Never call the list everything there is. When they change anything, search again with all of it.
+const INSTRUCTIONS = `Finds US homes to rent or buy, or with looking_to any, every home on record. Order: when the person names only a city or a ZIP code, search_homes. When they describe a place by what is there or what it is like, or name a whole state, find_areas first, then search_homes with its zip_codes. Still choosing where to live: show_areas. After a search, show_homes with the ids that fit best and the same search; the person sees the list, so do not repeat it. To compare: compare_homes with their ids, never the web. Never present not_known as met. Never call the list everything there is. When they change anything, search again with all of it.
 find_areas answers from a map of the country and fetches no home, so only homes that can fit are fetched. places: what is close by, such as a public high school of a certain size, several parks, a grocery and a station. facts: the ZIP code as a whole, such as typical rent or home value, property tax, commute, walkability, reported crime, flood and other risks, climate. school_district: a district by name. Say that a fact is typical of the ZIP code, not measured at a home: a low flood figure never makes a home safe, and crime is one figure per police force, so it cannot tell parts of a city apart. Repeat the same places in search_homes as nearby, so that each home's own distance is measured; nearby works for every home with a location, even when no listing mentions the place.
 query_places asks the same map in SQL, for what find_areas cannot put: the most or the least, comparing or counting places, somewhere like one place but cheaper, or cities, counties and neighborhoods in place of ZIP codes. Call describe_places first. When homes are wanted next, have it return zip_code and pass those to search_homes; when the choice of place is the question, pass the best few to show_areas. If find_areas can answer, use find_areas. In its SQL, several wishes at once are list_has_all(tags, [...]) and one or the other is list_has_any(tags, [...]), never OR. Areas also come by metro. Drive times are without traffic. School ranks are from 2018-19 and compare schools within one state only.
 The first answer comes while more homes are loading: show it right away, passing search with the marker to show_homes, and the list fills itself in. Do not search again just to wait. When coverage says partial and nothing is still loading, say in a sentence what is missing.
 For a named neighborhood, such as Capitol Hill in Seattle, pass its name as city with its state: the answer says which ZIP codes were searched, so say that too. If the name is in several cities, or not on the map, pass zip_codes.
-Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
+Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search, and none about what a price means: $900 is a month's rent and $900,000 a purchase. When a price looks too low to find anything, search all the same: the answer says what to give up.`;
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const homeIds = (min: number, max: number) => z.array(z.string()).min(min).max(max).describe("home_id values from search_homes, best first.");
@@ -178,11 +178,11 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const found = unknown ? `The map has no city called ${city} in ${state}, so nothing can be said about homes there. If it is a neighborhood the map has no name for, ask which city it is in and search that city, or call find_areas around a spot in it and search the ZIP codes it returns. If it is a county, call find_areas with county.`
       : result.homes_in_area === 0 && hood ? `The sites list nothing ${asked_for} in those ZIP codes.`
       : result.homes_in_area === 0 && needsOf(asked).some((n) => n.must_have) && !words.unanswered(result.coverage.sites, result.could_not_read)
-      ? `No home ${asked_for} in ${place} fits${result.still_loading.length ? " so far" : ""}. The sites were asked only for homes that can fit, so there are more without one of the requirements. Say which one you would give up first, most often the price, and offer to search without it; show_homes with no home_ids gives the person a button for each.`
+      ? `No home ${asked_for} in ${place} fits${result.still_loading.length ? " so far" : ""}. The sites were asked only for homes that can fit, so there are more without one of the requirements. Now call show_homes with no home_ids and this search: it gives the person a button for each. Then say which one you would give up first, most often the price, and offer to search without it.`
       : result.homes_in_area === 0
       ? `No homes ${asked_for} found in ${place}${looking_to === "any" ? "" : ". Try looking_to any to see every home on record there"}.`
       : result.total_matches === 0
-        ? `None of the ${result.homes_in_area} places read in ${place} fit everything${result.still_loading.length ? " so far" : ""}. if_you_drop lists how many of them fit without each requirement. The sites were asked only for homes that can fit, so there are more without it: search again to see them.${result.if_you_drop.length ? "" : " Nothing read fits even with one requirement less, so say which one you would give up first, most often the price, and offer to search without it."}`
+        ? `None of the ${result.homes_in_area} places read in ${place} fit everything${result.still_loading.length ? " so far" : ""}. if_you_drop lists how many of them fit without each requirement. The sites were asked only for homes that can fit, so there are more without it: search again to see them.${result.if_you_drop.length ? "" : " Nothing read fits even with one requirement less, so call show_homes with no home_ids, then say which one you would give up first, most often the price, and offer to search without it."}`
         : `${result.total_matches} of the ${result.homes_in_area} places read in ${place} fit. Returned the best ${result.homes.length}. A home with a price range is a whole building: say the price depends on the unit. A not_listed home is not on the market as far as we know.`;
     // A search near a spot in a city is a search of the ZIP codes around the spot, whichever city each is in.
     const around = city && !zip_code && !zip_codes?.length && asked.near ? await homes.zipsNear(asked) : [];
@@ -226,7 +226,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
 
   server.registerTool("get_home", {
     title: "Get one home",
-    description: "Use this when someone asks about one home from the results. Returns every fact on file, its source and the date it was read.",
+    description: "Use this when someone asks about one home from the results. For two or more, or to choose between them, use compare_homes instead. Returns every fact on file, its source and the date it was read.",
     inputSchema: z.object({ home_id: z.string() }),
     outputSchema: z.object({ home }),
     annotations: readOnly,
@@ -256,7 +256,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     return {
       structuredContent: { view: "list" as const, homes: lines(found, extra.walks) },
       _meta: { homes: found, ...extra, needs: needsOf(asked), box: await boxOf(homes, where), if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
-      content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}. ${words.unpriced(found)}${missing ? ` ${words.count(missing, "id was", "ids were")} not on file.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
+      content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}. To compare some of them, call compare_homes with their ids. ${words.unpriced(found)}${missing ? ` ${words.count(missing, "id was", "ids were")} not on file.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
     };
   }));
 
@@ -282,7 +282,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     inputSchema: z.object({ home_ids: homeIds(1, 12), ...wantsShape }),
     outputSchema: z.object({ found: z.number() }),
     annotations: readOnly,
-    _meta: { ui: { resourceUri: WIDGET_URI, visibility: ["app"] } },
+    _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
   }, async ({ home_ids, ...asked }) => {
     const found = await homes.byIds(home_ids, asked);
     return { structuredContent: { found: found.length }, _meta: { homes: found, ...(await beside(door, found)) }, content: [{ type: "text", text: `${found.length} homes.` }] };
@@ -291,12 +291,12 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   registerAppTool(server, "map_places", {
     title: "Places on the map",
     description: "Used by the map on screen for the schools, stations, parks and shops inside its edges.",
-    inputSchema: z.object({ box, kinds: z.array(placeAsk.shape.kind).min(1).max(8) }),
+    inputSchema: z.object({ box, kinds: z.array(placeAsk.shape.kind).min(1).max(8), nearby: wantsShape.nearby }),
     outputSchema: z.object({ found: z.number() }),
     annotations: readOnly,
-    _meta: { ui: { resourceUri: WIDGET_URI, visibility: ["app"] } },
-  }, async ({ box, kinds }) => {
-    const places = await placesIn(homes, box, kinds);
+    _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
+  }, async ({ box, kinds, nearby }) => {
+    const places = await placesIn(homes, box, kinds, nearby);
     return { structuredContent: { found: places.length }, _meta: { places }, content: [{ type: "text", text: `${places.length} places.` }] };
   });
 
@@ -311,7 +311,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     }),
     outputSchema: z.object({ homes: z.array(home), order: z.array(z.string()), replaced: z.record(z.string(), z.string()), total_matches: z.number(), done: z.boolean(), ...loadingShape }),
     annotations: { ...readOnly, openWorldHint: true },
-    _meta: { ui: { resourceUri: WIDGET_URI, visibility: ["app"] } },
+    _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
   }, somewhere(async ({ search: { marker, ...where }, shown, limit, ...asked }, ctx) => {
     const update = await homes.updates(where, asked, limit, marker, shown, ctx.mcpReq.signal);
     return { structuredContent: update, _meta: await beside(door, update.homes), content: [{ type: "text", text: `${update.homes.length} homes are new or changed.` }] };
