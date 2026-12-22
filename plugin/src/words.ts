@@ -99,6 +99,12 @@ export function fit(h: Home, leaveOut: string[] = []) {
   const telling = checks.filter((c) => !(h.price_note && isBudget(c)) && (c.result !== "met" || c.detail || c.ask.startsWith("within "))).sort((a, b) => ORDER[a.result] - ORDER[b.result]);
   return { telling, all: every, text: !checks.length ? "" : every && met > 1 ? `Fits all ${met}` : `Fits ${met} of ${checks.length}` };
 }
+// A building's range starts at its smallest home, which may be smaller than what was asked for.
+export function smallest(h: Home): string {
+  const least = Math.max(0, ...h.criteria.map((c) => Number(/^(\d+)\+ bedrooms$/.exec(c.ask)?.[1] ?? 0)));
+  if (h.price_note || h.price_usd === null || (h.price_max_usd ?? h.price_usd) === h.price_usd || h.bedrooms === null || h.bedrooms >= least) return "";
+  return `The lowest price may be for ${h.bedrooms === 0 ? "a studio" : count(h.bedrooms, "bedroom")}`;
+}
 // What a home is ahead in among those on the list, at most two things: the one line on why to look at it first.
 export function why(h: Home, homes: Home[], near?: string): string {
   if (homes.length < 3) return "";

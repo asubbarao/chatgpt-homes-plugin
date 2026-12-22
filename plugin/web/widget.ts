@@ -401,7 +401,7 @@ const checkLine = (c: words.Check, h: Home) => el("span", "check", mark(c.result
 const num = (h: Home) => el("span", "num", hidden("Home "), tag(h.home_id));
 const nameButton = (h: Home, go: () => void) => { const b = button("name", go, words.name(h)); b.dataset.key = `name ${h.home_id}`; return b; };
 const money = (h: Home) => el("p", "price", words.amount(h), words.per(h) && el("span", "per", words.per(h)));
-const doubt = (h: Home) => words.doubtShort(h) && el("p", "s", words.doubtShort(h));
+const doubt = (h: Home) => { const text = words.doubtShort(h) || words.smallest(h); return text && el("p", "s", text); };
 // A line from the door to a mile away, with the nearest place of each kind on it. The gaps grow with the distance, and the
 // places keep their size and their order however narrow the line is.
 const MARKS = [{ miles: 0.25, text: "¼ mi" }, { miles: 0.5, text: "½ mi" }, { miles: 1, text: "1 mi" }];
@@ -551,7 +551,7 @@ function detail(h: Home): Child[] {
   return [el("div", "detail",
     keyed("back", button("quiet back", () => { open = false; draw(); void tell(); }, icon("back"), comparison ? "Comparison" : "All homes")),
     photo(h, "wide") ?? el("p", "s", unloaded.has(h.home_id) ? "The photo could not be loaded." : h.listed_on.length ? "The listing has no photo." : ""),
-    el("p", "big", words.amount(h), words.per(h) && el("span", "per", words.per(h))), h.price_note && el("p", "s", `${words.doubt(h)}. Ask before you count on it.`),
+    el("p", "big", words.amount(h), words.per(h) && el("span", "per", words.per(h))), h.price_note && el("p", "s", `${words.doubt(h)}. Ask before you count on it.`), words.smallest(h) && el("p", "s", `${words.smallest(h)}.`),
     el("h2", "", `${tag(h.home_id)}. ${words.name(h)}`), el("p", "s", [h.building_name && words.street(h), h.city, h.state, h.zip_code].filter(Boolean).join(", ")),
     el("p", "s", [words.facts(h), words.type(h), h.year_built && `built ${h.year_built}`].filter(Boolean).join(", ")), words.sold(h) && el("p", "s", words.sold(h)),
     new Set(prices.map((l) => `${l.price_usd} ${l.price_max_usd}`)).size > 1 && el("p", "s", words.list(prices.map((l) => `${words.SITES[l.source] ?? l.source} says ${words.range(l.price_usd!, l.price_max_usd, words.usd)}`))),
@@ -583,7 +583,7 @@ function compare(list: Home[]): Child[] {
   const plain = list.every((h) => h.price_usd !== null && !h.price_note && (h.price_max_usd ?? h.price_usd) === h.price_usd && h.price_kind === list[0]!.price_kind);
   type Row = { best?: Best; label: string; cells: { text: string; result?: words.Check["result"] }[] };
   const rows: Row[] = [
-    { label: "Price", cells: list.map((h) => ({ text: [words.price(h), words.doubtShort(h)].filter(Boolean).join(". ") })), best: ["Lowest", list.map((h) => (plain ? h.price_usd : null))] }, { label: "Bedrooms", cells: list.map((h) => ({ text: text(words.beds(h)) })) }, { label: "Bathrooms", cells: list.map((h) => ({ text: text(words.baths(h)) })) },
+    { label: "Price", cells: list.map((h) => ({ text: [words.price(h), words.doubtShort(h) || words.smallest(h)].filter(Boolean).join(". ") })), best: ["Lowest", list.map((h) => (plain ? h.price_usd : null))] }, { label: "Bedrooms", cells: list.map((h) => ({ text: text(words.beds(h)) })) }, { label: "Bathrooms", cells: list.map((h) => ({ text: text(words.baths(h)) })) },
     { label: "Size", cells: list.map((h) => ({ text: text(words.size(h)) })), best: ["Largest", list.map((h) => (h.sqft === null || (h.sqft_max ?? h.sqft) !== h.sqft ? null : -h.sqft))] }, { label: "Built", cells: list.map((h) => ({ text: text(h.year_built === null ? null : String(h.year_built)) })) }, { label: "Kind", cells: list.map((h) => ({ text: text(words.type(h)) })) },
     ...(list[0]?.criteria ?? []).map((c, i) => ({ label: words.asked(c.ask), cells: list.map((h) => { const own = h.criteria[i]!; return { result: own.result, text: words.compared(own, h) }; }), best: ["Closest", list.map((h) => (h.criteria[i]!.result === "not_known" ? null : miles(words.compared(h.criteria[i]!, h))))] as Best })),
   ];

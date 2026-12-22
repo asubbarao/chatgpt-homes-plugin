@@ -245,6 +245,13 @@ test("a row counts plain matches and spells out what is missed, not known or mea
 });
 
 // Home records arrive as one file per ZIP code. These stand in for the real ones.
+test("a building's lowest price is not passed off as the price of the size asked for", () => {
+  const at = (more: object) => ({ price_usd: 805, price_max_usd: 1318, price_note: null, bedrooms: 1, bedrooms_max: 2, criteria: [{ ask: "2+ bedrooms", must_have: true, result: "met", detail: null }], ...more }) as unknown as Home;
+  expect(words.smallest(at({}))).toBe("The lowest price may be for 1 bedroom");
+  expect(words.smallest(at({ bedrooms: 0 }))).toBe("The lowest price may be for a studio");
+  expect([at({ bedrooms: 2 }), at({ price_max_usd: 805 }), at({ criteria: [] })].map(words.smallest)).toEqual(["", "", ""]);
+});
+
 test("a home is called the largest only when most of the list give a size, and a name comes without its asterisks", () => {
   const at = (sqft: number | null) => ({ price_usd: null, price_kind: null, miles_away: null, year_built: null, sqft, sqft_max: null, criteria: [] }) as unknown as Home;
   const big = at(901);
