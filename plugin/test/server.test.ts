@@ -20,9 +20,9 @@ afterEach(() => { for (const child of started.splice(0)) child.kill("SIGKILL"); 
 
 test("health asks the databases and names the version; a taken port ends the second server; a stop leaves no process behind", async () => {
   const first = start();
-  await expect.poll(health, { timeout: 30_000 }).toEqual({ status: "ok", version: "abc1234" });
+  await expect.poll(health, { timeout: 30_000 }).toEqual({ status: "ok", "service.version": "abc1234" });
   expect(await start().ended).toBe(1);
-  expect(await health()).toEqual({ status: "ok", version: "abc1234" }); // the first is untouched
+  expect(await health()).toEqual({ status: "ok", "service.version": "abc1234" }); // the first is untouched
   const maps = existsSync("/proc") ? childrenOf(first.child.pid!) : [];
   if (existsSync("/proc")) expect(maps.length).toBeGreaterThan(2);
   first.child.kill("SIGTERM");

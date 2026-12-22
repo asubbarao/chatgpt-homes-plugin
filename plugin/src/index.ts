@@ -45,10 +45,10 @@ app.all(path, (_req, res) => { res.status(405).set("Allow", "POST").json({ jsonr
 app.get("/health", async (_req, res) => {
   try {
     await Promise.all([homes.query("SELECT 1"), door?.ask("SELECT 1 AS up")]);
-    res.json({ status: "ok", version: VERSION });
+    res.json({ status: "ok", "service.version": VERSION });
   } catch (error) {
     log("health", { outcome: "error", "error.type": reason(error) }, "ERROR");
-    res.status(503).json({ status: "failing", version: VERSION });
+    res.status(503).json({ status: "failing", "service.version": VERSION });
   }
 });
 const listening = app.listen(port, host, (error?: Error) => {
