@@ -151,34 +151,34 @@ built("A2 a neighborhood is searched by the ZIP codes it stands in, and one name
 for (const [city, state, zip] of [["Washington DC", "DC", "20001"], ["NYC", "NY", "10001"]] as const)
   built(`A2 a city is found by the name people use: ${city}`, async () => { expect((await homes.query("FROM zips_of(?, ?)", [city, state])).map((r) => r.zip_code)).toContain(zip); });
 
-todo("A3 a building whose three-bedrooms are over the budget does not fit, whatever its studios cost", async () => {
+built("A3 a building whose three-bedrooms are over the budget does not fit, whatever its studios cost", async () => {
   const load = new Homes(await database());
   const building = { address: "3 Test Street", zip_code: "00001", listing_level: "building" };
   await list(load, [{ ...building, home_id: "rentable:3", bedrooms: 0, bedrooms_max: 3, price_usd: 1200, price_max_usd: 3500 }, { ...building, home_id: "rentable:3#3", bedrooms: 3, bedrooms_max: 3, price_usd: 3500, price_max_usd: 3500 }]);
   expect((await load.search({ city: "Austin", state: "TX", looking_to: "rent" }, { must_have: { min_bedrooms: 3, max_bedrooms: 3, max_price_usd: 2400 } }, 12)).total_matches).toBe(0);
 });
 
-todo("A4 an apartment building is not offered to somebody who wants a house", async () => {
+built("A4 an apartment building is not offered to somebody who wants a house", async () => {
   const load = new Homes(await database());
   await list(load, [{ listing_level: "building", bedrooms: 1, bedrooms_max: 3 }]);
   expect((await load.search({ city: "Austin", state: "TX", looking_to: "rent" }, { must_have: { property_types: ["single-family"] } }, 12)).total_matches).toBe(0);
 });
 
 for (const [listed, asked] of [["4633 Douglas", "Douglas Street"], ["304 92nd St", "West 92nd Street"], ["500 Peachtree St", "Peachtree St NE"]] as const)
-  todo(`A5 a home whose site leaves out part of the street's name stays: ${listed}`, async () => { expect((await homes.query("SELECT on_street(street_key(?), street_key(?)) AS hit", [listed, asked]))[0]!.hit).not.toBe(false); });
+  built(`A5 a home whose site leaves out part of the street's name stays: ${listed}`, async () => { expect((await homes.query("SELECT on_street(street_key(?), street_key(?)) AS hit", [listed, asked]))[0]!.hit).not.toBe(false); });
 
 const says = async (feature: string, line: string) => (await homes.query("SELECT regexp_matches(?, ?, 'i') AND NOT regexp_matches(?, ?, 'i') AS hit", [line, featureTest(feature)[0], line, featureTest(feature)[1]]))[0]!.hit;
 for (const [feature, line] of [["pets_allowed", "Pet policy: no pets allowed"], ["pets_allowed", "Sorry, no pets allowed"], ["in_unit_laundry", "In unit washer/dryer hookups"], ["garage", "Garage not included"]] as const)
-  todo(`A6 "${line}" is not ${feature}`, async () => { expect(await says(feature, line)).toBe(false); });
+  built(`A6 "${line}" is not ${feature}`, async () => { expect(await says(feature, line)).toBe(false); });
 for (const [feature, line] of [["pets_allowed", "Dog Friendly"], ["pets_allowed", "Dogs Welcome"], ["in_unit_laundry", "Washer/Dryer In Unit"], ["in_unit_laundry", "W/D in unit"], ["furnished", "Fully furnished"]] as const)
-  todo(`A6 "${line}" is ${feature}`, async () => { expect(await says(feature, line)).toBe(true); });
+  built(`A6 "${line}" is ${feature}`, async () => { expect(await says(feature, line)).toBe(true); });
 
 built("A7 a city's typical rent is that city's, not another town's of the same name", async () => {
   expect(await homes.query("SELECT round(rent)::INTEGER AS rent FROM typical_city_rents WHERE city_key = 'hamilton' AND state = 'OH'"))
     .toEqual(await homes.query("SELECT round(arg_max(living.rent, people))::INTEGER AS rent FROM static_us WHERE kind IN ('city', 'town') AND city_key = 'hamilton' AND state = 'OH' AND living.rent > 0"));
 });
 
-todo("A8 homes near a spot are found across the city line, or the answer says they were not looked for", async () => {
+built("A8 homes near a spot are found across the city line, or the answer says they were not looked for", async () => {
   const load = new Homes(await database(true)), on = await connect(load);
   await list(load, [{ home_id: "rentable:in", latitude: 30.2672, longitude: -97.7431, zip_code: "78701" }, { home_id: "rentable:out", city: "Rollingwood", latitude: 30.2672, longitude: -97.7431, zip_code: "78746" }]);
   const { structuredContent, said } = await call("search_homes", { city: "Austin", state: "TX", looking_to: "rent", near: { label: "work", latitude: 30.2672, longitude: -97.7431, max_miles: 1 } }, on);
@@ -187,11 +187,11 @@ todo("A8 homes near a spot are found across the city line, or the answer says th
   await on.close();
 });
 
-todo("A9 a mile around a spot is somewhere", async () => {
+built("A9 a mile around a spot is somewhere", async () => {
   expect((await homes.findAreas({ around: { latitude: 30.4866, longitude: -97.6648, within_miles: 1 } }, [], 6)).zip_codes_looked_at).toBeGreaterThan(0);
 });
 
-todo("A10 a budget is not met by a rent that is known to leave out fees without saying so", () => {
+built("A10 a budget is not met by a rent that is known to leave out fees without saying so", () => {
   expect(words.price({ status: "for_rent", price_usd: 1995, price_max_usd: null, price_kind: "rent_monthly", price_includes_fees: false } as Home)).toMatch(/before fees|plus fees/i);
 });
 
@@ -205,12 +205,12 @@ built("B1 a county can be asked for", async () => {
 });
 
 const accepts = (wants: unknown) => z.object(wantsShape).strict().safeParse(wants).success && z.object({ must_have: wantsShape.must_have.unwrap().strict().optional() }).safeParse({ must_have: (wants as Wants).must_have }).success;
-for (const kind of ["coffee_shop", "restaurant", "gym", "beach"]) todo(`B2 a home can be asked to be near a ${kind.replace("_", " ")}`, () => { expect(accepts({ nearby: [{ kind }] })).toBe(true); });
-todo("B3 one feature or another can be asked for", () => { expect(accepts({ must_have: { any_features: ["pool", "gym"] } })).toBe(true); });
-for (const feature of ["laundry_in_building", "short_lease"]) todo(`B4 ${feature} can be asked for`, () => { expect(accepts({ must_have: { features: [feature] } })).toBe(true); });
-todo("B5 near takes an address, and the server finds where it is", () => { expect(accepts({ near: { address: "233 S Wacker Dr, Chicago, IL", max_miles: 3 } })).toBe(true); });
-todo("B6 how many minutes by car, foot or bike can be asked for", () => { expect(accepts({ near: { label: "work", latitude: 41.88, longitude: -87.63, max_minutes: 25, by: "bike" } })).toBe(true); });
-todo("B7 lot size can be asked for", () => { expect(accepts({ must_have: { min_lot_sqft: 10_000 } })).toBe(true); });
+for (const kind of ["coffee_shop", "restaurant", "gym", "beach"]) built(`B2 a home can be asked to be near a ${kind.replace("_", " ")}`, () => { expect(accepts({ nearby: [{ kind }] })).toBe(true); });
+built("B3 one feature or another can be asked for", () => { expect(accepts({ must_have: { any_features: ["pool", "gym"] } })).toBe(true); });
+for (const feature of ["laundry_in_building", "short_lease"]) built(`B4 ${feature} can be asked for`, () => { expect(accepts({ must_have: { features: [feature] } })).toBe(true); });
+built("B5 near takes an address, and the server finds where it is", () => { expect(accepts({ near: { address: "233 S Wacker Dr, Chicago, IL", max_miles: 3 } })).toBe(true); });
+built("B6 how many minutes by car, foot or bike can be asked for", () => { expect(accepts({ near: { label: "work", latitude: 41.88, longitude: -87.63, max_minutes: 25, by: "bike" } })).toBe(true); });
+built("B7 lot size can be asked for", () => { expect(accepts({ must_have: { min_lot_sqft: 10_000 } })).toBe(true); });
 
 // ---- In the chat ----
 
@@ -239,3 +239,38 @@ const listing = JSON.parse(readFileSync("../plugins/homes/.codex-plugin/plugin.j
 built("L1 its name is not one word from the dictionary", () => { expect(listing.displayName).not.toMatch(/^homes?$/i); });
 built("L2 every starter prompt works as the first message: it names a place", () => { for (const prompt of listing.defaultPrompt) expect(prompt).toMatch(/\b(in|near|around|like) (\d{5}|[A-Z])/); });
 built("L3 ChatGPT is told what to do with a neighborhood's name", async () => { expect(client.getInstructions()).toMatch(/named neighborhood/i); });
+
+// ---- What the items above must also do, beyond taking the question ----
+
+built("B5 a place given as an address is looked up once, and an address nobody knows is said to be unknown", async () => {
+  const load = new Homes(await database(true));
+  await load.query("CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE SELECT 30.2672 AS latitude, -97.7431 AS longitude, p_address AS matched WHERE p_address LIKE '%Congress%'");
+  await list(load, [{ home_id: "rentable:close", latitude: 30.2672, longitude: -97.7431, zip_code: "78701" }, { home_id: "rentable:far", latitude: 30.4, longitude: -97.7431, zip_code: "78758" }]);
+  const near = (address: string) => load.search({ city: "Austin", state: "TX", looking_to: "rent" }, { near: { address, max_miles: 2 } }, 12);
+  const found = await near("600 Congress Ave, Austin, TX");
+  expect(found.homes.map((h) => [h.home_id, h.miles_away])).toEqual([["rentable:close", 0]]);
+  expect(found.homes[0]!.criteria[0]!.ask).toBe("within 2 mi of 600 Congress Ave, Austin, TX");
+  await expect(near("1 Nowhere Road, Austin, TX")).rejects.toThrow(/has no address/);
+});
+
+built("B6 minutes become a distance at an ordinary pace, and the answer says that it is an estimate", async () => {
+  const load = new Homes(await database(true));
+  // 25 minutes by bike is 3.2 miles in a straight line: one home is 2 miles north of the spot, the other 5
+  await list(load, [{ home_id: "rentable:close", latitude: 30.2962, longitude: -97.7431, zip_code: "78705" }, { home_id: "rentable:far", latitude: 30.3397, longitude: -97.7431, zip_code: "78757" }]);
+  const found = await load.search({ city: "Austin", state: "TX", looking_to: "rent" }, { near: { label: "work", latitude: 30.2672, longitude: -97.7431, max_minutes: 25, by: "bike" } }, 12);
+  expect(found.homes.map((h) => h.home_id)).toEqual(["rentable:close"]);
+  expect(found.homes[0]!.criteria[0]!.ask).toBe("about 25 min by bike from work (3.2 mi in a straight line)");
+});
+
+built("B3 either feature is enough, and a home that names neither is not known", async () => {
+  const load = new Homes(await database());
+  await list(load, [{ home_id: "rentable:pool", features: ["Swimming pool"] }, { home_id: "rentable:gym", features: ["Fitness center"] }, { home_id: "rentable:neither", features: ["Dishwasher"] }]);
+  const found = await load.search({ city: "Austin", state: "TX", looking_to: "rent" }, { must_have: { any_features: ["pool", "gym"] } }, 12);
+  expect(Object.fromEntries(found.homes.map((h) => [h.home_id, h.criteria[0]!.result]))).toEqual({ "rentable:pool": "met", "rentable:gym": "met", "rentable:neither": "not_known" });
+});
+
+built("homes asked for by id come back in the order asked, each once", async () => {
+  const load = new Homes(await database());
+  await list(load, [{ home_id: "rentable:a", zip_code: "00001" }, { home_id: "rentable:b", zip_code: "00002" }, { home_id: "rentable:c", zip_code: "00001" }]);
+  expect((await load.byIds(["rentable:c", "rentable:a", "rentable:gone", "rentable:b"])).map((h) => h.home_id)).toEqual(["rentable:c", "rentable:a", "rentable:b"]);
+});

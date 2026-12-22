@@ -38,7 +38,7 @@ export class MadeUpHomes extends Homes {
     const sale = where.looking_to === "buy", floor = (beds: number) => (sale ? 90_000 + 55_000 * beds : 550 + 300 * beds);
     const homes = areas.flatMap((area, a) => [0, 1, 2].map((n) => {
       const fits = n === 0, beds = fits ? must_have.min_bedrooms ?? must_have.max_bedrooms ?? 2 : 1 + ((a + n) % 4), ordinary = floor(beds) * (1.5 + 0.1 * a);
-      const spot = fits && near ? near : area;
+      const spot = fits && near?.latitude !== undefined && near.longitude !== undefined ? { latitude: near.latitude, longitude: near.longitude } : area;
       return {
         home_id: `made-up:${id}-${a}-${n}`, page: id, source: "rentable", source_url: `https://homes.example/${id}-${a}-${n}`, fetched_at: new Date().toISOString(),
         status: sale ? "for_sale" : "for_rent", listing_level: "unit", price_kind: sale ? "list" : "rent_monthly",
