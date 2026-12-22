@@ -3,7 +3,7 @@
 import { expect, test } from "vitest";
 import type { DuckDBInstance } from "@duckdb/node-api";
 import { Homes } from "../src/homes.js";
-import { Refused, taskRunner, withConnection, type Task } from "../src/runner.js";
+import { reader, Refused, taskRunner, withConnection, type Task } from "../src/runner.js";
 import { database } from "./database.js";
 
 type Running = { task: string; end: (error?: unknown) => void; ask: (tasks: Task[]) => Promise<void> };
@@ -292,4 +292,21 @@ test("ZIP codes chosen from the map are fetched by themselves, each page once, a
   await lists("z:1", 1000);
   for (const task of [...running.keys()]) end(task);
   expect((await answer).homes.map((h) => h.home_id)).toEqual(["z:1"]);
+});
+
+test("a big city's home records place its addresses at once, and one that could be in two ZIP codes is not guessed", async () => {
+  const instance = await database();
+  await withConnection(instance, async (db) => {
+    // 200,000 records and 1,300 addresses: pairing each with each took two minutes and filled the disk.
+    await db.run(`INSERT INTO records (record_id, street, city, state, zip_code, latitude, longitude, address_key, city_key)
+      SELECT i::VARCHAR, i || ' Oak St', 'Austin', 'TX', (78700 + i % 50)::VARCHAR, 30, -97, concat(street_key(i || ' Oak St'), '|', 78700 + i % 50), city_key('Austin') FROM range(200000) t(i)
+      UNION ALL SELECT 'twice', '1 Oak St', 'Austin', 'TX', '78749', 30, -97, concat(street_key('1 Oak St'), '|78749'), city_key('Austin')`);
+    await db.run(`INSERT INTO listings (page, home_id, source, source_url, fetched_at, address, city, state, zip_code)
+      SELECT 'p', i::VARCHAR, 's', 'u', now(), i || ' Oak Street', 'Austin', 'TX', CASE WHEN i % 2 = 0 THEN (78700 + i % 50)::VARCHAR END FROM range(1300) t(i)`);
+    const placed = await reader(db)<{ asked: string; zip_code: string }>("SELECT asked, zip_code FROM placed_by_records");
+    expect(placed).toHaveLength(1299);
+    expect(placed).toContainEqual({ asked: "2 oak street|austin|tx|78702", zip_code: "78702" });
+    expect(placed).toContainEqual({ asked: "3 oak street|austin|tx", zip_code: "78703" });
+    expect(placed.filter((p) => p.asked.startsWith("1 oak"))).toEqual([]);
+  });
 });

@@ -361,7 +361,8 @@ export class Homes {
   constructor(private readonly instance: DuckDBInstance, private readonly runner?: Runner) {}
 
   static async open(path: string, live = false): Promise<Homes> {
-    const instance = await DuckDBInstance.create(path, live ? { memory_limit: process.env.HOMES_MEMORY ?? "3GB" } : {});
+    // A question gone wrong fails when it has filled this much of the disk, not when it has filled the disk.
+    const instance = await DuckDBInstance.create(path, live ? { memory_limit: process.env.HOMES_MEMORY ?? "3GB", max_temp_directory_size: "2GB" } : {});
     return new Homes(instance, live ? await liveRunner(instance) : undefined);
   }
 

@@ -120,10 +120,11 @@ export class HomesMap {
     this.place();
   }
   private frame() {
-    // Room for the buttons over the map: "Open map" below in the chat, the kinds of place above in full screen.
+    // Room for the buttons over the map: "Open map" below in the chat, the kinds of place above in full screen. Areas are
+    // large, so in the chat they may run under the button: drawn smaller, they would hardly be seen.
     const { south, west, north, east } = this.view, still = this.element.classList.contains("still");
     this.streets?.resize();
-    if (this.element.clientHeight) this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? 32 : 84, bottom: still ? 60 : 32, left: 36, right: 36 }, animate: false, maxZoom: 15 });
+    if (this.element.clientHeight) this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? (this.areas.length ? 12 : 32) : 84, bottom: still ? (this.areas.length ? 12 : 60) : 32, left: 36, right: 36 }, animate: false, maxZoom: 15 });
   }
   // To one spot, near enough to see the others given around it.
   goTo(spot: Spot, others: Spot[] = []) {
@@ -160,9 +161,10 @@ export class HomesMap {
     // Last on, first to have room: the nearest is put on last.
     if (walk) for (const s of walk.steps.toReversed()) keep(`place step ${s.kind} ${s.latitude} ${s.longitude}`, s, () => el("div", "spot step", dot(s.kind), el("span", "", s.name)));
     if (this.spot) { const { label: text } = this.spot; keep(`near ${text}`, this.spot, () => el("div", "target", el("span", "", text))); }
-    for (const p of this.pins) {
+    for (const [i, p] of this.pins.entries()) {
       const node = keep(`pin ${p.id}`, p, () => button("pin", () => this.on.pick(p.id), el("span", "num", p.number), hidden(` Home ${p.number}, ${p.name}`)));
       node.classList.toggle("on", p.id === this.chosen);
+      node.style.zIndex = String(p.id === this.chosen ? this.pins.length + 3 : this.pins.length + 2 - i); // where two meet, the one higher in the list is on top
     }
     // The first is the best fit, so it is put on last and keeps its words where two would overlap.
     for (const a of areas.toReversed()) if (a.label !== null) {

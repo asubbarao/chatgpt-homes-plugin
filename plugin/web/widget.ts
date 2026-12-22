@@ -15,7 +15,7 @@ type Asked = Partial<Wants>;
 type Input = Asked & { home_ids?: string[]; search?: Search; areas?: string[]; tags?: string[]; looking_to?: "rent" | "buy" };
 // One list of homes and how far along it is. `like` names the home that the list was made to resemble. Each list keeps its own
 // copy of a home, because the marks on it answer what that list was searched for.
-type Listing = { ids: string[]; total: number | null; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; broken: boolean; best: string[]; like?: string; homes: Map<string, Home>; versions: Map<string, string> };
+type Listing = { ids: string[]; total: number | null; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; broken: boolean; best: string[]; first: Set<string>; like?: string; homes: Map<string, Home>; versions: Map<string, string> };
 type Drop = { ask: string; homes: number; wants?: Asked }; // wants: the search again without that ask
 type Need = { ask: string; must_have: boolean; wants?: Asked };
 type Extra = { needs?: Need[]; homes?: Home[]; versions?: Record<string, string>; box?: Box | null; if_you_drop?: Drop[]; walks?: Record<string, Step[]>; areas?: Area[]; tags?: string[] };
@@ -23,7 +23,7 @@ type Extra = { needs?: Need[]; homes?: Home[]; versions?: Record<string, string>
 const LIMIT = 12, TRIES = 3;
 const LAYERS: Record<string, string> = { train_station: "Trains", park: "Parks", grocery: "Groceries", school: "Schools" };
 const NEARBY_FIRST = ["train_station", "park", "grocery", "school", "pharmacy", "library", "hospital", "bus_stop"];
-const listing = (more: Partial<Listing> = {}): Listing => ({ ids: [], total: null, loading: [], sites: [], failed: [], short: null, done: true, broken: false, best: [], homes: new Map(), versions: new Map(), ...more });
+const listing = (more: Partial<Listing> = {}): Listing => ({ ids: [], total: null, loading: [], sites: [], failed: [], short: null, done: true, broken: false, best: [], first: new Set(), homes: new Map(), versions: new Map(), ...more });
 
 const app = new App({ name: "homes", version: "0.2.0" }, { availableDisplayModes: ["inline", "fullscreen"] });
 const view = document.getElementById("view")!, live = document.getElementById("live")!;
@@ -70,14 +70,19 @@ function join(to: Listing, order: string[]) {
     if (!numbers.has(id)) numbers.set(id, Math.max(0, ...numbers.values()) + 1);
     if (!to.ids.includes(id)) to.ids.push(id);
   }
+  if (!to.first.size) to.first = new Set(to.ids);
   if (before && to === main) to.ids.sort((a, b) => numbers.get(a)! - numbers.get(b)!); // a list drawn again lands in another order
 }
-// Those that would stand higher if the list were sorted again: the best came later than the rest.
-function better(l: Listing): number {
+// What sorting again would change: how many homes that came after the first ones fit better than one above them. When only
+// the first ones changed places, as when a rent or a distance came in, it says that instead. Null: nothing would change.
+function better(l: Listing): string | null {
   const rank = new Map(l.best.map((id, i) => [id, i])), at = (id: string) => rank.get(id) ?? Infinity;
-  let worst = -1, count = 0;
-  for (const id of l.ids) { if (at(id) < worst) count++; worst = Math.max(worst, at(id)); }
-  return count;
+  let worst = -1, moved = false, late = 0;
+  for (const id of l.ids) {
+    if (at(id) < worst) { moved = true; if (!l.first.has(id)) late++; }
+    worst = Math.max(worst, at(id));
+  }
+  return !moved ? null : late ? `${words.count(late, "better match", "better matches")} arrived below.` : "The best order has changed.";
 }
 // The orders a person can choose. Each home keeps its number: it is the home's name in the chat, not its rank.
 type Order = { key: string; text: string; of: (h: Home) => number | null };
@@ -99,6 +104,7 @@ function inOrder(l: Listing): string[] {
 function swap(to: Listing, replaced: Record<string, string>) {
   for (const [was, now] of Object.entries(replaced)) if (to.ids.includes(was) && to.homes.has(now)) {
     if (!numbers.has(now)) numbers.set(now, numbers.get(was)!);
+    if (to.first.has(was)) to.first.add(now);
     to.ids = to.ids.flatMap((id) => (id !== was ? id : to.ids.includes(now) ? [] : now));
     if (picked.delete(was)) picked.add(now);
     if (chosen === was) { chosen = now; if (open) void lookCloser(now); }
@@ -430,12 +436,12 @@ function sideRow(h: Home, leaveOut: string[], list: Home[]) {
 }
 // Sorting, what was asked with a way to give each thing up, and word of better homes that landed below: all without a chat message.
 function controls(l: Listing): Child[] {
-  const select = el("select"), late = l.done && sortBy === "best" ? better(l) : 0, last = undo;
+  const select = el("select"), late = l.done && sortBy === "best" ? better(l) : null, last = undo;
   for (const [key, text] of [["best", "Best fit first"], ...orders(l).map((o) => [o.key, o.text] as const)] as const) { const option = el("option", "", text); option.value = key; option.selected = key === sortBy; select.append(option); }
   select.addEventListener("change", () => { sortBy = select.value; draw(); void tell(); });
   const canDrop = l === main && Boolean(input.search);
   return [
-    late > 0 && el("div", "late", el("span", "", `${words.count(late, "better match", "better matches")} arrived below.`), keyed("again", button("sec", () => { const rank = l.best.filter((id) => l.ids.includes(id)); l.ids = [...rank, ...l.ids.filter((id) => !rank.includes(id))]; draw(); void tell(); live.textContent = "Sorted, best fit first"; }, "Sort again"))),
+    late && el("div", "late", el("span", "", late), keyed("again", button("sec", () => { const rank = l.best.filter((id) => l.ids.includes(id)); l.ids = [...rank, ...l.ids.filter((id) => !rank.includes(id))]; draw(); void tell(); l.first = new Set(l.ids); live.textContent = "Sorted, best fit first"; }, "Sort again"))),
     el("div", "controls", l.ids.length > 1 && el("label", "sort", el("span", "s", "Sort"), keyed("sort", select)),
       canDrop && last && gaveUp.at(-1) === last.ask && keyed("undo", label(button("need gone", () => { gaveUp.pop(); undo = null; void searchAgain(last.search, last.wants); }, icon("plus", 14), words.asked(last.ask)), `${words.asked(last.ask)}: put it back and search again`)),
       canDrop && needs.length > 0 && folded("What you asked for", el("div", "needs", el("p", "s", "Tap one to give it up."), ...needs.map((n) => n.wants && keyed(`need ${n.ask}`, label(button("need", () => void giveUp({ ask: n.ask, homes: 0, wants: n.wants }), words.asked(n.ask), icon("close", 14)), `${words.asked(n.ask)}: give it up and search again`)))))),
@@ -502,7 +508,7 @@ function mapBox(size: "small" | "large") {
     return b;
   }));
   if (tools) label(tools, "Show on the map").setAttribute("role", "group");
-  return el("div", `mapbox ${size}`, map.element, tools, size === "small" && (shown === "areas" || get(main.ids).length > 0) && openMap(), size === "large" && el("div", "zoom",
+  return el("div", `mapbox ${size}${shown === "areas" ? " tall" : ""}`, map.element, tools, size === "small" && (shown === "areas" || get(main.ids).length > 0) && openMap(), size === "large" && el("div", "zoom",
     keyed("in", label(button("round", () => map.zoom(1), icon("plus", 20)), "Zoom in")), keyed("out", label(button("round", () => map.zoom(-1), icon("minus", 20)), "Zoom out"))));
 }
 const layerNames = () => [...new Set([...(input.nearby ?? []).map((n) => n.kind as string), ...Object.keys(LAYERS)])].slice(0, 6).map((kind) => [kind, LAYERS[kind] ?? words.KIND[kind] ?? kind] as const);
@@ -625,8 +631,8 @@ function draw() {
   if (open) last = chosen;
   if (map.element.isConnected) {
     map.interactive(full);
-    fitMap();
     drawMarks();
+    fitMap(); // after the marks: areas are given more of the map than homes
     const h = full && open ? home(chosen!) : undefined, walk = outside(), to = h ? `${chosen} ${walk !== null}` : null;
     if (h && h.latitude !== null && to !== wentTo) map.goTo({ latitude: h.latitude, longitude: h.longitude! }, walk?.steps);
     wentTo = to;

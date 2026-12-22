@@ -185,11 +185,12 @@ FROM listings WHERE address IS NOT NULL AND city IS NOT NULL AND latitude IS NUL
 
 -- The ones a home record already places: the record at that address in its ZIP code, or with no ZIP code, in its city when
 -- only one ZIP code of the city has such an address. Nobody needs to be asked about these.
+-- The keys are worked out before the join: inside its condition, street_key makes DuckDB pair every address with every record.
 CREATE OR REPLACE VIEW placed_by_records AS
+WITH lost AS MATERIALIZED (SELECT asked, state, city_key(city) AS city_key, zip_code, street_key(street) AS street_key FROM lost_addresses)
 SELECT asked, avg(latitude) AS latitude, avg(longitude) AS longitude, min(zip_code) AS zip_code, now() AS looked_up_at FROM (
-  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM lost_addresses a JOIN records r ON r.address_key = concat(street_key(a.street), '|', a.zip_code)
+  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (SELECT asked, concat(street_key, '|', zip_code) AS address_key FROM lost) a JOIN records r USING (address_key)
   WHERE r.latitude IS NOT NULL
   UNION ALL
-  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM lost_addresses a JOIN records r ON r.state = a.state AND r.city_key = city_key(a.city) AND split_part(r.address_key, '|', 1) = street_key(a.street)
-  WHERE a.zip_code IS NULL AND r.latitude IS NOT NULL)
+  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (FROM lost WHERE zip_code IS NULL) a JOIN (SELECT *, split_part(address_key, '|', 1) AS street_key FROM records WHERE latitude IS NOT NULL) r USING (state, city_key, street_key))
 GROUP BY asked HAVING count(DISTINCT zip_code) = 1;

@@ -50,6 +50,8 @@ test("better homes that land later wait below until the person sorts again, and 
   await chat.landed();
   const names = () => chat.rows().locator(".name").allTextContents(), before = await names();
   await expect(chat.view.getByText(/^\d+ better match(es)? arrived below\.$/)).toBeVisible();
+  const late = Number(/^\d+/.exec((await chat.view.getByText(/better match(es)? arrived below\.$/).textContent())!)![0]);
+  expect(late).toBe(before.length - 3); // ChatGPT showed three: only what came after them is counted
   await chat.button("Sort again").click();
   await expect(chat.button("Sort again")).toHaveCount(0);
   const after = await names(), numbers = await chat.rows().locator(".num").allTextContents();
