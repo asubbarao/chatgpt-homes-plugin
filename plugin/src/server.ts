@@ -6,7 +6,7 @@ import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@model
 import { z } from "zod";
 import { boxOf, box, placesIn } from "./places.js";
 import * as words from "./words.js";
-import { areaFound, areaShape, coverageShape, home, placeAsk, versionOf, wantsShape, type Home, type Homes } from "./homes.js";
+import { areaFound, areaShape, coverageShape, home, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
 
 // ChatGPT keeps a page by its address, so the address is made from the page: a changed page is always a new address.
 let built: { uri: string; html: string } | undefined;
@@ -30,6 +30,9 @@ const loadingShape = {
 };
 // What the view needs and the model does not: which version of each home it holds.
 const versions = (homes: Home[]) => ({ versions: Object.fromEntries(homes.map((h) => [h.home_id, versionOf(h)])) });
+
+// What the view needs to search again without one requirement.
+const drops = (found: { ask: string; homes: number }[], asked: Wants) => found.map((d) => ({ ...d, wants: without(asked, d.ask) }));
 
 function problem(text: string) {
   return { isError: true, content: [{ type: "text" as const, text }] };
@@ -82,7 +85,7 @@ export function createServer(homes: Homes): McpServer {
       result.could_not_read.length ? `Could not read: ${result.could_not_read.join("; ")}.` : "",
       "Home records: RealEstateDataset.com, CC BY-NC 4.0.",
       asked.nearby?.length ? "Nearby places: © OpenStreetMap contributors, Overture Maps Foundation, and US public data." : ""].filter(Boolean).join(" ");
-    return { structuredContent: result, content: [{ type: "text", text }] };
+    return { structuredContent: result, _meta: { if_you_drop: drops(result.if_you_drop, asked) }, content: [{ type: "text", text }] };
   });
 
   server.registerTool("find_areas", {
@@ -140,7 +143,7 @@ export function createServer(homes: Homes): McpServer {
     const missing = Math.max(0, home_ids.length - found.length);
     return {
       structuredContent: { view: "list" as const, homes: lines(found) },
-      _meta: { homes: found, ...versions(found), box: search ? await boxOf(homes, where) : null, if_you_drop: fresh?.if_you_drop ?? [] },
+      _meta: { homes: found, ...versions(found), box: search ? await boxOf(homes, where) : null, if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
       content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}.${missing ? ` ${words.count(missing, "id was", "ids were")} not on file.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
     };
   });

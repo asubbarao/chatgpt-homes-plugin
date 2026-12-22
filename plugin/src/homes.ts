@@ -210,6 +210,21 @@ function criteriaFor(asked: Wants): Criterion[] {
   ];
 }
 
+// The same search with one requirement given up, for the view to run when the person says so.
+export function without(asked: Wants, ask: string): Wants | undefined {
+  const must = asked.must_have ?? {}, nearby = asked.nearby ?? [];
+  const fewer: Wants[] = [
+    ...Object.entries(must).flatMap(([key, value]) => [
+      ...(Array.isArray(value) && value.length > 1 ? value.map((one) => ({ ...must, [key]: value.filter((other) => other !== one) })) : []),
+      Object.fromEntries(Object.entries(must).filter(([other]) => other !== key)),
+    ]).map((must_have) => ({ ...asked, must_have }) as Wants),
+    { ...asked, near: undefined },
+    ...nearby.map((_, i) => ({ ...asked, nearby: nearby.filter((_, other) => other !== i) })),
+  ];
+  const asks = (wants: Wants) => criteriaFor(wants).filter((c) => c.must_have).map((c) => c.ask), all = asks(asked);
+  return fewer.find((wants) => { const left = asks(wants); return left.length === all.length - 1 && left.filter((a) => a === ask).length < all.filter((a) => a === ask).length; });
+}
+
 // One row per home with `checks`, a list of true / false / NULL in the order of `criteria`.
 function checkedHomes(criteria: Criterion[], asked: Wants, from: string, fromValues: DuckDBValue[]) {
   const near = asked.near;

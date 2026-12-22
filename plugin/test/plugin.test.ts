@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Homes, type Home, type SearchResult } from "../src/homes.js";
+import { Homes, type Home, type SearchResult, type Wants, without } from "../src/homes.js";
 import { boxOf } from "../src/places.js";
 import { refusedUntil, zip } from "../src/fetch.js";
 import { withConnection } from "../src/runner.js";
@@ -135,10 +135,21 @@ test("the model gets one short line per home with its number on screen; the view
   expect(Object.keys(extra.versions)).toEqual(["a:1", "a:4"]);
 });
 
+test("giving up one requirement leaves every other as it was", () => {
+  const near = { label: "Downtown", latitude: 30, longitude: -97, max_miles: 2 }, school = { kind: "school" as const, max_miles: 1 }, high = { ...school, detail: "high" };
+  const asked: Wants = { must_have: { min_bedrooms: 2, features: ["fireplace", "garage"] }, nice_to_have: { features: ["yard"] }, near, nearby: [school, high] };
+  expect(without(asked, "garage")).toEqual({ ...asked, must_have: { min_bedrooms: 2, features: ["fireplace"] } });
+  expect(without(asked, "2+ bedrooms")).toEqual({ ...asked, must_have: { features: ["fireplace", "garage"] } });
+  expect(without(asked, "within 2 mi of Downtown")).toEqual({ ...asked, near: undefined });
+  expect(without(asked, "high school within 1 mi")).toEqual({ ...asked, nearby: [school] });
+  expect(without(asked, "yard")).toBeUndefined(); // only a wish: nothing to give up
+});
+
 test("a search that found nothing is shown as what giving up each requirement would allow", async () => {
   const shown = await call("show_homes", { must_have: { max_price_usd: 1000, min_bedrooms: 1 }, search: { city: "Testville", state: "TX", looking_to: "rent", marker: 0 } });
   expect(shown.structuredContent).toEqual({ view: "list", homes: [] });
-  expect(shown._meta).toMatchObject({ if_you_drop: [{ ask: "up to $1,000", homes: 5 }] });
+  expect(shown._meta).toMatchObject({ if_you_drop: [{ ask: "up to $1,000", homes: 5, wants: { must_have: { min_bedrooms: 1 } } }] });
+  expect((shown._meta as any).if_you_drop[0].wants.must_have).not.toHaveProperty("max_price_usd");
   expect((await call("show_homes", {})).isError).toBe(true);
 });
 

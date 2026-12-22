@@ -11,7 +11,8 @@ type Asked = Partial<Wants>;
 type Input = Asked & { home_ids?: string[]; search?: Search };
 // One list of homes and how far along it is. `like` names the home that the list was made to resemble.
 type Listing = { ids: string[]; total: number | null; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; broken: boolean; like?: string };
-type Extra = { homes?: Home[]; versions?: Record<string, string>; box?: Box | null; if_you_drop?: { ask: string; homes: number }[] };
+type Drop = { ask: string; homes: number; wants?: Asked }; // wants: the search again without that ask
+type Extra = { homes?: Home[]; versions?: Record<string, string>; box?: Box | null; if_you_drop?: Drop[] };
 
 const LIMIT = 12, TRIES = 3;
 const LAYERS: Record<string, string> = { train_station: "Trains", park: "Parks", grocery: "Groceries", school: "Schools" };
@@ -23,7 +24,7 @@ const view = document.getElementById("view")!, live = document.getElementById("l
 
 let input: Input = {}, shown: "waiting" | "list" | "compare" | "problem" = "waiting";
 let main = listing({ done: false }), like: Listing | null = null;
-let drops: { ask: string; homes: number }[] = [], box: Box | null = null, trouble = "";
+let drops: Drop[] = [], gaveUp: string[] = [], box: Box | null = null, trouble = "";
 let all = false;                    // the card shows every home, not only the first few
 let full = false, hostFull = false; // full: our map-and-list layout. hostFull: ChatGPT gave it the whole screen
 let chosen: string | null = null, open = false;
@@ -90,6 +91,7 @@ async function fillIn(to: Listing, search: Search, wants: Asked) {
 function tell() {
   const line = (h: Home) => `${numbers.get(h.home_id)}. ${words.name(h)} (${h.home_id}), ${words.price(h)}, ${words.facts(h)}`;
   const list = current(), text = [
+    gaveUp.length ? `In the view the person gave up: ${gaveUp.join("; ")}. Leave ${gaveUp.length > 1 ? "them" : "it"} out of any later search.` : "",
     `${list.like ? `The person asked the view for homes like ${words.name(homes.get(list.like)!)}. ` : ""}On screen now, by the number the person sees: ${list.total === null ? "" : `${list.total} homes fit${list.done ? "" : " so far"}.`}${list.done && list.short ? ` This is not everything there is, so tell the person: ${list.short}` : ""}`,
     ...get(list.ids).map(line),
     open && chosen ? `They are looking at home ${numbers.get(chosen)}.` : "",
@@ -129,11 +131,33 @@ async function compareTicked() {
   if (comparison === mine) draw();
 }
 
+// Nothing fits: search again without one ask, here, for the reason compareTicked gives.
+async function giveUp(drop: Drop) {
+  if (!drop.wants || !input.search) return void say(`Search again without “${drop.ask}”`);
+  const { marker: _, ...search } = input.search, wants = drop.wants, mine = listing({ done: false });
+  input = { search, ...wants };
+  gaveUp.push(drop.ask);
+  main = mine; drops = []; trouble = "";
+  draw();
+  live.textContent = headline(mine);
+  try {
+    const { data, extra } = await call<SearchResult>("search_homes", { ...search, ...wants, limit: LIMIT });
+    if (main !== mine) return;
+    drops = extra.if_you_drop ?? [];
+    hold(data.homes);
+    join(mine, data.homes.map((h) => h.home_id));
+    progress(mine, data, !data.still_loading.length);
+    draw();
+    if (data.still_loading.length) await fillIn(mine, { ...search, marker: data.marker }, wants);
+    else { live.textContent = headline(mine); void tell(); }
+  } catch { if (main === mine) { Object.assign(mine, { done: true, broken: true }); draw(); } }
+}
+
 // Homes like one of them: same kind and size, about the same price, close by. The new ones take the next numbers.
 async function moreLike(h: Home) {
   const looking_to = h.status === "for_rent" ? "rent" : h.status === "for_sale" ? "buy" : "any", search: Search = { state: h.state ?? "", looking_to, ...(h.city ? { city: h.city } : { zip_code: h.zip_code ?? undefined }) };
   const wants: Asked = {
-    must_have: { ...(h.bedrooms ? { min_bedrooms: h.bedrooms } : {}), ...(h.price_usd !== null ? { min_price_usd: Math.round(h.price_usd * 0.8), max_price_usd: Math.round((h.price_max_usd ?? h.price_usd) * 1.2) } : {}),
+    must_have: { ...(h.bedrooms ? { min_bedrooms: h.bedrooms, max_bedrooms: h.bedrooms_max ?? h.bedrooms } : {}), ...(h.price_usd !== null ? { min_price_usd: Math.round(h.price_usd * 0.8), max_price_usd: Math.round((h.price_max_usd ?? h.price_usd) * 1.2) } : {}),
       ...(h.property_type ? { property_types: [h.property_type] as NonNullable<Wants["must_have"]>["property_types"] } : {}) },
     ...(h.latitude !== null && h.longitude !== null ? { near: { label: words.name(h), latitude: h.latitude, longitude: h.longitude, max_miles: 3 } } : {}),
   };
@@ -275,6 +299,7 @@ function notes(l: Listing, unsaid: string[]): Child[] {
   const failed = l.failed.map((text) => text.replace(/ \(\d+ pages?\)$/, ""));
   return [
     trouble && el("p", "warn", icon("warn"), el("span", "", trouble)),
+    l === main && gaveUp.length > 0 && el("p", "s", `Searched without: ${words.list(gaveUp)}.`),
     l.broken && el("p", "warn", icon("warn"), el("span", "", "The rest could not be loaded here. Ask ChatGPT to search again for more.")),
     l.done && failed.length > 0 && el("p", "warn", icon("warn"), el("span", "", `Could not read ${words.list(failed)}. Homes found only there are missing.`)),
     unsaid.length > 0 && el("p", "s", `No listing ${l.done ? "" : "so far "}says anything about: ${words.list(unsaid)}.`),
@@ -326,7 +351,7 @@ function nothing(): Child[] {
     drops.length > 0 && el("p", "s", "Of the homes read, this many fit if you give up one thing."),
     el("ul", "drops", ...drops.slice(0, 4).map((d) => el("li", "", el("strong", "", words.count(d.homes, "home")), el("span", "", `without “${d.ask}”`)))),
     ...notes(main, []), !drops.length && el("p", "s", "Tell ChatGPT what matters least, or name another place."),
-    top.length > 0 && el("div", "acts", ...top.map((d, i) => button(i ? "sec" : "pri", () => void say(`Search again without “${d.ask}”`), `Drop “${d.ask}”`))))];
+    top.length > 0 && el("div", "acts", ...top.map((d, i) => button(i ? "sec" : "pri", () => void giveUp(d), `Drop “${d.ask}”`))))];
 }
 
 function side(): Child[] {
@@ -393,7 +418,8 @@ function compare(list: Home[]): Child[] {
 // What they asked for, while ChatGPT is still writing it down.
 function asking() {
   const { must_have: must, near, nearby } = input;
-  return words.list([must?.min_bedrooms ? `${must.min_bedrooms}+ bedrooms` : "", must?.min_bathrooms ? `${must.min_bathrooms}+ bathrooms` : "", must?.max_price_usd ? `up to ${words.usd(must.max_price_usd)}` : "",
+  const span = (min: number | undefined, max: number | undefined, of: string) => !min && !max ? "" : `${min === max ? words.number(min!) : !max ? `${words.number(min!)}+` : !min ? `up to ${words.number(max)}` : `${words.number(min)} to ${words.number(max)}`} ${of}`;
+  return words.list([span(must?.min_bedrooms, must?.max_bedrooms, "bedrooms"), span(must?.min_bathrooms, must?.max_bathrooms, "bathrooms"), span(must?.min_sqft, must?.max_sqft, "sq ft"), must?.street ? `on ${must.street}` : "", must?.max_price_usd ? `up to ${words.usd(must.max_price_usd)}` : "",
     ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")), near?.label ? `near ${near.label}` : "", ...(nearby ?? []).map((n) => {
       const what = n?.kind ? [n.name, n.detail, n.kind.replaceAll("_", " ")].filter(Boolean).join(" ") : "";
       return what && `near ${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
