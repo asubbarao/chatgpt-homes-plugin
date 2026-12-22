@@ -34,9 +34,14 @@ export const criteriaShape = {
   max_price_usd: z.number().positive().optional().describe("Most they will pay: monthly rent when renting, asking price when buying."),
   min_price_usd: z.number().positive().optional(),
   min_bedrooms: z.number().min(0).optional().describe("0 means a studio is fine."),
+  max_bedrooms: z.number().min(0).optional().describe("With min_bedrooms set to the same number: exactly that many."),
   min_bathrooms: z.number().min(0).optional(),
+  max_bathrooms: z.number().min(0).optional(),
   min_sqft: z.number().positive().optional(),
+  max_sqft: z.number().positive().optional().describe("'About 1,500 sq ft' is min_sqft 1300 and max_sqft 1700."),
   min_year_built: z.number().int().optional(),
+  max_year_built: z.number().int().optional().describe("'Built in the 1960s' is min_year_built 1960 and max_year_built 1969; 'prewar' is max_year_built 1939."),
+  street: z.string().min(2).optional().describe("Words the street address must contain, e.g. 'Lake Shore Drive' or '400 Elm'. Spelled either way: Drive or Dr."),
   property_types: z.array(z.enum(["single-family", "condo", "townhouse", "multi-family", "apartment"])).optional(),
   features: z.array(z.enum(featureNames as [keyof typeof FEATURES, ...(keyof typeof FEATURES)[]])).optional().describe("Put anything not in this list in other_wishes."),
 };
@@ -128,6 +133,11 @@ function atLeast(ask: string, must_have: boolean, column: string, value: number)
   };
 }
 
+// The other direction: a building has a home this small if its smallest one is.
+function atMost(ask: string, must_have: boolean, column: string, value: number): Criterion {
+  return { ask, must_have, values: [value, value], sql: `CASE WHEN coalesce(${column}_max, ${column}) <= ? THEN true WHEN ${column} > ? THEN false WHEN listing_level = 'building' AND ${column} IS NOT NULL THEN true END` };
+}
+
 function requirementCriteria(asked: z.infer<typeof requirements> | undefined, must: boolean): Criterion[] {
   if (!asked) return [];
   const found: Criterion[] = [];
@@ -143,6 +153,11 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
   if (asked.min_bathrooms !== undefined) found.push(atLeast(`${asked.min_bathrooms}+ bathrooms`, must, "bathrooms", asked.min_bathrooms));
   if (asked.min_sqft !== undefined) found.push(atLeast(`${asked.min_sqft.toLocaleString("en-US")}+ sq ft`, must, "sqft", asked.min_sqft));
   if (asked.min_year_built !== undefined) found.push({ ask: `built ${asked.min_year_built} or later`, must_have: must, sql: "year_built >= ?", values: [asked.min_year_built] });
+  if (asked.max_bedrooms !== undefined) found.push(atMost(`${asked.max_bedrooms} bedrooms or fewer`, must, "bedrooms", asked.max_bedrooms));
+  if (asked.max_bathrooms !== undefined) found.push(atMost(`${asked.max_bathrooms} bathrooms or fewer`, must, "bathrooms", asked.max_bathrooms));
+  if (asked.max_sqft !== undefined) found.push(atMost(`up to ${asked.max_sqft.toLocaleString("en-US")} sq ft`, must, "sqft", asked.max_sqft));
+  if (asked.max_year_built !== undefined) found.push({ ask: `built ${asked.max_year_built} or earlier`, must_have: must, sql: "year_built <= ?", values: [asked.max_year_built] });
+  if (asked.street !== undefined) found.push({ ask: `on ${asked.street}`, must_have: must, sql: "contains(street_key(address), street_key(?))", values: [asked.street] });
   if (asked.property_types?.length) {
     found.push({
       ask: asked.property_types.join(" or "), must_have: must,
@@ -193,6 +208,21 @@ function criteriaFor(asked: Wants): Criterion[] {
     ...requirementCriteria(asked.nice_to_have, false),
     ...(asked.other_wishes ?? []).map((ask) => ({ ask, must_have: false, sql: "NULL::BOOLEAN", values: [] })),
   ];
+}
+
+// The same search with one requirement given up, for the view to run when the person says so.
+export function without(asked: Wants, ask: string): Wants | undefined {
+  const must = asked.must_have ?? {}, nearby = asked.nearby ?? [];
+  const fewer: Wants[] = [
+    ...Object.entries(must).flatMap(([key, value]) => [
+      ...(Array.isArray(value) && value.length > 1 ? value.map((one) => ({ ...must, [key]: value.filter((other) => other !== one) })) : []),
+      Object.fromEntries(Object.entries(must).filter(([other]) => other !== key)),
+    ]).map((must_have) => ({ ...asked, must_have }) as Wants),
+    { ...asked, near: undefined },
+    ...nearby.map((_, i) => ({ ...asked, nearby: nearby.filter((_, other) => other !== i) })),
+  ];
+  const asks = (wants: Wants) => criteriaFor(wants).filter((c) => c.must_have).map((c) => c.ask), all = asks(asked);
+  return fewer.find((wants) => { const left = asks(wants); return left.length === all.length - 1 && left.filter((a) => a === ask).length < all.filter((a) => a === ask).length; });
 }
 
 // One row per home with `checks`, a list of true / false / NULL in the order of `criteria`.

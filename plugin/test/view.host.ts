@@ -15,7 +15,8 @@ const search = { city: "Austin", state: "TX", looking_to: "rent", marker: 0 };
 const [name, args] = scene === "compare" ? ["compare_homes", { ...wants, home_ids: ["x:1", "x:4"] }]
   : scene === "none" ? ["show_homes", { must_have: { min_bedrooms: 2, max_price_usd: 1500, min_year_built: 2000 }, home_ids: [], search }]
   : scene === "error" ? ["show_homes", { home_ids: ["nope"] }] : ["show_homes", { ...wants, home_ids: ["x:1", "x:2", "x:3"], search }];
-const { contents: [page] } = await client.readResource({ uri: "ui://homes/v2.html" });
+const { tools } = await client.listTools(), address = (tools.find((t) => t.name === name)!._meta as { ui: { resourceUri: string } }).ui.resourceUri;
+const { contents: [page] } = await client.readResource({ uri: address });
 const csp = (page!._meta as { ui: { csp: { connectDomains: string[]; resourceDomains: string[] } } }).ui.csp, from = csp.resourceDomains.join(" ");
 const rules = `default-src 'none'; script-src 'unsafe-inline' blob: ${from}; worker-src blob:; style-src 'unsafe-inline' ${from}; img-src data: blob: ${from}; font-src data: ${from}; connect-src ${csp.connectDomains.join(" ")}`;
 const frame = document.createElement("iframe");

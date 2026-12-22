@@ -13,8 +13,9 @@ export const number = (n: number) => n.toLocaleString("en-US");
 export const usd = (n: number) => `$${number(Math.round(n))}`;
 export const count = (n: number, one: string, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
 export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-export const asked = (s: string) => capital(s.replace(/^in unit /, "in-unit ").replace(/^walk in /, "walk-in ").replace(/^ev /, "EV "));
-export const miles = (n: number) => (n < 0.1 ? "under 0.1 mi" : `${n.toFixed(1)} mi`);
+const tidy = (s: string) => s.replace(/^in unit /, "in-unit ").replace(/^walk in /, "walk-in ").replace(/^ev /, "EV ");
+export const asked = (s: string) => capital(tidy(s));
+export const miles = (n: number) => (n < 0.1 ? "under 0.1 mi" : `${n.toFixed(1)}\u00a0mi`);
 export const range = (low: number, high: number | null, say = number) => (high !== null && high !== low ? `${say(low)} to ${say(high)}` : say(low));
 export const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
@@ -39,7 +40,7 @@ const isBudget = (c: Check) => /^(up to|at least) \$/.test(c.ask);
 // One requirement on one home, in the fewest words that stand without the mark beside them.
 export function said(c: Check, h: Home): string {
   if (c.result === "not_known") return isBudget(c) && h.price_usd !== null ? "Price depends on the unit" : isBudget(c) ? "Price not given" : `${asked(c.ask)}: not mentioned`;
-  if (c.detail) return c.detail;
+  if (c.detail) return c.detail.replace(/ mi$/, "\u00a0mi");
   const near = /^within [\d.]+ mi of (.+)$/.exec(c.ask);
   if (near && h.miles_away !== null) return `${miles(h.miles_away)} to ${near[1]}`;
   return c.result === "met" ? asked(c.ask) : `Not ${c.ask}`;
@@ -49,8 +50,19 @@ export function unsaid(homes: Home[]): string[] {
   if (homes.length < 2) return [];
   return homes[0]!.criteria.filter((c) => !isBudget(c) && homes.every((h) => h.criteria.find((o) => o.ask === c.ask)?.result === "not_known")).map((c) => c.ask);
 }
+// A price limit that nothing here could be held against: every home shown leaves its price out.
+export function unpriced(homes: Home[]): string {
+  const limits = (homes[0]?.criteria ?? []).filter(isBudget).map((c) => c.ask);
+  if (!limits.length || homes.some((h) => h.price_usd !== null)) return "";
+  return `${homes.length > 1 ? `None of these ${number(homes.length)} homes gives` : "This home does not give"} a price, so ${list(limits)} could not be checked.`;
+}
+// Said once above the list: what every home was checked for. A home's own row then says only what sets it apart.
+export const checkedFor = (homes: Home[], leaveOut: string[] = []) => list((homes[0]?.criteria ?? []).filter((c) => !leaveOut.includes(c.ask)).map((c) => tidy(c.ask)));
+const ORDER = { missed: 0, not_known: 1, met: 2 } as const;
+// What a row says: how many asks fit, then what is missed, then what is not known, then how far things are. A plain yes is only counted.
 export function fit(h: Home, leaveOut: string[] = []) {
-  const checks = h.criteria.filter((c) => !leaveOut.includes(c.ask)), met = checks.filter((c) => c.result === "met").length;
-  return { checks, all: met === checks.length, text: checks.length ? `Fits ${met} of ${checks.length}` : "" };
+  const checks = h.criteria.filter((c) => !leaveOut.includes(c.ask)), met = checks.filter((c) => c.result === "met").length, every = met === checks.length;
+  const telling = checks.filter((c) => c.result !== "met" || c.detail || c.ask.startsWith("within ")).sort((a, b) => ORDER[a.result] - ORDER[b.result]);
+  return { telling, all: every, text: !checks.length ? "" : every && met > 1 ? `Fits all ${met}` : `Fits ${met} of ${checks.length}` };
 }
 export const list = (words: string[]) => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;

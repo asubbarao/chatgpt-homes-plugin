@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Homes, type Home, type SearchResult } from "../src/homes.js";
+import { Homes, type Home, type SearchResult, type Wants, without } from "../src/homes.js";
 import { boxOf } from "../src/places.js";
 import { refusedUntil, zip } from "../src/fetch.js";
 import { withConnection } from "../src/runner.js";
+import * as words from "../src/words.js";
 import { createServer } from "../src/server.js";
 import { database } from "./database.js";
 
@@ -134,10 +135,21 @@ test("the model gets one short line per home with its number on screen; the view
   expect(Object.keys(extra.versions)).toEqual(["a:1", "a:4"]);
 });
 
+test("giving up one requirement leaves every other as it was", () => {
+  const near = { label: "Downtown", latitude: 30, longitude: -97, max_miles: 2 }, school = { kind: "school" as const, max_miles: 1 }, high = { ...school, detail: "high" };
+  const asked: Wants = { must_have: { min_bedrooms: 2, features: ["fireplace", "garage"] }, nice_to_have: { features: ["yard"] }, near, nearby: [school, high] };
+  expect(without(asked, "garage")).toEqual({ ...asked, must_have: { min_bedrooms: 2, features: ["fireplace"] } });
+  expect(without(asked, "2+ bedrooms")).toEqual({ ...asked, must_have: { features: ["fireplace", "garage"] } });
+  expect(without(asked, "within 2 mi of Downtown")).toEqual({ ...asked, near: undefined });
+  expect(without(asked, "high school within 1 mi")).toEqual({ ...asked, nearby: [school] });
+  expect(without(asked, "yard")).toBeUndefined(); // only a wish: nothing to give up
+});
+
 test("a search that found nothing is shown as what giving up each requirement would allow", async () => {
   const shown = await call("show_homes", { must_have: { max_price_usd: 1000, min_bedrooms: 1 }, search: { city: "Testville", state: "TX", looking_to: "rent", marker: 0 } });
   expect(shown.structuredContent).toEqual({ view: "list", homes: [] });
-  expect(shown._meta).toMatchObject({ if_you_drop: [{ ask: "up to $1,000", homes: 5 }] });
+  expect(shown._meta).toMatchObject({ if_you_drop: [{ ask: "up to $1,000", homes: 5, wants: { must_have: { min_bedrooms: 1 } } }] });
+  expect((shown._meta as any).if_you_drop[0].wants.must_have).not.toHaveProperty("max_price_usd");
   expect((await call("show_homes", {})).isError).toBe(true);
 });
 
@@ -162,8 +174,22 @@ test("every tool declares all three hints, and only show and compare draw the wi
   expect(forModel.filter((t) => ui(t)?.resourceUri).map((t) => t.name).sort()).toEqual(["compare_homes", "show_homes"]);
   expect(ui(tools.find((t) => t.name === "homes_updates")!)?.visibility).toEqual(["app"]);
   expect(tools.filter((t) => !forModel.includes(t)).map((t) => t.name).sort()).toEqual(["home_details", "homes_updates", "map_places"]);
-  const { contents } = await client.readResource({ uri: "ui://homes/v2.html" });
+  const uri = ui(tools.find((t) => t.name === "show_homes")!)!.resourceUri!, { contents } = await client.readResource({ uri });
   expect(contents[0]!.mimeType).toBe("text/html;profile=mcp-app");
+  // The address is made from the page, and a chat that still holds an older one gets today's page.
+  expect(uri).toMatch(/^ui:\/\/homes\/[0-9a-f]{12}\.html$/);
+  const { contents: [old] } = await client.readResource({ uri: "ui://homes/v2.html" });
+  expect(old).toEqual({ ...contents[0], uri: "ui://homes/v2.html" });
+});
+
+test("a row counts plain matches and spells out what is missed, not known or measured, in that order", () => {
+  const c = (ask: string, result: Home["criteria"][number]["result"], detail: string | null = null, must_have = true) => ({ ask, result, detail, must_have });
+  const h = { price_usd: 2000, miles_away: 1.5, criteria: [c("2+ bedrooms", "met"), c("train station within 2 mi", "met", "Plaza, 0.7 mi"), c("pets allowed", "not_known"), c("in unit laundry", "missed", null, false)] } as Home;
+  expect(words.fit(h)).toMatchObject({ all: false, text: "Fits 2 of 4", telling: [{ ask: "in unit laundry" }, { ask: "pets allowed" }, { ask: "train station within 2 mi" }] });
+  expect(words.checkedFor([h], ["pets allowed"])).toBe("2+ bedrooms, train station within 2 mi and in-unit laundry");
+  const silent = { price_usd: null, criteria: [c("up to $300", "not_known")] } as Home;
+  expect(words.unpriced([silent, silent])).toBe("None of these 2 homes gives a price, so up to $300 could not be checked.");
+  expect([words.unpriced([silent, { ...silent, price_usd: 250 }]), words.unpriced([h]), words.unpriced([])]).toEqual(["", "", ""]);
 });
 
 // Home records arrive as one file per ZIP code. These stand in for the real ones.
@@ -444,4 +470,15 @@ test("a site that leaves out the kind of street still means the same home, unles
   const found = await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, {}, 10);
   expect(found.homes.map((h) => h.listed_on.map((l) => l.source))).toEqual([["a", "b"], ["c"], ["d"], ["e"]]);
   expect(await load.query(`SELECT street_key('12 County Road 189') = street_key('12 CR 189') AND street_key('5 First Street') = street_key('5 1st St') AND street_key('9 Saint Marks Pl') = street_key('9 St. Marks Place') AS same`)).toEqual([{ same: true }]);
+});
+
+test("a home can be asked for by a range and by its street: exactly three bedrooms, built in the 1960s, about 1,500 sq ft, on Elm", async () => {
+  const load = new Homes(await database()), listing = (id: string, address: string, bedrooms: number, sqft: number, year: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}:1' AS home_id, '${id}' AS source,
+    'https://${id}' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, 'single-family' AS property_type, '${address}' AS address, 'Rangeville' AS city, 'TX' AS state, '00002' AS zip_code,
+    200000 AS price_usd, 'list' AS price_kind, ${bedrooms} AS bedrooms, ${sqft} AS sqft, ${year} AS year_built`);
+  await listing("a", "1 Elm Street", 3, 1500, 1964); await listing("b", "2 Elm St", 4, 1500, 1964); await listing("c", "3 Elm St", 3, 2400, 1964);
+  await listing("d", "4 Elm St", 3, 1500, 1988); await listing("e", "5 Oak Ave", 3, 1500, 1964);
+  const ask = (must_have: object) => load.search({ city: "Rangeville", state: "TX", looking_to: "buy" }, { must_have }, 10).then((found) => found.homes.map((h) => h.address));
+  expect(await ask({ min_bedrooms: 3, max_bedrooms: 3, min_sqft: 1300, max_sqft: 1700, min_year_built: 1960, max_year_built: 1969 })).toEqual(["1 Elm Street", "5 Oak Ave"]);
+  expect(await ask({ street: "elm st", max_bedrooms: 3, max_sqft: 1700, max_year_built: 1969 })).toEqual(["1 Elm Street"]);
 });
