@@ -333,7 +333,10 @@ const hasMap = () => shown === "areas" || box !== null || get(current().ids).som
 
 // ---- moving between the card and full screen
 
+// In a large view a comparison ChatGPT made is drawn as one the person made: the table first, the map behind it.
+const beside = () => { if (shown === "compare") comparison = { ids: [...main.ids], homes: get(main.ids), failed: false }; };
 function look(id: string | null) {
+  if (id) { if (!full) beside(); } else comparison = null;
   full = true; chosen = id; open = id !== null;
   if (id) void lookCloser(id);
   draw();
@@ -561,7 +564,7 @@ function detail(h: Home): Child[] {
 }
 
 function compareBeside(c: NonNullable<typeof comparison>): Child[] {
-  const back = keyed("back", button("quiet back", () => { comparison = null; draw(); void tell(); }, icon("back"), "All homes")), names = words.list(get(c.ids).map((h) => words.name(h)));
+  const back = keyed("back", button("quiet back", () => { comparison = null; draw(); void tell(); }, icon("back"), shown === "compare" ? "On the map" : "All homes")), names = words.list(get(c.ids).map((h) => words.name(h)));
   return [el("div", "sidehead", back, el("h2", "", `${words.count(c.ids.length, "home")} side by side`)),
     ...(c.homes ? compare(c.homes) : c.failed
       ? [el("div", "pad", el("p", "warn", icon("warn"), el("span", "", "These homes could not be loaded side by side.")), el("div", "acts", keyed("again", button("pri", () => void compareTicked(), "Try again"))))]
@@ -656,7 +659,7 @@ function follow(change: McpUiHostContext | undefined) {
   document.documentElement.style.setProperty("--covered", `${covered(host["openai/occludingRects"], innerHeight)}px`);
   for (const [side, px] of Object.entries(host.safeAreaInsets ?? {})) document.documentElement.style.setProperty(`--safe-${side}`, `${px}px`);
   if (change?.displayMode === "inline" && hostFull) { hostFull = false; close(); }
-  if (change?.displayMode === "fullscreen" && !hostFull) { hostFull = full = true; draw(); } // ChatGPT's own expand button
+  if (change?.displayMode === "fullscreen" && !hostFull) { hostFull = full = true; beside(); draw(); } // ChatGPT's own expand button
 }
 
 app.ontoolinputpartial = ({ arguments: sofar }) => { input = (sofar ?? {}) as Input; if (shown === "waiting") draw(); };
@@ -690,6 +693,7 @@ app.ontoolresult = async (result) => {
   join(main, ids);
   openAgain();
   box = extra.box ?? null; drops = extra.if_you_drop ?? []; needs = extra.needs ?? []; shown = said.view;
+  if (full) beside();
   draw();
   map.start(host.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   fitted = ""; draw();
