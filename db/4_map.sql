@@ -17,7 +17,7 @@ CREATE OR REPLACE MACRO placed_addresses(p_file) AS TABLE
 -- Ave. An answer on a street of another name, kind or direction, or at another number, places nothing: the home is then not on
 -- the map, which is better than on it in the wrong place. Needs db/addresses.sql.
 SELECT asked, CASE WHEN same_street THEN TRY_CAST(split_part(lon_lat, ',', 2) AS DOUBLE) END AS latitude, CASE WHEN same_street THEN TRY_CAST(split_part(lon_lat, ',', 1) AS DOUBLE) END AS longitude,
-       CASE WHEN same_street THEN nullif(regexp_extract(matched, '(\d{5})$', 1), '') END AS zip_code, now() AS looked_up_at
+       CASE WHEN same_street THEN nullif(regexp_extract(matched, '(\d{5})$', 1), '') END AS zip_code, now() AS looked_up_at, 'census' AS placed_by
 FROM (SELECT *, same_street(matched, address) AS same_street FROM read_csv(concat('curl -sS --fail --max-time 60 -F addressFile=@', p_file, ' -F benchmark=Public_AR_Current https://geocoding.geo.census.gov/geocoder/locations/addressbatch |'),
   -- the columns are spelled out because an answer in which nothing matched has only the first three
   auto_detect = false, header = false, delim = ',', quote = '"', escape = '"', null_padding = true,
