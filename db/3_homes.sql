@@ -29,7 +29,7 @@ QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY l.fetched_at DESC, g.la
 CREATE OR REPLACE MACRO listings_in(p_city, p_state, p_zip) AS TABLE FROM listings_among([area(p_city, p_state, p_zip)]);
 
 -- What rent is typical in a ZIP code (Census Bureau, all sizes of home together), to see a rent that cannot be for the whole home.
-CREATE OR REPLACE VIEW typical_rents AS SELECT zip_code, living.rent::DOUBLE AS rent FROM static_zips WHERE living.rent > 0;
+CREATE OR REPLACE VIEW typical_rents AS SELECT zip_code, living.rent::DOUBLE AS rent, nullif(living.home_value, 0)::DOUBLE AS home_value FROM static_zips WHERE living.rent > 0 OR living.home_value > 0;
 -- The same for a city, for a listing whose ZIP code nobody gives. Of two towns with one name in a state, the bigger.
 CREATE OR REPLACE VIEW typical_city_rents AS SELECT city_key, state, arg_max(living.rent, people)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town') AND living.rent > 0 GROUP BY city_key, state;
 
@@ -76,6 +76,8 @@ placed AS (SELECT l.*, place_id, concat(building_key(address), '|', zip_code) AS
 -- smaller home in the same building. The home stays, with its price as the site gives it and this said beside it.
 doubts AS (
   SELECT l.home_id, CASE
+    -- for sale at under a tenth of what homes there are worth: an auction's opening bid, a share, a lot or a rental filed as a sale
+    WHEN l.price_kind = 'list' THEN concat('may not be the asking price: $', l.price_usd, ', where $', t.home_value::INTEGER, ' is typical for a home')
     WHEN l.price_usd < coalesce(t.rent, c.rent) * CASE WHEN l.bedrooms >= 3 THEN 0.75 ELSE 0.5 END
       THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, where $', coalesce(t.rent, c.rent)::INTEGER, ' is typical for a home')
     WHEN smaller.price_usd IS NOT NULL
@@ -83,7 +85,7 @@ doubts AS (
   FROM l LEFT JOIN typical_rents t USING (zip_code) LEFT JOIN typical_city_rents c ON c.city_key = city_key(l.city) AND c.state = l.state
   LEFT JOIN (SELECT a.home_id, max(b.price_usd) AS price_usd FROM l a JOIN l b ON b.source = a.source AND split_part(b.home_id, '#', 1) = split_part(a.home_id, '#', 1)
                AND contains(a.home_id, '#') AND b.bedrooms < a.bedrooms AND b.price_usd > a.price_usd * 1.1 GROUP BY a.home_id) smaller USING (home_id)
-  WHERE l.price_kind = 'rent_monthly' AND l.bedrooms >= 2 AND l.price_usd IS NOT NULL
+  WHERE l.price_kind = 'rent_monthly' AND l.bedrooms >= 2 AND l.price_usd IS NOT NULL OR l.price_kind = 'list' AND l.price_usd < t.home_value * 0.1
 ),
 places AS (  -- the union of what every site says about a place
   SELECT place_id, avg(latitude) AS latitude, avg(longitude) AS longitude,
@@ -213,3 +215,11 @@ SELECT asked, avg(latitude) AS latitude, avg(longitude) AS longitude, min(zip_co
   UNION ALL
   SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (FROM lost WHERE zip_code IS NULL) a JOIN (SELECT *, split_part(address_key, '|', 1) AS street_key FROM records WHERE latitude IS NOT NULL) r USING (state, city_key, street_key))
 GROUP BY asked HAVING count(DISTINCT zip_code) = 1;
+
+-- A number that changes whenever the homes of some areas would come out differently: a listing or a record of theirs
+-- landed, changed or was placed. Landings anywhere else leave it alone. plugin/src/homes.ts merges again only when it moves.
+CREATE OR REPLACE MACRO merge_stamp(p_areas) AS TABLE
+WITH l AS MATERIALIZED (SELECT home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code, state FROM listings_among(p_areas)), asked AS MATERIALIZED (FROM areas_asked(p_areas))
+SELECT concat_ws(' ', (SELECT count(*) FROM l), (SELECT bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code)) FROM l),
+  (SELECT concat_ws(' ', count(*), max(fetched_at)) FROM records WHERE (state, zip_code) IN (SELECT (state, zip_code) FROM asked WHERE zip_code IS NOT NULL)
+     OR (state, city_key) IN (SELECT (state, city_key) FROM asked WHERE zip_code IS NULL) OR zip_code IN (SELECT zip_code FROM l))) AS stamp;

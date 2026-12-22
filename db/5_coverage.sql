@@ -8,11 +8,14 @@ WITH pages AS (
   FROM fetch_tasks t LEFT JOIN site_totals s ON s.reading = t.area
   WHERE list_contains(p_readings, t.area) AND starts_with(t.task, 'page|') AND t.place <= coalesce(s.pages, 1)
 ), held AS (  -- a building is one listing to a site, however many units we read from it
-  SELECT p.area AS reading, count(DISTINCT l.source_url)::INTEGER AS read FROM pages p JOIN listings l ON p.task = concat('page|', l.page)
+  SELECT p.area AS reading, count(DISTINCT l.source_url)::INTEGER AS read,
+         -- whether every one of them says its ZIP code, or had it looked up: only then can the reading answer for one ZIP code
+         bool_and(l.zip_code IS NOT NULL OR geocode_key(l.address, l.city, l.state, l.zip_code) IN (SELECT asked FROM geocodes WHERE zip_code IS NOT NULL)) AS zip_codes_known
+  FROM pages p JOIN listings l ON p.task = concat('page|', l.page)
   WHERE NOT coalesce(l.from_nearby, false) GROUP BY ALL  -- what a site adds from elsewhere is not in its total
 )
 SELECT p.area AS reading, p.source, first(p.label) AS name, first(p.kind) AS kind, first(p.leaves_out) AS leaves_out, first(p.filters) AS filters,
-       first(p.reported) AS reported, first(p.page_count) AS pages, coalesce(first(h.read), 0) AS read,
+       first(p.reported) AS reported, first(p.page_count) AS pages, coalesce(first(h.read), 0) AS read, coalesce(first(h.zip_codes_known), true) AS zip_codes_known,
        count(*) FILTER (state = 'done')::INTEGER AS pages_read, count(*) FILTER (state = 'failed')::INTEGER AS pages_failed,
        count(*) FILTER (state IN ('due', 'running'))::INTEGER AS pages_loading, coalesce(bool_or(contains(p.error, 'refused')), false) AS refused,
        -- a page that gave neither a count nor a home is a town with none, or a site that changed its page: nobody can tell which
@@ -29,7 +32,9 @@ whole AS MATERIALIZED (
   WHERE complete AND fresh AND (reported IS NULL OR read >= reported / 2)
 )
 SELECT a.source, a.name, a.url, a.leaves_out, a.filters::JSON::VARCHAR AS filters, a.area, a.reading,
-       (SELECT w.reading FROM whole w WHERE w.source = a.source AND filters_cover(filters_from(w.filters), a.filters) ORDER BY w.reading <> a.reading, w.reading LIMIT 1) AS covered_by
+       (SELECT w.reading FROM whole w WHERE w.source = a.source AND filters_cover(filters_from(w.filters), a.filters)
+          -- a reading of the whole city stands in for one ZIP code only if its homes can be told apart by ZIP code
+          AND (a.filters.zip_code IS NULL OR filters_from(w.filters).zip_code IS NOT NULL OR w.zip_codes_known) ORDER BY w.reading <> a.reading, w.reading LIMIT 1) AS covered_by
 FROM asked a;
 
 -- One line per site for a set of readings. Complete: every page was read, and gave about as many homes as the site says. A

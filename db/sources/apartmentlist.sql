@@ -23,10 +23,10 @@ WITH pages AS (
   -- A card starts at its <h3> title. Its amenities may be streamed later, in a hidden <div>, where only
   -- a script could tell whose they are; so stop at the end of the card's own markup and leave those NULL.
   SELECT url, regexp_extract(piece, '^[^>]*><a[^>]*href="([^"]+)"', 1) AS path,
-         html_unescape(regexp_replace(regexp_extract(piece, '(?s)<a[^>]*>(.*?)</a>', 1), '(?s)<.*', '')) AS building_name,
-         regexp_extract(html_unescape(regexp_extract(piece, '<address[^>]*>([^<]*)</address>', 1)),
+         plain_text(regexp_replace(regexp_extract(piece, '(?s)<a[^>]*>(.*?)</a>', 1), '(?s)<.*', '')) AS building_name,
+         regexp_extract(plain_text(regexp_extract(piece, '<address[^>]*>([^<]*)</address>', 1)),
            '^(.*), ([^,]+), ([A-Z]{2}) (\d{5})$', ['address', 'city', 'state', 'zip_code']) AS a,
-         html_unescape(regexp_extract(regexp_extract(piece, '(?s)^(.*?)(?:<div hidden="" id="S:|<div hidden id="S:|</article>|<article|$)', 1),
+         plain_text(regexp_extract(regexp_extract(piece, '(?s)^(.*?)(?:<div hidden="" id="S:|<div hidden id="S:|</article>|<article|$)', 1),
            'Amenities</div><div[^>]*>(?:<div[^>]*>)*([^<]*)', 1)) AS amenities
   FROM (SELECT url, unnest(string_split(body, '<h3')[2:]) AS piece FROM pages)
   WHERE path <> ''

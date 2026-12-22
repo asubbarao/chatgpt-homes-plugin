@@ -16,23 +16,24 @@ WITH pages AS (
   SELECT fetched_at, url, city AS asked_city, state AS asked_state, CASE WHEN NOT from_nearby THEN asked_zip END AS asked_zip, CASE WHEN NOT from_nearby THEN asked_bedrooms END AS asked_bedrooms, without_contacts({
          'listing_id': regexp_extract(card, '^(\d+)', 1), 'from_nearby': from_nearby,
          'link': regexp_extract(card, '(?s)<div class="property-name ">\s*(?:<a href="([^"]+)"[^>]*>)?\s*([^<]*?)\s*<', ['path', 'name']),
-         'full_address': html_unescape(regexp_extract(card, '(?s)<div class="property-address">\s*([^<]*?)\s*</div>', 1)),
+         'full_address': plain_text(regexp_extract(card, '(?s)<div class="property-address">\s*([^<]*?)\s*</div>', 1)),
          'rent': regexp_extract(card, '(?s)<div class="rent-range-item">\s*\$([0-9,]+)(?:\s*-\s*\$?([0-9,]+))?', ['low', 'high']),
          'rent_per_room': regexp_matches(card, '(?s)<div class="rent-types">\s*PER'),
          'beds': regexp_extract(card, '(?s)</svg>\s*</span>\s*((?:Studio|\d+)(?: - \d+)?(?: BR)?)\s*<', 1),
          'photo': regexp_extract(card, 'src="(https://images\.rentable\.co/[^"]+)"', 1),
-         'keywords': list_transform(regexp_extract_all(card, 'property-tile-keyword">\s*([^<]*?)\s*</div>', 1), lambda k: html_unescape(k)),
-         'texts': list_transform(regexp_extract_all(card, '>\s*([^<>{}\s][^<>{}]*?)\s*<', 1), lambda t: regexp_replace(html_unescape(t), '\s+', ' ', 'g'))}::JSON) AS facts
+         'keywords': list_transform(regexp_extract_all(card, 'property-tile-keyword">\s*([^<]*?)\s*</div>', 1), lambda k: plain_text(k)),
+         'texts': list_transform(regexp_extract_all(card, '>\s*([^<>{}\s][^<>{}]*?)\s*<', 1), lambda t: regexp_replace(plain_text(t), '\s+', ' ', 'g'))}::JSON) AS facts
   FROM cards
 ), parsed AS (  -- step two: the columns read from it
   -- "3111 Parker Ln Austin, TX": nothing marks where the street ends, so split it only where the city asked for follows.
   -- Nearly half the cards say only "Austin, TX", and there the name is the street: "1918 Brickell Ave".
-  SELECT * EXCLUDE (n), n.path, html_unescape(n.name) AS name, words[-city_words:] AS city_part, words[:-city_words - 1] AS street_part,
+  SELECT * EXCLUDE (n), n.path, plain_text(n.name) AS name, words[-city_words:] AS city_part, words[:-city_words - 1] AS street_part,
          city_key(array_to_string(city_part, ' ')) = city_key(asked_city) AS in_asked_city, in_asked_city AND len(words) = city_words AS no_street,
          no_street AND regexp_matches(name, '^\d+(-\d+)?[A-Za-z]?\s+\S') AS name_is_street,
          rent_per_room OR is_room(name) AS per_room
-  FROM (SELECT *, regexp_extract(full_address, ', ([A-Z]{2})$', 1) AS st, len(string_split(asked_city, ' ')) AS city_words,
-               string_split(regexp_replace(full_address, ', [A-Z]{2}$', ''), ' ') AS words
+  FROM (SELECT *, regexp_extract(full_address, ', ([A-Z]{2})$', 1) AS st, string_split(regexp_replace(full_address, ', [A-Z]{2}$', ''), ' ') AS words,
+               -- as many last words as make the city, however it is spelled: asked for 'New York City' the card says 'New York', for 'Winston Salem' 'Winston-Salem'
+               coalesce(list_first(list_filter(range(1, 6), lambda n: n <= len(words) AND city_key(array_to_string(words[-n:], ' ')) = city_key(asked_city))), len(string_split(asked_city, ' '))) AS city_words
         FROM (SELECT *, facts->>'$.listing_id' AS listing_id, {'path': facts->>'$.link.path', 'name': facts->>'$.link.name'} AS n, facts->>'$.full_address' AS full_address,
                      {'low': facts->>'$.rent.low', 'high': facts->>'$.rent.high'} AS p, (facts->>'$.rent_per_room')::BOOLEAN AS rent_per_room, facts->>'$.beds' AS beds, facts->>'$.photo' AS photo,
                      from_json(facts->'$.keywords', '["VARCHAR"]') AS keywords FROM landed))
@@ -67,7 +68,8 @@ CREATE OR REPLACE MACRO rentable_asks(f) AS CASE
   WHEN f.zip_code IS NOT NULL THEN [site_filters(f.zip_code, NULL, NULL, NULL, NULL, NULL)]
   WHEN f.min_bedrooms BETWEEN 2 AND 4 THEN list_transform(range(f.min_bedrooms, least(coalesce(f.max_bedrooms, 4), 4) + 1), lambda n: site_filters(NULL, NULL, NULL, n, n, NULL))
   ELSE [no_filters()] END;
-CREATE OR REPLACE MACRO rentable_leaves_out(f) AS CASE WHEN f.min_bedrooms IS NOT NULL AND coalesce(f.max_bedrooms, 5) > 4 THEN 'homes with 5 or more bedrooms' END;
+-- Only where the lists by bedrooms are what is asked for: a ZIP code's page, or the whole city's, has every size.
+CREATE OR REPLACE MACRO rentable_leaves_out(f) AS CASE WHEN f.zip_code IS NULL AND f.min_bedrooms BETWEEN 2 AND 4 AND coalesce(f.max_bedrooms, 5) > 4 THEN 'homes with 5 or more bedrooms' END;
 CREATE OR REPLACE MACRO rentable_url(p_city, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'rent' THEN
   concat('https://www.rentable.co/', city_slug(p_city), '-', state_slug(p_state),
     CASE WHEN f.zip_code IS NOT NULL THEN concat('/zip-codes/', f.zip_code) WHEN f.min_bedrooms IS NOT NULL THEN concat('/', f.min_bedrooms, '-bedroom-apartments-for-rent') ELSE '' END,
