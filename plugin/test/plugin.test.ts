@@ -512,3 +512,8 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
   await expect(load.search({ state: "TX", looking_to: "rent" }, {}, 10)).rejects.toThrow("Name a city or a ZIP code");
   expect(await load.query(`SELECT street_key('34 14th St') <> street_key('341 4th St') AS apart, street_key('120 Broadway') <> street_key('120 Broad') AS two`)).toEqual([{ apart: true, two: true }]);
 });
+
+test("a phone number or an email after a line break is taken out, and the facts stay readable", async () => {
+  const [row] = await homes.query<{ facts: string }>(`SELECT without_contacts('{"description":"Call\\n512-555-0188 or\\nsam@example.com today","beds":2}'::JSON)::VARCHAR AS facts`);
+  expect(JSON.parse(row!.facts)).toEqual({ description: "Call\n or\n today", beds: 2 });
+});

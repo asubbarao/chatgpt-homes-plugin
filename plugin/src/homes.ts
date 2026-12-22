@@ -376,7 +376,8 @@ export class Homes {
       `WITH candidates AS MATERIALIZED (SELECT *, ${passes(criteria)} AS fits FROM (${checked.sql})), best AS (
          SELECT *, row_number() OVER (ORDER BY ${order}) AS rank FROM candidates WHERE fits
          QUALIFY row_number() OVER (PARTITION BY place_id ORDER BY ${order}) = 1 ORDER BY ${order} LIMIT ${limit}),
-       showing AS (SELECT * EXCLUDE (rank) FROM best UNION FROM candidates WHERE list_contains(?::JSON::VARCHAR[], home_id)),
+       -- a home on screen stays, unless a better listing of the same place has taken its row
+       showing AS (SELECT * EXCLUDE (rank) FROM best UNION FROM candidates WHERE list_contains(?::JSON::VARCHAR[], home_id) AND place_id NOT IN (SELECT place_id FROM best)),
        counts AS (
          SELECT ${count("true")} AS homes_in_area, ${count("fits")} AS total_matches,
            [${musts.map((i) => count(passes(criteria, i))).join(", ")}]::INTEGER[] AS without FROM candidates)
@@ -435,7 +436,7 @@ export class Homes {
 
   // The home records of each ZIP code where a listing has landed since last time.
   private async askRecords(where: Area, { zips, named }: Plan) {
-    const found = await this.runner!.rows<{ zip_code: string }>("SELECT zip_code FROM listings_in(?::VARCHAR, ?::VARCHAR, ?::VARCHAR) WHERE status = ? AND zip_code IS NOT NULL AND NOT list_contains(?::JSON::VARCHAR[], zip_code) GROUP BY zip_code ORDER BY count(*) DESC, zip_code",
+    const found = await this.runner!.rows<{ zip_code: string }>("SELECT zip_code FROM listings_in(?::VARCHAR, ?::VARCHAR, ?::VARCHAR) WHERE status = ? AND regexp_matches(zip_code, '^\\d{5}$') AND NOT list_contains(?::JSON::VARCHAR[], zip_code) GROUP BY zip_code ORDER BY count(*) DESC, zip_code",
       [where.city, where.state, where.zip_code ?? null, where.looking_to === "rent" ? "for_rent" : "for_sale", JSON.stringify(zips)]);
     const tasks = zipTasks(found.map((row) => row.zip_code));
     zips.push(...found.map((row) => row.zip_code));
