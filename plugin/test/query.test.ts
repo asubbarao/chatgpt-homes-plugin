@@ -86,11 +86,13 @@ test("a question that takes more memory than DuckDB's limit holds back ends the 
   expect(places.peak).toBeLessThan(1.6e9);
   await expect(places.ask("SELECT len(range(1000000000)) AS n")).rejects.toThrow(/stopped and started again/);
   expect(places.peak).toBeLessThan(1.6e9);
-  // four slow questions from ChatGPT do not hold up the server's own
+  // four slow questions to one opening of the map do not hold up another
+  const other = await Places.open("ask.sql", "data", folder);
   const slow = Array.from({ length: 4 }, () => places.ask("SELECT count(*) FROM range(100000000000) a, range(1000) b").catch(() => null));
   const began = performance.now();
-  expect((await places.ours("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
+  expect((await other.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
   expect(performance.now() - began).toBeLessThan(2000);
+  other.close();
   await Promise.all(slow);
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
 }, 60_000);
