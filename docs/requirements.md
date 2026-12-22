@@ -54,7 +54,7 @@ IDs such as B5 are items of [the plan](plan.md). When something changes, change 
 | 29 | "More like this", and what an area is like | Done | `plugin/web/widget.ts`, `query_places` |
 | 30 | Installed and tested in real ChatGPT | Partial: 14 of 15 steps run on the live version; 10 passed, 2 in part, 2 failed: comparing by number, and what to give up when nothing fits | [in-chatgpt.md](evaluation/in-chatgpt.md) |
 | 31 | A free cloud host | Done: Modal. The live version is older than this repository | `deploy/modal_app.py` |
-| 32 | What it can and can't do, strengths first, and build what it can't | Partial: written, and 13 more items built on 2026-12-22. Left with a test: S4, S5, S6. U3 is not needed, as ChatGPT passes on the view's calls. Without a test: U11, S7, S9, B8 | [plan.md](plan.md) |
+| 32 | What it can and can't do, strengths first, and build what it can't | Partial: written, and 14 more items built on 2026-12-22. Left with a test: S4, S5, S6. U3 is not needed, as ChatGPT passes on the view's calls. Without a test: S7, S9, B8 | [plan.md](plan.md) |
 
 ## Quality
 
