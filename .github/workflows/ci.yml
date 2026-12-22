@@ -94,3 +94,6 @@ jobs:
         if: failure() && steps.deploy.outcome == 'success'
         run: modal app rollback homes
         env: *modal
+      - name: Deploy the weekly rebuild of the map # last, so that a fault in it leaves the server as it is
+        run: modal deploy deploy/refresh_map.py
+        env: *modal
