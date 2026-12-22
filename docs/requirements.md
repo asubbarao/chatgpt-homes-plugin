@@ -63,7 +63,7 @@ Everything alok has asked for, in their words where short, with where it stands 
 | # | Requirement | State |
 |---|---|---|
 | 31 | Reliability | Partial: 45 unit tests; the 50-state run |
-| 32 | Evals | Missing |
+| 32 | Evals | Partial: golden sets for prompts, places, same-home pairs and random homes in `evals/golden/`; places and pairs run on every push, five live searches every morning. The prompts are ready to run through a model but need an OpenAI key; no model has been run yet. See `docs/evaluation/` |
 | 33 | Submission, due 2026-12-27 | Missing |
 
 ## Known wrong today

@@ -54,8 +54,18 @@ function hold(to: Listing, found: Home[], said: Record<string, string> = {}) {
 // A home keeps its place and its number once it is on screen; new ones join below.
 function join(to: Listing, order: string[]) {
   for (const id of order) if (to.homes.has(id)) {
-    if (!numbers.has(id)) numbers.set(id, numbers.size + 1);
+    if (!numbers.has(id)) numbers.set(id, Math.max(0, ...numbers.values()) + 1);
     if (!to.ids.includes(id)) to.ids.push(id);
+  }
+}
+// Another site lists the same place better: that listing takes over the row, the number and whatever the person had chosen.
+function swap(to: Listing, replaced: Record<string, string>) {
+  for (const [was, now] of Object.entries(replaced)) if (to.ids.includes(was) && to.homes.has(now)) {
+    if (!numbers.has(now)) numbers.set(now, numbers.get(was)!);
+    to.ids = to.ids.flatMap((id) => (id !== was ? id : to.ids.includes(now) ? [] : now));
+    if (picked.delete(was)) picked.add(now);
+    if (chosen === was) { chosen = now; if (open) void lookCloser(now); }
+    if (comparison?.ids.includes(was)) comparison = { ...comparison, ids: comparison.ids.map((id) => (id === was ? now : id)) };
   }
 }
 function progress(to: Listing, from: Pick<Update, "total_matches" | "still_loading" | "could_not_read" | "coverage">, done: boolean) {
@@ -80,6 +90,7 @@ async function fillIn(to: Listing, search: Search, wants: Asked) {
       failures = 0;
       marker = data.marker;
       hold(to, data.homes, extra.versions);
+      swap(to, data.replaced);
       join(to, data.order);
       progress(to, data, data.done);
       draw();

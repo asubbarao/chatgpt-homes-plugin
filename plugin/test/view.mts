@@ -30,8 +30,9 @@ class Landing extends Homes {
     await new Promise((resume) => setTimeout(resume, this.mode === "slow" ? 600_000 : 500));
     if (this.mode === "broken") throw new Error("cut off");
     const all = await this.search(where, asked, 25), ids = await this.query<{ home_id: string }>(`SELECT home_id FROM listings WHERE page::INTEGER <= ${step}`);
-    const now = all.homes.filter((h) => this.mode !== "none" && ids.some((i) => i.home_id === h.home_id)).slice(0, limit), done = step === 3;
-    return { homes: now.filter((h) => shown[h.home_id] !== versionOf(h)), order: now.map((h) => h.home_id).reverse(), total_matches: now.length, marker: step, done,
+    const now = all.homes.filter((h) => this.mode !== "none" && ids.some((i) => i.home_id === h.home_id) && !(this.mode === "swap" && step >= 2 && h.home_id === "x:3")).slice(0, limit), done = step === 3;
+    const replaced: Record<string, string> = this.mode === "swap" && step >= 2 ? { "x:3": "x:4" } : {}; // a better listing of the third home
+    return { replaced, homes: now.filter((h) => shown[h.home_id] !== versionOf(h)), order: now.map((h) => h.home_id).reverse(), total_matches: now.length, marker: step, done,
       still_loading: done ? [] : [`${NAMES[1]} (3 pages)`, ...(step < 2 ? [`${NAMES[0]} (2 pages)`] : [])], could_not_read: done && this.mode === "partial" ? ["Rentable (1 page)"] : [], coverage: this.coverage(step) };
   };
 }
