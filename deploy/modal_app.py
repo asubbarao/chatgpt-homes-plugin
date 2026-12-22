@@ -17,7 +17,7 @@ import modal
 
 PORT = 8000
 REPO = "/app"
-NODE = "node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e"
+NODE = "node@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e"  # 22-bookworm-slim; Modal cannot read a tag and a digest together
 # npm start sets the same number; see plugin/src/index.ts for why.
 ENV = {"HOST": "0.0.0.0", "PORT": str(PORT), "PUBLIC_HOST": os.environ.get("PUBLIC_HOST", ""), "SERVICE_VERSION": os.environ.get("GITHUB_SHA", "")[:7], "UV_THREADPOOL_SIZE": "128",
        "HOMES_CLOSED_SOURCES": "apartmentlist"}
