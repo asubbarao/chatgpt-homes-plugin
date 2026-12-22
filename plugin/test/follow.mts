@@ -16,11 +16,11 @@ export async function follow(client: Client, args: Record<string, unknown>) {
     return answer;
   };
   const search = async () => (await call("search_homes", args)).structuredContent as SearchResult;
-  const { city, state, zip_code, looking_to, ...asked } = args;
+  const { city, state, zip_code, zip_codes, looking_to, limit, ...asked } = args;
   const first = await search();
   let update: Update | undefined, shown: Record<string, string> = {}, updates = 0;
   for (let marker = first.marker; !update?.done; marker = update.marker, updates += 1) {
-    const next = await call("homes_updates", { ...asked, search: { city, state, zip_code, looking_to, marker }, shown });
+    const next = await call("homes_updates", { ...asked, search: { city, state, zip_code, zip_codes, looking_to, marker }, shown, ...(limit ? { limit } : {}) });
     update = next.structuredContent as Update;
     shown = { ...shown, ...(next._meta?.versions as Record<string, string>) };
   }

@@ -14,7 +14,12 @@ CREATE TABLE IF NOT EXISTS listings (
   sqft INTEGER, sqft_max INTEGER, lot_sqft INTEGER, year_built INTEGER,
   price_usd INTEGER, price_max_usd INTEGER, price_kind VARCHAR CHECK (price_kind IN ('list', 'rent_monthly')),
   price_includes_fees BOOLEAN,  -- true: rent plus required monthly fees; false: base rent
-  photo_url VARCHAR, features VARCHAR[]);
+  photo_url VARCHAR, features VARCHAR[],
+  from_nearby BOOLEAN,  -- true: the site showed it under the homes asked for, as one from elsewhere; not in the site's total
+  facts VARIANT);  -- all the site said about it, as it said it, but for contacts (db/sources/facts.sql); the columns above are read from it
+ALTER TABLE listings ADD COLUMN IF NOT EXISTS facts VARIANT;  -- a database made before there was one
+ALTER TABLE listings ADD COLUMN IF NOT EXISTS from_nearby BOOLEAN;
+DELETE FROM listings WHERE source NOT IN (SELECT source FROM fetch_sources);  -- of a site that is no longer read
 
 -- Home records, listed or not, one row per address. Filled from db/sources/records.sql, one ZIP code at a time.
 CREATE TABLE IF NOT EXISTS records (
@@ -24,3 +29,7 @@ CREATE TABLE IF NOT EXISTS records (
 
 -- Where an address is, for listings whose site does not say. No location: nobody could place it.
 CREATE TABLE IF NOT EXISTS geocodes (asked VARCHAR, latitude DOUBLE, longitude DOUBLE, zip_code VARCHAR, looked_up_at TIMESTAMPTZ);
+
+-- What a site said about a reading on its first page: how many homes match, and on how many pages. NULL: it does not say.
+CREATE TABLE IF NOT EXISTS site_totals (
+  reading VARCHAR PRIMARY KEY, area VARCHAR NOT NULL, source VARCHAR NOT NULL, filters JSON NOT NULL, reported INTEGER, pages INTEGER NOT NULL, read_at TIMESTAMPTZ NOT NULL);

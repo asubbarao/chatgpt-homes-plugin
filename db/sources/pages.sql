@@ -1,15 +1,31 @@
--- The address of one page of one city's listings, for every site that has that kind; p_kind is 'rent' or 'sale'.
--- Only sites that answered a plain request and whose robots.txt allows these paths (checked 2026-12-21).
-CREATE OR REPLACE MACRO site_pages(p_city, p_state, p_kind, p_page) AS TABLE
-WITH place AS (
-  SELECT trim(regexp_replace(city_key(p_city), '[^a-z0-9]+', '-', 'g'), '-') AS city, regexp_replace(lower(p_state), '[^a-z]', '', 'g') AS state,
-         CASE WHEN p_page > 1 THEN concat('?page=', p_page) ELSE '' END AS later
-), sites AS (
-  SELECT unnest([
-    {'source': 'apartmentlist', 'name': 'Apartment List', 'kind': 'rent', 'url': concat('https://www.apartmentlist.com/', state, '/', city, CASE WHEN p_page > 1 THEN concat('/page-', p_page) ELSE '' END)},
-    {'source': 'rentable', 'name': 'Rentable', 'kind': 'rent', 'url': concat('https://www.rentable.co/', city, '-', state, later)},
-    {'source': 'xome', 'name': 'Xome', 'kind': 'sale', 'url': concat('https://www.xome.com/realestate/', state, '/', city, later)},
-    {'source': 'coldwellbanker', 'name': 'Coldwell Banker', 'kind': 'sale', 'url': concat('https://www.coldwellbanker.com/city/', state, '/', city, later)},
-    {'source': 'fsbo', 'name': 'FSBO.com', 'kind': 'sale', 'url': concat('https://fsbo.com/search/list/', city, '-', state, later)}], recursive := true)
-  FROM place)
-FROM sites WHERE kind = p_kind;
+-- Every listing site as one: each union has one line per site and nothing else about it. What a site is like is in its own
+-- file (README.md says how to add one). Each line gives nothing unless it is asked for its own source.
+
+-- The addresses to ask for one page of one city, p_kind 'rent' or 'sale', with the question's filters (db/sources/filters.sql).
+-- `filters` in the answer is what the site is really asked for: it may be able to do only some, or need several addresses.
+-- One site asked one thing about one city is a reading, and `reading` is its name whatever the page. leaves_out: homes that
+-- could fit but that these addresses do not show.
+CREATE OR REPLACE MACRO site_pages(p_city, p_state, p_kind, p_page, p_filters) AS TABLE
+SELECT *, concat_ws('|', city_key(p_city), upper(p_state), p_kind) AS area, concat_ws('|', area, source, filters::JSON) AS reading FROM (
+  SELECT 'apartmentlist' AS source, 'Apartment List' AS name, f AS filters, apartmentlist_url(p_city, p_state, p_kind, p_page, f) AS url, NULL::VARCHAR AS leaves_out FROM (SELECT unnest(apartmentlist_asks(p_filters)) AS f)
+  UNION ALL SELECT 'rentable', 'Rentable', f, rentable_url(p_city, p_state, p_kind, p_page, f), rentable_leaves_out(f) FROM (SELECT unnest(rentable_asks(p_filters)) AS f)
+  UNION ALL SELECT 'xome', 'Xome', f, xome_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(xome_asks(p_filters)) AS f)
+  UNION ALL SELECT 'coldwellbanker', 'Coldwell Banker', f, coldwellbanker_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(coldwellbanker_asks(p_filters)) AS f)
+  UNION ALL SELECT 'fsbo', 'FSBO.com', f, fsbo_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(fsbo_asks(p_filters)) AS f)
+) WHERE url IS NOT NULL;
+
+-- The homes on one saved page.
+CREATE OR REPLACE MACRO page_homes(p_source, p_file) AS TABLE
+  SELECT * FROM apartmentlist_homes(p_file) WHERE p_source = 'apartmentlist'
+  UNION ALL BY NAME SELECT * FROM rentable_homes(p_file) WHERE p_source = 'rentable'
+  UNION ALL BY NAME SELECT * FROM xome_homes(p_file) WHERE p_source = 'xome'
+  UNION ALL BY NAME SELECT * FROM coldwellbanker_homes(p_file) WHERE p_source = 'coldwellbanker'
+  UNION ALL BY NAME SELECT * FROM fsbo_homes(p_file) WHERE p_source = 'fsbo';
+
+-- How many pages the site has for what was asked, and how many homes it says that is. NULL: the page does not say.
+CREATE OR REPLACE MACRO page_facts(p_source, p_file) AS TABLE
+  SELECT apartmentlist_pages(p_file) AS pages, apartmentlist_total(p_file) AS total WHERE p_source = 'apartmentlist'
+  UNION ALL SELECT rentable_pages(p_file), rentable_total(p_file) WHERE p_source = 'rentable'
+  UNION ALL SELECT xome_pages(p_file), xome_total(p_file) WHERE p_source = 'xome'
+  UNION ALL SELECT coldwellbanker_pages(p_file), coldwellbanker_total(p_file) WHERE p_source = 'coldwellbanker'
+  UNION ALL SELECT fsbo_pages(p_file), fsbo_total(p_file) WHERE p_source = 'fsbo';

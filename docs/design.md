@@ -21,18 +21,35 @@ So there are three pieces: **a scraper** that reads many sites, **a table** that
 | Piece | Where | State on 2026-12-21 |
 |---|---|---|
 | Plugin server, five tools except `get_area`, list and compare views | `plugin/` | Built. Answers from real Austin and Raleigh rentals. Not yet connected to ChatGPT |
+| How much of what there is was read | `db/5_coverage.sql` | Built. Each answer says what every site reports against what was read |
 | Raw pages, landed rows, homes merged when read | `db/1` to `db/3` | Built. Five listing sites and home records, checked on real pages in all 50 states |
 | Static layer | `db/static/` | Built once from public data and shipped with the plugin: ZIP codes, cities, schools, colleges, transit, parks, groceries, pharmacies, hospitals, libraries. What is near a home is a distance query against it; no listing site and no network is asked |
 | Reading sites when someone asks | `db/0_control.sql`, `plugin/src/plan.ts`, `runner.ts`, `fetch.ts` | Built. Run against the live sites |
 | Homes for sale | `db/sources/` | Xome, Coldwell Banker and FSBO.com |
 
+### The order of a search
+
+A search narrows the place first and fetches homes last, so that only homes that can fit are ever read.
+
+1. **ChatGPT** works out what the person means.
+2. **The static layer** answers everything about places, with no home involved. `find_areas` (`db/6_areas.sql`) takes asks such as "a public high school within a mile" or "three parks" and returns the few ZIP codes that have them, and why. It reads only files on disk.
+3. **The listing sites** are asked for those ZIP codes alone. `search_homes` takes `zip_codes`; each one is a small reading of its own, and a site that cannot filter by ZIP code is asked for its city once.
+4. **Exact distances** are measured on the homes that come back, each from where it is.
+5. **The list on screen** is for browsing what was found.
+
+A city or ZIP code named outright skips step 2. The static layer does not yet hold school size, districts, income, flood zones or crime; `find_areas` says so, and they are being added to it.
+
 ### How homes stream in
 
-1. `plan.ts` turns a search into small tasks: one per listing page and per ZIP code of home records. It fetches nothing. What is nearby needs no task: it is on disk.
+1. `plan.ts` turns a search into small tasks: one per listing page, and per ZIP code of home records. It fetches nothing. What is nearby needs no task: it is on disk.
+   - Each site is asked only for what the person requires and the site can filter on: ZIP code, price, bedrooms, type (`<site>_asks` in `db/sources/`). Preferences are never sent. Everything is checked again on our side.
+   - A site already read whole today for the same or a broader question is not asked again.
+   - To rent or buy, a ZIP code's home records are read once a listing has landed there. With `looking_to` any, all of the area's are read at once.
 2. Each task is a row in `fetch_tasks`. Asking for one that is running or still fresh changes nothing.
 3. `runner.ts` starts every new task at once. The only limit is how many requests one site may have open (`fetch_sources`). A first page says how many more there are, and those become tasks too. A site that answers 401, 403 or 429, or with a page asking for proof of a browser, is left alone for as long as it says, or a day.
 4. Each task writes only its own rows. Homes are merged when they are read (`db/3_homes.sql`), so nothing is ever rebuilt.
-5. `search_homes` answers at the first landing that brings homes. The list on screen then calls `homes_updates`, which answers at the next landing with only what changed, until everything has landed. Nothing waits on a clock.
+5. `search_homes` answers at the first landing that brings a home that fits, and one with a location if they asked what is near it. If every site has answered once and nothing fits, it says so. The list on screen then calls `homes_updates`, which answers at the next landing with only what changed, until everything has landed. Nothing waits on a clock.
+6. Every answer carries `coverage`: how many homes each site says match against how many were read and why not all, and home records against the homes the Census Bureau counts there. Numbers that cannot be right are called out, and ChatGPT is told to pass on what is missing.
 
 ## 2. How a ChatGPT plugin works
 
@@ -111,7 +128,8 @@ This is OpenAI's [tools step](https://developers.openai.com/plugins/plan/tools).
 
 | Tool | Use it when | Main inputs | Gives back | Shows UI |
 |---|---|---|---|---|
-| `search_homes` | The person describes homes they want, or changes a search | `city`, `state`, `looking_to` (rent, buy), `must_have`, `nice_to_have`, `near` (a named place), `nearby` (a school, station, park, grocery or hospital), `other_wishes` | Up to 25 homes with met / missed / not known, the total, and what to loosen if nothing fits | No |
+| `find_areas` | The person describes where by what is there (kinds of school, parks, groceries, stations, a distance from a place), or names a whole state | `state`, `city`, `around` (a named place and a distance), `places` (kind, a word its description or name must contain, distance, how many) | Up to 12 ZIP codes that fit, best first, each with why and how many homes it has. Fetches nothing | No |
+| `search_homes` | The person describes homes they want, or changes a search | `city`, `state` or the `zip_codes` from `find_areas`, `looking_to` (rent, buy, any), `must_have`, `nice_to_have`, `near` (a named place), `nearby` (a school, station, park, grocery or hospital), `other_wishes` | Up to 25 homes with met / missed / not known, the total, and what to loosen if nothing fits | No |
 | `get_home` | They ask about one home | `home_id` | Everything we hold on it, with source and date | No |
 | `get_area` | They ask what is nearby or whether a price is normal | `home_id` or `zip_code` | Parks, groceries and transit by distance; typical rent and value | No |
 | `show_homes` | Results are ready to show | `home_ids`, the same criteria, `view` (list or map) | The homes, drawn | **Yes** |
@@ -193,7 +211,7 @@ flowchart TB
 | Layer | What it holds | Why |
 |---|---|---|
 | **1. Raw** | Each page exactly as it came, in `data/raw/source=rentable/day=2026-12-21/` | Every site has its own shape, so nothing is forced into columns here. If a parser is wrong, we fix it and rerun it on the saved page with no new request |
-| **2. Clean** | `listings`: one row per listing per site, all with the same columns and a `fetched_at` time | This is where different schemas become one. `fetched_at` says how recent each row is |
+| **2. Clean** | `listings`: one row per listing per site, all with the same columns, a `fetched_at` time, and `facts`: all the site said about the home, as it said it | This is where different schemas become one. The columns are read from `facts` (a DuckDB `VARIANT`), so a field a site adds is kept from that day with no change to the table. Agents, owners and ways to reach them are taken out before it lands |
 | **3. Merge** | `places`: one row per real building or house | No site has everything. Each place gets the union of what all of them say |
 | **Static** | `static_points`: schools, colleges, stations, bus stops, parks, playgrounds, groceries, pharmacies, hospitals, libraries and airports, with their locations; ZIP codes and cities | A home next to a school stays next to it, so this is built once and never fetched during a search. "Near a train station" works even if no listing says so |
 | **Homes** | Listings with their gaps filled from layer 3 and the static layer | The only table the plugin searches |
@@ -234,7 +252,7 @@ One plain request each to a city page, from alok's Mac.
 
 **Limits we keep**
 
-- A few requests at a time per site (`at_once` in `fetch_sources`), only on pages the site's `robots.txt` allows. A site that says no is left alone.
+- At most 40 pages of one list, and a few requests at a time per site (`pages` and `at_once` in `fetch_sources`), only on pages the site's `robots.txt` allows. A site that says no is left alone.
 - No CAPTCHA solving, no proxies, no pretending to be a person's browser. A site that blocks us is dropped.
 - No agent or owner names, phones or emails. Each home links back to the page it came from.
 - Saved pages and the database stay out of the repo.

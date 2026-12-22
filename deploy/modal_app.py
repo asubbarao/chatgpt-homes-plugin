@@ -1,0 +1,48 @@
+"""Hosts the homes server on Modal, inside its monthly free credit. From the repo folder:
+
+    PUBLIC_HOST=<workspace>--homes-web.us-east.modal.run MODAL_IMAGE_BUILDER_VERSION=2025.06 modal deploy deploy/modal_app.py
+
+PUBLIC_HOST must be exactly the host the deploy prints: the server answers to no other name. Apartment List asks Modal's machines
+for proof of a browser, which is a refusal, so HOMES_CLOSED_SOURCES asks it for nothing and could_not_read says it is missing.
+
+It runs only while somebody is asking and for 15 minutes after. The homes it has read are kept for as long as it runs: they
+are today's listings, so a fresh start reads them again. The map of the country ships inside the image.
+"""
+import os
+import subprocess
+
+import modal
+
+PORT = 8000
+REPO = "/app"
+# npm start sets the same number; see plugin/src/index.ts for why.
+ENV = {"HOST": "0.0.0.0", "PORT": str(PORT), "PUBLIC_HOST": os.environ.get("PUBLIC_HOST", ""), "UV_THREADPOOL_SIZE": "128",
+       "HOMES_CLOSED_SOURCES": "apartmentlist"}
+LOCAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+
+image = modal.Image.debian_slim(python_version="3.12").apt_install("curl", "ca-certificates").dockerfile_commands(
+    "COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node",
+    "COPY --from=node:22-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules",
+    "RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx",
+)
+if modal.is_local():  # what to copy is only known on the machine that deploys
+    image = (
+        image.add_local_file(f"{LOCAL}/plugin/package.json", f"{REPO}/plugin/package.json", copy=True)
+        .add_local_file(f"{LOCAL}/plugin/package-lock.json", f"{REPO}/plugin/package-lock.json", copy=True)
+        .run_commands(f"cd {REPO}/plugin && npm ci --no-audit --no-fund")
+        .add_local_dir(f"{LOCAL}/db", f"{REPO}/db", copy=True)
+        .add_local_dir(f"{LOCAL}/plugin", f"{REPO}/plugin", copy=True, ignore=["node_modules", "dist", "test"])
+        # DuckDB's extensions are downloaded into the image, so that a cold start waits for none of them.
+        .run_commands(f"cd {REPO}/plugin && node build.mjs && npm run --silent extensions")
+        .env(ENV)
+    )
+
+app = modal.App("homes", image=image)
+
+
+# One machine, so that a list on screen always asks the server that is reading for it.
+@app.function(cpu=2.0, memory=4096, max_containers=1, scaledown_window=900, timeout=3600)
+@modal.concurrent(max_inputs=100)
+@modal.web_server(PORT, startup_timeout=90)
+def web():
+    subprocess.Popen(["node_modules/.bin/tsx", "src/index.ts"], cwd=f"{REPO}/plugin")
