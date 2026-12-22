@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
 import { laterPage, type Page } from "./plan.js";
+import { log, reason } from "./log.js";
 import { message, reader, Refused, taskRunner, withConnection, type Rows, type Runner, type Task, type Work } from "./runner.js";
 
 const RECORDS = process.env.RECORDS_URL ?? "https://realestatedataset.com/data/latest";
@@ -70,7 +71,7 @@ export async function readPage(db: DuckDBConnection, source: string, reading: st
   // Where its homes are: a home record places most of them at once. For the rest one task is asked, which looks up every
   // address still unplaced when it runs, this page's and any other's, so that many pages landing together make few requests.
   // If that fails the page has still been read: its homes are there, and the task below asks for the places.
-  await db.run("INSERT INTO geocodes BY NAME FROM placed_by_records").catch((error: unknown) => console.warn(`home records could not place addresses: ${message(error)}`));
+  await db.run("INSERT INTO geocodes BY NAME FROM placed_by_records").catch((error: unknown) => log("fetch.place", { source, outcome: "error", "error.type": reason(error) }, "WARN"));
   const lost = await rows<{ asked: string }>(`SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked FROM listings WHERE page = ? AND address IS NOT NULL AND city IS NOT NULL AND latitude IS NULL
     AND geocode_key(address, city, state, zip_code) NOT IN (SELECT asked FROM geocodes) ORDER BY 1`, [p.url]);
   const locate: Task[] = lost.length ? [{ task: `locate|${createHash("md5").update(JSON.stringify(lost)).digest("hex")}`, source: "census", area: reading, label: "where some of the homes are", detail: {}, place: p.page }] : [];

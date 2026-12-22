@@ -63,6 +63,10 @@ built("S8 people who look at the same areas share one merge, and a landing makes
   expect(one.total_matches).toBeGreaterThan(100);
   await ask();
   expect(await merges()).toBe(1);
+  // a landing somewhere else is nothing to these areas
+  await list(load, [{ home_id: "rentable:elsewhere", address: "1 Far Street", city: "Dallas", zip_code: "75201" }]);
+  await ask();
+  expect(await merges()).toBe(1);
   await list(load, [{ home_id: "rentable:late", address: "9 Late Street", zip_code: ZIPS[0]!, latitude: 30.27, longitude: -97.74 }]);
   expect([(await ask()).total_matches, await merges()]).toEqual([one.total_matches + 1, 2]); // the one it replaces goes a minute later
 }, 90_000);

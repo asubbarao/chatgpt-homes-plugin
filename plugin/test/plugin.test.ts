@@ -570,6 +570,8 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
   expect(await load.query(`SELECT len(rentable_asks(site_filters(NULL, NULL, NULL, 2, 100000, NULL)))::INTEGER AS lists,
     (SELECT list(DISTINCT leaves_out) FROM site_pages('Austin', 'TX', 'rent', 1, site_filters(NULL, NULL, NULL, 3, NULL, NULL)) WHERE source = 'rentable') AS warning`))
     .toEqual([{ lists: 3, warning: ["homes with 5 or more bedrooms"] }]);
+  // asked by ZIP code, or for one bedroom and up, the page has every size: nothing is left out
+  expect(await load.query(`SELECT rentable_leaves_out(site_filters('78704', NULL, NULL, 3, NULL, NULL)) AS by_zip, rentable_leaves_out(site_filters(NULL, NULL, NULL, 1, NULL, NULL)) AS whole_city`)).toEqual([{ by_zip: null, whole_city: null }]);
   expect(Object.values((await load.query("SELECT on_street(street_key('350 5th Avenue'), street_key('5th Avenue')) AS a, on_street(street_key('12 E 5th Ave'), street_key('Fifth Ave')) AS b, on_street(street_key('350 6th Avenue'), street_key('5th Avenue')) AS c"))[0]!)).toEqual([true, true, false]);
   expect(Object.values((await load.query("SELECT street_key('13021 N Highway 183 #205') AS a, street_key('13021 N Highway 95 #205') AS b, on_street(street_key('13021 N Highway 183 #205'), street_key('Highway 183')) AS c"))[0]!))
     .toEqual(["13021 183 hwy n 205", "13021 95 hwy n 205", true]);

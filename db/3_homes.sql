@@ -213,3 +213,11 @@ SELECT asked, avg(latitude) AS latitude, avg(longitude) AS longitude, min(zip_co
   UNION ALL
   SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (FROM lost WHERE zip_code IS NULL) a JOIN (SELECT *, split_part(address_key, '|', 1) AS street_key FROM records WHERE latitude IS NOT NULL) r USING (state, city_key, street_key))
 GROUP BY asked HAVING count(DISTINCT zip_code) = 1;
+
+-- A number that changes whenever the homes of some areas would come out differently: a listing or a record of theirs
+-- landed, changed or was placed. Landings anywhere else leave it alone. plugin/src/homes.ts merges again only when it moves.
+CREATE OR REPLACE MACRO merge_stamp(p_areas) AS TABLE
+WITH l AS MATERIALIZED (SELECT home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code, state FROM listings_among(p_areas)), asked AS MATERIALIZED (FROM areas_asked(p_areas))
+SELECT concat_ws(' ', (SELECT count(*) FROM l), (SELECT bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code)) FROM l),
+  (SELECT concat_ws(' ', count(*), max(fetched_at)) FROM records WHERE (state, zip_code) IN (SELECT (state, zip_code) FROM asked WHERE zip_code IS NOT NULL)
+     OR (state, city_key) IN (SELECT (state, city_key) FROM asked WHERE zip_code IS NULL) OR zip_code IN (SELECT zip_code FROM l))) AS stamp;

@@ -353,8 +353,8 @@ export type Update = Omit<Loading, "first_round"> & {
 // A short stamp of what a home says, so that a list on screen is only sent what changed.
 export const versionOf = (h: Home) => createHash("md5").update(JSON.stringify(h)).digest("base64url").slice(0, 8);
 
+const AREAS = "?::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[]";
 const ASKS = "?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[]";
-const HOMES_NEAR = `homes_near(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, ${ASKS}, ?::JSON::VARCHAR[])`;
 
 // The merged homes kept for each open database (Homes.merged): attached once, however many first searches come together.
 type Store = { attached: Promise<unknown>; kept: Map<string, { stamp: string; table: Promise<string> }>; tables: number };
@@ -374,17 +374,20 @@ export class Homes {
   // seconds and gigabytes; everybody who looks at the same areas meanwhile shares one merge, and afterwards reads the table.
   private async merged(areas: string, listed: boolean): Promise<string> {
     let store = STORES.get(this.instance);
-    if (!store) STORES.set(this.instance, store = { attached: this.query("ATTACH ':memory:' AS merged"), kept: new Map(), tables: 0 });
+    if (!store) {
+      const made = store = { attached: this.query("ATTACH IF NOT EXISTS ':memory:' AS merged"), kept: new Map(), tables: 0 };
+      STORES.set(this.instance, made);
+      made.attached.catch(() => { if (STORES.get(this.instance) === made) STORES.delete(this.instance); }); // the next search tries again
+    }
     const { kept } = store;
     await store.attached;
-    // What the homes are made from, counted: a landing, a lookup or new records change it. Ten minutes at most, since a listing also grows too old to show.
-    const [now] = await this.query(`SELECT (SELECT count(*) FROM listings) AS listings, (SELECT max(fetched_at)::VARCHAR FROM listings) AS newest, (SELECT count(*) FROM records) AS records,
-      (SELECT count(*) FROM geocodes WHERE looked_up_at IS NOT NULL) AS placed, (SELECT max(looked_up_at)::VARCHAR FROM geocodes) AS looked_up`);
-    const key = `${areas}|${listed}`, stamp = JSON.stringify([now!.listings, now!.newest, now!.records, now!.placed, now!.looked_up].map(String)) + Math.floor(Date.now() / 600_000);
+    // What these areas' homes are made from, in one number (merge_stamp): a landing elsewhere does not move it. Ten minutes at most, since a listing also grows too old to show.
+    const [now] = await this.query<{ stamp: string }>(`FROM merge_stamp(${AREAS})`, [areas]);
+    const key = `${areas}|${listed}`, stamp = `${now!.stamp} ${Math.floor(Date.now() / 600_000)}`;
     const held = kept.get(key);
     if (held?.stamp === stamp) return held.table;
     const name = `merged.homes_${++store.tables}`;
-    const table = this.query(`CREATE TABLE ${name} AS FROM homes_among(?::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ${listed})`, [areas]).then(() => name);
+    const table = this.query(`CREATE TABLE ${name} AS FROM homes_among(${AREAS}, ${listed})`, [areas]).then(() => name);
     kept.delete(key); // so that the newest is last
     kept.set(key, { stamp, table });
     table.catch(() => { if (kept.get(key)?.table === table) kept.delete(key); });
@@ -514,7 +517,7 @@ export class Homes {
     for (;;) {
       const landing = this.runner.next(planned.mine, signal); // listens before looking, so nothing lands unheard in between
       try {
-        const records = async () => { let asked = 0; if (where.looking_to !== "any") for (const area of areas) asked += await this.askRecords(area, planned); return asked; };
+        const records = async () => (where.looking_to === "any" ? 0 : this.askRecords(areas, planned));
         await records();
         const answer = await enough(await this.look(place, planned, city!.addresses), areas);
         // A listing that landed since the records were asked for is in the answer: its ZIP code's records are asked for before
@@ -526,9 +529,9 @@ export class Homes {
   }
 
   // The home records of each ZIP code where a listing has landed since last time.
-  private async askRecords(where: Area, { zips, named }: Plan) {
-    const found = await this.runner!.rows<{ zip_code: string }>("SELECT zip_code FROM listings_in(?::VARCHAR, ?::VARCHAR, ?::VARCHAR) WHERE status = ? AND regexp_matches(zip_code, '^\\d{5}$') AND NOT list_contains(?::JSON::VARCHAR[], zip_code) GROUP BY zip_code ORDER BY count(*) DESC, zip_code",
-      [where.city, where.state, where.zip_code ?? null, where.looking_to === "rent" ? "for_rent" : "for_sale", JSON.stringify(zips)]);
+  private async askRecords(areas: Area[], { zips, named }: Plan) {
+    const found = await this.runner!.rows<{ zip_code: string }>(`SELECT DISTINCT zip_code FROM listings_among(${AREAS}) WHERE status = ? AND regexp_matches(zip_code, '^\\d{5}$') AND NOT list_contains(?::JSON::VARCHAR[], zip_code)`,
+      [JSON.stringify(areas.map((a) => ({ city: a.city, state: a.state, zip_code: a.zip_code ?? null }))), areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale", JSON.stringify(zips)]);
     const tasks = zipTasks(found.map((row) => row.zip_code));
     zips.push(...found.map((row) => row.zip_code));
     for (const { task } of tasks) named.add(task);
@@ -580,10 +583,9 @@ export class Homes {
     const criteria = criteriaFor(asked), wanted = JSON.stringify(ids), mine = nearbyAsks(asked);
     const asks = [...mine, ...KINDS.filter((kind) => !mine.some((a) => a.kind === kind && !a.detail && !a.name && !a.min_students && !a.max_students)).map((kind) => ({ kind, detail: null, name: null, min_students: null, max_students: null }))];
     const areas = await this.query<{ city: string; state: string; zip_code: string | null }>("FROM areas_of(?::JSON::VARCHAR[])", [wanted]);
-    const found = new Map((await Promise.all(areas.map(async (a) => {
-      const checked = checkedHomes(criteria, asked, HOMES_NEAR, [a.city, a.state, a.zip_code, JSON.stringify(asks), wanted]);
-      return this.query(checked.sql, checked.values);
-    }))).flat().map((row) => [row.home_id, this.toHome(row, criteria)]));
+    // All their areas in one question.
+    const checked = checkedHomes(criteria, asked, `homes_near_among(${AREAS}, ${ASKS}, ?::JSON::VARCHAR[], false)`, [JSON.stringify(areas), JSON.stringify(asks), wanted]);
+    const found = new Map((areas.length ? await this.query(checked.sql, checked.values) : []).map((row) => [row.home_id, this.toHome(row, criteria)]));
     return ids.flatMap((id) => found.get(id) ?? []);
   }
 }
