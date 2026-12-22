@@ -437,8 +437,8 @@ function controls(l: Listing): Child[] {
   return [
     late > 0 && el("div", "late", el("span", "", `${words.count(late, "better match", "better matches")} arrived below.`), keyed("again", button("sec", () => { const rank = l.best.filter((id) => l.ids.includes(id)); l.ids = [...rank, ...l.ids.filter((id) => !rank.includes(id))]; draw(); void tell(); live.textContent = "Sorted, best fit first"; }, "Sort again"))),
     el("div", "controls", l.ids.length > 1 && el("label", "sort", el("span", "s", "Sort"), keyed("sort", select)),
-      canDrop && last && gaveUp.at(-1) === last.ask && keyed("undo", button("need gone", () => { gaveUp.pop(); undo = null; void searchAgain(last.search, last.wants); }, icon("plus", 14), words.asked(last.ask), hidden(": put it back and search again"))),
-      canDrop && needs.length > 0 && folded("What you asked for", el("div", "needs", el("p", "s", "Tap one to give it up."), ...needs.map((n) => n.wants && keyed(`need ${n.ask}`, button("need", () => void giveUp({ ask: n.ask, homes: 0, wants: n.wants }), words.asked(n.ask), icon("close", 14), hidden(": give it up and search again"))))))),
+      canDrop && last && gaveUp.at(-1) === last.ask && keyed("undo", label(button("need gone", () => { gaveUp.pop(); undo = null; void searchAgain(last.search, last.wants); }, icon("plus", 14), words.asked(last.ask)), `${words.asked(last.ask)}: put it back and search again`)),
+      canDrop && needs.length > 0 && folded("What you asked for", el("div", "needs", el("p", "s", "Tap one to give it up."), ...needs.map((n) => n.wants && keyed(`need ${n.ask}`, label(button("need", () => void giveUp({ ask: n.ask, homes: 0, wants: n.wants }), words.asked(n.ask), icon("close", 14)), `${words.asked(n.ask)}: give it up and search again`)))))),
   ];
 }
 
