@@ -129,7 +129,10 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const result = await homes.search({ city, state, zip_code, zip_codes, looking_to }, asked, limit, { signal: ctx.mcpReq.signal, heard });
     const place = zip_codes?.length ? `ZIP code${zip_codes.length === 1 ? "" : "s"} ${zip_codes.join(", ")}` : `${city ? `${city}, ` : ""}${state}${zip_code ? ` ${zip_code}` : ""}`;
     const asked_for = looking_to === "any" ? "on record" : `to ${looking_to}`;
-    const found = result.homes_in_area === 0
+    // A name the map has no city for is most often a neighborhood: saying "no homes" there would be wrong.
+    const unknown = result.homes_in_area === 0 && city && !zip_code && !zip_codes?.length && !(await homes.placeNamed(city, state));
+    const found = unknown ? `The map has no city called ${city} in ${state}, so nothing can be said about homes there. If it is a neighborhood, ask which city it is in and search that city, or call find_areas around a spot in it and search the ZIP codes it returns. If it is a county, call find_areas with county.`
+      : result.homes_in_area === 0
       ? `No homes ${asked_for} found in ${place}${looking_to === "any" ? "" : ". Try looking_to any to see every home on record there"}.`
       : result.total_matches === 0
         ? `None of the ${result.homes_in_area} places read in ${place} fit everything${result.still_loading.length ? " so far" : ""}. if_you_drop lists how many of them fit without each requirement. The sites were asked only for homes that can fit, so there are more without it: search again to see them.`
@@ -154,15 +157,16 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       places: z.array(placeAsk).max(6).default([]).describe("What must be in the ZIP code or close to it. Every one must hold. Empty: every ZIP code in scope, largest first."),
       facts: z.array(factAsk).max(6).default([]).describe("What must be true of the ZIP code as a whole, e.g. rent_usd max 1800, flood_risk max 40. A ZIP code where the fact is not known is left out."),
       school_district: z.string().min(2).optional().describe("Words the name of the ZIP code's school district must contain, e.g. 'Eanes'."),
+      county: z.string().min(2).optional().describe("Only ZIP codes of this county of the state, e.g. 'Travis' or 'Travis County'."),
       limit: z.number().int().min(1).max(12).default(6).describe("How many ZIP codes to return. Each one is then fetched from the listing sites, so keep it small."),
     }),
     outputSchema: z.object({ areas: z.array(areaFound), zip_codes_fitting: z.number(), zip_codes_looked_at: z.number() }),
     annotations: readOnly,
     _meta: { "openai/toolInvocation/invoking": "Looking at the map…", "openai/toolInvocation/invoked": "Areas found" },
-  }, async ({ state, city, around, places, facts, school_district, limit }) => {
+  }, async ({ state, city, county, around, places, facts, school_district, limit }) => {
     if (!state && !around) return problem("Say where to look: a state, a city and its state, or around a place.");
-    const found = await homes.findAreas({ state, city, around }, places, limit, facts, school_district);
-    const scope = around ? `within ${around.within_miles} mi of ${around.label}` : city ? `in ${city}, ${state}` : `in ${state}`;
+    const found = await homes.findAreas({ state, city, county, around }, places, limit, facts, school_district);
+    const scope = around ? `within ${around.within_miles} mi of ${around.label}` : city ? `in ${city}, ${state}` : county ? `in ${county.replace(/\s+county$/i, "")} County, ${state}` : `in ${state}`;
     const text = found.zip_codes_looked_at === 0 ? `No ZIP codes on file ${scope}. Check the spelling of the city, or look at the whole state.`
       : found.areas.length === 0 ? `None of the ${found.zip_codes_looked_at} ZIP codes ${scope} has all of that. Ask for fewer things, or a larger max_miles.`
       : `${found.zip_codes_fitting} of the ${found.zip_codes_looked_at} ZIP codes ${scope} fit; these are the ${found.areas.length} closest fits: ${found.areas.map((a) => `${a.zip_code} (${a.city}, ${a.state})`).join(", ")}. Now call search_homes with zip_codes and the same nearby asks. Places: US Department of Education, Census Bureau, © OpenStreetMap contributors, Overture Maps Foundation.`;

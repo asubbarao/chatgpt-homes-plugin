@@ -12,7 +12,7 @@ CREATE OR REPLACE VIEW around AS SELECT dx, dy FROM (VALUES (-1), (0), (1)) a(dx
 CREATE OR REPLACE MACRO placed_addresses(p_file) AS TABLE
 SELECT asked, TRY_CAST(split_part(lon_lat, ',', 2) AS DOUBLE) AS latitude, TRY_CAST(split_part(lon_lat, ',', 1) AS DOUBLE) AS longitude,
        nullif(regexp_extract(matched, '(\d{5})$', 1), '') AS zip_code, now() AS looked_up_at
-FROM read_csv(concat('curl -sS --fail --max-time 60 -F addressFile=@', p_file, ' -F benchmark=Public_AR_Current https://geocoding.geo.census.gov/geocoder/locations/addressbatch |'),
+FROM read_csv(concat('curl -sS --fail --max-time 180 -F addressFile=@', p_file, ' -F benchmark=Public_AR_Current https://geocoding.geo.census.gov/geocoder/locations/addressbatch |'),
   -- the columns are spelled out because an answer in which nothing matched has only the first three
   auto_detect = false, header = false, delim = ',', quote = '"', escape = '"', null_padding = true,
   columns = {asked: 'VARCHAR', address: 'VARCHAR', found: 'VARCHAR', how: 'VARCHAR', matched: 'VARCHAR', lon_lat: 'VARCHAR', tiger_id: 'VARCHAR', side: 'VARCHAR'});
