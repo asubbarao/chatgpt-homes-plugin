@@ -1,5 +1,5 @@
--- How much of what there is was read: what each site says it has against what we hold, and the addresses on the map
--- against the home records. Nothing here is stored. Goes online for nothing.
+-- How much of what there is was read: what each site says it has against what we hold, and the homes the Census Bureau
+-- counts against the home records. Nothing here is stored. Goes online for nothing.
 
 -- Each reading as it stands. Only the pages its first page speaks of count: an older, longer reading may have left more.
 CREATE OR REPLACE MACRO readings_as(p_readings) AS TABLE
@@ -39,9 +39,9 @@ SELECT r.source, first(name) AS name, kind, sum(reported)::INTEGER AS reported, 
        max(leaves_out) AS leaves_out, bool_and(filters = no_filters()::JSON) AS whole_city
 FROM readings_as(p_readings) r JOIN fetch_sources s USING (source) GROUP BY r.source, kind) ORDER BY kind, source;
 
--- The addresses the map has in some ZIP codes, and the home records read for them. expected NULL: the map has no addresses
--- there, as in some states.
+-- The homes the Census Bureau counts in some ZIP codes (static_zips.homes, as expected_homes gives for one), and the home
+-- records read for them. expected NULL: ZIP codes it has no count for.
 CREATE OR REPLACE MACRO record_coverage(p_zips) AS TABLE
-SELECT (SELECT nullif(sum(addresses), 0) FROM static_zips WHERE list_contains(p_zips, zip_code))::INTEGER AS expected,
+SELECT (SELECT nullif(sum(homes.total), 0) FROM static_zips WHERE list_contains(p_zips, zip_code))::INTEGER AS expected,
        (SELECT count(*) FROM records WHERE list_contains(p_zips, zip_code))::INTEGER AS read,
        (SELECT count(*) FROM fetch_tasks WHERE task IN (SELECT concat('zip|', unnest(p_zips))) AND state <> 'done') = 0 AS complete;

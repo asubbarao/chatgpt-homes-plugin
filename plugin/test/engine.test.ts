@@ -231,7 +231,7 @@ test("the answer says how much of what each site has was read, and why not all",
 
 test("numbers that cannot be right are called out", async () => {
   const { homes } = await city();
-  await homes.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00001' AS zip_code, 90000 AS addresses");
+  await homes.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00001' AS zip_code, {'total': 90000} AS homes");
   await landed(homes, "xome", {}, { reported: 60, pages: 2, read: 3 }); // every page read, and nearly nothing on them
   const { coverage } = await homes.search(BUY, {}, 10);
   expect(coverage.partial).toBe(true);
@@ -239,8 +239,8 @@ test("numbers that cannot be right are called out", async () => {
   const { judge } = await import("../src/homes.js");
   const site = { name: "Xome", kind: "sale" as const, reported: 60, read: 3, complete: false, why_not: "every page was read, but some of what it lists came twice or is not a home", leaves_out: null, whole_city: true };
   const wrong = (s: object, records: { expected: number; read: number; complete: boolean } | null, done = true) => judge([{ ...site, ...s }], records, 90000, "Testville", done).looks_wrong;
-  expect(wrong({}, null)).toEqual(["Xome says 60 homes and every page was read, but only 3 were on them", "only 3 listings were found in Testville, which has about 90,000 addresses"]);
-  expect(wrong({ read: 58 }, { expected: 90000, read: 1200, complete: true })).toEqual(["only 1,200 home records were found for about 90,000 addresses"]);
+  expect(wrong({}, null)).toEqual(["Xome says 60 homes and every page was read, but only 3 were on them", "only 3 listings were found in Testville, which has about 90,000 homes"]);
+  expect(wrong({ read: 58 }, { expected: 90000, read: 1200, complete: true })).toEqual(["only 1,200 home records were found for about 90,000 homes"]);
   expect(wrong({ read: 58 }, { expected: 90000, read: 80000, complete: true })).toEqual([]);
   expect(wrong({ reported: 3, whole_city: false }, null)).toEqual([]); // a narrow question may well have few
   expect(wrong({}, null, false)).toEqual([]);

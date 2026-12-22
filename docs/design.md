@@ -37,7 +37,7 @@ So there are three pieces: **a scraper** that reads many sites, **a table** that
 3. `runner.ts` starts every new task at once. The only limit is how many requests one site may have open (`fetch_sources`). A first page says how many more there are, and those become tasks too. A site that answers 401, 403 or 429, or with a page asking for proof of a browser, is left alone for as long as it says, or a day.
 4. Each task writes only its own rows. Homes are merged when they are read (`db/3_homes.sql`), so nothing is ever rebuilt.
 5. `search_homes` answers at the first landing that brings a home that fits, and one with a location if they asked what is near it. If every site has answered once and nothing fits, it says so. The list on screen then calls `homes_updates`, which answers at the next landing with only what changed, until everything has landed. Nothing waits on a clock.
-6. Every answer carries `coverage`: how many homes each site says match against how many were read and why not all, and home records against the addresses on the map. Numbers that cannot be right are called out, and ChatGPT is told to pass on what is missing.
+6. Every answer carries `coverage`: how many homes each site says match against how many were read and why not all, and home records against the homes the Census Bureau counts there. Numbers that cannot be right are called out, and ChatGPT is told to pass on what is missing.
 
 ## 2. How a ChatGPT plugin works
 

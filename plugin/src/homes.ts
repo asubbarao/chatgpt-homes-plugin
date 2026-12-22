@@ -225,7 +225,7 @@ export const coverageShape = z.object({
     read: z.number(), complete: z.boolean().describe("Every page was read, and they held about as many homes as the site says."),
     why_not: z.string().nullable(), leaves_out: z.string().nullable().describe("Homes that could fit but that this site was not asked for."),
   })),
-  records: z.object({ expected: z.number().nullable(), read: z.number(), complete: z.boolean() }).nullable().describe("Home records read, against the addresses the map has in the same ZIP codes."),
+  records: z.object({ expected: z.number().nullable(), read: z.number(), complete: z.boolean() }).nullable().describe("Home records read, against the homes the Census Bureau counts in the same ZIP codes."),
   looks_wrong: z.array(z.string()).describe("Numbers that cannot be right, so part of this answer is probably missing."),
   partial: z.boolean().describe("True: this is not everything there is. Tell the person."),
   summary: z.string(),
@@ -239,8 +239,8 @@ export function judge(sites: Site[], records: Coverage["records"], addresses: nu
   const looks_wrong: string[] = [], read = sites.reduce((sum, s) => sum + s.read, 0);
   if (done) {
     for (const s of sites) if (s.why_not?.startsWith("every page") && s.reported! >= 10 && s.read < s.reported! / 2) looks_wrong.push(`${s.name} says ${count(s.reported!)} homes and every page was read, but only ${count(s.read)} were on them`);
-    if (records?.complete && records.expected !== null && records.expected >= 200 && records.read < records.expected / 4) looks_wrong.push(`only ${count(records.read)} home records were found for about ${count(records.expected)} addresses`);
-    if (sites.length && sites.every((s) => s.whole_city) && addresses >= 20_000 && read < addresses / 10_000) looks_wrong.push(`only ${count(read)} listings were found in ${city}, which has about ${count(addresses)} addresses`);
+    if (records?.complete && records.expected !== null && records.expected >= 200 && records.read < records.expected / 4) looks_wrong.push(`only ${count(records.read)} home records were found for about ${count(records.expected)} homes`);
+    if (sites.length && sites.every((s) => s.whole_city) && addresses >= 20_000 && read < addresses / 10_000) looks_wrong.push(`only ${count(read)} listings were found in ${city}, which has about ${count(addresses)} homes`);
   }
   const short = sites.filter((s) => !s.complete);
   const say = (s: Site) => `${s.name} ${s.reported === null ? "did not say how many homes match" : `says ${count(s.reported)} homes ${s.kind === "rent" ? "to rent" : "for sale"} match`} and ${count(s.read)} ${s.read === 1 ? "was" : "were"} read (${s.why_not})`;
@@ -348,7 +348,7 @@ export class Homes {
   private async follow<T>(where: Area, asked: Wants, enough: (loading: Loading) => Promise<T | undefined>, signal?: AbortSignal): Promise<T> {
     if (!this.runner) return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, coverage: judge([], null, 0, where.city, true) }))!;
     const { rows, ask } = this.runner, planned = await plan(rows, where, filtersFor(where, asked));
-    const [city] = await rows<{ addresses: number }>("SELECT coalesce(sum(addresses), 0)::INTEGER AS addresses FROM static_zips WHERE zip_code IN (FROM zips_of(?::VARCHAR, ?::VARCHAR))", [where.city, where.state]);
+    const [city] = await rows<{ addresses: number }>("SELECT coalesce(sum(homes.total), 0)::INTEGER AS addresses FROM static_zips WHERE zip_code IN (FROM zips_of(?::VARCHAR, ?::VARCHAR))", [where.city, where.state]);
     await ask(planned.tasks);
     for (;;) {
       const landing = this.runner.next(planned.mine, signal); // listens before looking, so nothing lands unheard in between
