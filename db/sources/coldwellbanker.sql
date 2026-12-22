@@ -23,7 +23,7 @@ SELECT concat('coldwellbanker:', l->>'$.listingMasterId') AS home_id, 'coldwellb
        (l->>'$.baths')::DOUBLE AS bathrooms, bathrooms AS bathrooms_max,  -- half baths count as one here
        TRY_CAST(replace(l->>'$.squareFeet', ',', '') AS INTEGER) AS sqft, sqft AS sqft_max,
        NULL::INTEGER AS lot_sqft, NULL::INTEGER AS year_built,
-       CASE WHEN NOT coalesce((l->>'$.hidePrice')::BOOLEAN, false)
+       CASE WHEN NOT coalesce((l->>'$.hidePrice')::BOOLEAN, false) AND NOT is_share(a.address)
             THEN nullif(TRY_CAST(regexp_replace(l->>'$.price', '[$,]', '', 'g') AS INTEGER), 0) END AS price_usd,
        price_usd AS price_max_usd, 'list' AS price_kind, NULL::BOOLEAN AS price_includes_fees,
        l->>'$.photos[0].mediaUrl' AS photo_url, NULL::VARCHAR[] AS features

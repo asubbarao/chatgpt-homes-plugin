@@ -11,8 +11,8 @@ CREATE OR REPLACE MACRO geocode_key(address, city, state, zip_code) AS lower(con
 -- if there is one, else a city. A page is read again after a day, so a listing older than two is no longer shown.
 CREATE OR REPLACE MACRO listings_in(p_city, p_state, p_zip) AS TABLE
 SELECT l.* EXCLUDE (page) REPLACE (coalesce(l.zip_code, g.zip_code) AS zip_code, coalesce(l.latitude, g.latitude) AS latitude, coalesce(l.longitude, g.longitude) AS longitude,
-         -- a $1 house is a site's way of not naming a price
-         CASE WHEN price_usd >= CASE WHEN price_kind = 'list' THEN 1000 ELSE 100 END THEN price_usd END AS price_usd, CASE WHEN price_max_usd >= CASE WHEN price_kind = 'list' THEN 1000 ELSE 100 END THEN price_max_usd END AS price_max_usd),
+         -- a $1 house is a site's way of not naming a price, and one for $2,100 is a rental filed as a sale
+         CASE WHEN price_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_usd END AS price_usd, CASE WHEN price_max_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_max_usd END AS price_max_usd),
        CASE WHEN address IS NULL OR coalesce(l.zip_code, g.zip_code) IS NULL THEN home_id ELSE concat(street_key(address), '|', coalesce(l.zip_code, g.zip_code)) END AS address_key
 FROM listings l LEFT JOIN geocodes g ON l.address IS NOT NULL AND g.asked = geocode_key(l.address, l.city, l.state, l.zip_code)
 WHERE l.state = upper(p_state) AND l.fetched_at > now() - INTERVAL 2 DAYS
@@ -74,7 +74,10 @@ SELECT l.home_id, l.source, l.source_url, l.fetched_at, l.status, l.listing_leve
        list_sort(list_distinct(list_concat(p.features, coalesce(r.features, [])))) AS features,
        r.last_sold_usd, r.last_sold_date, l.place_id, l.address_key, s.listed_on
 FROM placed l JOIN places p USING (place_id) JOIN sites s USING (place_id)
-LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.building = l.building;
+LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.building = l.building
+-- For sale with no type, bedrooms, bathrooms or size from anybody, and no home on record there: an empty lot, not a home.
+WHERE l.status <> 'for_sale' OR coalesce(l.property_type, p.property_type, r.property_type, b.property_type) IS NOT NULL
+   OR coalesce(l.bedrooms, p.bathrooms, p.sqft) IS NOT NULL;
 
 -- Every home we know of in one area. A home on record that no site lists is here too, as 'not_listed', with no price.
 CREATE OR REPLACE MACRO homes_in(p_city, p_state, p_zip) AS TABLE

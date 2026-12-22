@@ -38,21 +38,28 @@ export function refusedUntil(retryAfter: string | null, now = new Date()): Date 
 }
 
 type Page = { url: string; city: string; state: string; kind: string; page: number };
-// One page of one site: saved as it came, then its listings. Asks for the later pages, and for the places of homes the site does not locate.
+// One page of one site: saved as it came, then read. Leads to its later pages, and to the places of homes the site does not locate.
 async function page(db: DuckDBConnection, source: string, area: string, p: Page, ask: (tasks: Task[]) => Promise<void>) {
   const rows = reader(db);
   const file = await save(db, `FROM page_answer(${[p.url, p.city, p.state, p.kind].map(literal).join(", ")})`,
     `data/raw/source=${source}/day=${new Date().toISOString().slice(0, 10)}`, randomUUID());
-  const [answer] = await rows<{ status: number; retry_after: string | null }>("SELECT status, headers->>'$.retry-after[0]' AS retry_after FROM read_parquet(?)", [file]);
-  const { status, retry_after } = answer!;
-  if (status === 401 || status === 403 || status === 429) throw new Refused(status, refusedUntil(retry_after));
+  const [answer] = await rows<{ status: number; retry_after: string | null; challenge: boolean }>("SELECT status, headers->>'$.retry-after[0]' AS retry_after, is_challenge(body) AS challenge FROM read_parquet(?)", [file]);
+  const { status, retry_after, challenge } = answer!;
+  if (status === 401 || status === 403 || status === 429 || challenge) throw new Refused(challenge ? "it asked for proof of a browser" : status, refusedUntil(retry_after));
   if (status === 404 || status === 410) return; // the site has no such page: nothing listed there
   if (status !== 200) throw new Error(`the site answered ${status}`);
+  await readPage(db, source, area, p, file, ask);
+}
+
+// The listings of one saved page, and the tasks they lead to.
+export async function readPage(db: DuckDBConnection, source: string, area: string, p: Page, file: string, ask: (tasks: Task[]) => Promise<void>) {
+  const rows = reader(db);
   await inTransaction(db, async () => {
     await db.run("DELETE FROM listings WHERE page = ?", [p.url]);
     await db.run(`INSERT INTO listings BY NAME SELECT *, ? AS page FROM ${source}_homes(${literal(file)}) QUALIFY row_number() OVER (PARTITION BY home_id) = 1`, [p.url]);
   });
-  const [site] = await rows<{ pages: number | null }>(`SELECT least(${source}_pages(${literal(file)}), pages) AS pages FROM fetch_sources WHERE source = ?`, [source]);
+  // No page count means no later pages: least() skips a NULL, and would answer the cap.
+  const [site] = await rows<{ pages: number | null }>(`SELECT least(coalesce(${source}_pages(${literal(file)}), 1), pages) AS pages FROM fetch_sources WHERE source = ?`, [source]);
   const later: number[] = [];
   for (let n = p.page + 1; n <= (site?.pages ?? 1); n++) later.push(n);
   const lost = await rows<Record<string, string | null>>(`SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked, regexp_replace(address, ',.*', '') AS street, city, state, zip_code
@@ -110,9 +117,10 @@ export const fetchWith = (instance: DuckDBInstance): Work => ({ task, source, ar
 
 // Sets up the database and carries on with whatever a stopped server left unfinished. Expects to run in the repo folder.
 export async function liveRunner(instance: DuckDBInstance): Promise<Runner> {
-  // The two lists a search is planned from are made once, the first time the server starts without them.
-  const lists = ["db/city_zips.parquet", "db/overture_index.parquet"].every((file) => existsSync(file));
-  await withConnection(instance, async (db) => { if (!lists) await db.run(script("db/build_indexes.sql")); await db.run(script("db/load.sql")); });
+  await withConnection(instance, async (db) => {
+    if (!["db/city_zips.parquet", "db/overture_index.parquet"].every((file) => existsSync(file))) await db.run(script("db/build_indexes.sql"));
+    await db.run(script("db/load.sql"));
+  });
   const runner = await taskRunner(instance, fetchWith(instance));
   runner.start();
   return runner;

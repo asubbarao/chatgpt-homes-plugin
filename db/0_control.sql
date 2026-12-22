@@ -13,7 +13,7 @@ SELECT unnest([
   {'source': 'apartmentlist', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
   {'source': 'rentable', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
   {'source': 'xome', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
-  {'source': 'coldwellbanker', 'at_once': 8, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
+  {'source': 'coldwellbanker', 'at_once': 4, 'pages': 20, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY}, -- answered 502 to some pages with 7 or 8 open, to none with 6 or fewer
   {'source': 'fsbo', 'at_once': 8, 'pages': 1, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 1 DAY},
   {'source': 'realestatedataset', 'at_once': 32, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES}, -- one file per ZIP code, published to be downloaded
   {'source': 'overture', 'at_once': 32, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES},

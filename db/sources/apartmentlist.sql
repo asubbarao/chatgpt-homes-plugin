@@ -12,14 +12,16 @@ WITH pages AS (
   SELECT url, fetched_at, e.key AS rental_id, unnest(from_json(e.value, '["JSON"]')) AS u
   FROM pages, json_each(nullif(regexp_extract(stream, '\n[0-9a-f]+:(\{"status":"success","data":[^\n]*unit_rental_id[^\n]*)', 1), '')::JSON, '$.data') e  -- a town with no units has no such line
 ), buildings AS (
-  SELECT DISTINCT url, b.rental_id, b.path
-  FROM (SELECT url, unnest(regexp_extract_all(stream, '"listing":\{"rental_id":"[^"]+","slug":"[^"]+"', 0)) AS s FROM pages),
-       LATERAL (SELECT regexp_extract(s, '"rental_id":"([^"]+)","slug":"([^"]+)"', ['rental_id', 'path']) AS b)
+  -- some cards come without an address; the link still says which city: /fl/miami/bezel
+  SELECT DISTINCT url, b.rental_id, b.path, b.name, upper(split_part(b.path, '/', 2)) AS path_state,
+         array_to_string(list_transform(string_split(split_part(b.path, '/', 3), '-'), lambda w: concat(upper(w[1]), w[2:])), ' ') AS path_city
+  FROM (SELECT url, unnest(regexp_extract_all(stream, '"listing":\{"rental_id":"[^"]+","slug":"[^"]+","display_name":"[^"]*"', 0)) AS s FROM pages),
+       LATERAL (SELECT regexp_extract(s, '"rental_id":"([^"]+)","slug":"([^"]+)","display_name":"([^"]*)"', ['rental_id', 'path', 'name']) AS b)
 ), cards AS (
   -- A card starts at its <h3> title. Its amenities may be streamed later, in a hidden <div>, where only
   -- a script could tell whose they are; so stop at the end of the card's own markup and leave those NULL.
   SELECT url, regexp_extract(piece, '^[^>]*><a[^>]*href="([^"]+)"', 1) AS path,
-         html_unescape(regexp_replace(regexp_extract(piece, '(?s)<a[^>]*>(.*?)</a>', 1), '<span.*', '')) AS building_name,
+         html_unescape(regexp_replace(regexp_extract(piece, '(?s)<a[^>]*>(.*?)</a>', 1), '(?s)<.*', '')) AS building_name,
          regexp_extract(html_unescape(regexp_extract(piece, '<address[^>]*>([^<]*)</address>', 1)),
            '^(.*), ([^,]+), ([A-Z]{2}) (\d{5})$', ['address', 'city', 'state', 'zip_code']) AS a,
          html_unescape(regexp_extract(regexp_extract(piece, '(?s)^(.*?)(?:<div hidden="" id="S:|<div hidden id="S:|</article>|<article|$)', 1),
@@ -34,8 +36,8 @@ WITH pages AS (
 )
 SELECT concat('apartmentlist:', u->>'$.unit_rental_id') AS home_id, 'apartmentlist' AS source,
        concat('https://www.apartmentlist.com', b.path) AS source_url, fetched_at, 'for_rent' AS status,
-       'unit' AS listing_level, c.building_name, u->>'$.unitTitle' AS unit,
-       nullif(c.a.address, '') AS address, nullif(c.a.city, '') AS city, nullif(c.a.state, '') AS state, nullif(c.a.zip_code, '') AS zip_code,
+       'unit' AS listing_level, coalesce(nullif(c.building_name, ''), nullif(b.name, '')) AS building_name, u->>'$.unitTitle' AS unit,
+       coalesce(nullif(c.a.address, ''), CASE WHEN regexp_matches(b.name, '^\d+(-\d+)?[A-Za-z]?\s+\S') THEN b.name END) AS address, coalesce(nullif(c.a.city, ''), nullif(b.path_city, '')) AS city, coalesce(nullif(c.a.state, ''), nullif(b.path_state, '')) AS state, nullif(c.a.zip_code, '') AS zip_code,
        NULL::DOUBLE AS latitude, NULL::DOUBLE AS longitude, NULL::VARCHAR AS property_type,
        CASE WHEN u->>'$.unitType' ILIKE 'studio%' THEN 0
             ELSE TRY_CAST(nullif(regexp_extract(u->>'$.unitType', '^(\d+) Bed', 1), '') AS DOUBLE) END AS bedrooms, bedrooms AS bedrooms_max,

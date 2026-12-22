@@ -19,9 +19,9 @@ export type Landed = { task: string; source: string; area: string | null; label:
 // Does one task: fetches it and writes its own rows. It may ask for more tasks, such as the later pages of a site.
 export type Work = (task: Pick<Task, "task" | "source" | "area" | "detail">, ask: (tasks: Task[]) => Promise<void>) => Promise<void>;
 
-// The site said no (401, 403 or 429). It is asked for nothing more until `until`.
+// The site said no (401, 403, 429, or a page asking for proof of a browser). It is asked for nothing more until `until`.
 export class Refused extends Error {
-  constructor(readonly status: number, readonly until: Date) { super(`the site refused (${status})`); }
+  constructor(readonly status: number | string, readonly until: Date) { super(`the site refused (${status})`); }
 }
 
 export async function taskRunner(instance: DuckDBInstance, work: Work) {

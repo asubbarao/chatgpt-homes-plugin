@@ -193,7 +193,7 @@ test("a city's ZIP codes come from the list that ships with the plugin", async (
 
 test("a price of $1 is no price", async () => {
   const load = new Homes(await database());
-  await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:1' AS home_id, 's' AS source, 'https://s/1' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level,
+  await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:1' AS home_id, 's' AS source, 'https://s/1' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, 'condo' AS property_type,
     '1 Test St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 1 AS price_usd, 1 AS price_max_usd, 'list' AS price_kind`);
   const { homes: [found] } = await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, { must_have: { max_price_usd: 300000 } }, 10);
   expect(found).toMatchObject({ price_usd: null, criteria: [{ result: "not_known" }] });
@@ -204,4 +204,21 @@ test("a refusal holds as long as the site says, else a day", () => {
   expect(refusedUntil("120", now).toISOString()).toBe("2026-12-21T12:02:00.000Z");
   expect(refusedUntil("Mon, 21 Dec 2026 13:00:00 GMT", now).toISOString()).toBe("2026-12-21T13:00:00.000Z");
   expect(refusedUntil(null, now).toISOString()).toBe("2026-12-22T12:00:00.000Z");
+});
+
+test("what is not the price of a home is told apart, and a city is found however it is spelled", async () => {
+  const [row] = await homes.query(`SELECT is_room('Seeking Roommates For Shared Home') AND is_room('Private Bedroom & Shared Bath') AS rooms, is_room('Townhome with 4 Bedrooms') OR is_room(NULL) AS home,
+    is_share('24th share fractional ownership') AND is_share('617 Front Street Penthouse Week 37') AS shares, is_share('8 weeks free') AS offer,
+    list_transform(['St. Louis', 'New York City', 'New York (Manhattan)', 'Montclair Twp.'], lambda c: city_key(c)) AS cities`);
+  expect(row).toEqual({ rooms: true, home: false, shares: true, offer: false, cities: ["st louis", "new york", "new york", "montclair"] });
+});
+
+test("an empty lot for sale is not a home, a house with no details is one once its record is here", async () => {
+  const load = new Homes(await database()), lot = (id: string, address: string, type: string) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 's' AS source, 'https://s' AS source_url,
+    now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, '${address}' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, ${type} AS property_type, 9000 AS price_usd, 'list' AS price_kind`);
+  await lot("s:1", "1 Lot Rd", "NULL"); await lot("s:2", "2 Bare Rd", "NULL"); await lot("s:3", "3 Typed Rd", "'condo'");
+  await load.query(`INSERT INTO records BY NAME SELECT 'r' AS record_id, now() AS fetched_at, '2 Bare Rd' AS street, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 'single-family' AS property_type,
+    concat(street_key('2 Bare Rd'), '|00001') AS address_key, 'testville' AS city_key`);
+  const found = await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, {}, 10);
+  expect(found.homes.map((h) => h.home_id).sort()).toEqual(["s:2", "s:3"]);
 });
