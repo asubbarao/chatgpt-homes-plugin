@@ -25,7 +25,7 @@ jobs:
       CONCLUSION: ${{ github.event.workflow_run.conclusion }}
       URL: ${{ github.event.workflow_run.html_url }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
           touch seen.md
           if [ "$CONCLUSION" != success ]; then
@@ -41,8 +41,8 @@ jobs:
       MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
       - run: |
           curl -sSf --retry 5 --retry-all-errors --max-time 120 https://aloksubbarao--homes-web.us-east.modal.run/health > /dev/null 2> down.md || echo "The live server does not answer." >> down.md
@@ -50,8 +50,9 @@ jobs:
       - name: Read the last day of logs
         run: |
           if [ -z "$MODAL_TOKEN_ID" ]; then echo "::warning::Add the secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET, or nobody reads the logs"; exit 0; fi
-          pipx run --spec modal==1.7.1 modal app logs homes --since 24h > homes.jsonl
-          pipx run --spec modal==1.7.1 modal app logs homes-map --since 24h > map.jsonl || true # not there before its first deploy
+          pip install --quiet -r deploy/requirements.txt
+          modal app logs homes --since 24h > homes.jsonl
+          modal app logs homes-map --since 24h > map.jsonl || true # not there before its first deploy
           cd plugin && npm ci --no-audit --no-fund
           npx tsx evals/health.ts ../homes.jsonl ../map.jsonl > ../health.md
           cd .. && bash .github/finding.sh "What the logs of the live server show" health.md
@@ -61,7 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
           [ "$(date +%u)" = 1 ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || exit 0
           bash db/static/newer.sh | tee newer.md
