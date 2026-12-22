@@ -4,6 +4,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const { outputFiles } = await build({
   entryPoints: ["web/widget.ts"], bundle: true, minify: true, format: "esm", target: "es2022", write: false,
+  // zod tries eval once as it loads, which the page's security policy reports as a violation. This tells it not to.
+  banner: { js: "globalThis.__zod_globalConfig = { jitless: true };" },
 });
 const script = outputFiles[0].text.replaceAll("</script", "<\\/script");
 const html = readFileSync("web/widget.html", "utf8")

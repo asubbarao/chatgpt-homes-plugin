@@ -54,7 +54,14 @@ export class HomesMap {
       streets.on("moveend", () => this.on.moved(this.bounds()));
       streets.on("dragstart", () => { this.touched = true; });
       let styled = false;
-      streets.on("style.load", () => { styled = true; });
+      streets.on("style.load", () => {
+        styled = true;
+        // The dark style's street and place names are too faint to read (about 2.4 to 1), so they are lightened.
+        if (this.theme === "dark") for (const layer of streets.getStyle().layers) if (layer.type === "symbol" && layer.layout?.["text-field"]) {
+          streets.setPaintProperty(layer.id, "text-color", "#c9c9c4");
+          streets.setPaintProperty(layer.id, "text-halo-color", "#1a1a1a");
+        }
+      });
       streets.on("error", () => { if (!styled) this.plain(); });
       this.interactive(false);
     } catch { this.plain(); }
@@ -89,9 +96,10 @@ export class HomesMap {
     this.place();
   }
   private frame() {
-    const { south, west, north, east } = this.view;
+    // Room for the buttons over the map: "Open map" below in the chat, the kinds of place above in full screen.
+    const { south, west, north, east } = this.view, still = this.element.classList.contains("still");
     this.streets?.resize();
-    if (this.element.clientHeight) this.streets?.fitBounds([west, south, east, north], { padding: { top: this.element.classList.contains("still") ? 32 : 84, bottom: 32, left: 36, right: 36 }, animate: false, maxZoom: 15 });
+    if (this.element.clientHeight) this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? 32 : 84, bottom: still ? 60 : 32, left: 36, right: 36 }, animate: false, maxZoom: 15 });
   }
   goTo(spot: Spot) { this.touched = true; if (this.streets) this.streets.jumpTo({ center: [spot.longitude, spot.latitude], zoom: Math.max(this.streets.getZoom(), 13.5) }); else this.zoomBy(1, spot); }
   zoom(by: 1 | -1) { this.touched = true; if (this.streets) this.streets.zoomTo(this.streets.getZoom() + by, { animate: false }); else this.zoomBy(by === 1 ? 0.6 : 1.7); }

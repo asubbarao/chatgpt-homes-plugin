@@ -274,10 +274,11 @@ function card(): Child[] {
       el("div", "head", el("h2", "", headline(main)), el("span", "s", main.done ? best + readOn(visible) : asking())),
       sitesLine(main), ...notes(main, unsaid),
       el("ol", "rows", ...visible.map((h) => cardRow(h, unsaid)), ...(main.done ? [] : bones(Math.max(0, Math.min(2, first() - visible.length))))),
-      list.length > 0 && el("div", "acts", keyed("map", button("pri", () => look(null), "Open map")),
+      list.length > 0 && (left > 0 || !hasMap()) && el("div", "acts", !hasMap() && openMap(),
         left > 0 && keyed("more", button("sec", () => { all = true; draw(); }, `Show ${left} more`)))),
   ];
 }
+const openMap = () => keyed("map", button("pri", () => look(null), "Open map"));
 const keyed = <T extends HTMLElement>(key: string, node: T) => { node.dataset.key = key; return node; };
 function mapBox(size: "small" | "large") {
   const tools = size === "large" && el("div", "layers", ...layerNames().map(([kind, text]) => {
@@ -286,7 +287,7 @@ function mapBox(size: "small" | "large") {
     return b;
   }));
   if (tools) label(tools, "Show on the map").setAttribute("role", "group");
-  return el("div", `mapbox ${size}`, map.element, tools, size === "large" && el("div", "zoom",
+  return el("div", `mapbox ${size}`, map.element, tools, size === "small" && get(main.ids).length > 0 && openMap(), size === "large" && el("div", "zoom",
     keyed("in", label(button("round", () => map.zoom(1), icon("plus", 20)), "Zoom in")), keyed("out", label(button("round", () => map.zoom(-1), icon("minus", 20)), "Zoom out"))));
 }
 const layerNames = () => [...new Set([...(input.nearby ?? []).map((n) => n.kind as string), ...Object.keys(LAYERS)])].slice(0, 6).map((kind) => [kind, LAYERS[kind] ?? words.KIND[kind] ?? kind] as const);
@@ -349,7 +350,7 @@ function compare(): Child[] {
   return [el("div", "pad", el("div", "scroll", el("table", "", el("thead", "", el("tr", "", corner, ...list.map(head))), el("tbody", "", ...rows.filter((r) => !same(r)).map(line)))),
     alike.length > 0 && el("h3", "", list.length === 2 ? "The same for both" : "The same for all"), alike.length > 0 && el("div", "alike", ...alike.map((r) => el("span", "check", r.cells[0]!.result && mark(r.cells[0]!.result), el("span", "", el("span", "s", `${r.label} `), r.cells[0]!.text)))),
     trouble && el("p", "warn", icon("warn"), el("span", "", trouble)),
-    list.some((h) => h.latitude !== null) && el("div", "acts", keyed("map", button("pri", () => look(null), "Open map"))))];
+    list.some((h) => h.latitude !== null) && el("div", "acts", openMap()))];
 }
 
 // What they asked for, while ChatGPT is still writing it down.
