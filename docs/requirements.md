@@ -16,7 +16,7 @@ IDs such as B5 are items of [the plan](plan.md). When something changes, change 
 | 6 | Real time, nothing nationwide stored for listings | Done | `plugin/src/plan.ts`, `fetch.ts` |
 | 7 | alok runs nothing | Standing rule | |
 | 8 | quackapi, with "the simple fundamental" routes on it | Missing: only the first prototype used it, and it was dropped without asking alok. Being put back as the data server the plugin reads through | [stack.md](stack.md) |
-| 9 | Sitemap, webbed and netquack for reading pages | Partial: sitemap and webbed only read OpenAI's documentation (`db/crawl/`), not listings; netquack is not used | [stack.md](stack.md) |
+| 9 | Sitemap, webbed and netquack for reading pages | webbed reads Apartment List, FSBO.com, Coldwell Banker and Xome; sitemap and netquack were tried on 1,500 saved pages and found no job in the product | [stack.md](stack.md) |
 
 ## Data
 
