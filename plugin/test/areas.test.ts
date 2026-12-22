@@ -51,3 +51,23 @@ test("nothing on the map is said so, and what everyone shares is said once", asy
   expect(same).toContain("mild_winters");
   expect(words.shared(found.slice(0, 1), words.nice)).toEqual([]);
 });
+
+test("the map in the view is given the places inside its edges, nearest its middle first, and none when it shows a whole state", async () => {
+  const box = { south: 30.24, west: -97.78, north: 30.3, east: -97.7 };
+  const inside = async (args: object) => {
+    const answer = await client.callTool({ name: "map_places", arguments: { box, ...args } });
+    expect(answer.isError, JSON.stringify(answer.content)).toBeFalsy();
+    return (answer._meta as { places: { kind: string; name: string | null; latitude: number; longitude: number }[] }).places;
+  };
+  const found = await inside({ kinds: ["school", "park"] });
+  expect(new Set(found.map((p) => p.kind))).toEqual(new Set(["school", "park"]));
+  for (const kind of ["school", "park"]) expect(found.filter((p) => p.kind === kind).length).toBeLessThanOrEqual(30);
+  for (const p of found) expect(p.latitude > box.south && p.latitude < box.north && p.longitude > box.west && p.longitude < box.east, JSON.stringify(p)).toBe(true);
+  // asked for a high school, only high schools; by name, only that one; one that is not there, none
+  const high = await inside({ kinds: ["school"], nearby: [{ kind: "school", detail: "high", min_students: 1000 }] });
+  expect(high.length).toBeGreaterThan(0);
+  expect(high.length).toBeLessThan(found.filter((p) => p.kind === "school").length);
+  expect((await inside({ kinds: ["school"], nearby: [{ kind: "school", name: high[0]!.name!.toLowerCase() }] })).map((p) => p.name)).toContain(high[0]!.name);
+  expect(await inside({ kinds: ["school"], nearby: [{ kind: "school", name: "no such school" }] })).toEqual([]);
+  expect(await inside({ box: { south: 26, west: -106, north: 36, east: -94 }, kinds: ["school"] })).toEqual([]);
+});
