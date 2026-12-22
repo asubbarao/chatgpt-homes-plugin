@@ -35,7 +35,7 @@ beforeAll(async () => {
     'Testville' AS city, 'TX' AS state, 'rent_monthly' AS price_kind, now() AS fetched_at
     FROM (VALUES ${ROWS}) t(${COLUMNS})`);
   // One school, 0.4 miles south of a:1, in the next tile down.
-  await homes.query(`CREATE OR REPLACE VIEW static_points AS SELECT 'TX' AS state, tile_x(-97) AS x, tile_y(29.9942) AS y, 'school' AS kind, 'Test School' AS name,
+  await homes.query(`CREATE OR REPLACE VIEW static_points AS SELECT 'TX' AS state, tile_x(-97) AS x, tile_y(29.9942) AS y, 'school' AS kind, NULL::INTEGER AS students, 'Test School' AS name,
     NULL::VARCHAR AS detail, 29.9942 AS latitude, -97 AS longitude, false AS outline, '00001' AS zip_code, 'test' AS source`);
   const [near, far] = InMemoryTransport.createLinkedPair();
   await createServer(homes).connect(far);
@@ -48,6 +48,9 @@ const call = (name: string, args: Record<string, unknown>) => client.callTool({ 
 const search = async (args: Record<string, unknown>) =>
   (await call("search_homes", { city: "testville", state: "tx", looking_to: "rent", ...args })).structuredContent as SearchResult;
 const ids = (r: SearchResult) => r.homes.map((h) => h.home_id);
+
+// The facts the map holds about a ZIP code, none of them known, for a made-up ZIP code.
+const ZIP_FACTS = `, NULL::VARCHAR AS school_district, NULL::INTEGER AS people, {'home_value': NULL::DOUBLE, 'rent': NULL::DOUBLE, 'property_tax': NULL::DOUBLE, 'commute_minutes': NULL::DOUBLE, 'year_built': NULL::DOUBLE} AS living, {'violent': NULL::DOUBLE, 'property': NULL::DOUBLE} AS crime, {'in_flood_zone': NULL::DOUBLE, 'flood': NULL::DOUBLE, 'wildfire': NULL::DOUBLE, 'hurricane': NULL::DOUBLE, 'tornado': NULL::DOUBLE, 'earthquake': NULL::DOUBLE} AS risk, {'winter_low': NULL::DOUBLE, 'summer_high': NULL::DOUBLE, 'snow_inches': NULL::DOUBLE, 'rain_inches': NULL::DOUBLE} AS climate, {'walkability': NULL::DOUBLE} AS getting_around`;
 
 test("a home that fails a must-have is left out; one with no data stays, last, as not_known", async () => {
   const found = await search({ must_have: { min_bedrooms: 2, max_price_usd: 2400 } });
@@ -274,7 +277,7 @@ test("a price of $1 is no price", async () => {
 test("a home just over the distance is not counted as within it", async () => {
   // Homes that are neighbours share one lookup, but each is measured from where it is: the school is at 29.9942.
   const load = new Homes(await database());
-  await load.query("CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(29.9942) AS y, 'school' AS kind, 'Test School' AS name, NULL::VARCHAR AS detail, 29.9942 AS latitude, -97.0 AS longitude");
+  await load.query("CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(29.9942) AS y, 'school' AS kind, NULL::INTEGER AS students, 'Test School' AS name, NULL::VARCHAR AS detail, 29.9942 AS latitude, -97.0 AS longitude");
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, home_id, 's' AS source, 'https://s' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level,
     address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, latitude, -97.0 AS longitude FROM (VALUES ('s:1', '1 Test St', 30.0014), ('s:2', '2 Test St', 30.0006)) t(home_id, address, latitude)`);
   const found = await load.byIds(["s:1", "s:2"], { nearby: [{ kind: "school", max_miles: 0.45 }] });
@@ -398,8 +401,8 @@ test("homes a site adds from nearby are kept, but not as homes of the ZIP code a
 test("a wide ZIP code answers for a place its middle is far from, a small one does not", async () => {
   const map = new Homes(await database());
   await map.query(`CREATE OR REPLACE VIEW static_zips AS SELECT zip_code, 'TX' AS state, 'Testville' AS post_city, 'Testville' AS place, 'Test' AS county, land AS land_sq_miles, 30.0 AS latitude, -97.0 AS longitude,
-    {'total': 500, 'for_rent': 0, 'for_sale': 0} AS homes FROM (VALUES ('00001', 60.0), ('00002', 1.0)) t(zip_code, land)`);
-  await map.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97.0) AS x, tile_y(30.055) AS y, 'school' AS kind, 'Edge School' AS name, NULL::VARCHAR AS detail, 30.055 AS latitude, -97.0 AS longitude, false AS outline, '00009' AS zip_code`);
+    {'total': 500, 'for_rent': 0, 'for_sale': 0} AS homes${ZIP_FACTS} FROM (VALUES ('00001', 60.0), ('00002', 1.0)) t(zip_code, land)`);
+  await map.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97.0) AS x, tile_y(30.055) AS y, 'school' AS kind, NULL::INTEGER AS students, 'Edge School' AS name, NULL::VARCHAR AS detail, 30.055 AS latitude, -97.0 AS longitude, false AS outline, '00009' AS zip_code`);
   expect((await map.findAreas({ state: "TX" }, [{ kind: "school" }], 5)).areas.map((a) => a.zip_code)).toEqual(["00001"]); // 3.8 miles off, with land 4.4 miles around
 });
 
@@ -424,8 +427,8 @@ test("a question about places is answered from the map alone, as ZIP codes and w
 
 test("a park is counted once however long its edge, and a ZIP code without homes is not offered", async () => {
   const instance = await database(), map = new Homes(instance);
-  await map.query("CREATE OR REPLACE VIEW static_zips AS SELECT zip_code, 'TX' AS state, 'Testville' AS post_city, 'Testville' AS place, 'Test' AS county, 0.0 AS land_sq_miles, 30.0 AS latitude, -97.0 AS longitude, {'total': n, 'for_rent': 0, 'for_sale': 0} AS homes FROM (VALUES ('00001', 500), ('00002', 0)) t(zip_code, n)");
-  await map.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97.0) AS x, tile_y(latitude) AS y, 'park' AS kind, name, NULL::VARCHAR AS detail, latitude, -97.0 AS longitude, outline, '00009' AS zip_code
+  await map.query(`CREATE OR REPLACE VIEW static_zips AS SELECT zip_code, 'TX' AS state, 'Testville' AS post_city, 'Testville' AS place, 'Test' AS county, 0.0 AS land_sq_miles, 30.0 AS latitude, -97.0 AS longitude, {'total': n, 'for_rent': 0, 'for_sale': 0} AS homes${ZIP_FACTS} FROM (VALUES ('00001', 500), ('00002', 0)) t(zip_code, n)`);
+  await map.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97.0) AS x, tile_y(latitude) AS y, 'park' AS kind, NULL::INTEGER AS students, name, NULL::VARCHAR AS detail, latitude, -97.0 AS longitude, outline, '00009' AS zip_code
     FROM (VALUES ('Big Park', 30.001, false), ('Big Park', 30.002, true), ('Big Park', 30.003, true), ('Far Park', 30.004, true), ('Far Park', 30.005, true), (NULL, 30.006, false)) t(name, latitude, outline)`);
   const { areas, zip_codes_looked_at } = await map.findAreas({ state: "TX" }, [{ kind: "park" }], 5);
   expect(zip_codes_looked_at).toBe(1);
@@ -435,7 +438,7 @@ test("a park is counted once however long its edge, and a ZIP code without homes
 
 test("near a high school means a high school: the nearest school of another sort does not count", async () => {
   const load = new Homes(await database());
-  await load.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(latitude) AS y, 'school' AS kind, name, detail, latitude, -97.0 AS longitude
+  await load.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(latitude) AS y, 'school' AS kind, NULL::INTEGER AS students, name, detail, latitude, -97.0 AS longitude
     FROM (VALUES ('Small School', 'public, elementary, grades KG-5', 30.001), ('Big School', 'public, high, grades 9-12', 30.02)) t(name, detail, latitude)`);
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:1' AS home_id, 's' AS source, 'https://s' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level,
     '1 Test St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 30.0 AS latitude, -97.0 AS longitude`);
@@ -446,7 +449,7 @@ test("near a high school means a high school: the nearest school of another sort
 
 test("homes without a price come closest first to the places asked for", async () => {
   const load = new Homes(await database());
-  await load.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(30) AS y, 'school' AS kind, 'Test School' AS name, NULL::VARCHAR AS detail, 30.0 AS latitude, -97.0 AS longitude`);
+  await load.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(30) AS y, 'school' AS kind, NULL::INTEGER AS students, 'Test School' AS name, NULL::VARCHAR AS detail, 30.0 AS latitude, -97.0 AS longitude`);
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:' || n AS home_id, 's' AS source, 'https://s' || n AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level,
     n || ' Test St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 30.0 + away AS latitude, -97.0 AS longitude FROM (VALUES (1, 0.012), (2, 0.004), (3, 0.008)) t(n, away)`);
   const found = await load.search({ zip_code: "00001", city: "Testville", state: "TX", looking_to: "rent" }, { nearby: [{ kind: "school", max_miles: 1 }] }, 10);
