@@ -12,7 +12,7 @@ export async function walks(places: Places | undefined, homes: Home[]): Promise<
   const placed = homes.filter((h) => h.latitude !== null && h.longitude !== null).slice(0, 12), found: Record<string, Step[]> = {};
   if (!places || !placed.length) return found;
   try {
-    const { rows } = await places.ask(`WITH h AS (FROM (VALUES ${placed.map((h, i) => `(${i}, ${Number(h.latitude)}::DOUBLE, ${Number(h.longitude)}::DOUBLE)`).join(", ")}) t(i, la, lo)),
+    const { rows } = await places.ours(`WITH h AS (FROM (VALUES ${placed.map((h, i) => `(${i}, ${Number(h.latitude)}::DOUBLE, ${Number(h.longitude)}::DOUBLE)`).join(", ")}) t(i, la, lo)),
       near AS (SELECT i, kind, name, static_miles(p.latitude, p.longitude, la, lo) AS miles FROM h JOIN places p
         ON p.latitude BETWEEN la - 1 / ${DEGREE} AND la + 1 / ${DEGREE} AND p.longitude BETWEEN lo - 1 / (${DEGREE} * cos(radians(la))) AND lo + 1 / (${DEGREE} * cos(radians(la)))
         WHERE kind IN (${KINDS.map((kind) => `'${kind}'`).join(", ")}) AND (kind IN ('park', 'playground') OR name IS NOT NULL) AND NOT regexp_matches(coalesce(name, ''), '\\.(com|net|org)$', 'i'))
