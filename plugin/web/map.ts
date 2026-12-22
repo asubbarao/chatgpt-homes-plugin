@@ -28,6 +28,7 @@ export class HomesMap {
   readonly element = el("div", "map");
   private readonly ground = el("div", "ground");
   private readonly marks = el("div", "marks");
+  private readonly way = document.createElementNS(SVG, "line"); // from the open home to the place to be near
   private readonly shapes = document.createElementNS(SVG, "svg");
   private areas: Ground[] = [];
   private readonly note = el("p", "mapnote soft");
@@ -45,7 +46,11 @@ export class HomesMap {
     label(this.element, "Map of the homes").setAttribute("role", "group");
     this.shapes.setAttribute("class", "shapes");
     this.shapes.setAttribute("aria-hidden", "true");
-    this.element.append(this.ground, this.shapes, this.marks, this.note);
+    const over = document.createElementNS(SVG, "svg");
+    over.setAttribute("class", "way");
+    over.setAttribute("aria-hidden", "true");
+    over.append(this.way);
+    this.element.append(this.ground, this.shapes, over, this.marks, this.note);
     this.note.hidden = true;
     new ResizeObserver(() => { if (this.touched) this.streets?.resize(); else this.frame(); this.place(); }).observe(this.element);
     // Links in the map's credits leave through ChatGPT like every other link.
@@ -187,6 +192,12 @@ export class HomesMap {
       const { x, y } = at(p), circle = this.shapes.children[i]!.children[j]!;
       for (const [name, value] of [["cx", x], ["cy", y], ["r", Math.max(3, y - at({ ...p, latitude: p.latitude + p.miles / DEGREE }).y)]] as const) circle.setAttribute(name, value.toFixed(1));
     }));
+    const home = this.spot && this.pins.find((p) => p.id === this.chosen);
+    this.way.style.display = home ? "" : "none";
+    if (home) {
+      const from = at(home), to = at(this.spot!);
+      for (const [name, value] of [["x1", from.x], ["y1", from.y], ["x2", to.x], ["y2", to.y]] as const) this.way.setAttribute(name, value.toFixed(1));
+    }
     // Homes always show. A place's name shows only where it covers nothing: the homes come first, then the places in turn.
     const taken: [number, number, number, number][] = [], free = (l: number, t: number, r: number, b: number, inside = true) => (!inside || (l > 0 && r < w)) && taken.every(([l2, t2, r2, b2]) => r < l2 || l > r2 || b < t2 || t > b2);
     for (const [key, { node, at: spot }] of [...this.drawn].reverse()) {

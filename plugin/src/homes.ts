@@ -147,7 +147,7 @@ export const home = z.object({
 });
 export type Home = z.infer<typeof home>;
 
-type Criterion = { ask: string; must_have: boolean; sql: string; values: DuckDBValue[]; nearby?: number };
+type Criterion = { ask: string; must_have: boolean; sql: string; values: DuckDBValue[]; nearby?: number; trip?: Trip };
 
 const money = (n: number) => `$${n.toLocaleString("en-US")}`;
 
@@ -230,15 +230,17 @@ export function filtersFor(where: Where, { must_have: must }: Wants): Filters {
 const MILES = "miles_between(latitude, longitude, ?::DOUBLE, ?::DOUBLE)";
 // Miles in an hour door to door, and how much longer a street is than a straight line: minutes become a straight-line distance.
 const PACE = { foot: 3, bike: 10, car: 28 }, DETOUR = 1.3;
-type Spot = { label: string; latitude: number; longitude: number; max_miles: number; ask: string };
+type Trip = { label: string; by: keyof typeof PACE; most: number };
+type Spot = { label: string; latitude: number; longitude: number; max_miles: number; ask: string; trip?: Trip };
+const BY = { foot: "on foot", bike: "by bike", car: "by car" };
 // The place to be near, once it is known where it is (Homes.settle): undefined when nothing was asked.
 function spot({ near }: Wants): Spot | undefined {
   if (!near) return undefined;
   if (near.latitude === undefined || near.longitude === undefined) throw new NoPlace(`Nobody has looked up where ${near.address} is.`);
   const label = near.label ?? near.address ?? "that place", by = near.by ?? "car";
   const max_miles = near.max_miles ?? Math.round(near.max_minutes! / 60 * PACE[by] / DETOUR * 10) / 10;
-  const ask = near.max_miles !== undefined ? `within ${max_miles} mi of ${label}` : `about ${near.max_minutes} min by ${by} from ${label} (${max_miles} mi in a straight line)`;
-  return { label, latitude: near.latitude, longitude: near.longitude, max_miles, ask };
+  const ask = near.max_miles !== undefined ? `within ${max_miles} mi of ${label}` : `about ${near.max_minutes} min ${BY[by]} from ${label} (${max_miles} mi in a straight line)`;
+  return { label, latitude: near.latitude, longitude: near.longitude, max_miles, ask, ...(near.max_minutes !== undefined && near.max_miles === undefined ? { trip: { label, by, most: near.max_minutes } } : {}) };
 }
 
 // "public high school", and the asks as db/3_homes.sql numbers them.
@@ -252,7 +254,7 @@ function criteriaFor(asked: Wants): Criterion[] {
     ...requirementCriteria(asked.must_have, true),
     ...(near ? [{
       ask: near.ask, must_have: true,
-      sql: `${MILES} <= ?`, values: [near.latitude, near.longitude, near.max_miles],
+      sql: `${MILES} <= ?`, values: [near.latitude, near.longitude, near.max_miles], trip: near.trip,
     }] : []),
     ...(asked.nearby ?? []).map((place, i) => ({
       ask: `${called(place)} within ${place.max_miles} mi`, must_have: true, nearby: i + 1,
@@ -305,7 +307,11 @@ function checkedHomes(criteria: Criterion[], asked: Wants, from: string, fromVal
 const passes = (criteria: Criterion[], skip?: number) =>
   criteria.flatMap((c, i) => (c.must_have && i !== skip ? [`checks[${i + 1}] IS DISTINCT FROM false`] : [])).join(" AND ") || "true";
 
-function detail(criterion: Criterion, row: Record<string, any>): string | null {
+function detail(criterion: Criterion, row: Record<string, any>, met: boolean): string | null {
+  if (criterion.trip && row.miles_away !== null) {
+    const { label, by, most } = criterion.trip, minutes = Math.max(1, Math.round(row.miles_away * DETOUR / PACE[by] * 60));
+    return `About ${met ? Math.min(minutes, most) : Math.max(minutes, most + 1)} min ${BY[by]} to ${label}`; // at the edge, rounding must not contradict the mark
+  }
   const nearest = criterion.nearby && row.nearby.find((n: { ask: number }) => n.ask === criterion.nearby);
   return nearest ? `${nearest.name ?? "unnamed"}, ${nearest.miles} mi` : null;
 }
@@ -444,7 +450,7 @@ export class Homes {
       criteria: criteria.map((c, i) => ({
         ask: c.ask, must_have: c.must_have,
         result: row.checks[i] === null ? "not_known" : row.checks[i] ? "met" : "missed",
-        detail: detail(c, row),
+        detail: detail(c, row, row.checks[i] === true),
       })),
     });
   }

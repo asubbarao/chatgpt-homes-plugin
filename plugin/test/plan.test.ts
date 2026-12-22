@@ -279,6 +279,9 @@ built("B6 minutes become a distance at an ordinary pace, and the answer says tha
   const found = await load.search({ city: "Austin", state: "TX", looking_to: "rent" }, { near: { label: "work", latitude: 30.2672, longitude: -97.7431, max_minutes: 25, by: "bike" } }, 12);
   expect(found.homes.map((h) => h.home_id)).toEqual(["rentable:close"]);
   expect(found.homes[0]!.criteria[0]!.ask).toBe("about 25 min by bike from work (3.2 mi in a straight line)");
+  expect(found.homes[0]!.criteria[0]!.detail).toBe("About 16 min by bike to work");
+  const [far] = await load.byIds(["rentable:far"], { near: { label: "work", latitude: 30.2672, longitude: -97.7431, max_minutes: 25, by: "bike" } });
+  expect(far!.criteria[0]).toMatchObject({ result: "missed", detail: "About 39 min by bike to work" });
 });
 
 built("B3 either feature is enough, and a home that names neither is not known", async () => {

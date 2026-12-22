@@ -80,6 +80,15 @@ test("a place given only as an address is drawn on the map, and homes sort by it
   await expect(chat.rows().first()).toContainText("Red River Lofts");
 });
 
+test("each home says how long the way to work is, and the open one is joined to it on the map", async ({ chat }) => {
+  await chat.open("scene=list&full=1&minutes");
+  await chat.landed();
+  await expect(chat.rows().first()).toContainText(/About \d+ min by bike to work/);
+  await expect(chat.view.locator(".way line")).toBeHidden();
+  await chat.rows().first().getByRole("button").first().click();
+  await expect(chat.view.locator(".way line")).toBeVisible();
+});
+
 test("anything asked can be given up with a tap, and put back", async ({ chat }) => {
   await chat.open("scene=list");
   await chat.landed();

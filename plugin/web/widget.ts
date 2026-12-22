@@ -565,7 +565,7 @@ function detail(h: Home): Child[] {
     near.length > 0 && el("h3", "", steps.length ? "Further out" : "What’s nearby"),
     el("ul", "facts", ...near.sort((a, b) => rank(a.kind) - rank(b.kind)).slice(0, 8).map((n) => el("li", "", icon(iconOf(n.kind)), el("span", "grow", n.name ?? words.KIND[n.kind] ?? n.kind, n.name && el("span", "s how", words.KIND[n.kind] ?? n.kind)), el("span", "", words.miles(n.miles))))),
     h.features.length > 0 && el("h3", "", "Also mentioned"), h.features.length > 0 && el("p", "s", h.features.slice(0, 16).join(", ")),
-    el("p", "s foot", `Distances are straight lines. ${h.listed_on.length ? `Listing read ${words.day(h.as_of)} on ${words.list(words.sites(h))}.` : `From public home records, read ${words.day(h.as_of)}.`} Home records: RealEstateDataset.com, CC BY-NC 4.0. Nearby places: © OpenStreetMap contributors, Overture Maps Foundation and US public data.`))];
+    el("p", "s foot", `Distances are straight lines, and travel times are estimates from them. ${h.listed_on.length ? `Listing read ${words.day(h.as_of)} on ${words.list(words.sites(h))}.` : `From public home records, read ${words.day(h.as_of)}.`} Home records: RealEstateDataset.com, CC BY-NC 4.0. Nearby places: © OpenStreetMap contributors, Overture Maps Foundation and US public data.`))];
 }
 
 function compareBeside(c: NonNullable<typeof comparison>): Child[] {
@@ -579,7 +579,7 @@ function compareBeside(c: NonNullable<typeof comparison>): Child[] {
 function compare(list: Home[]): Child[] {
   const text = (v: string | null) => v ?? "Not known";
   type Best = [string, (number | null)[]]; // what the lowest of these is called
-  const miles = (said: string) => { const found = /([\d.]+)\u00a0mi$/.exec(said); return found ? Number(found[1]) : null; };
+  const miles = (said: string) => { const found = /([\d.]+)\u00a0mi$/.exec(said) ?? /^About (\d+) min /.exec(said); return found ? Number(found[1]) : null; };
   // Only like with like: a building's range, a doubtful rent or a sale price beside a rent has no lowest.
   const plain = list.every((h) => h.price_usd !== null && !h.price_note && (h.price_max_usd ?? h.price_usd) === h.price_usd && h.price_kind === list[0]!.price_kind);
   type Row = { best?: Best; label: string; cells: { text: string; result?: words.Check["result"] }[] };
