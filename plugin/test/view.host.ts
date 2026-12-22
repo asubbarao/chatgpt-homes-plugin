@@ -1,8 +1,7 @@
 // Does what ChatGPT does around the view: calls the tool, frames the page with the page's own content rules, and passes messages.
 import { AppBridge, PostMessageTransport, type McpUiHostContext } from "@modelcontextprotocol/ext-apps/app-bridge";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 
 const query = new URLSearchParams(location.search), scene = query.get("scene") ?? "list", theme = query.get("theme") === "dark" ? "dark" : "light", seen: Record<string, unknown[]> = { messages: [], context: [], links: [] };
 Object.assign(window, { seen });
@@ -24,7 +23,11 @@ frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
 document.getElementById("chat")!.append(frame);
 
 const hostContext: McpUiHostContext = { theme, displayMode: "inline", availableDisplayModes: query.get("only") ? ["inline"] : ["inline", "fullscreen"] };
-const bridge = new AppBridge(client, { name: "stand-in", version: "0" }, { openLinks: {}, serverTools: {}, updateModelContext: { text: {} }, message: { text: {} } }, { hostContext });
+const keeps = query.has("keep"), full = query.has("full"); // ?keep: remembers what the view saves, as an app that offers it does. ?full: starts in full screen
+if (keeps) hostContext.viewState = JSON.parse(sessionStorage.getItem("kept") ?? "null");
+if (full) { hostContext.displayMode = "fullscreen"; document.body.classList.add("full"); hostContext["openai/occludingRects"] = [{ x: innerWidth / 2 - 320, y: innerHeight - 90, width: 640, height: 74 }]; }
+const bridge = new AppBridge(client, { name: "stand-in", version: "0" }, { openLinks: {}, serverTools: {}, updateModelContext: { text: {} }, message: { text: {} }, ...(keeps ? { viewState: { maxBytes: 16_000 } } : {}) }, { hostContext });
+if (keeps) bridge.onsetviewstate = async ({ state }) => { sessionStorage.setItem("kept", JSON.stringify(state)); return {}; };
 bridge.onsizechange = ({ height }) => { if (height) frame.style.height = `${height}px`; };
 bridge.onrequestdisplaymode = async ({ mode }) => {
   const now = mode === "fullscreen" && !query.get("only") ? "fullscreen" as const : "inline" as const;

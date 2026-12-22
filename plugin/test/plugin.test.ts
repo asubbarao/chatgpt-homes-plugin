@@ -2,14 +2,14 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { z } from "zod";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Homes, type Home, type SearchResult, type Wants, wantsShape, without } from "../src/homes.js";
 import { boxOf } from "../src/places.js";
 import { refusedUntil, zip } from "../src/fetch.js";
 import { withConnection } from "../src/runner.js";
 import * as words from "../src/words.js";
 import { createServer } from "../src/server.js";
+import { covered, kept } from "../web/host.js";
 import { similar } from "../web/like.js";
 import { database } from "./database.js";
 
@@ -187,6 +187,20 @@ test("every tool declares all three hints, and only show and compare draw the wi
   expect(uri).toMatch(/^ui:\/\/homes\/[0-9a-f]{12}\.html$/);
   const { contents: [old] } = await client.readResource({ uri: "ui://homes/v2.html" });
   expect(old).toEqual({ ...contents[0], uri: "ui://homes/v2.html" });
+});
+
+test("room is left for the chat app's message box, as big as it says or as big as usual", () => {
+  expect(covered(undefined, 800)).toBe(140);
+  expect(covered([], 800)).toBe(20);
+  expect(covered([{ x: 80, y: 710, width: 640, height: 74 }, { x: 0, y: 0, width: 800, height: 60 }], 800)).toBe(110); // a bar at the top does not count
+  expect(covered([null, { y: "700", height: 1 }, { y: 900, height: 10 }], 800)).toBe(20);
+});
+
+test("what a chat app kept is used only as far as it makes sense", () => {
+  const state = { v: 1, numbers: ["a", "b"], picked: ["b"], layers: ["park"], all: true, open: "a", gaveUp: ["up to $1,500"], asked: { search: { state: "TX" } } };
+  expect(kept(state)).toEqual(state);
+  for (const other of [null, undefined, "x", {}, { ...state, v: 2 }]) expect(kept(other)).toBeNull();
+  expect(kept({ v: 1, numbers: "a", picked: [1, "b"], open: 5, gaveUp: ["x"] })).toEqual({ v: 1, numbers: [], picked: ["b"], layers: [], all: false, open: null, gaveUp: [], asked: null });
 });
 
 test("more like this only asks for what a search can be asked", () => {
@@ -519,4 +533,15 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
 test("a phone number or an email after a line break is taken out, and the facts stay readable", async () => {
   const [row] = await homes.query<{ facts: string }>(`SELECT without_contacts('{"description":"Call\\n512-555-0188 or\\nsam@example.com today","beds":2}'::JSON)::VARCHAR AS facts`);
   expect(JSON.parse(row!.facts)).toEqual({ description: "Call\n or\n today", beds: 2 });
+});
+
+test("a home is measured to a school of the size asked for, not to the nearest school of any size", async () => {
+  const load = new Homes(await database());
+  await load.query(`CREATE OR REPLACE VIEW static_points AS SELECT tile_x(-97) AS x, tile_y(latitude) AS y, 'school' AS kind, name, 'public, high' AS detail, latitude, -97.0 AS longitude, students
+    FROM (VALUES ('Small High', 30.001, 200), ('Big High', 30.01, 1100)) t(name, latitude, students)`);
+  await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:1' AS home_id, 's' AS source, 'https://s' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level,
+    '1 Size St' AS address, 'Sizeville' AS city, 'TX' AS state, '00004' AS zip_code, 30.0 AS latitude, -97.0 AS longitude, 1500 AS price_usd, 'rent_monthly' AS price_kind`);
+  const ask = (school: object) => load.search({ city: "Sizeville", state: "TX", looking_to: "rent" }, { nearby: [{ kind: "school", max_miles: 2, ...school }] }, 5).then((found) => found.homes[0]!.criteria[0]);
+  expect(await ask({})).toMatchObject({ result: "met", detail: "Small High, 0.07 mi" });
+  expect(await ask({ min_students: 800, max_students: 1200 })).toMatchObject({ ask: expect.stringContaining("800 to 1200 students"), result: "met", detail: "Big High, 0.69 mi" });
 });

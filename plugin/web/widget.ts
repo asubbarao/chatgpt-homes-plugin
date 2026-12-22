@@ -3,6 +3,7 @@ import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables, type 
 import type { Coverage, Home, SearchResult, Update, Wants } from "../src/homes.js";
 import type { Box, MapPlace } from "../src/places.js";
 import * as words from "../src/words.js";
+import { covered, kept, type Kept } from "./host.js";
 import { similar, type Search } from "./like.js";
 import { button, el, hidden, icon, iconOf, label, type Child } from "./dom.js";
 import { around, HomesMap } from "./map.js";
@@ -57,6 +58,7 @@ function join(to: Listing, order: string[]) {
     if (!numbers.has(id)) numbers.set(id, Math.max(0, ...numbers.values()) + 1);
     if (!to.ids.includes(id)) to.ids.push(id);
   }
+  if (before && to === main) to.ids.sort((a, b) => numbers.get(a)! - numbers.get(b)!); // a list drawn again lands in another order
 }
 // Another site lists the same place better: that listing takes over the row, the number and whatever the person had chosen.
 function swap(to: Listing, replaced: Record<string, string>) {
@@ -92,6 +94,7 @@ async function fillIn(to: Listing, search: Search, wants: Asked) {
       hold(to, data.homes, extra.versions);
       swap(to, data.replaced);
       join(to, data.order);
+      openAgain();
       progress(to, data, data.done);
       draw();
     } catch {
@@ -149,9 +152,13 @@ async function compareTicked() {
 // Nothing fits: search again without one ask, here, for the reason compareTicked gives.
 async function giveUp(drop: Drop) {
   if (!drop.wants || !input.search) return void say(`Search again without “${drop.ask}”`);
-  const { marker: _, ...search } = input.search, wants = drop.wants, mine = listing({ done: false });
-  input = { search, ...wants };
+  const { marker: _, ...search } = input.search;
   gaveUp.push(drop.ask);
+  await searchAgain(search, drop.wants);
+}
+async function searchAgain(search: Search, wants: Asked) {
+  const mine = listing({ done: false });
+  input = { search, ...wants };
   main = mine; drops = []; trouble = "";
   draw();
   live.textContent = headline(mine);
@@ -166,6 +173,33 @@ async function giveUp(drop: Drop) {
     if (data.still_loading.length) await fillIn(mine, { ...search, marker: data.marker }, wants);
     else { live.textContent = headline(mine); void tell(); }
   } catch { if (main === mine) { Object.assign(mine, { done: true, broken: true }); draw(); } }
+}
+
+// Kept with the chat app after each change, where it offers that, so that a reloaded view is the one the person left.
+let saved = "", saving: ReturnType<typeof setTimeout> | undefined, before: Kept | null = null, reopen: string | null = null;
+function keep() {
+  const can = app.getHostCapabilities()?.viewState;
+  if (!can || can.readOnly || shown !== "list") return;
+  const { home_ids: _, ...now } = input;
+  const state: Kept = { v: 1, numbers: [...numbers].sort((a, b) => a[1] - b[1]).map(([id]) => id), picked: [...picked], layers: [...layers], all, open: reopen ?? (open && !like ? chosen : null), gaveUp, asked: gaveUp.length ? now : null };
+  const text = JSON.stringify(state);
+  if (text === saved || text.length * 3 > can.maxBytes) return;
+  saved = text;
+  clearTimeout(saving);
+  saving = setTimeout(() => void app.setViewState(state).catch(() => { saved = ""; }), 400);
+}
+function restore(from: Kept) {
+  before = from;
+  from.numbers.forEach((id, i) => numbers.set(id, i + 1)); // “the second one” goes on meaning the same home
+  from.picked.forEach((id) => picked.add(id));
+  layers.clear(); from.layers.forEach((kind) => layers.add(kind));
+  all = from.all; gaveUp = from.gaveUp; reopen = hostFull ? from.open : null;
+}
+// The home that was open is opened again once it has landed, unless the person has gone somewhere else since.
+function openAgain() {
+  if (!reopen || !home(reopen)) return;
+  if (hostFull && !open && !like && !comparison) { chosen = reopen; open = true; void lookCloser(reopen); }
+  reopen = null;
 }
 
 // Homes like one of them: same kind and size, about the same price, close by. The new ones take the next numbers.
@@ -468,6 +502,7 @@ function draw() {
     wentTo = open ? chosen : null;
     void loadPlaces();
   }
+  keep();
 }
 let listScroll = 0, wentTo: string | null = null;
 
@@ -480,6 +515,7 @@ function follow(change: McpUiHostContext | undefined) {
   map.setTheme(theme);
   if (change?.styles?.variables) applyHostStyleVariables(change.styles.variables);
   if (change?.styles?.css?.fonts) applyHostFonts(change.styles.css.fonts);
+  document.documentElement.style.setProperty("--covered", `${covered(host["openai/occludingRects"], innerHeight)}px`);
   for (const [side, px] of Object.entries(host.safeAreaInsets ?? {})) document.documentElement.style.setProperty(`--safe-${side}`, `${px}px`);
   if (change?.displayMode === "inline" && hostFull) { hostFull = false; close(); }
   if (change?.displayMode === "fullscreen" && !hostFull) { hostFull = full = true; draw(); } // ChatGPT's own expand button
@@ -502,18 +538,22 @@ app.ontoolresult = async (result) => {
   for (const h of found ?? []) detailed.set(h.home_id, h.nearby);
   main = listing({ done: said.view === "compare" || !input.search });
   hold(main, found ?? [], extra.versions);
+  const left = said.view === "list" ? kept(app.getHostContext()?.viewState) : null;
+  if (left) restore(left);
   join(main, ids);
+  openAgain();
   box = extra.box ?? null; drops = extra.if_you_drop ?? []; shown = said.view;
   draw();
   map.start(host.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   fitted = ""; draw();
   live.textContent = headline(main);
+  if (left?.asked) { const { search, ...wants } = left.asked as Input; if (search) return void searchAgain(search, wants); }
   if (input.search && said.view === "list") void fillIn(main, input.search, asked());
 };
 app.onteardown = () => { alive = false; return {}; };
 app.onhostcontextchanged = follow;
 let wasNarrow = narrow();
-addEventListener("resize", () => { if (narrow() !== wasNarrow) { wasNarrow = narrow(); draw(); } });
+addEventListener("resize", () => { document.documentElement.style.setProperty("--covered", `${covered(host["openai/occludingRects"], innerHeight)}px`); if (narrow() !== wasNarrow) { wasNarrow = narrow(); draw(); } });
 draw();
 await app.connect();
 follow(app.getHostContext());
