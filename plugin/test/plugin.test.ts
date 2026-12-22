@@ -578,6 +578,10 @@ test("a rent that looks like one bedroom's is kept, says so, and does not meet a
   expect(similar(cheap).wants.must_have).not.toHaveProperty("max_price_usd");
   expect(said["20#2"]).toEqual([null, "met"]);
   expect(said["40#1"]).toEqual([null, "met"]); // a cheap one-bedroom is just cheap
+  // with no budget the cheapest would lead, and the cheapest are the doubtful ones: they come after the rest
+  const all = (await load.search({ city: "Rentville", state: "TX", looking_to: "rent" }, {}, 10)).homes;
+  expect(all.map((h) => h.price_note !== null)).toEqual([...all.filter((h) => !h.price_note).map(() => false), ...all.filter((h) => h.price_note).map(() => true)]);
+  expect(all.at(-1)!.home_id).toBe("10#4");
   // over the budget is over it, whatever the note says: if one bedroom alone costs more, the home does too
   const tight = await load.search({ city: "Rentville", state: "TX", looking_to: "rent" }, { must_have: { max_price_usd: 600 } }, 10);
   expect(tight.homes.map((h) => h.home_id)).toEqual(["40#1"]);
