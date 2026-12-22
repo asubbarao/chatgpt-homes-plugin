@@ -146,8 +146,8 @@ most of the rows, so always filter `static_points` by `kind`.
 
 ## Rebuild it
 
-Run from the repo folder. The Census Bureau's and Overture's release names are in steps 1 and 3; Overture keeps a release
-online for about two months, so change it there first.
+Run from the repo folder. It starts from nothing: every file it reads is downloaded by step 1 or read over the network. Step 3
+takes Overture's newest release, and the crimes are of the year in the FBI's title. The other years stand in step 1.
 
 ```bash
 bash db/static/1_download.sh                      # about 6 GB into data/static/raw
@@ -209,9 +209,9 @@ government's noise map if it could be downloaded.
 | OpenFEMA, disaster declarations | disasters by county | Public domain. This product uses the Federal Emergency Management Agency's OpenFEMA API, but is not endorsed by FEMA |
 | US Census Bureau, metro areas 2023, building permits 2025 and state tax collections 2025 | new homes, state taxes | Public domain |
 | US Department of Education, EDFacts 2018-19 and 2019-20, through the Urban Institute's Education Data Portal | school test results, graduation | ODC-By 1.0. Credit: Education Data Portal, Urban Institute |
-| OpenTimes 2024 (from OpenStreetMap) | drive times between ZIP codes | MIT; roads ODbL |
-| Overture Maps 2026-12-16, places and addresses | restaurants, shops, gyms, daycare and the other places not named above; addresses per ZIP code | CDLA Permissive 2.0 and the address sources' own terms. Credit: Overture Maps Foundation |
-| Overture Maps 2026-12-16, base (OpenStreetMap) | parks, playgrounds, highways, railways, lakes, beaches, buildings, stops the feeds miss | ODbL. Credit: © OpenStreetMap contributors, Overture Maps Foundation |
+| OpenTimes 2024 (Dan Snow, from OpenStreetMap; credit required) | drive times between ZIP codes | MIT; roads ODbL |
+| Overture Maps, newest release (2026-12-16 here), places and addresses | restaurants, shops, gyms, daycare and the other places not named above; addresses per ZIP code | CDLA Permissive 2.0 and the address sources' own terms. Credit: Overture Maps Foundation |
+| Overture Maps, newest release (2026-12-16 here), base (OpenStreetMap) | parks, playgrounds, highways, railways, lakes, beaches, buildings, stops the feeds miss | ODbL. Credit: © OpenStreetMap contributors, Overture Maps Foundation |
 
 Show both credits where the map or nearby places are shown. The OpenStreetMap rows (parks, playgrounds,
 roads, railways, water, some stops) stay under the ODbL.
@@ -228,7 +228,7 @@ roads, railways, water, some stops) stay under the ODbL.
 - Hospitals leave out psychiatric, rehabilitation and long-term care. `detail` says which kind each is: general, critical
   access (small and rural), children, women, or military or veterans, and its trauma level or emergency room where known.
 - Distances are straight lines, not walks or drives. `drive_times` are drives on empty roads, too short for a city at rush hour.
-- School ranks are of 2018-19 and only compare schools of one state, as each state has its own test. A school's results also follow
+- School ranks are of 2018-19 (Vermont: 2020-21) and only compare schools of one state, as each state has its own test. A school's results also follow
   how well off its families are. A rank says nothing about schools opened since.
 - `new_homes_per_1000`, `disasters` and `radon_zone` are figures of the county, `income_tax_per_person` and `sales_tax_per_person` of the state.
   A few historic places (sites kept secret) are not on the map.
@@ -238,8 +238,7 @@ roads, railways, water, some stops) stay under the ODbL.
   weaker evidence than a bus stop nearby. Amtrak has stations here but no lines.
 - `school` says where schools are, not which one a home is assigned to.
 - Playgrounds and small parks are often unnamed (`name` is `NULL`).
-- Neighborhoods are Census tracts of about 4,000 people. Their names are numbers; everyday names such as Wicker Park have no
-  public source with borders.
+- Neighborhoods are Census tracts of about 4,000 people. Their names are numbers; `known_as` has the everyday ones.
 - Neighborhood names come from Overture Maps (mostly OpenStreetMap). About four in ten have an outline; for the others `outline`
   is false and the ZIP codes are those around their middle. Many places have no named neighborhoods there, so a name that is
   not found is unknown, not empty. What a named neighborhood is like is averaged from its Census tracts, so one smaller than a

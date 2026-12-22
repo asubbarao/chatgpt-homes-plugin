@@ -36,7 +36,7 @@ CREATE OR REPLACE TEMP TABLE results AS
 SELECT NCESSCH, LEAID, tested, round(100 * percent_rank() OVER (PARTITION BY LEAID[1:2], level ORDER BY score))::UTINYINT AS test_rank, round(read_percent)::UTINYINT AS reading_percent, round(math_percent)::UTINYINT AS math_percent
 FROM (SELECT NCESSCH, LEAID, taught(g.LEVEL, GSLO, GSHI) AS level, greatest(read_tested, math_tested) AS tested, CASE WHEN read_percent >= 0 THEN read_percent END AS read_percent, CASE WHEN math_percent >= 0 THEN math_percent END AS math_percent,
              coalesce(read_percent + math_percent, 2 * read_percent, 2 * math_percent) AS score
-      FROM 'data/static/landed/school_results.parquet' JOIN 'data/static/landed/school_grades.parquet' g USING (NCESSCH) WHERE year = 2018 OR (year = 2020 AND NCESSCH[1:2] IN ('50', '54')))  -- Vermont and West Virginia: only 2020-21
+      FROM 'data/static/landed/school_results.parquet' JOIN 'data/static/landed/school_grades.parquet' g USING (NCESSCH) WHERE year = CASE WHEN NCESSCH[1:2] = '50' THEN 2020 ELSE 2018 END)  -- one year for each state; Vermont has only 2020-21
 WHERE tested >= 20 AND score IS NOT NULL;
 INSERT INTO found BY NAME
 SELECT 'school' AS kind, calm(tidy(NAME)) AS name, concat_ws(', ', CASE WHEN CHARTER_TEXT = 'Yes' THEN 'public charter' ELSE 'public' END, taught(g.LEVEL, GSLO, GSHI),

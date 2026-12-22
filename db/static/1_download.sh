@@ -19,6 +19,18 @@ get() {  # get <file> <url>; the transit and store hubs answer 202 while they pr
 CENSUS=https://www2.census.gov/geo
 NCES=https://nces.ed.gov
 TRANSIT=https://ngda-transportation-geoplatform.hub.arcgis.com/api/download/v1/items
+layer() {  # layer <file> <address of an ArcGIS layer> <fields>: all of a map layer, a page of 1,000 at a time, into <file>_<n>.geojson
+  [ -e "$1.done" ] && return 0
+  local n=0 page
+  while :; do
+    page=$1_$n.geojson
+    curl -sSfG --retry 5 --retry-all-errors --max-time 600 -o "$page" "$2/query" --data-urlencode "where=1=1" -d "outFields=$3" -d "outSR=4326&geometryPrecision=5&maxAllowableOffset=0.0002&orderByFields=OBJECTID&resultOffset=$((n * 1000))&resultRecordCount=1000&f=geojson" || { echo "FAILED $page" >&2; return 1; }
+    grep -q '"error"' "$page" && { echo "FAILED $page: $(head -c 200 "$page")" >&2; return 1; }
+    grep -q '"Feature"' "$page" || { rm -f "$page"; break; }
+    n=$((n + 1))
+  done
+  [ $n -gt 0 ] && touch "$1.done" && echo "$1, $n pages"
+}
 pids=()
 fetch() { get "$@" & pids+=($!); }
 # US Census Bureau: ZIP code areas (redrawn every ten years), places, counties and how they overlap
@@ -60,7 +72,7 @@ fetch walkability.csv      https://edg.epa.gov/EPADataCommons/public/OA/EPA_Smar
 fetch risk_index.zip       https://www.fema.gov/about/reports-and-data/openfema/nri/v120/NRI_Table_CensusTracts.zip
 fetch flood_zones.parquet  https://s3-west.nrp-nautilus.io/public-hazard/flood-hazard.parquet
 # FBI: crimes the city police (table 8) and the county police (table 10) reported. The address gives a link that works for a
-# few minutes, and always the newest year: look at the year in the title and set it in 2_land.sql.
+# few minutes, and always the newest year, which 2_land.sql reads from the title.
 for table in 8 10; do
   [ -s crime_table$table.xlsx ] || curl -sSf -o crime_table$table.xlsx "$(curl -sS "https://cde.ucr.cjis.gov/LATEST/s3/signedurl?key=_all/Table$table.xlsx" | grep -o 'https://[^"]*' | head -1)"
 done
@@ -92,8 +104,23 @@ fetch state_taxes_2025.xlsx   https://www2.census.gov/programs-surveys/stc/table
 for year in 2018 2020; do
   [ -s school_results_all_students_$year.csv ] || { curl -sSf -o results.csv https://educationdata.urban.org/csv/edfacts/schools_edfacts_assessments_$year.csv && duckdb -c "COPY (FROM read_csv('results.csv', all_varchar = true) WHERE race = '99' AND sex = '99' AND lep = '99' AND homeless = '99' AND migrant = '99' AND disability = '99' AND econ_disadvantaged = '99' AND foster_care = '99' AND military_connected = '99') TO 'school_results_all_students_$year.csv'"; rm -f results.csv; }
 done
+# Of those who began a high school in 2015-16, how many finished in four years (the last year there is)
+fetch school_graduation_2019.csv https://educationdata.urban.org/csv/edfacts/schools_edfacts_grad_rates_2019.csv
+# National Park Service: the National Register of Historic Places, what is known as a point and what as an outline
+NPS=https://mapservices.nps.gov/arcgis/rest/services/cultural_resources/nrhp_locations/MapServer
+layer historic_points   $NPS/0 NRIS_Refnum,RESNAME,ResType & pids+=($!)
+layer historic_outlines $NPS/1 NRIS_Refnum,RESNAME,ResType & pids+=($!)
+# OpenTimes: minutes by car between ZIP codes, one file for each state they start in (its number, as the census has it)
+mkdir -p drive_times
+for fips in 01 02 04 05 06 08 09 10 11 12 13 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 44 45 46 47 48 49 50 51 53 54 55 56; do
+  fetch drive_times/$fips.parquet "https://data.opentimes.org/times/version=0.0.1/mode=car/year=2024/geography=zcta/state=$fips/times-0.0.1-car-2024-zcta-$fips-0.parquet"
+done
 failed=0
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+
+for file in superfund.json crime_table8.xlsx crime_table10.xlsx pm25_tract_2022.csv fars_accident_{2022,2023,2024}.csv school_results_all_students_{2018,2020}.csv historic_points.done historic_outlines.done; do
+  [ -e "$file" ] && { [ -s "$file" ] || [[ $file == *.done ]]; } || { echo "FAILED $file is missing" >&2; failed=1; }
+done
 
 for zip in *.zip; do
   dir=${zip%.zip}; mkdir -p "$dir"; unzip -qn "$zip" -x '*.sas7bdat' -d "$dir"  # not the 2.7 GB copy for SAS

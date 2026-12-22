@@ -50,6 +50,8 @@ SELECT must('neighborhoods are found by name, in the right ZIP code', count(*) =
 FROM (VALUES ('Capitol Hill', 'WA', 'Seattle', '98102'), ('Hyde Park', 'IL', 'Chicago', '60615'), ('Astoria', 'NY', 'Queens', '11102'), ('SoHo', 'NY', 'New York', '10012'), ('Hyde Park', 'TX', 'Austin', '78751'), ('Wicker Park', 'IL', 'Chicago', '60622'), ('Capitol Hill', 'DC', 'Washington', '20003'), ('Midtown', 'GA', 'Atlanta', '30308')) t(n, s, c, z)
 WHERE EXISTS (FROM static_named_neighborhoods h WHERE h.state = s AND name_key = city_key(n) AND (city = c OR list_contains(parts, c)) AND list_contains(h.zip_codes, z));
 SELECT must('there are neighborhoods by name, once for each city, and all with a ZIP code', count(*) BETWEEN 50000 AND 65000 AND count(*) = count(DISTINCT (state, city, name_key)) AND bool_and(len(zip_codes) > 0) AND bool_and(shape IS NOT NULL)) FROM static_named_neighborhoods;
+SELECT must('every school is listed once', count(*) = count(DISTINCT (state, name, latitude, longitude, detail, students, coalesce(run_by, '')))) FROM static_us WHERE kind = 'school' AND source = 'nces' AND detail LIKE 'public%' AND students > 0;
+SELECT must('no school has two test results', bool_and(ranks <= 1)) FROM (SELECT count(DISTINCT test_rank) AS ranks FROM static_us WHERE kind = 'school' GROUP BY state, name, latitude, longitude, detail, students);
 SELECT must('no name has &amp; in it', count(*) = 0) FROM static_us WHERE name LIKE '%&amp;%';
 SELECT must('areas are listed once', count(*) = count(DISTINCT geo_id)) FROM static_areas;
 SELECT must('nearly every neighborhood with people knows what it is like', bool_and(share > 0.97))
