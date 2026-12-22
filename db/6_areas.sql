@@ -17,11 +17,14 @@ CREATE OR REPLACE MACRO zip_facts_of(people, living, crime, risk, climate, getti
   'earthquake_risk': risk.earthquake::DOUBLE, 'winter_low_f': climate.winter_low::DOUBLE, 'summer_high_f': climate.summer_high::DOUBLE,
   'snow_inches': climate.snow_inches::DOUBLE, 'rain_inches': climate.rain_inches::DOUBLE, 'school_rank': school_rank::DOUBLE};
 
-CREATE OR REPLACE MACRO areas_for(p_state, p_city, p_lat, p_lon, p_within, p_asks, p_facts, p_district) AS TABLE
+-- 'Travis County', 'travis' and 'Travis county' are one county.
+CREATE OR REPLACE MACRO county_key(name) AS regexp_replace(lower(trim(name)), '\s+(county|parish|borough|census area|municipality)$', '');
+CREATE OR REPLACE MACRO areas_for(p_state, p_city, p_lat, p_lon, p_within, p_asks, p_facts, p_district, p_county) AS TABLE
 WITH scope AS MATERIALIZED (
   SELECT zip_code, state, post_city, place, county, latitude, longitude, homes, sqrt(coalesce(land_sq_miles, 0) / pi()) AS reach, school_district,
          zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank) AS facts,
          (p_district IS NULL OR coalesce(contains(lower(school_district), lower(p_district)), false))
+    AND (p_county IS NULL OR coalesce(county_key(county) = county_key(p_county), false))
     AND len(list_filter(p_facts, lambda f: NOT coalesce((f.min IS NULL OR zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank)[f.fact] >= f.min)
           AND (f.max IS NULL OR zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank)[f.fact] <= f.max), false))) = 0 AS holds,
          CASE WHEN p_lat IS NOT NULL THEN round(static_miles(p_lat, p_lon, latitude, longitude), 1) END AS miles_from_spot

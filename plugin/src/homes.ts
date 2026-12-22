@@ -374,12 +374,24 @@ export class Homes {
     });
   }
 
+  // What the map knows a name in a state to be. Nothing: it may be a neighborhood, which the map has no names for yet.
+  async placeNamed(name: string, state: string): Promise<"city" | "county" | undefined> {
+    const [known] = await this.query<{ city: boolean; county: boolean }>(`SELECT (SELECT count(*) > 0 FROM zips_of(?::VARCHAR, ?::VARCHAR)) AS city,
+      (SELECT count(*) > 0 FROM static_zips WHERE state = upper(?::VARCHAR) AND county_key(county) = county_key(?::VARCHAR)) AS county`, [name, state, state, name]);
+    return known!.city ? "city" : known!.county ? "county" : undefined;
+  }
+
   // The areas a search names: the city, or one for each ZIP code, in the city and state the static layer says it is in. A
   // city the person named with their ZIP code stands.
   private async areas(where: Where): Promise<Area[]> {
     const { looking_to } = where, city = where.city ?? "", zip_codes = where.zip_codes?.length ? where.zip_codes : where.zip_code && !city ? [where.zip_code] : [];
     if (!zip_codes.length && !city.trim()) throw new NoPlace("Name a city or a ZIP code: a state alone is too wide to search for homes. find_areas narrows a state to ZIP codes.");
-    if (!zip_codes.length) return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
+    if (!zip_codes.length) {
+      // A county is not a city: no site has a page for it, and the map knows its ZIP codes.
+      const place = await this.placeNamed(city, where.state);
+      if (place === "county") throw new NoPlace(`${city} is a county, not a city. Call find_areas with state ${where.state} and county "${city.replace(/\s+county$/i, "")}" for its ZIP codes, then search_homes with those zip_codes.`);
+      return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
+    }
     const known = new Map((await this.query<{ zip_code: string; city: string; state: string }>("FROM zip_places(?::JSON::VARCHAR[])", [JSON.stringify(zip_codes)])).map((z) => [z.zip_code, z]));
     // A ZIP code nobody knows, with no city beside it, would be asked of the sites as a whole state.
     const unknown = zip_codes.filter((zip_code) => !known.has(zip_code) && !city.trim());
@@ -503,11 +515,11 @@ export class Homes {
   }
 
   // Which ZIP codes answer a question about places, from the static layer alone: no home is fetched for it.
-  async findAreas(scope: { state?: string; city?: string; around?: { latitude: number; longitude: number; within_miles: number } }, places: PlaceAsk[], limit: number, facts: FactAsk[] = [], school_district?: string): Promise<AreasFound> {
+  async findAreas(scope: { state?: string; city?: string; county?: string; around?: { latitude: number; longitude: number; within_miles: number } }, places: PlaceAsk[], limit: number, facts: FactAsk[] = [], school_district?: string): Promise<AreasFound> {
     const asks = places.map((p) => ({ kind: p.kind, detail: p.detail ?? null, name: p.name ?? null, max_miles: p.max_miles ?? 1, min_count: p.min_count ?? 1, min_students: p.min_students ?? null, max_students: p.max_students ?? null }));
     const ask = (asks: unknown[], facts: unknown[], district: string | null, limit: number) => this.query(`FROM areas_for(?::VARCHAR, ?::VARCHAR, ?::DOUBLE, ?::DOUBLE, ?::DOUBLE,
-      ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, max_miles DOUBLE, min_count INTEGER, min_students INTEGER, max_students INTEGER)[], ?::JSON::STRUCT(fact VARCHAR, min DOUBLE, max DOUBLE)[], ?::VARCHAR) LIMIT ${limit}`,
-      [scope.state ?? null, scope.city ?? null, scope.around?.latitude ?? null, scope.around?.longitude ?? null, scope.around?.within_miles ?? null, JSON.stringify(asks), JSON.stringify(facts), district]);
+      ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, max_miles DOUBLE, min_count INTEGER, min_students INTEGER, max_students INTEGER)[], ?::JSON::STRUCT(fact VARCHAR, min DOUBLE, max DOUBLE)[], ?::VARCHAR, ?::VARCHAR) LIMIT ${limit}`,
+      [scope.state ?? null, scope.city ?? null, scope.around?.latitude ?? null, scope.around?.longitude ?? null, scope.around?.within_miles ?? null, JSON.stringify(asks), JSON.stringify(facts), district, scope.county ?? null]);
     // The Census Bureau records nothing above these: asked for more, the places at the top are the answer, not none.
     const atMost = (f: FactAsk) => (f.min !== undefined && TOP[f.fact] !== undefined ? Math.min(f.min, TOP[f.fact]!) : f.min ?? null);
     const found = await ask(asks, facts.map((f) => ({ fact: f.fact, min: atMost(f), max: f.max ?? null })), school_district ?? null, limit);

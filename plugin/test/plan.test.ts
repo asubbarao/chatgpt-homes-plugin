@@ -118,7 +118,7 @@ todo("A1 every ZIP code with homes in it has a city, so none is asked of the sit
 });
 
 for (const [city, state] of [["Capitol Hill", "WA"], ["Hyde Park", "IL"], ["Travis County", "TX"]] as const)
-  todo(`A2 a neighborhood or county is not said to have no homes: ${city}`, async () => {
+  built(`A2 a neighborhood or county is not said to have no homes: ${city}`, async () => {
     const { said } = await call("search_homes", { city, state, looking_to: "rent" });
     expect(said).not.toMatch(/No homes to rent found/);
     expect(said).toMatch(/neighborhood|county/i);
@@ -173,7 +173,7 @@ todo("A10 a budget is not met by a rent that is known to leave out fees without 
 
 // ---- What it cannot do today ----
 
-todo("B1 a county can be asked for", async () => {
+built("B1 a county can be asked for", async () => {
   const { structuredContent } = await call("find_areas", { state: "TX", county: "Travis", limit: 12 });
   const areas = (structuredContent as { areas: { county: string | null }[] }).areas;
   expect(areas.length).toBeGreaterThan(5);
