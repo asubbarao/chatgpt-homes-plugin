@@ -37,6 +37,12 @@ WITH RECURSIVE l AS MATERIALIZED (FROM listings_in(p_city, p_state, p_zip)), spo
   WHERE (length(a.name_key) >= 5 AND a.name_key = b.name_key)
      OR (a.numbers = b.numbers AND miles_between(a.latitude, a.longitude, b.latitude, b.longitude) < 0.05
          AND jaro_winkler_similarity(a.address_key, b.address_key) > 0.85)
+  UNION ALL
+  -- One site writes '4633 Douglas' and another '4633 Douglas Street', wherever they put it on the map: the same home, unless
+  -- the ZIP code also has a '4633 Douglas Avenue', when nobody can tell which is meant.
+  SELECT unnest([one, other]) AS one, unnest([other, one]) AS other
+  FROM (SELECT a.address_key AS one, min(b.address_key) AS other FROM spots a JOIN spots b ON untyped_key(b.address_key) = a.address_key AND b.address_key <> a.address_key
+        GROUP BY a.address_key HAVING count(*) = 1)
 ), reached AS (
   SELECT address_key, address_key AS place_key FROM spots
   UNION

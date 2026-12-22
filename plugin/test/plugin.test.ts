@@ -435,3 +435,13 @@ test("an apartment does not take the size of its whole building from the record 
   expect(found.map((h) => [h.bedrooms, h.bathrooms, h.sqft])).toEqual([[2, null, null], [3, 2, 1600], [2, null, null], [3, null, 1400]]);
   expect((await load.search({ city: "Testville", state: "TX", looking_to: "rent" }, { must_have: { min_sqft: 5000 } }, 10)).homes.every((h) => h.criteria[0]!.result === "not_known")).toBe(true);
 });
+
+test("a site that leaves out the kind of street still means the same home, unless two streets could be meant", async () => {
+  const load = new Homes(await database()), listing = (id: string, address: string) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}:1' AS home_id, '${id}' AS source, 'https://${id}' AS source_url,
+    now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, 'condo' AS property_type, '${address}' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 200000 AS price_usd, 'list' AS price_kind`);
+  await listing("a", "4633 Douglas"); await listing("b", "4633 Douglas Street");
+  await listing("c", "7 Elm"); await listing("d", "7 Elm Street"); await listing("e", "7 Elm Avenue");
+  const found = await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, {}, 10);
+  expect(found.homes.map((h) => h.listed_on.map((l) => l.source))).toEqual([["a", "b"], ["c"], ["d"], ["e"]]);
+  expect(await load.query(`SELECT street_key('12 County Road 189') = street_key('12 CR 189') AND street_key('5 First Street') = street_key('5 1st St') AND street_key('9 Saint Marks Pl') = street_key('9 St. Marks Place') AS same`)).toEqual([{ same: true }]);
+});
