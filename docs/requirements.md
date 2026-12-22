@@ -11,7 +11,7 @@ IDs such as B5 are items of [the plan](plan.md). When something changes, change 
 | 1 | A ChatGPT plugin: tools that do the work, a skill that tells ChatGPT how, a view in the chat | Done, and run in real ChatGPT on 2026-12-22 | `plugin/src/server.ts`, `plugins/homes/`, `plugin/web/` |
 | 2 | Packaged like OpenAI's figma and notion examples | Partial: `.app.json` needs an id that comes from registering the app | `plugins/homes/` |
 | 3 | The official TypeScript MCP SDK, with DuckDB behind it | Done | `plugin/src/` |
-| 4 | "Find homes with any criteria", not only homes for sale | Partial: rent, buy and every home on record by price, size, type, features and what is near. Not yet: commute minutes, a typed address, either/or features, lot size, laundry, short leases (B2 to B7) | `plugin/src/homes.ts` |
+| 4 | "Find homes with any criteria", not only homes for sale | Done: rent, buy and every home on record by price, size, lot, type, features (all of them or any of them), what is near, a typed address and minutes by car, bike or foot. Minutes are an estimate from the distance. A typed address has not been tried against the live Census lookup | `plugin/src/homes.ts` |
 | 5 | All 50 states | Done: 52 of 52 searches returned homes, and random real homes were found 39 of 39 and 34 of 35 times | `plugin/test/states.mts`, `random.mts` |
 | 6 | Real time, nothing nationwide stored for listings | Done | `plugin/src/plan.ts`, `fetch.ts` |
 | 7 | alok runs nothing | Standing rule | |
@@ -54,7 +54,7 @@ IDs such as B5 are items of [the plan](plan.md). When something changes, change 
 | 29 | "More like this", and what an area is like | Done | `plugin/web/widget.ts`, `query_places` |
 | 30 | Installed and tested in real ChatGPT | Partial: 14 of 15 steps run on the live version; 10 passed, 2 in part, 2 failed: comparing by number, and what to give up when nothing fits | [in-chatgpt.md](evaluation/in-chatgpt.md) |
 | 31 | A free cloud host | Done: Modal. The live version is older than this repository | `deploy/modal_app.py` |
-| 32 | What it can and can't do, strengths first, and build what it can't | Partial: written; 16 plan items are not built (S4 to S6, A3 to A6, A8 to A10, B2 to B7) and their tests are marked `todo` | [plan.md](plan.md) |
+| 32 | What it can and can't do, strengths first, and build what it can't | Partial: written, and 13 more items built on 2026-12-22. Left with a test: S4, S5, S6. U3 is not needed, as ChatGPT passes on the view's calls. Without a test: U11, S7, S9, B8 | [plan.md](plan.md) |
 
 ## Quality
 
