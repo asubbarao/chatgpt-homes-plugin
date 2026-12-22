@@ -1,0 +1,50 @@
+// Each review check is given a planted fault it must point at, and the sound version of the same thing it must leave alone.
+import { expect, test } from "vitest";
+import { madeUp, type Check } from "../review/lib.js";
+import * as correctness from "../review/checks/correctness.js";
+import { offerLeads } from "../review/checks/plugin.js";
+import * as security from "../review/checks/security.js";
+import * as sql from "../review/checks/sql.js";
+import * as typescript from "../review/checks/typescript.js";
+
+const SRC = "plugin/src/x.ts", DB = "db/x.sql";
+const key = `ghp_${"a1".repeat(12)}`; // put together here so that no scanner takes it for a real one
+test.each<[string, Check, string, string, string]>([
+  ["gates_weakened", correctness.gates_weakened, "plugin/test/x.test.ts", 'test.skip("a", () => {});', 'test("a", () => {});'],
+  ["swallowed_errors", correctness.swallowed_errors, SRC, "try { a(); } catch { return; }", "try { a(); } catch (error) { console.error(error); }"],
+  ["secrets", security.secrets, SRC, `const a = "${key}";`, "const token = process.env.MODAL_TOKEN_SECRET;"],
+  ["code_from_text", security.code_from_text, "plugin/web/x.ts", "node.innerHTML = home.name;", "const m = /a/.exec(home.name); node.textContent = home.name;"],
+  ["sql_from_text", security.sql_from_text, SRC, "db.run(`SELECT * FROM homes WHERE city = '${city}'`);", "db.run(`SELECT * FROM read_parquet(${literal(file)}) WHERE city = ?`, [city]);"],
+  ["commands_in_sql", security.commands_in_sql, DB, "FROM read_blob(concat('curl ', p_url, ' |'))", "-- curl is not used here"],
+  ["null_in_not_in", sql.null_in_not_in, DB, "SELECT 1 WHERE a NOT IN (SELECT b FROM t)", "SELECT 1 WHERE NOT EXISTS (FROM t WHERE b = a)"],
+  ["unstable_picks", sql.unstable_picks, DB, "SELECT any_value(name), first(photo) FROM t", "SELECT min(name), first(photo ORDER BY id) FROM t"],
+  ["casts", typescript.casts, SRC, "const a = { types: [h.type] as Kinds };", 'const a = ["x"] as const;'],
+  ["long_files", typescript.long_files, SRC, "a();\n".repeat(1001), "a();\n".repeat(900)],
+])("%s points at the fault and not at the sound version", async (_, check, path, bad, good) => {
+  expect(await check(madeUp({ [path]: bad }))).not.toEqual([]);
+  expect(await check(madeUp({ [path]: good }))).toEqual([]);
+});
+
+test("gates_weakened sees an assertion that was taken out", async () => {
+  expect(await correctness.gates_weakened(madeUp({ "plugin/test/x.test.ts": "" }, { "plugin/test/x.test.ts": ["  expect(total).toBe(3);"] }))).toHaveLength(1);
+});
+
+test("unreached names the macros and extensions the server never gets to, through any number of steps", () => {
+  const scope = madeUp({
+    "db/load.sql": ".read db/setup.sql\n.read db/a.sql",
+    "db/setup.sql": "INSTALL used FROM community; LOAD used;  -- fetch_it('curl ... |')\nINSTALL idle FROM community; LOAD idle;  -- parse_it",
+    "db/a.sql": "-- outer_one uses inner_one\nCREATE OR REPLACE MACRO inner_one(a) AS fetch_it(a);\nCREATE OR REPLACE MACRO outer_one(a) AS TABLE SELECT inner_one(a);  -- note; more\nCREATE OR REPLACE MACRO left_over(a) AS parse_it(a);",
+  });
+  expect(sql.unreached(scope, "rows('FROM outer_one(?)')").map((l) => [l.text, l.line])).toEqual([["left_over", 4], ["idle", 2]]);
+});
+
+test("offerLeads points at what the model is not told, and passes over tools only the view calls", () => {
+  const status = { "openai/toolInvocation/invoking": "Looking", "openai/toolInvocation/invoked": "Found" };
+  const described = { properties: { city: { description: "City" } } };
+  const texts = offerLeads({ instructions: "i", tools: [
+    { name: "sound", inputSchema: described, annotations: { openWorldHint: true }, _meta: status },
+    { name: "vague", inputSchema: { properties: { where: { description: "Where", properties: { zip: {} } }, all: { description: "All", items: { properties: { kind: {} } } } } }, annotations: { openWorldHint: false }, _meta: { ...status, "openai/toolInvocation/invoked": "x".repeat(65) } },
+    { name: "hidden", inputSchema: { properties: { a: {} } }, _meta: { ui: { visibility: ["app"] } } },
+  ] }).map((l) => l.text);
+  expect(texts).toEqual(["vague: where.zip, all[].kind", "vague: invoked", "vague says openWorldHint: false", "i"]);
+});
