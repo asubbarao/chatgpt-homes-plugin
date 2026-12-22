@@ -213,12 +213,17 @@ FROM listings WHERE address IS NOT NULL AND city IS NOT NULL AND latitude IS NUL
 -- The keys are worked out before the join: inside its condition, street_key makes DuckDB pair every address with every record.
 CREATE OR REPLACE VIEW placed_by_records AS
 WITH lost AS MATERIALIZED (SELECT asked, state, city_key(city) AS city_key, zip_code, street_key(street) AS street_key FROM lost_addresses)
-SELECT asked, avg(latitude) AS latitude, avg(longitude) AS longitude, min(zip_code) AS zip_code, now() AS looked_up_at FROM (
+SELECT p.* FROM (SELECT asked, avg(latitude) AS latitude, avg(longitude) AS longitude, min(zip_code) AS zip_code, now() AS looked_up_at FROM (
   SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (SELECT asked, concat(street_key, '|', zip_code) AS address_key FROM lost) a JOIN records r USING (address_key)
   WHERE r.latitude IS NOT NULL
   UNION ALL
   SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (FROM lost WHERE zip_code IS NULL) a JOIN (SELECT *, split_part(address_key, '|', 1) AS street_key FROM records WHERE latitude IS NOT NULL) r USING (state, city_key, street_key))
-GROUP BY asked HAVING count(DISTINCT zip_code) = 1;
+-- A record's point is not always its home's: one for 3211 Tom Green St lay two miles off, on the river. A point that is not
+-- about where its ZIP code is places nothing, and the address is asked of the Census Bureau like any other.
+GROUP BY asked HAVING count(DISTINCT zip_code) = 1) p LEFT JOIN static_zips z USING (zip_code)
+-- about where its ZIP code is: within one and a half times as far from its middle as a circle of its size reaches, and a
+-- quarter mile. A ZIP code the map does not know says nothing against the point.
+WHERE z.zip_code IS NULL OR static_miles(p.latitude, p.longitude, z.latitude, z.longitude) <= 1.5 * sqrt(coalesce(z.land_sq_miles, 0) / pi()) + 0.25;
 
 -- A number that changes whenever the homes of some areas would come out differently: a listing or a record of theirs
 -- landed, changed or was placed. Landings anywhere else leave it alone. plugin/src/homes.ts merges again only when it moves.

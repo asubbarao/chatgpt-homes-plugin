@@ -8,14 +8,20 @@ CREATE OR REPLACE MACRO tile_y(lat) AS floor(lat / 0.075)::INTEGER;
 CREATE OR REPLACE MACRO map_square(lat, lon) AS (round(lat * 1000)::BIGINT * 1000000 + round(lon * 1000)::BIGINT);
 CREATE OR REPLACE VIEW around AS SELECT dx, dy FROM (VALUES (-1), (0), (1)) a(dx), (VALUES (-1), (0), (1)) b(dy);
 
+CREATE OR REPLACE MACRO same_street(p_matched, p_asked) AS coalesce(on_street(street_key(split_part(p_matched, ',', 1)), street_key(split_part(p_asked, ',', 1)))
+  AND key_house(street_key(split_part(p_matched, ',', 1))) = key_house(street_key(split_part(p_asked, ',', 1))), false);
+
 -- Addresses from a file, placed by the US Census geocoder (free, no key) in one request. It also gives their ZIP codes.
 CREATE OR REPLACE MACRO placed_addresses(p_file) AS TABLE
-SELECT asked, TRY_CAST(split_part(lon_lat, ',', 2) AS DOUBLE) AS latitude, TRY_CAST(split_part(lon_lat, ',', 1) AS DOUBLE) AS longitude,
-       nullif(regexp_extract(matched, '(\d{5})$', 1), '') AS zip_code, now() AS looked_up_at
-FROM read_csv(concat('curl -sS --fail --max-time 180 -F addressFile=@', p_file, ' -F benchmark=Public_AR_Current https://geocoding.geo.census.gov/geocoder/locations/addressbatch |'),
+-- The geocoder answers with the nearest address it knows, which can be on another street: '400 West St' came back as 400 West
+-- Ave. An answer on a street of another name, kind or direction, or at another number, places nothing: the home is then not on
+-- the map, which is better than on it in the wrong place. Needs db/addresses.sql.
+SELECT asked, CASE WHEN same_street THEN TRY_CAST(split_part(lon_lat, ',', 2) AS DOUBLE) END AS latitude, CASE WHEN same_street THEN TRY_CAST(split_part(lon_lat, ',', 1) AS DOUBLE) END AS longitude,
+       CASE WHEN same_street THEN nullif(regexp_extract(matched, '(\d{5})$', 1), '') END AS zip_code, now() AS looked_up_at
+FROM (SELECT *, same_street(matched, address) AS same_street FROM read_csv(concat('curl -sS --fail --max-time 60 -F addressFile=@', p_file, ' -F benchmark=Public_AR_Current https://geocoding.geo.census.gov/geocoder/locations/addressbatch |'),
   -- the columns are spelled out because an answer in which nothing matched has only the first three
   auto_detect = false, header = false, delim = ',', quote = '"', escape = '"', null_padding = true,
-  columns = {asked: 'VARCHAR', address: 'VARCHAR', found: 'VARCHAR', how: 'VARCHAR', matched: 'VARCHAR', lon_lat: 'VARCHAR', tiger_id: 'VARCHAR', side: 'VARCHAR'});
+  columns = {asked: 'VARCHAR', address: 'VARCHAR', found: 'VARCHAR', how: 'VARCHAR', matched: 'VARCHAR', lon_lat: 'VARCHAR', tiger_id: 'VARCHAR', side: 'VARCHAR'}));
 
 -- One address as a person wrote it, placed by the same geocoder: where somebody works, for homes near it. No row: it knows none.
 CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE

@@ -555,6 +555,7 @@ export class Homes {
     const listed = areas[0]!.looking_to !== "any";
     const began = performance.now();
     const table = await this.merged(JSON.stringify(areas.map((a) => ({ city: a.city, state: a.state, zip_code: a.zip_code ?? null }))), listed);
+    const made = performance.now();
     const near = await this.withNearest(table, JSON.stringify(asks));
     const merged = performance.now();
     const values: DuckDBValue[] = [near];
@@ -581,7 +582,7 @@ export class Homes {
        FROM counts`, [...checked.values, JSON.stringify(shown), JSON.stringify(shown)]);
     const total_matches = Number(totals!.total_matches);
     // For whoever looks after the server: where a search's time went. Nothing in the search reads a clock to decide anything.
-    log("search.rank", { areas: areas.length, merge_ms: Math.round(merged - began), rank_ms: Math.round(performance.now() - merged), homes: Number(totals!.homes_in_area), matches: total_matches });
+    log("search.rank", { areas: areas.length, merge_ms: Math.round(made - began), nearest_ms: Math.round(merged - made), rank_ms: Math.round(performance.now() - merged), homes: Number(totals!.homes_in_area), matches: total_matches });
     return {
       homes: ((totals!.found ?? []) as Record<string, any>[]).map((row) => this.toHome(row, criteria)),
       replaced: Object.fromEntries(((totals!.replaced ?? []) as { was: string; now: string }[]).map(({ was, now }) => [was, now])),
