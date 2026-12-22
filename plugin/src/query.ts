@@ -24,7 +24,7 @@ export class Places {
 
   // `root` is the repo folder. Three gigabytes of address space is about one more than the process ever holds in use.
   static async open(root = "."): Promise<Places> {
-    const quack = new Quack("db/serve_map.sql", root, {}, 3000);
+    const quack = new Quack("db/serve_map.sql", { root, megabytes: 3000 });
     return new Places(quack, await quack.rows<Column>("/map/dictionary"));
   }
 

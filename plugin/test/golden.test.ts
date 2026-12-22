@@ -7,10 +7,9 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
-import { Homes } from "../src/homes.js";
 import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
-import { database } from "./database.js";
+import { database, Homes } from "./database.js";
 
 const text = z.string().min(1), zipCode = z.string().regex(/^\d{5}$/), args = z.record(z.string(), z.unknown());
 const calls = z.strictObject({ tools: z.array(text), args: z.record(z.string(), args).default({}) });

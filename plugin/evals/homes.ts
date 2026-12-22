@@ -1,8 +1,7 @@
 // The plugin with made-up homes in whatever place is asked for, so that a prompt can be tried anywhere in the country
 // without asking a listing site, and gets the same homes every time. The map of the country is the real one.
 import { createHash } from "node:crypto";
-import { Homes } from "../src/homes.js";
-import { database } from "../test/database.js";
+import { database, Homes } from "../test/database.js";
 
 const TYPES = ["apartment", "single-family", "townhouse", "condo"], STREETS = ["Alder", "Birch", "Cedar", "Dogwood", "Elm", "Fir"];
 // The words a listing site might use for each feature the plugin knows.

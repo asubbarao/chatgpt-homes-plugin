@@ -1,8 +1,7 @@
 // Reads a day of the server's log lines and says what somebody should act on, as Markdown; nothing at all when all is well.
 // The questions and limits are those of docs/evaluation/telemetry.md. Run: npx tsx evals/health.ts <log file>...
 import { pathToFileURL } from "node:url";
-import { DuckDBInstance } from "@duckdb/node-api";
-import { reader, withConnection } from "../src/runner.js";
+import { answer, quoted } from "./duckdb.js";
 
 const LOG = `CREATE TEMP TABLE log AS FROM read_json($files, format = 'newline_delimited', ignore_errors = true, columns = {
   'event_name': 'VARCHAR', 'severity_text': 'VARCHAR', 'service.version': 'VARCHAR', 'duration_ms': 'DOUBLE', 'gen_ai.tool.name': 'VARCHAR',
@@ -34,14 +33,9 @@ UNION ALL SELECT 3, 'A map source could not be downloaded', array_to_string(file
 ORDER BY rank, finding`;
 
 type Finding = { finding: string; seen: string; next: string };
-export async function findings(files: string[]): Promise<Finding[]> {
-  return withConnection(await DuckDBInstance.create(":memory:"), async (db) => {
-    await db.run(LOG.replace("$files", `[${files.map((file) => `'${file.replaceAll("'", "''")}'`).join(", ")}]`));
-    return reader(db)<Finding>(FINDINGS);
-  });
-}
+export const findings = (files: string[]) => answer<Finding>(`${LOG.replace("$files", `[${files.map(quoted).join(", ")}]`)};\n${FINDINGS};`);
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const found = await findings(process.argv.slice(2));
+  const found = findings(process.argv.slice(2));
   if (found.length) console.log(["| What | Seen | First thing to do |", "|---|---|---|", ...found.map((f) => `| ${f.finding} | ${f.seen} | ${f.next} |`)].join("\n"));
 }

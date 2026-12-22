@@ -1,6 +1,6 @@
 // How long every step of the plugin takes, and how often a search repeats it. For looking at, never read by the server.
 //   npx tsx test/speed.mts          the steps that need no network, on made-up homes
-//   npx tsx test/speed.mts live     whole searches on the live sites, each from an empty database; run it with UV_THREADPOOL_SIZE=128
+//   npx tsx test/speed.mts live     whole searches on the live sites, each from an empty database
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Homes, type Wants } from "../src/homes.js";
@@ -31,12 +31,12 @@ function count(homes: Homes): Counted {
   return counted;
 }
 
+const rowsOf = (homes: Homes, path: string): Promise<Row[]> => (homes as any).quack.rows(path);
 const AUSTIN: Where = { city: "Austin", state: "TX", looking_to: "rent" };
 const WANTS: Wants = { must_have: { min_bedrooms: 2, max_price_usd: 2400, features: ["pets_allowed"] }, nearby: [{ kind: "park", max_miles: 1 }] };
 
 async function offline() {
-  const { database } = await import("./database.js");
-  const instance = await database(true), homes = new Homes(instance);
+  const made = await import("./database.js"), homes = new made.Homes(await made.database(true));
   const areas: Row[] = [];
   areas.push(await time("find_areas: city, 2 kinds of place", () => homes.findAreas({ state: "TX", city: "Austin" }, [{ kind: "park", min_count: 3 }, { kind: "train_station" }], 6)));
   areas.push(await time("find_areas: a whole state, 4 kinds of place", () => homes.findAreas({ state: "TX" }, [{ kind: "school", detail: "high" }, { kind: "park", min_count: 3 }, { kind: "grocery" }, { kind: "hospital", max_miles: 5 }], 6)));
@@ -97,10 +97,8 @@ async function live() {
     began = now(); const cheaper = await homes.search(where, narrower, 12); const narrower_ms = ms(now() - began);
     whole.push({ search: name, open_ms, ...took, places: last.homes_in_area, fit: last.total_matches, again_ms, narrower_ms, narrower_loads: cheaper.still_loading.length, not_read: last.could_not_read.join("; ") || "-", partial: last.coverage.partial ? "yes" : "no" });
     for (const [step, s] of Object.entries(spent)) steps.push({ search: name, step, times: s.n, total_ms: ms(s.total), each_ms: s.n ? ms(s.total / s.n) : 0, longest_ms: ms(s.longest) });
-    tasks.push(...(await homes.query<Row>(`SELECT ? AS search, source, split_part(task, '|', 1) AS kind, count(*)::INTEGER AS tasks, count(*) FILTER (state = 'failed')::INTEGER AS failed,
-      median(date_diff('millisecond', asked_at, started_at))::INTEGER AS wait_ms, median(date_diff('millisecond', started_at, finished_at))::INTEGER AS usual_ms, max(date_diff('millisecond', started_at, finished_at))::INTEGER AS longest_ms,
-      max(date_diff('millisecond', (SELECT min(asked_at) FROM fetch_tasks), finished_at))::INTEGER AS last_landed_ms FROM fetch_tasks GROUP BY ALL ORDER BY source, kind`, [name])));
-    const errors = await homes.query<Row>("SELECT source, left(error, 90) AS error, count(*)::INTEGER AS n FROM fetch_tasks WHERE state = 'failed' GROUP BY ALL ORDER BY n DESC LIMIT 5");
+    tasks.push(...(await rowsOf(homes, "/fetch/times")).map((row) => ({ search: name, ...row })));
+    const errors = await rowsOf(homes, "/fetch/errors");
     if (errors.length) show(`${name}: what failed`, errors);
   }
   show("Whole searches", whole); show("What a search does over and over", steps); show("Fetching", tasks);
