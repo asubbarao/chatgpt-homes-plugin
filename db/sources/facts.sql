@@ -15,3 +15,6 @@ CREATE OR REPLACE MACRO without_contacts(p_facts) AS (
     )::VARCHAR,
     '(^|[\s">(:,]|\\[nrt])(?:(?:\+?1[-. ]?)?(?:\(\d{3}\)[-. ]?|\d{3}[-. ])\d{3}[-. ]\d{4}|\+1\d{10})\b', '\1', 'g'),
     '((?:\\[nrt])?)[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+', '\1', 'g')::JSON);  -- in JSON text a line break is \n: it stays, what follows it goes
+
+-- Text from a page as people read it. Some sites escape a name more than once ('307 &amp;amp;amp; 311 East 31st'), so it is undone until nothing is left to undo.
+CREATE OR REPLACE MACRO plain_text(s) AS html_unescape(html_unescape(html_unescape(s)));

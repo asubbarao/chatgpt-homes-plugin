@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { DuckDBInstance, type DuckDBValue } from "@duckdb/node-api";
 import { z } from "zod";
 import { liveRunner } from "./fetch.js";
+import { log } from "./log.js";
 import { planAll, zipTasks, type Area, type Filters, type Plan, type Where } from "./plan.js";
 import { reader, withConnection, type Runner } from "./runner.js";
 
@@ -118,7 +119,7 @@ export const home = z.object({
   price_max_usd: z.number().nullable(),
   price_kind: z.string().nullable(),
   price_includes_fees: z.boolean().nullable(),
-  price_note: z.string().nullable().describe("Set when the rent looks too low to be for the whole home: say it with the price, and never call the budget met."),
+  price_note: z.string().nullable().describe("Set when the price looks too low to be the whole home's: a rent that may be for one bedroom, or a sale price that may be an opening bid. Say it with the price, and never call the budget met."),
   last_sold_usd: z.number().nullable(),
   last_sold_date: z.string().nullable(),
   photo_url: z.string().nullable(),
@@ -449,7 +450,9 @@ export class Homes {
     const criteria = criteriaFor(asked), asks = nearbyAsks(asked);
     // All the areas in one question, and for renting or buying without the homes that are not on the market.
     const listed = areas[0]!.looking_to !== "any";
+    const began = performance.now();
     const table = await this.merged(JSON.stringify(areas.map((a) => ({ city: a.city, state: a.state, zip_code: a.zip_code ?? null }))), listed);
+    const merged = performance.now();
     const values: DuckDBValue[] = [table, JSON.stringify(asks)];
     const status = listed ? `WHERE status = '${areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale"}'` : "";
     const checked = checkedHomes(criteria, asked, `(FROM homes_near_from(?::VARCHAR, ${ASKS}, NULL) ${status})`, values);
@@ -473,6 +476,8 @@ export class Homes {
          (SELECT list({'was': c.home_id, 'now': b.home_id}) FROM candidates c JOIN best b USING (place_id) WHERE c.home_id <> b.home_id AND list_contains(?::JSON::VARCHAR[], c.home_id)) AS replaced
        FROM counts`, [...checked.values, JSON.stringify(shown), JSON.stringify(shown)]);
     const total_matches = Number(totals!.total_matches);
+    // For whoever looks after the server: where a search's time went. Nothing in the search reads a clock to decide anything.
+    log("search.rank", { areas: areas.length, merge_ms: Math.round(merged - began), rank_ms: Math.round(performance.now() - merged), homes: Number(totals!.homes_in_area), matches: total_matches });
     return {
       homes: ((totals!.found ?? []) as Record<string, any>[]).map((row) => this.toHome(row, criteria)),
       replaced: Object.fromEntries(((totals!.replaced ?? []) as { was: string; now: string }[]).map(({ was, now }) => [was, now])),
@@ -509,7 +514,9 @@ export class Homes {
   private async follow<T>(where: Where, asked: Wants, enough: (loading: Loading, areas: Area[]) => Promise<T | undefined>, signal?: AbortSignal): Promise<T> {
     const areas = await this.areas(where), place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
     if (!this.runner) return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, coverage: judge([], null, 0, place, true) }, areas))!;
+    const planning = performance.now();
     const { rows, ask } = this.runner, planned = await planAll(rows, areas, filtersFor(where, asked));
+    log("search.plan", { areas: areas.length, plan_ms: Math.round(performance.now() - planning), readings: planned.readings.length });
     const [city] = where.zip_codes?.length
       ? await rows<{ addresses: number }>("SELECT coalesce(sum(homes.total), 0)::INTEGER AS addresses FROM static_zips WHERE list_contains(?::JSON::VARCHAR[], zip_code)", [JSON.stringify(where.zip_codes)])
       : await rows<{ addresses: number }>("SELECT coalesce(sum(homes.total), 0)::INTEGER AS addresses FROM static_zips WHERE zip_code IN (FROM zips_of(?::VARCHAR, ?::VARCHAR))", [areas[0]!.city, where.state]);
