@@ -142,3 +142,19 @@ test("the random draws are two for each state and DC, in ZIP codes of that state
   expect([...states.values()].filter((d) => d.length !== 2)).toEqual([]);
   console.log(`random_homes: ${draws.length} draws`);
 });
+
+test("the map alone answers a school by its size, a ZIP code by its facts, and a school district by name", async () => {
+  const sized = await homes.findAreas({ state: "TX" }, [{ kind: "school", detail: "high", min_students: 800, max_students: 1200 }], 3);
+  expect(sized.zip_codes_fitting).toBeGreaterThan(50);
+  for (const area of sized.areas) expect(area.why[0]!.students).toBeGreaterThanOrEqual(800);
+  const austin = await homes.findAreas({ state: "TX", city: "Austin" }, [], 12, [{ fact: "rent_usd", max: 1800 }, { fact: "flood_risk", max: 60 }]);
+  expect(austin.areas.length).toBeGreaterThan(0);
+  expect(austin.zip_codes_fitting).toBeLessThan(austin.zip_codes_looked_at);
+  for (const area of austin.areas) expect(area.facts.find((f) => f.fact === "rent_usd")!.value).toBeLessThanOrEqual(1800);
+  const eanes = await homes.findAreas({ state: "TX" }, [], 12, [], "Eanes");
+  expect(eanes.areas.map((a) => a.zip_code)).toContain("78746");
+  const none = await homes.findAreas({ state: "TX", city: "Austin" }, [], 3, [{ fact: "rent_usd", max: 10 }]);
+  expect(none).toMatchObject({ areas: [], zip_codes_fitting: 0 });
+  expect(none.zip_codes_looked_at).toBeGreaterThan(20);
+  expect((await homes.findAreas({ state: "NC", city: "Winston Salem" }, [], 3)).zip_codes_looked_at).toBeGreaterThan(5);
+});

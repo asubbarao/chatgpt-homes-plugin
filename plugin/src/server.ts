@@ -7,7 +7,7 @@ import { z } from "zod";
 import { boxOf, box, placesIn } from "./places.js";
 import { noteThrows } from "./log.js";
 import * as words from "./words.js";
-import { areaFound, areaShape, coverageShape, home, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
+import { areaFound, areaShape, coverageShape, factAsk, home, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
 
 // ChatGPT keeps a page by its address, so the address is made from the page: a changed page is always a new address.
 let built: { uri: string; html: string } | undefined;
@@ -18,7 +18,10 @@ function widget() {
   }
   return built;
 }
-const INSTRUCTIONS = `Finds US homes anywhere in the country: ones to rent or buy, and with looking_to any, every home on record whether or not it is on the market. Work in this order, so that only the homes that can fit are ever fetched. First the place: when the person names a city or a ZIP code and nothing about what is around, go straight to search_homes. When they describe where by what is there (near a public high school, several parks, a grocery and a station close by, within ten miles of somewhere) or name a whole state, call find_areas first: it answers from a map of the whole country that ships with the plugin, fetches no home, and returns the few ZIP codes that fit and why. Then the homes: call search_homes with those zip_codes and the same nearby asks, so that each home's own distance is measured, choose the homes that best fit, then call show_homes with their ids. When the person changes anything, call search_homes again with the full set of requirements, not only the change. Use nearby for schools, colleges, groceries, pharmacies, hospitals, libraries, parks, playgrounds, dog parks, train stations, bus stops, ferries and airports: it works for every home with a location, even when no listing mentions them. The first answer comes as soon as there are homes, while more are still loading: show those right away, passing search with the marker to show_homes, and the list on screen then fills itself in. Do not search again just to wait. Tell them what is not_known; never present it as met. Read coverage too: when partial is true and nothing is still loading, tell them in a sentence what is missing, and never call the list everything there is. Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
+const INSTRUCTIONS = `Finds US homes to rent or buy, or with looking_to any, every home on record. Order: when the person names only a city or a ZIP code, search_homes. When they describe a place by what is there or what it is like, or name a whole state, find_areas first, then search_homes with its zip_codes. Then show_homes with the ids that fit best; the person sees the list, so do not repeat it. Never present not_known as met. Never call the list everything there is. When they change anything, search again with all of it.
+find_areas answers from a map of the country and fetches no home, so only homes that can fit are fetched. places: what is close by, such as a public high school of a certain size, several parks, a grocery and a station. facts: the ZIP code as a whole, such as typical rent or home value, property tax, commute, walkability, reported crime, flood and other risks, climate. school_district: a district by name. Say that a fact is typical of the ZIP code, not measured at a home. Repeat the same places in search_homes as nearby, so that each home's own distance is measured; nearby works for every home with a location, even when no listing mentions the place.
+The first answer comes while more homes are loading: show it right away, passing search with the marker to show_homes, and the list fills itself in. Do not search again just to wait. When coverage says partial and nothing is still loading, say in a sentence what is missing.
+Never search or rank by who lives in an area; offer measurable criteria instead. Ask at most one question before the first search.`;
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const homeIds = (min: number, max: number) => z.array(z.string()).min(min).max(max).describe("home_id values from search_homes, best first.");
@@ -92,21 +95,23 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
 
   server.registerTool("find_areas", {
     title: "Find areas",
-    description: "Use this before search_homes when someone describes where they want to live by what is there, not by a city's name alone: near a public high school, several parks, a grocery and a train station close by, within some miles of a place, anywhere in a state. Answers from the map of the whole country that ships with the plugin, so it fetches no home and is immediate. Returns ZIP codes that fit, best first, and for each one why. Pass their zip_code values as zip_codes to search_homes. It knows where places are and what kind they are; it does not yet know a school's size, rating or attendance zone, nor crime, income or flood risk: say so if asked, and never guess.",
+    description: "Use this before search_homes when someone describes where they want to live by what is there, not by a city's name alone: near a public high school, several parks, a grocery and a train station close by, within some miles of a place, anywhere in a state. Answers from the map of the whole country that ships with the plugin, so it fetches no home and is immediate. Returns ZIP codes that fit, best first, and for each one why. Pass their zip_code values as zip_codes to search_homes. It knows where places are and what kind they are, how many students a public school has, each ZIP code's school district, and for the ZIP code as a whole its typical home value, rent and property tax, commute, walkability, reported crime, flood and other natural risks, and climate (facts). It does not know a school's rating or attendance zone: say so if asked, and never guess. It does not search by who lives in an area.",
     inputSchema: {
       state: z.string().length(2).optional().describe("Two-letter state code. Needed unless around is given."),
       city: z.string().min(1).optional().describe("Only ZIP codes of this city. Leave out to look at the whole state."),
       around: z.object({ label: z.string(), latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180), within_miles: z.number().positive().max(50) }).optional()
         .describe("Only ZIP codes within this distance of a place the person named. May cross state lines."),
       places: z.array(placeAsk).max(6).default([]).describe("What must be in the ZIP code or close to it. Every one must hold. Empty: every ZIP code in scope, largest first."),
+      facts: z.array(factAsk).max(6).default([]).describe("What must be true of the ZIP code as a whole, e.g. rent_usd max 1800, flood_risk max 40. A ZIP code where the fact is not known is left out."),
+      school_district: z.string().min(2).optional().describe("Words the name of the ZIP code's school district must contain, e.g. 'Eanes'."),
       limit: z.number().int().min(1).max(12).default(6).describe("How many ZIP codes to return. Each one is then fetched from the listing sites, so keep it small."),
     },
     outputSchema: { areas: z.array(areaFound), zip_codes_fitting: z.number(), zip_codes_looked_at: z.number() },
     annotations: readOnly,
     _meta: { "openai/toolInvocation/invoking": "Looking at the map…", "openai/toolInvocation/invoked": "Areas found" },
-  }, async ({ state, city, around, places, limit }) => {
+  }, async ({ state, city, around, places, facts, school_district, limit }) => {
     if (!state && !around) return problem("Say where to look: a state, a city and its state, or around a place.");
-    const found = await homes.findAreas({ state, city, around }, places, limit);
+    const found = await homes.findAreas({ state, city, around }, places, limit, facts, school_district);
     const scope = around ? `within ${around.within_miles} mi of ${around.label}` : city ? `in ${city}, ${state}` : `in ${state}`;
     const text = found.zip_codes_looked_at === 0 ? `No ZIP codes on file ${scope}. Check the spelling of the city, or look at the whole state.`
       : found.areas.length === 0 ? `None of the ${found.zip_codes_looked_at} ZIP codes ${scope} has all of that. Ask for fewer things, or a larger max_miles.`

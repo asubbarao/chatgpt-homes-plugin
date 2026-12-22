@@ -262,7 +262,15 @@ export const placeAsk = z.object({
   name: z.string().optional().describe("Words the place's name must contain, e.g. 'montessori', 'whole foods'."),
   max_miles: z.number().positive().max(5).default(1).describe("How far from the ZIP code's homes the place may be, if it is not in the ZIP code itself."),
   min_count: z.number().int().min(1).max(50).default(1).describe("How many such places there must be, e.g. 3 for 'several parks'."),
+  min_students: z.number().int().min(1).optional().describe("Schools only: the fewest students it may have. 'A high school of about 1,000' is min_students 800 and max_students 1200. Known for public schools, not private ones."),
+  max_students: z.number().int().min(1).optional(),
 });
+// What the map knows about a ZIP code as a whole. All measured things; nothing about who lives there.
+export const factAsk = z.object({
+  fact: z.enum(["people", "home_value_usd", "rent_usd", "property_tax_usd", "commute_minutes", "homes_built_year", "walkability", "violent_crime_per_1000", "property_crime_per_1000", "share_in_flood_zone", "flood_risk", "wildfire_risk", "hurricane_risk", "tornado_risk", "earthquake_risk", "winter_low_f", "summer_high_f", "snow_inches", "rain_inches"]).describe("people: how many live there. home_value_usd, rent_usd (a month), property_tax_usd (a year): what is typical there, from the Census Bureau. commute_minutes: the usual way to work. homes_built_year: the typical year. walkability: 1 to 20, EPA. Crime: reported a year per 1,000 people, where the police report it. It is one figure for a whole police force, so every ZIP code of one city has the same number: it compares towns, never parts of a city, and must not be presented as a comparison of neighborhoods. share_in_flood_zone: 0 to 1, FEMA. The risks: 0 to 100 against the rest of the country, FEMA. Climate: a usual winter night and summer afternoon in F, and inches a year."),
+  min: z.number().optional(), max: z.number().optional(),
+});
+export type FactAsk = z.infer<typeof factAsk>;
 export type PlaceAsk = z.input<typeof placeAsk>;
 const area_ = z.object({
   zip_code: z.string(), state: z.string(), city: z.string().nullable(), county: z.string().nullable(),
@@ -270,7 +278,9 @@ const area_ = z.object({
   homes: z.number().nullable().describe("Homes of every kind the Census Bureau counts there."),
   for_rent: z.number().nullable().describe("Empty homes that were on offer to rent when the Census Bureau asked: the size of the market, not today's count."),
   for_sale: z.number().nullable(),
-  why: z.array(z.object({ ask: z.string(), places: z.number(), nearest: z.string().nullable(), detail: z.string().nullable(), miles: z.number() })).describe("For each thing asked: how many such places, and the nearest to where the ZIP code's addresses are."),
+  school_district: z.string().nullable(),
+  facts: z.array(z.object({ fact: z.string(), value: z.number().nullable() })).describe("The ZIP code's own value for each fact asked for."),
+  why: z.array(z.object({ ask: z.string(), places: z.number(), nearest: z.string().nullable(), detail: z.string().nullable(), students: z.number().nullable().describe("Of the nearest, if it is a school that reports them."), miles: z.number() })).describe("For each thing asked: how many such places, and the nearest to where the ZIP code's addresses are."),
 });
 export const areaFound = area_;
 export type AreasFound = { areas: z.infer<typeof area_>[]; zip_codes_fitting: number; zip_codes_looked_at: number };
@@ -474,14 +484,18 @@ export class Homes {
   }
 
   // Which ZIP codes answer a question about places, from the static layer alone: no home is fetched for it.
-  async findAreas(scope: { state?: string; city?: string; around?: { latitude: number; longitude: number; within_miles: number } }, places: PlaceAsk[], limit: number): Promise<AreasFound> {
-    const asks = places.map((p) => ({ kind: p.kind, detail: p.detail ?? null, name: p.name ?? null, max_miles: p.max_miles ?? 1, min_count: p.min_count ?? 1 }));
-    const found = await this.query(`FROM areas_for(?::VARCHAR, ?::VARCHAR, ?::DOUBLE, ?::DOUBLE, ?::DOUBLE, ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, max_miles DOUBLE, min_count INTEGER)[]) LIMIT ${limit}`,
-      [scope.state ?? null, scope.city ?? null, scope.around?.latitude ?? null, scope.around?.longitude ?? null, scope.around?.within_miles ?? null, JSON.stringify(asks)]);
+  async findAreas(scope: { state?: string; city?: string; around?: { latitude: number; longitude: number; within_miles: number } }, places: PlaceAsk[], limit: number, facts: FactAsk[] = [], school_district?: string): Promise<AreasFound> {
+    const asks = places.map((p) => ({ kind: p.kind, detail: p.detail ?? null, name: p.name ?? null, max_miles: p.max_miles ?? 1, min_count: p.min_count ?? 1, min_students: p.min_students ?? null, max_students: p.max_students ?? null }));
+    const ask = (asks: unknown[], facts: unknown[], district: string | null, limit: number) => this.query(`FROM areas_for(?::VARCHAR, ?::VARCHAR, ?::DOUBLE, ?::DOUBLE, ?::DOUBLE,
+      ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, max_miles DOUBLE, min_count INTEGER, min_students INTEGER, max_students INTEGER)[], ?::JSON::STRUCT(fact VARCHAR, min DOUBLE, max DOUBLE)[], ?::VARCHAR) LIMIT ${limit}`,
+      [scope.state ?? null, scope.city ?? null, scope.around?.latitude ?? null, scope.around?.longitude ?? null, scope.around?.within_miles ?? null, JSON.stringify(asks), JSON.stringify(facts), district]);
+    const found = await ask(asks, facts.map((f) => ({ fact: f.fact, min: f.min ?? null, max: f.max ?? null })), school_district ?? null, limit);
+    // None fits: how many were looked at, so that "none of these" is told apart from "no such place".
+    const looked_at = found.length ? Number(found[0]!.looked_at) : Number((await ask([], [], null, 1))[0]?.looked_at ?? 0);
     const said = (p: PlaceAsk) => `${p.min_count && p.min_count > 1 ? `${p.min_count}+ ` : ""}${called(p)} in it or within ${p.max_miles ?? 1} mi of it`;
     return {
-      zip_codes_fitting: Number(found[0]?.fitting ?? 0), zip_codes_looked_at: Number(found[0]?.looked_at ?? 0),
-      areas: found.map(({ fitting: _, looked_at: __, why, ...area }) => area_.parse({ ...area, why: (why as { ask: number }[]).map(({ ask, ...w }) => ({ ...w, ask: said(places[ask - 1]!) })) })),
+      zip_codes_fitting: Number(found[0]?.fitting ?? 0), zip_codes_looked_at: looked_at,
+      areas: found.map(({ fitting: _, looked_at: __, why, facts: values, ...area }) => area_.parse({ ...area, facts: (values as { fact: string; value: unknown }[]).map((f) => ({ fact: f.fact, value: f.value === null ? null : Number(f.value) })), why: (why as { ask: number }[]).map(({ ask, ...w }) => ({ ...w, ask: said(places[ask - 1]!) })) })),
     };
   }
 
