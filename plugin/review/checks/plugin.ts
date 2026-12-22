@@ -1,8 +1,8 @@
 // Read off the server itself, as ChatGPT gets it. The rule numbers are those of docs/research/plugin-docs/rules-part-a.md (A)
 // and rules-part-b.md (B). test/contract.test.ts already fails on missing hints, schemas and directory limits.
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { DuckDBInstance } from "@duckdb/node-api";
 import { Homes } from "../../src/homes.js";
+import { Quack } from "../../src/quack.js";
 import { createServer } from "../../src/server.js";
 import { lead, type Check, type Lead } from "../lib.js";
 
@@ -13,7 +13,7 @@ export type Offer = { tools: Tool[]; instructions: string };
 
 async function offered(): Promise<Offer> {
   const [near, far] = InMemoryTransport.createLinkedPair(), client = new Client({ name: "review", version: "0" });
-  await createServer(new Homes(await DuckDBInstance.create(":memory:"))).connect(far); // only asked what it offers, so no tables are needed
+  await createServer(new Homes(new Quack("db/serve_homes.sql"))).connect(far); // only asked what it offers, so no process is ever started
   await client.connect(near);
   try { return { tools: (await client.listTools()).tools as unknown as Tool[], instructions: client.getInstructions() ?? "" }; } finally { await client.close(); }
 }

@@ -2,8 +2,8 @@
 // by what the map says is near it and by its basic facts, the way a person would ("three bedrooms, built in the 1960s, about 1,500 sq ft"). The place question goes to find_areas,
 // its ZIP codes to search_homes, and the home is looked for in the answer. Goes online, so it is not part of npm test.
 // Start the server first (npm start), then:   npx tsx test/random.mts [seed] [state codes]
-import { Homes, type Home } from "../src/homes.js";
-import { database } from "./database.js";
+import type { Home } from "../src/homes.js";
+import { database, Homes } from "./database.js";
 import { connect, follow } from "./follow.mjs";
 
 const [seed = "1", ...picked] = process.argv.slice(2);
