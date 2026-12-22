@@ -31,7 +31,8 @@ export const letter = (i: number) => String.fromCharCode(65 + i);
 export const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", ") || [h.city, h.state].filter(Boolean).join(", ") || "Address not given";
 export const name = (h: Home) => h.building_name?.replaceAll("*", "").trim() || street(h); // some owners write **like this**
 export const amount = (h: Home) => (h.status === "not_listed" ? "Not on the market" : h.price_usd === null ? "Price not given" : range(h.price_usd, h.price_max_usd, usd));
-export const per = (h: Home) => (h.status !== "not_listed" && h.price_usd !== null && h.price_kind === "rent_monthly" ? " a month" : "");
+// A rent its site says leaves out fees is said to: nobody should take it for what they will pay.
+export const per = (h: Home) => (h.status !== "not_listed" && h.price_usd !== null && h.price_kind === "rent_monthly" ? ` a month${h.price_includes_fees === false ? " before fees" : ""}` : "");
 export const price = (h: Home) => amount(h) + per(h);
 // A rent too low to be for the whole home. In full with its reason, and the few words that fit on a row.
 export const doubt = (h: Home) => capital((h.price_note ?? "").replace(/\$(\d+)/g, (_, n: string) => usd(Number(n))));

@@ -9,8 +9,10 @@ import { reader, withConnection, type Runner } from "./runner.js";
 
 // What people ask for, and how listing sites word it. Sites use hundreds of phrasings for the same thing.
 const FEATURES = {
-  pets_allowed: "pet[- ]?friendly|pets? (allowed|welcome|ok)|dogs? (allowed|ok)|cats? (allowed|ok)|(dog|bark|pet) parks?",
-  in_unit_laundry: "in[- ]?unit (laundry|washer)|washer (and|&) dryer in|in[- ]home washer",
+  pets_allowed: "(pet|dog|cat)s?[- ]?friendly|(pets?|dogs?|cats?) (allowed|welcome|ok)|(dog|bark|pet) parks?",
+  in_unit_laundry: "in[- ]?unit (laundry|washer)|(washer\\s*(and|&|/)\\s*dryer|\\bw/d|laundry) in[- ]?(unit|home)|washer (and|&) dryer in|in[- ]home washer",
+  laundry_in_building: "(laundry|washer|dryer)[^,;]* (in|on)[- ]?(the )?(building|site|premises)|on[- ]?site laundry|laundry (room|facilit)|shared laundry|coin[- ]?op",
+  short_lease: "short[- ]term|month[- ]to[- ]month|\\b[1-6][- ]month lease|flexible lease",
   garage: "garage",
   parking: "parking|garage|carport",
   pool: "\\bpool\\b",
@@ -22,21 +24,27 @@ const FEATURES = {
   walk_in_closet: "walk[- ]?in closet",
   fireplace: "fireplace",
   elevator: "elevator",
-  furnished: "^furnished",
+  furnished: "\\bfurnished",
   ev_charging: "\\bev\\b|electric (vehicle|car)",
   yard: "\\byard|backyard",
 } as const;
 // A line that names a feature and does not mean the home has it: 'No pets', 'Garage: None', 'Dogs allowed: no', 'Pool table',
 // 'Washer and dryer in building'.
-const NOT_A_FEATURE = "^\\s*(no|not)\\b|:\\s*(no|none|n/?a|false)\\s*$|\\bpool table|(laundry|washer|dryer)[^,;]* in (the )?building";
-export const featureTest = (feature: string): [string, string] => [FEATURES[feature as keyof typeof FEATURES], NOT_A_FEATURE];
+// 'Washer and dryer in building', 'No pets allowed', 'Garage not included', 'Washer/dryer hookups', 'Unfurnished'.
+const NOT_A_FEATURE = "^\\s*(no|not)\\b|:\\s*(no|none|n/?a|false)\\b|\\bno (pets?|dogs?|cats?|garage|parking|pool|laundry)\\b|\\bnot (included|allowed|available|permitted)\\b|\\bpool table|hook-?ups?\\b|\\bunfurnished";
+// A washer in the building is not one in the home, and the other way round.
+const NOT_IN_UNIT = "(laundry|washer|dryer)[^,;]* in (the )?building";
+export const featureTest = (feature: string): [string, string] => [FEATURES[feature as keyof typeof FEATURES], feature === "in_unit_laundry" ? `${NOT_A_FEATURE}|${NOT_IN_UNIT}` : NOT_A_FEATURE];
 // What was asked cannot be searched as it stands: an ordinary answer to the person, not a fault of the server.
 export class NoPlace extends Error {}
 export type Neighborhood = { name: string; city: string; zip_codes: string[]; outline: boolean };
 
 // The kinds of place in the static layer (db/static) a home can be asked to be near.
-const KINDS = ["school", "college", "grocery", "small_grocery", "pharmacy", "hospital", "library", "park", "nature_reserve", "playground", "dog_park",
+const HOME_KINDS = ["school", "college", "grocery", "small_grocery", "pharmacy", "hospital", "library", "park", "nature_reserve", "playground", "dog_park",
   "train_station", "bus_stop", "ferry_terminal", "airport"] as const;
+// More that a search can ask for by name. They are not looked up for every home that is opened, as the ones above are.
+const KINDS = [...HOME_KINDS, "coffee_shop", "restaurant", "bar", "gym", "beach", "lake", "daycare", "urgent_care", "emergency_room", "veterinarian", "farmers_market", "golf_course", "hiking_trail", "swimming_pool",
+  "movie_theater", "museum", "community_center"] as const;
 const featureNames = Object.keys(FEATURES) as (keyof typeof FEATURES)[];
 
 export const criteriaShape = {
@@ -52,7 +60,10 @@ export const criteriaShape = {
   max_year_built: z.number().int().min(1600).max(2100).optional().describe("'Built in the 1960s' is min_year_built 1960 and max_year_built 1969; 'prewar' is max_year_built 1939."),
   street: z.string().regex(/[a-z0-9]/i).optional().describe("The street the home must be on, with the house number if they gave one, e.g. 'Lake Shore Drive' or '400 Elm'. Spelled either way: Drive or Dr."),
   property_types: z.array(z.enum(["single-family", "condo", "townhouse", "multi-family", "apartment"])).optional(),
-  features: z.array(z.enum(featureNames as [keyof typeof FEATURES, ...(keyof typeof FEATURES)[]])).optional().describe("Put anything not in this list in other_wishes."),
+  features: z.array(z.enum(featureNames as [keyof typeof FEATURES, ...(keyof typeof FEATURES)[]])).optional().describe("Every one of these. Put anything not in this list in other_wishes."),
+  any_features: z.array(z.enum(featureNames as [keyof typeof FEATURES, ...(keyof typeof FEATURES)[]])).min(2).optional().describe("At least one of these: 'a pool or a gym, either one'."),
+  min_lot_sqft: z.number().positive().max(1e9).optional().describe("The land the home stands on. An acre is 43,560 sq ft."),
+  max_lot_sqft: z.number().positive().max(1e9).optional(),
 };
 const requirements = z.object(criteriaShape);
 
@@ -60,11 +71,16 @@ export const wantsShape = {
   must_have: requirements.optional().describe("Requirements. A home that fails one is left out. A home with no data on one is kept and marked not_known."),
   nice_to_have: requirements.optional().describe("Preferences. They affect the order and are reported, but never remove a home."),
   near: z.object({
-    label: z.string().describe("The place as the person named it, e.g. 'Penn Station'."),
-    latitude: z.number().min(-90).max(90),
-    longitude: z.number().min(-180).max(180),
-    max_miles: z.number().positive().max(100),
-  }).optional().describe("One named place the home should be close to. Straight-line distance. Use a place the person named, never their own location."),
+    label: z.string().optional().describe("The place as the person named it, e.g. 'Penn Station'."),
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
+    address: z.string().min(5).max(200).optional().describe("In place of latitude and longitude when you only have a street address, with city and state: '233 S Wacker Dr, Chicago, IL'. The server finds where it is."),
+    max_miles: z.number().positive().max(100).optional(),
+    max_minutes: z.number().positive().max(120).optional().describe("In place of max_miles: 'a 25 minute bike ride'. An estimate from straight-line distance at an ordinary pace, without traffic; say so."),
+    by: z.enum(["foot", "bike", "car"]).optional().describe("How they travel, with max_minutes. Left out: car."),
+  }).refine((n) => (n.latitude !== undefined && n.longitude !== undefined) || n.address !== undefined, "Give latitude and longitude, or an address.")
+    .refine((n) => n.max_miles !== undefined || n.max_minutes !== undefined, "Give max_miles or max_minutes.")
+    .optional().describe("One named place the home should be close to. Straight-line distance. Use a place the person named, never their own location. In a city, homes in the ZIP codes around the place are searched, across the city line too."),
   nearby: z.array(z.object({
     kind: z.enum(KINDS),
     detail: z.string().optional().describe("As in find_areas: a word its description must contain, e.g. 'high', 'public', 'elementary'."),
@@ -156,7 +172,10 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
   if (asked.max_price_usd !== undefined) found.push({
     ask: `up to ${money(asked.max_price_usd)}`, must_have: must,
     // over the budget is over it; under it, a rent that may be for one bedroom tells us nothing about the home: not known
-    sql: "CASE WHEN price_usd > ? THEN false WHEN price_note IS NOT NULL THEN NULL WHEN coalesce(price_max_usd, price_usd) <= ? THEN true END", values: [asked.max_price_usd, asked.max_price_usd],
+    // and a building whose homes of the size asked for are all over it does not fit, whatever its smaller ones cost
+    sql: `CASE WHEN price_usd > ? THEN false WHEN price_note IS NOT NULL THEN NULL WHEN coalesce(price_max_usd, price_usd) <= ? THEN true
+      WHEN len(list_filter(unit_prices, lambda u: u.bedrooms BETWEEN ? AND ?)) > 0 AND len(list_filter(unit_prices, lambda u: u.bedrooms BETWEEN ? AND ? AND u.price_usd <= ?)) = 0 THEN false END`,
+    values: [asked.max_price_usd, asked.max_price_usd, asked.min_bedrooms ?? 0, asked.max_bedrooms ?? 99, asked.min_bedrooms ?? 0, asked.max_bedrooms ?? 99, asked.max_price_usd],
   });
   if (asked.min_price_usd !== undefined) found.push({
     ask: `at least ${money(asked.min_price_usd)}`, must_have: must,
@@ -174,9 +193,16 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
   if (asked.property_types?.length) {
     found.push({
       ask: asked.property_types.join(" or "), must_have: must,
-      sql: `property_type IN (${asked.property_types.map(() => "?").join(", ")})`, values: asked.property_types,
+      // a listing of a whole building, with homes of several sizes, is not a house or a townhouse even when no site names its kind
+      sql: `CASE WHEN property_type IS NOT NULL THEN property_type IN (${asked.property_types.map(() => "?").join(", ")}) WHEN listing_level = 'building' AND bedrooms_max > bedrooms THEN ${asked.property_types.some((t) => ["apartment", "condo", "multi-family"].includes(t)) ? "NULL" : "false"} END`, values: asked.property_types,
     });
   }
+  if (asked.min_lot_sqft !== undefined) found.push({ ask: `a lot of ${asked.min_lot_sqft.toLocaleString("en-US")}+ sq ft`, must_have: must, sql: "lot_sqft >= ?", values: [asked.min_lot_sqft] });
+  if (asked.max_lot_sqft !== undefined) found.push({ ask: `a lot up to ${asked.max_lot_sqft.toLocaleString("en-US")} sq ft`, must_have: must, sql: "lot_sqft <= ?", values: [asked.max_lot_sqft] });
+  if (asked.any_features?.length) found.push({
+    ask: asked.any_features.map((f) => f.replaceAll("_", " ")).join(" or "), must_have: must,
+    sql: `CASE WHEN ${asked.any_features.map(() => "len(list_filter(features, lambda f: regexp_matches(f, ?, 'i') AND NOT regexp_matches(f, ?, 'i'))) > 0").join(" OR ")} THEN true END`, values: asked.any_features.flatMap(featureTest),
+  });
   for (const feature of asked.features ?? []) {
     // Listings name what a home has, not what it lacks, so an unlisted feature is unknown, not missing.
     found.push({
@@ -202,6 +228,18 @@ export function filtersFor(where: Where, { must_have: must }: Wants): Filters {
 }
 
 const MILES = "miles_between(latitude, longitude, ?::DOUBLE, ?::DOUBLE)";
+// Miles in an hour door to door, and how much longer a street is than a straight line: minutes become a straight-line distance.
+const PACE = { foot: 3, bike: 10, car: 28 }, DETOUR = 1.3;
+type Spot = { label: string; latitude: number; longitude: number; max_miles: number; ask: string };
+// The place to be near, once it is known where it is (Homes.settle): undefined when nothing was asked.
+function spot({ near }: Wants): Spot | undefined {
+  if (!near) return undefined;
+  if (near.latitude === undefined || near.longitude === undefined) throw new NoPlace(`Nobody has looked up where ${near.address} is.`);
+  const label = near.label ?? near.address ?? "that place", by = near.by ?? "car";
+  const max_miles = near.max_miles ?? Math.round(near.max_minutes! / 60 * PACE[by] / DETOUR * 10) / 10;
+  const ask = near.max_miles !== undefined ? `within ${max_miles} mi of ${label}` : `about ${near.max_minutes} min by ${by} from ${label} (${max_miles} mi in a straight line)`;
+  return { label, latitude: near.latitude, longitude: near.longitude, max_miles, ask };
+}
 
 // "public high school", and the asks as db/3_homes.sql numbers them.
 const called = ({ kind, detail, name, min_students: min, max_students: max }: { kind: string; detail?: string; name?: string; min_students?: number; max_students?: number }) =>
@@ -209,11 +247,11 @@ const called = ({ kind, detail, name, min_students: min, max_students: max }: { 
 const nearbyAsks = (asked: Wants) => (asked.nearby ?? []).map(({ kind, detail, name, min_students, max_students }) => ({ kind: kind as string, detail: detail ?? null, name: name ?? null, min_students: min_students ?? null, max_students: max_students ?? null }));
 
 function criteriaFor(asked: Wants): Criterion[] {
-  const near = asked.near;
+  const near = spot(asked);
   return [
     ...requirementCriteria(asked.must_have, true),
     ...(near ? [{
-      ask: `within ${near.max_miles} mi of ${near.label}`, must_have: true,
+      ask: near.ask, must_have: true,
       sql: `${MILES} <= ?`, values: [near.latitude, near.longitude, near.max_miles],
     }] : []),
     ...(asked.nearby ?? []).map((place, i) => ({
@@ -245,7 +283,7 @@ export const needsOf = (asked: Wants) => criteriaFor(asked).map((c) => ({ ask: c
 
 // One row per home with `checks`, a list of true / false / NULL in the order of `criteria`.
 function checkedHomes(criteria: Criterion[], asked: Wants, from: string, fromValues: DuckDBValue[]) {
-  const near = asked.near;
+  const near = spot(asked);
   return {
     sql: `
       SELECT home_id, source, source_url, strftime(fetched_at, '%Y-%m-%d') AS as_of, status,
@@ -421,9 +459,31 @@ export class Homes {
     return found.length ? { kind: "neighborhood", found } : undefined;
   }
 
+  // Where the place to be near is: an address is looked up once, at the Census Bureau, and kept while the server runs.
+  private readonly spots = new Map<string, Promise<{ latitude: number; longitude: number }>>();
+  async settle(asked: Wants): Promise<Wants> {
+    const { near } = asked;
+    if (!near || near.latitude !== undefined && near.longitude !== undefined) return asked;
+    const address = near.address!.trim();
+    if (!this.spots.has(address)) this.spots.set(address, this.query<{ latitude: number; longitude: number }>("FROM placed_address(?::VARCHAR)", [address]).then(([found]) => {
+      if (!found) throw new NoPlace(`The Census Bureau's map has no address "${address}". Check it, give the city and state with it, or pass the place's latitude and longitude.`);
+      return found;
+    }));
+    const found = await this.spots.get(address)!.catch((error: unknown) => { this.spots.delete(address); throw error; });
+    return { ...asked, near: { ...near, ...found } };
+  }
+
+  // A search near a spot in a city also takes the ZIP codes around the spot, in whichever city: at most twelve, or none.
+  async zipsNear(asked: Wants): Promise<string[]> {
+    const near = spot(asked);
+    if (!near) return [];
+    const around = await this.query<{ zip_code: string }>("FROM zips_around(?::DOUBLE, ?::DOUBLE, ?::DOUBLE) LIMIT 13", [near.latitude, near.longitude, near.max_miles]);
+    return around.length > 12 ? [] : around.map((z) => z.zip_code);
+  }
+
   // The areas a search names: the city, or one for each ZIP code, in the city and state the static layer says it is in. A
   // city the person named with their ZIP code stands.
-  private async areas(where: Where): Promise<Area[]> {
+  private async areas(where: Where, asked: Wants = {}): Promise<Area[]> {
     const { looking_to } = where, city = where.city ?? "";
     let zip_codes = where.zip_codes?.length ? where.zip_codes : where.zip_code && !city ? [where.zip_code] : [];
     if (!zip_codes.length && !city.trim()) throw new NoPlace("Name a city or a ZIP code: a state alone is too wide to search for homes. find_areas narrows a state to ZIP codes.");
@@ -435,7 +495,12 @@ export class Homes {
       if (place?.kind === "neighborhood") {
         if (place.found.length > 1) throw new NoPlace(`${city} is a neighborhood of several cities in ${where.state}: ${place.found.map((n) => n.city).join(", ")}. Ask which one, then search with that city's name and the neighborhood's ZIP codes: ${place.found.map((n) => `${n.city} ${n.zip_codes.join(" ")}`).join("; ")}.`);
         zip_codes = place.found[0]!.zip_codes.slice(0, 12);
-      } else return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
+      } else {
+        // Near a spot: the city as it was named, and the ZIP codes around the spot, whose homes may give another city's name.
+        const zips = await this.zipsNear(asked);
+        const around = zips.length ? await this.query<{ zip_code: string; city: string; state: string }>("FROM zip_places(?::JSON::VARCHAR[])", [JSON.stringify(zips)]) : [];
+        return [{ city, state: where.state, looking_to }, ...around.map((z) => ({ city: z.city, state: z.state, zip_code: z.zip_code, looking_to }))];
+      }
     }
     if (!zip_codes.length) return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
     const known = new Map((await this.query<{ zip_code: string; city: string; state: string }>("FROM zip_places(?::JSON::VARCHAR[])", [JSON.stringify(zip_codes)])).map((z) => [z.zip_code, z]));
@@ -512,7 +577,7 @@ export class Homes {
 
   // Asks for everything the question needs, then reads again each time some of it lands, until `enough` says so.
   private async follow<T>(where: Where, asked: Wants, enough: (loading: Loading, areas: Area[]) => Promise<T | undefined>, signal?: AbortSignal): Promise<T> {
-    const areas = await this.areas(where), place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
+    const areas = await this.areas(where, asked), place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
     if (!this.runner) return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, coverage: judge([], null, 0, place, true) }, areas))!;
     const planning = performance.now();
     const { rows, ask } = this.runner, planned = await planAll(rows, areas, filtersFor(where, asked));
@@ -548,7 +613,8 @@ export class Homes {
 
   // Answers as soon as there is a home that fits, and one we can place if they asked what is near it; or when every site
   // has answered once and none has one; or when nothing more is coming.
-  search(where: Where, asked: Wants, limit: number, { signal, heard }: { signal?: AbortSignal; heard?: (loading: Loading) => void } = {}): Promise<SearchResult> {
+  async search(where: Where, wants: Wants, limit: number, { signal, heard }: { signal?: AbortSignal; heard?: (loading: Loading) => void } = {}): Promise<SearchResult> {
+    const asked = await this.settle(wants);
     const placed = asked.near !== undefined || (asked.nearby ?? []).length > 0;
     return this.follow(where, asked, async (loading, areas) => {
       heard?.(loading);
@@ -559,7 +625,8 @@ export class Homes {
   }
 
   // What a list on screen is missing: answers at the next landing after `marker`. `shown` maps each home on screen to its version.
-  updates(where: Where, asked: Wants, limit: number, marker: number, shown: Record<string, string>, signal?: AbortSignal): Promise<Update> {
+  async updates(where: Where, wants: Wants, limit: number, marker: number, shown: Record<string, string>, signal?: AbortSignal): Promise<Update> {
+    const asked = await this.settle(wants);
     return this.follow(where, asked, async ({ first_round: _, ...loading }, areas) => {
       if (loading.marker <= marker && !loading.done) return undefined;
       const { homes, total_matches, replaced } = await this.rank(areas, asked, limit, Object.keys(shown));
@@ -586,9 +653,10 @@ export class Homes {
   }
 
   // The homes asked for, in the order asked. An id we do not hold is simply absent.
-  async byIds(ids: string[], asked: Wants = {}): Promise<Home[]> {
+  async byIds(ids: string[], wants: Wants = {}): Promise<Home[]> {
+    const asked = await this.settle(wants);
     const criteria = criteriaFor(asked), wanted = JSON.stringify(ids), mine = nearbyAsks(asked);
-    const asks = [...mine, ...KINDS.filter((kind) => !mine.some((a) => a.kind === kind && !a.detail && !a.name && !a.min_students && !a.max_students)).map((kind) => ({ kind, detail: null, name: null, min_students: null, max_students: null }))];
+    const asks = [...mine, ...HOME_KINDS.filter((kind) => !mine.some((a) => a.kind === kind && !a.detail && !a.name && !a.min_students && !a.max_students)).map((kind) => ({ kind, detail: null, name: null, min_students: null, max_students: null }))];
     const areas = await this.query<{ city: string; state: string; zip_code: string | null }>("FROM areas_of(?::JSON::VARCHAR[])", [wanted]);
     // All their areas in one question.
     const checked = checkedHomes(criteria, asked, `homes_near_among(${AREAS}, ${ASKS}, ?::JSON::VARCHAR[], false)`, [JSON.stringify(areas), JSON.stringify(asks), wanted]);
