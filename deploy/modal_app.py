@@ -40,8 +40,9 @@ if modal.is_local():  # what to copy is only known on the machine that deploys
 app = modal.App("homes", image=image)
 
 
-# One machine, so that a list on screen always asks the server that is reading for it.
-@app.function(cpu=2.0, memory=4096, max_containers=1, scaledown_window=900, timeout=3600)
+# One machine, so that a list on screen always asks the server that is reading for it. Four gigabytes are set aside; the homes
+# (3 GB at most) and the map's own process (1.2 GB) together may pass that, and nothing may pass eight.
+@app.function(cpu=2.0, memory=(4096, 8192), max_containers=1, scaledown_window=900, timeout=3600)
 @modal.concurrent(max_inputs=100)
 @modal.web_server(PORT, startup_timeout=90)
 def web():
