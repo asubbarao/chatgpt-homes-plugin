@@ -46,6 +46,7 @@ WITH RECURSIVE l AS MATERIALIZED (FROM listings_in(p_city, p_state, p_zip)), spo
      OR (a.is_address AND b.is_address AND key_house(a.address_key) = key_house(b.address_key) AND key_unit(a.address_key) = key_unit(b.address_key) AND key_kind(a.address_key) = key_kind(b.address_key)
          AND (key_direction(a.address_key) = key_direction(b.address_key) OR '-' IN (key_direction(a.address_key), key_direction(b.address_key)))
          AND miles_between(a.latitude, a.longitude, b.latitude, b.longitude) < 0.05 AND jaro_winkler_similarity(key_name(a.address_key), key_name(b.address_key)) > 0.85
+         AND least(length(key_name(a.address_key)), length(key_name(b.address_key))) >= 6  -- a slip of the pen in a long name; Avenue B is not Avenue C
          AND regexp_replace(key_name(a.address_key), '[^0-9]+', ' ', 'g') = regexp_replace(key_name(b.address_key), '[^0-9]+', ' ', 'g'))  -- 92nd is not 93rd
   UNION ALL
   -- One site writes '4633 Douglas' and another '4633 Douglas Street', wherever they put it on the map: the same home, unless

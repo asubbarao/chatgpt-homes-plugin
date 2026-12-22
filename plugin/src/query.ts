@@ -87,7 +87,7 @@ export class Engine {
 }
 
 type Reply = { id: number; answer?: Answer; bad?: string; error?: string } | { ready: Column[] } | { failed: string };
-const MEMORY_MB = Number(process.env.PLACES_PROCESS_MB ?? 1200); // the worker's whole size; DuckDB's own limit is well under it
+const memoryMb = () => Number(process.env.PLACES_PROCESS_MB ?? 1200); // the worker's whole size; DuckDB's own limit is well under it
 const PAGE = 4096;
 
 // One worker process and the questions waiting on it. It is watched from here, because while DuckDB plans a question the
@@ -107,7 +107,7 @@ class Worker {
       const here = fileURLToPath(import.meta.url), file = here.replace(/query\.(ts|js)$/, "query-worker.$1");
       // Under tsx the worker inherits its loader; anything else that runs TypeScript directly (the tests) is given it.
       const execArgv = here.endsWith(".ts") && !process.execArgv.some((a) => a.includes("tsx")) ? ["--import", "tsx"] : process.execArgv;
-      const child = this.child = fork(file, this.args, { execArgv, env: { ...process.env, PLACES_PROCESS_MB: String(MEMORY_MB) }, stdio: ["ignore", "inherit", "inherit", "ipc"] });
+      const child = this.child = fork(file, this.args, { execArgv, env: { ...process.env, PLACES_PROCESS_MB: String(memoryMb()) }, stdio: ["ignore", "inherit", "inherit", "ipc"] });
       const proc = `/proc/${child.pid}`;
       if (existsSync(proc)) {
         writeFile(`${proc}/oom_score_adj`, "1000", () => {}); // if the system runs short all the same, this is what it ends first
@@ -115,7 +115,7 @@ class Worker {
           try {
             const size = Number(readFileSync(`${proc}/statm`, "utf8").split(" ")[1]) * PAGE;
             this.peak = Math.max(this.peak, size);
-            if (size > MEMORY_MB * 1e6) child.kill("SIGKILL");
+            if (size > memoryMb() * 1e6) child.kill("SIGKILL");
           } catch { clearInterval(watch); }
         }, 25);
         child.once("exit", () => clearInterval(watch));

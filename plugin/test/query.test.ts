@@ -12,6 +12,7 @@ import { database } from "./database.js";
 
 let places: Places, outside: string, folder: string;
 beforeAll(async () => {
+  process.env.PLACES_PROCESS_MB = "800"; // a smaller limit than the server's, so that the test leaves room for the others
   folder = mkdtempSync(join(tmpdir(), "map-"));
   const db = await (await DuckDBInstance.create(":memory:")).connect();
   outside = join(mkdtempSync(join(tmpdir(), "secret-")), "secret.csv");
@@ -84,9 +85,9 @@ test("a question that takes more memory than DuckDB's limit holds back ends the 
   await expect(places.ask("SELECT len(range(100000000)) AS n")).rejects.toThrow(/stopped and started again/);
   expect(process.memoryUsage.rss() - before).toBeLessThan(200e6);
   expect(places.peak).toBeGreaterThan(0); // the worker itself was measured, and was ended close to its limit
-  expect(places.peak).toBeLessThan(1.6e9);
+  expect(places.peak).toBeLessThan(1.1e9);
   await expect(places.ask("SELECT len(range(1000000000)) AS n")).rejects.toThrow(/stopped and started again/);
-  expect(places.peak).toBeLessThan(1.6e9);
+  expect(places.peak).toBeLessThan(1.1e9);
   // four slow questions to one opening of the map do not hold up another
   const other = await Places.open(join(folder, "ask.sql"), folder, "/");
   const slow = Array.from({ length: 4 }, () => places.ask("SELECT count(*) FROM range(100000000000) a, range(1000) b").catch(() => null));
@@ -94,6 +95,7 @@ test("a question that takes more memory than DuckDB's limit holds back ends the 
   expect((await other.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
   expect(performance.now() - began).toBeLessThan(2000);
   other.close();
+  places.close(); // ends the four
   await Promise.all(slow);
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
 }, 60_000);

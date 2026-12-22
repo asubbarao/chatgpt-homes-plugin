@@ -527,6 +527,7 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
   const ask = (must_have: object) => load.search({ city: "Wordville", state: "TX", looking_to: "rent" }, { must_have }, 10).then((found) => found.homes.filter((h) => h.criteria.every((c) => c.result === "met")).map((h) => h.address));
   expect(await ask({ street: "400 Elm" })).toEqual(["400 Elm Street"]);
   expect((await ask({ street: "Elm" })).sort()).toEqual(["1400 Elm St", "400 Elm Street"]);
+  expect(Object.values((await load.query("SELECT on_street(street_key('350 5th Avenue'), street_key('5th Avenue')) AS a, on_street(street_key('12 E 5th Ave'), street_key('Fifth Ave')) AS b, on_street(street_key('350 6th Avenue'), street_key('5th Avenue')) AS c"))[0]!)).toEqual([true, true, false]);
   expect(await ask({ features: ["pets_allowed"] })).toEqual(["1400 Elm St"]);
   await expect(load.search({ state: "TX", looking_to: "rent" }, {}, 10)).rejects.toThrow("Name a city or a ZIP code");
   expect(await load.query(`SELECT street_key('34 14th St') <> street_key('341 4th St') AS apart, street_key('120 Broadway') <> street_key('120 Broad') AS two`)).toEqual([{ apart: true, two: true }]);
@@ -565,6 +566,9 @@ test("a rent that looks like one bedroom's is kept, says so, and does not meet a
   expect(similar(cheap).wants.must_have).not.toHaveProperty("max_price_usd");
   expect(said["20#2"]).toEqual([null, "met"]);
   expect(said["40#1"]).toEqual([null, "met"]); // a cheap one-bedroom is just cheap
+  // over the budget is over it, whatever the note says: if one bedroom alone costs more, the home does too
+  const tight = await load.search({ city: "Rentville", state: "TX", looking_to: "rent" }, { must_have: { max_price_usd: 600 } }, 10);
+  expect(tight.homes.map((h) => h.home_id)).toEqual(["40#1"]);
   // with no ZIP code, what is typical in the city is used: Austin's is well over $1,000
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '50#3' AS home_id, 'rentable' AS source, 'https://r/50' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'building' AS listing_level,
     '50 Nowhere St' AS address, 'Austin' AS city, 'TX' AS state, 3 AS bedrooms, 609 AS price_usd, 'rent_monthly' AS price_kind`);

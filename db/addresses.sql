@@ -28,7 +28,8 @@ CREATE OR REPLACE MACRO address_words(street) AS list_filter(list_transform(
 CREATE OR REPLACE MACRO street_key(street) AS (
   WITH a AS (SELECT address_words(street) AS all_words),
   b AS (SELECT list_filter(all_words, lambda word, i: i = 1 OR word <> all_words[i - 1]) AS words FROM a),
-  c AS (SELECT CASE WHEN regexp_matches(words[1], '^\d') THEN words[1] ELSE '-' END AS house, CASE WHEN regexp_matches(words[1], '^\d') THEN words[2:] ELSE words END AS after_house FROM b),
+  -- '5th Avenue' has no house number: an ordinal names the street
+  c AS (SELECT CASE WHEN regexp_matches(words[1], '^\d') AND NOT regexp_matches(words[1], '^\d+(st|nd|rd|th)$') THEN words[1] ELSE '-' END AS house, CASE WHEN regexp_matches(words[1], '^\d') AND NOT regexp_matches(words[1], '^\d+(st|nd|rd|th)$') THEN words[2:] ELSE words END AS after_house FROM b),
   d AS (SELECT house, CASE WHEN list_contains(after_house, 'unit') THEN after_house[:list_position(after_house, 'unit') - 1] ELSE after_house END AS road,
                CASE WHEN list_contains(after_house, 'unit') THEN array_to_string(list_filter(after_house[list_position(after_house, 'unit') + 1:], lambda word: word <> 'unit'), '') END AS marked FROM c),
   -- a numbered road names its kind first ('cr 189'); any other street names it last, and 'St Marks' or 'Avenue B' with nothing after has none
@@ -43,8 +44,9 @@ CREATE OR REPLACE MACRO street_key(street) AS (
     coalesce(nullif(array_to_string(CASE WHEN leads THEN name_words[2:] ELSE name_words END, ''), ''), '-'), kind,
     coalesce(nullif(concat(CASE WHEN leads THEN name_words[1] ELSE '' END, CASE WHEN follows THEN tail[1] ELSE '' END), ''), '-'),
     -- what follows the kind of street is a unit when it has a number, is one letter, or is a word for a part of a house; otherwise it is the town
-    coalesce(nullif(coalesce(marked, array_to_string(list_filter(CASE WHEN follows THEN tail[2:] ELSE tail END,
-      lambda word: regexp_matches(word, '\d') OR len(word) = 1 OR word IN ('rear', 'front', 'upper', 'lower', 'ph', 'bsmt', 'basement')), '')), ''), '-')) END FROM g);
+    -- and it comes before a marked unit ('Bldg 5 Apt 103' is unit 5.103, which is not Bldg 6's 103)
+    coalesce(nullif(concat_ws('.', nullif(array_to_string(list_filter(CASE WHEN follows THEN tail[2:] ELSE tail END,
+      lambda word: regexp_matches(word, '\d') OR len(word) = 1 OR word IN ('rear', 'front', 'upper', 'lower', 'ph', 'bsmt', 'basement')), ''), ''), nullif(marked, '')), ''), '-')) END FROM g);
 
 -- The parts of an address key ('4633 douglas st - -|68117').
 CREATE OR REPLACE MACRO key_house(address_key) AS split_part(address_key, ' ', 1);

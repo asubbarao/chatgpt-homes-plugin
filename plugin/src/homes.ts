@@ -149,8 +149,8 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
   const found: Criterion[] = [];
   if (asked.max_price_usd !== undefined) found.push({
     ask: `up to ${money(asked.max_price_usd)}`, must_have: must,
-    // a rent that may be for one bedroom tells us nothing about a budget for the home: not known
-    sql: "CASE WHEN price_note IS NOT NULL THEN NULL WHEN coalesce(price_max_usd, price_usd) <= ? THEN true WHEN price_usd > ? THEN false END", values: [asked.max_price_usd, asked.max_price_usd],
+    // over the budget is over it; under it, a rent that may be for one bedroom tells us nothing about the home: not known
+    sql: "CASE WHEN price_usd > ? THEN false WHEN price_note IS NOT NULL THEN NULL WHEN coalesce(price_max_usd, price_usd) <= ? THEN true END", values: [asked.max_price_usd, asked.max_price_usd],
   });
   if (asked.min_price_usd !== undefined) found.push({
     ask: `at least ${money(asked.min_price_usd)}`, must_have: must,
