@@ -9,11 +9,11 @@ SET geometry_always_xy = true;
 
 -- 1. AREAS: one flat row for each. What sort of people live there (income, schooling) is left out: homes are not to be chosen by that.
 CREATE OR REPLACE TEMP TABLE far AS SELECT "_id" AS geo_id, COLUMNS('^([a-z].*)$') AS 'miles_to_\1' FROM (SELECT geo_id AS "_id", miles_to.* FROM static_areas WHERE miles_to IS NOT NULL);
-CREATE OR REPLACE TEMP TABLE near AS SELECT "_id" AS geo_id, COLUMNS('^([a-z].*)$') AS '\1s_within_mile' FROM (SELECT geo_id AS "_id", within_mile.* RENAME (grocery AS grocerie, small_grocery AS small_grocerie, pharmacy AS pharmacie, library AS librarie) FROM static_areas WHERE within_mile IS NOT NULL);
+CREATE OR REPLACE TEMP TABLE near AS SELECT "_id" AS geo_id, COLUMNS('^([a-z].*)$') AS '\1s_within_mile' FROM (SELECT geo_id AS "_id", within_mile.* RENAME (grocery AS grocerie, small_grocery AS small_grocerie, pharmacy AS pharmacie, library AS librarie, fatal_crash AS fatal_crashe) FROM static_areas WHERE within_mile IS NOT NULL);
 CREATE OR REPLACE TEMP TABLE flat AS
-SELECT a.geo_id AS id, kind, name, city, zip_code, county, state, round(latitude, 5) AS latitude, round(longitude, 5) AS longitude, school_district,
-       a.* EXCLUDE (kind, name, city, zip_code, county, state, geo_id, latitude, longitude, school_district, household_income, college_share, miles_to, within_mile, students, students_per_teacher,
-                    miles_to_highway, miles_to_main_road, miles_to_railway, miles_to_airport, miles_to_train_station, miles_to_hospital, miles_to_superfund_site, miles_to_ocean, miles_to_beach, miles_to_lake, miles_to_ski_resort, restaurants_within_mile, coffee_shops_within_mile, bars_within_mile, parks_within_mile, groceries_within_mile),
+SELECT a.geo_id AS id, kind, name, city, zip_code, county, metro, state, round(latitude, 5) AS latitude, round(longitude, 5) AS longitude, school_district,
+       a.* EXCLUDE (kind, name, city, zip_code, county, metro, state, geo_id, latitude, longitude, school_district, household_income, college_share, miles_to, within_mile, students, students_per_teacher,
+                    miles_to_highway, miles_to_main_road, miles_to_railway, miles_to_airport, miles_to_train_station, miles_to_hospital, miles_to_superfund_site, miles_to_ocean, miles_to_beach, miles_to_lake, miles_to_ski_resort, restaurants_within_mile, coffee_shops_within_mile, bars_within_mile, parks_within_mile, groceries_within_mile, ev_chargers_within_mile, historic_places_within_mile, fatal_crashes_within_mile),
        round(people / nullif(coalesce(z.land_sq_miles, ST_Area_Spheroid(u.shape) / 2589988), 0))::INTEGER AS people_per_sq_mile,
        a.students AS district_students, a.students_per_teacher AS district_students_per_teacher,
        far.* EXCLUDE (geo_id), near.* EXCLUDE (geo_id)
@@ -25,11 +25,11 @@ CREATE OR REPLACE TEMP TABLE facts AS
 SELECT id, kind, state, fact, round(value, 4) AS value,
        round(100 * percent_rank() OVER (PARTITION BY kind, fact ORDER BY value))::UTINYINT AS percent_in_country,
        round(100 * percent_rank() OVER (PARTITION BY kind, state, fact ORDER BY value))::UTINYINT AS percent_in_state
-FROM (UNPIVOT (SELECT id, kind, state, (COLUMNS(* EXCLUDE (id, kind, name, city, zip_code, county, state, latitude, longitude, school_district, crime_reported_by)))::DOUBLE FROM flat WHERE kind IN ('neighborhood', 'zip', 'city', 'county', 'school_district') AND coalesce(people, 0) >= 100)
+FROM (UNPIVOT (SELECT id, kind, state, (COLUMNS(* EXCLUDE (id, kind, name, city, zip_code, county, metro, state, latitude, longitude, school_district, crime_reported_by)))::DOUBLE FROM flat WHERE kind IN ('neighborhood', 'zip', 'city', 'county', 'metro', 'school_district') AND coalesce(people, 0) >= 100)
       ON COLUMNS(* EXCLUDE (id, kind, state)) INTO NAME fact VALUE value);
 CREATE OR REPLACE TEMP TABLE ranges AS
 SELECT kind, coalesce(state, 'US') AS state, fact, count(*)::INTEGER AS areas, min(value) AS lowest,
-       unnest(list_transform([quantile_cont(value, [0.1, 0.25, 0.5, 0.75, 0.9])], lambda q: {'p10': round(q[1], 4)::DOUBLE, 'p25': round(q[2], 4)::FLOAT, 'middle': round(q[3], 4)::DOUBLE, 'p75': round(q[4], 4)::DOUBLE, 'p90': round(q[5], 4)::DOUBLE}), recursive := true), max(value) AS highest
+       unnest(list_transform([quantile_cont(value, [0.1, 0.25, 0.5, 0.75, 0.9])], lambda q: {'p10': round(q[1], 4)::DOUBLE, 'p25': round(q[2], 4)::DOUBLE, 'middle': round(q[3], 4)::DOUBLE, 'p75': round(q[4], 4)::DOUBLE, 'p90': round(q[5], 4)::DOUBLE}), recursive := true), max(value) AS highest
 FROM facts GROUP BY GROUPING SETS ((kind, fact), (kind, state, fact));
 
 -- 3. TAGS: a word for what an area is like. The rule stands beside the word, and only here.
@@ -49,6 +49,23 @@ INSERT INTO tags VALUES
   ('high_rent_for_state', 'The middle rent is higher than in three of four such areas of the state', 'rent_percent_in_state >= 75'),
   ('low_property_tax', 'Property tax under 0.6 percent of the home''s worth a year', 'tax_rate < 0.006'),
   ('high_property_tax', 'Property tax over 1.8 percent of the home''s worth a year', 'tax_rate > 0.018'),
+  ('good_schools', 'The public schools around did better in the state tests of 2018-19 than two of three in the state', 'school_rank >= 67'),
+  ('top_schools', 'The public schools around did better in the state tests of 2018-19 than 85 of 100 in the state', 'school_rank >= 85'),
+  ('no_state_income_tax', 'The state takes no income tax on wages (Washington taxes only large capital gains)', 'income_tax_per_person < 150'),
+  ('no_state_sales_tax', 'The state has no sales tax of its own; cities may', 'sales_tax_per_person = 0'),
+  ('low_home_insurance', 'The middle owner pays under 1,000 dollars a year for home insurance', 'home_insurance < 1000'),
+  ('high_home_insurance', 'The middle owner pays 3,000 dollars a year or more for home insurance', 'home_insurance >= 3000'),
+  ('insurers_leaving', 'Insurers did not renew two in a hundred home policies or more a year', 'insurance_not_renewed >= 0.02'),
+  ('cheap_power', 'Electricity under 12 cents a kilowatt hour', 'power_price < 12'),
+  ('prices_rising_fast', 'Home prices rose by 6 percent or more in the last year', 'price_change_1_year >= 0.06'),
+  ('prices_falling', 'Home prices fell by 2 percent or more in the last year', 'price_change_1_year <= -0.02'),
+  ('much_building', 'The county allowed 20 new homes or more in 2025 for each 1,000 it has', 'new_homes_per_1000 >= 20'),
+  ('clean_air', 'Under 6 micrograms of fine particles', 'fine_particles < 6'),
+  ('sunny', 'A clear or nearly clear sky in 56 of 100 hours by day or more, as in a quarter of the country', 'clear_sky_percent >= 56'),
+  ('muggy_summers', 'The summer air is sticky: a dew point of 68 F or more', 'summer_dew_point >= 68'),
+  ('dry_summers', 'The summer air is dry: a dew point under 52 F', 'summer_dew_point < 52'),
+  ('historic', '25 places or more on the National Register of Historic Places within a mile', 'historic_places_within_mile >= 25'),
+  ('ev_ready', '10 public charging spots or more within a mile', 'ev_chargers_within_mile >= 10'),
   ('new_homes', 'The middle home was built in 2005 or later', 'year_built >= 2005'),
   ('prewar_homes', 'The middle home was built before 1945', 'year_built < 1945'),
   ('mostly_houses', 'Four of five homes or more stand alone', 'detached_share >= 0.8'),
@@ -91,7 +108,7 @@ INSERT INTO tags VALUES
 CREATE OR REPLACE TEMP TABLE placed AS
 SELECT flat.*, home_value_percent_in_state, rent_percent_in_state
 FROM flat LEFT JOIN (SELECT id, any_value(percent_in_state) FILTER (fact = 'home_value') AS home_value_percent_in_state, any_value(percent_in_state) FILTER (fact = 'rent') AS rent_percent_in_state FROM facts WHERE fact IN ('home_value', 'rent') GROUP BY id) USING (id);
-SET VARIABLE label = (SELECT 'SELECT id, list_filter([' || string_agg('CASE WHEN ' || rule || ' THEN ''' || tag || ''' END', ', ') || '], lambda t: t IS NOT NULL) AS tags FROM placed WHERE kind IN (''neighborhood'', ''zip'', ''city'', ''county'')' FROM tags);
+SET VARIABLE label = (SELECT 'SELECT id, list_filter([' || string_agg('CASE WHEN ' || rule || ' THEN ''' || tag || ''' END', ', ') || '], lambda t: t IS NOT NULL) AS tags FROM placed WHERE kind IN (''neighborhood'', ''zip'', ''city'', ''county'', ''metro'', ''school_district'')' FROM tags);
 CREATE OR REPLACE TEMP TABLE labels AS FROM query(getvariable('label'));
 
 -- 4. LIKE THIS ONE: for each ZIP code the ten most like it by price, homes, density, walkability, food, way to work and weather.
@@ -110,13 +127,28 @@ SELECT zip_code, latitude, longitude, floor(longitude / 0.15)::INTEGER + dx AS x
 CREATE OR REPLACE TEMP TABLE nearby AS
 SELECT zip_code, kind, round(min(miles), 2) AS miles, arg_min(name, miles) FILTER (name IS NOT NULL) AS nearest,
        min_by({'name': name, 'detail': detail, 'miles': round(miles, 2)}, miles, 5) FILTER (name IS NOT NULL AND NOT outline) AS nearest_five,
-       count(*) FILTER (miles <= 1 AND NOT outline)::INTEGER AS within_1_mile, count(*) FILTER (miles <= 3 AND NOT outline)::INTEGER AS within_3_miles, count(*) FILTER (miles <= 5 AND NOT outline)::INTEGER AS within_5_miles, count(*) FILTER (NOT outline)::INTEGER AS within_10_miles
+       CASE WHEN kind NOT IN ('highway', 'main_road', 'railway', 'lake', 'ocean', 'beach') THEN count(*) FILTER (miles <= 1 AND NOT outline)::INTEGER END AS within_1_mile, CASE WHEN kind NOT IN ('highway', 'main_road', 'railway', 'lake', 'ocean', 'beach') THEN count(*) FILTER (miles <= 3 AND NOT outline)::INTEGER END AS within_3_miles, CASE WHEN kind NOT IN ('highway', 'main_road', 'railway', 'lake', 'ocean', 'beach') THEN count(*) FILTER (miles <= 5 AND NOT outline)::INTEGER END AS within_5_miles, CASE WHEN kind NOT IN ('highway', 'main_road', 'railway', 'lake', 'ocean', 'beach') THEN count(*) FILTER (NOT outline)::INTEGER END AS within_10_miles
 FROM (SELECT h.zip_code, kind, name, detail, outline, static_miles(h.latitude, h.longitude, p.latitude, p.longitude) AS miles FROM homes_at h JOIN static_points p USING (x, y) WHERE kind <> 'flood_zone')
 WHERE miles <= 10 GROUP BY zip_code, kind;
 
+-- What is around an area as lists, so that one question can ask for several things at once: list_has_all for each of them,
+-- list_has_any for one or the other.
+CREATE OR REPLACE TEMP TABLE around AS
+SELECT id, list(kind ORDER BY kind) FILTER (miles <= 0.5) AS within_half_mile, list(kind ORDER BY kind) FILTER (miles <= 1) AS within_1_mile, list(kind ORDER BY kind) FILTER (miles <= 3) AS within_3_miles, list(kind ORDER BY kind) FILTER (miles <= 5) AS within_5_miles
+FROM (SELECT id, fact[10:] AS kind, value AS miles FROM (UNPIVOT (SELECT id, COLUMNS('^miles_to_.*')::DOUBLE FROM flat) ON COLUMNS(* EXCLUDE (id)) INTO NAME fact VALUE value)) GROUP BY id;
+-- Shops of a chain (25 or more in the country) within 5 miles, and the kitchens of the restaurants within 3, for ZIP codes.
+-- 'Cvs Pharmacy' and 'CVS', 'Walmart Supercenter' and 'Walmart SC' are one chain, under the shorter name.
+CREATE OR REPLACE TEMP MACRO brand(name) AS regexp_replace(regexp_replace(replace(trim(name), 'Whole Foods Market', 'Whole Foods'), '^The ', '', 'i'), '( (pharmacy|supercenter|sc|neighborhood market|wholesale|coffee company|tools|farmers market|donuts|supermarkets?|food market))+$', '', 'i');
+CREATE OR REPLACE TEMP TABLE chains AS
+SELECT key, arg_max(brand, n) AS chain, sum(n) AS shops FROM (SELECT rtrim(lower(brand(name)), '''') AS key, brand(name) AS brand, count(*) AS n FROM static_points WHERE kind IN ('grocery', 'pharmacy', 'coffee_shop', 'gym', 'hardware_store') AND name IS NOT NULL GROUP BY ALL) GROUP BY key HAVING sum(n) >= 25;
+CREATE OR REPLACE TEMP TABLE shops AS
+SELECT '860Z200US' || zip_code AS id, list(DISTINCT chain ORDER BY chain) FILTER (chain IS NOT NULL AND miles <= 5) AS chains_within_5_miles, list(DISTINCT p.detail ORDER BY p.detail) FILTER (p.kind = 'restaurant' AND miles <= 3) AS kitchens_within_3_miles
+FROM (SELECT h.zip_code, kind, name, detail, static_miles(h.latitude, h.longitude, p.latitude, p.longitude) AS miles FROM homes_at h JOIN static_points p USING (x, y) WHERE kind IN ('grocery', 'pharmacy', 'coffee_shop', 'gym', 'hardware_store', 'restaurant')) p
+LEFT JOIN chains ON p.kind <> 'restaurant' AND key = rtrim(lower(brand(p.name)), '''') WHERE miles <= 5 GROUP BY zip_code;
+
 -- 6. Write them down.
 -- Decimals and 64 bit numbers leave the database as text, so here every number is a plain one.
-SET VARIABLE plain = (SELECT 'SELECT ' || string_agg(CASE WHEN data_type LIKE 'DECIMAL%' THEN column_name || '::DOUBLE AS ' || column_name WHEN data_type IN ('BIGINT', 'HUGEINT') THEN column_name || '::INTEGER AS ' || column_name ELSE column_name END, ', ' ORDER BY column_index) || ', tags FROM placed LEFT JOIN labels USING (id)' FROM duckdb_columns() WHERE table_name = 'placed');
+SET VARIABLE plain = (SELECT 'SELECT ' || string_agg(CASE WHEN data_type LIKE 'DECIMAL%' THEN column_name || '::DOUBLE AS ' || column_name WHEN data_type IN ('BIGINT', 'HUGEINT') THEN column_name || '::INTEGER AS ' || column_name ELSE column_name END, ', ' ORDER BY column_index) || ', tags, within_half_mile, within_1_mile, within_3_miles, within_5_miles, chains_within_5_miles, kitchens_within_3_miles FROM placed LEFT JOIN labels USING (id) LEFT JOIN around USING (id) LEFT JOIN shops USING (id)' FROM duckdb_columns() WHERE table_name = 'placed');
 COPY (FROM query(getvariable('plain')) ORDER BY kind, state, id)
 TO 'db/static/data/ask/areas.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2, ROW_GROUP_SIZE 20480);
 COPY (SELECT id, kind, CASE WHEN kind = 'zip' THEN id[10:] END AS zip_code, state, fact, value, percent_in_state, percent_in_country FROM facts WHERE kind <> 'neighborhood' ORDER BY kind, fact, state, id)
@@ -124,21 +156,28 @@ TO 'db/static/data/ask/ranks.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET
 COPY (FROM ranges ORDER BY kind, fact, state) TO 'db/static/data/ask/ranges.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2);
 COPY (SELECT tag, meaning, rule, count(l.id) FILTER (id LIKE '860%')::INTEGER AS zip_codes FROM tags LEFT JOIN (SELECT id, unnest(tags) AS tag FROM labels) l USING (tag) GROUP BY ALL ORDER BY tag) TO 'db/static/data/ask/tags.parquet' (FORMAT parquet);
 COPY (FROM alike ORDER BY zip_code, difference) TO 'db/static/data/ask/alike.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2);
+-- Minutes by car between ZIP codes, without traffic (OpenTimes, from OpenStreetMap's roads).
+COPY (SELECT origin AS from_zip_code, destination AS to_zip_code, minutes FROM 'data/static/landed/drive_times.parquet' WHERE origin <> destination ORDER BY ALL) TO 'db/static/data/ask/drive_times.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2, ROW_GROUP_SIZE 122880);
 COPY (FROM nearby ORDER BY kind, zip_code) TO 'db/static/data/ask/nearby.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2, ROW_GROUP_SIZE 40960);
 -- Places as pins, in the order they are asked for. zip_code is the one they stand in.
-COPY (SELECT kind, name, detail, state, zip_code, latitude, longitude, level AS school_level, low_grade, high_grade, students, students_per_teacher, run_by AS district FROM static_points WHERE NOT outline AND (name IS NOT NULL OR kind IN ('park', 'playground', 'dog_park', 'ferry_terminal')) ORDER BY kind, state, zip_code, name)
+COPY (SELECT kind, name, detail,
+             -- the words of detail, one by one, and what can be said of a school
+             list_filter(list_distinct(list_transform(string_split(coalesce(detail, ''), ', '), lambda t: replace(lower(regexp_replace(t, '^\d+ ', '')), ' ', '_'))
+                 || CASE WHEN kind = 'school' THEN [CASE WHEN detail LIKE 'public charter%' THEN 'public' END, CASE WHEN detail LIKE 'public charter%' THEN 'charter' END, CASE WHEN high_grade = '12' THEN 'has_grade_12' END, CASE WHEN low_grade IN ('PK', 'KG') THEN 'has_kindergarten' END, CASE WHEN students >= 1000 THEN 'large' WHEN students BETWEEN 1 AND 299 THEN 'small' END, CASE WHEN test_rank >= 90 THEN 'top_results' END, CASE WHEN test_rank >= 67 THEN 'good_results' END, CASE WHEN graduation_percent >= 95 THEN 'nearly_all_graduate' END, CASE WHEN students_per_teacher < 14 THEN 'small_classes' END] ELSE [] END), lambda t: t IS NOT NULL AND t <> '' AND NOT regexp_matches(t, '^(grades|\d|public_charter)')) AS tags,
+             state, zip_code, latitude, longitude, level AS school_level, low_grade, high_grade, students, students_per_teacher, run_by AS district, test_rank, reading_percent, math_percent, graduation_percent FROM static_points WHERE NOT outline AND (name IS NOT NULL OR kind IN ('park', 'playground', 'dog_park', 'ferry_terminal', 'fatal_crash')) ORDER BY kind, state, zip_code, name)
 TO 'db/static/data/ask/places.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2, ROW_GROUP_SIZE 40960);
 
 -- 7. THE DICTIONARY: what every table and column means. A column without a line here stops the script.
 CREATE OR REPLACE TEMP TABLE said (table_name VARCHAR, column_name VARCHAR, meaning VARCHAR, unit VARCHAR);
 INSERT INTO said VALUES
-  ('areas', '*', 'What a place is like. One row for each ZIP code, neighborhood, city, town, county, school district and state, so always filter on kind. Start here; every fact, distance and tag is a column.', NULL),
+  ('areas', '*', 'What a place is like. One row for each ZIP code, neighborhood, city, town, county, metro area, school district and state, so always filter on kind. Start here; every fact, distance and tag is a column.', NULL),
   ('areas', 'id', 'Key of the area, also in ranks.', NULL),
-  ('areas', 'kind', 'zip, neighborhood (a Census tract, about 4,000 people), city, town, county, school_district, state or country. Areas of different kinds overlap: never add them up.', NULL),
+  ('areas', 'kind', 'The level: neighborhood (a Census tract, about 4,000 people), zip, city, town, county, metro (a big town with its suburbs), school_district, state or country. Everything is already added up at each level, so read the level you need: never add up or average rows yourself, as areas of different kinds overlap.', NULL),
   ('areas', 'name', 'ZIP code, or name of the area. Neighborhoods have numbers, not everyday names such as Wicker Park.', NULL),
   ('areas', 'city', 'City: for a ZIP code as on an envelope, for a neighborhood the one most of its people live in.', NULL),
   ('areas', 'zip_code', 'ZIP code: for a neighborhood the one most of its people live in. Pass these to search_homes.', NULL),
-  ('areas', 'county', 'County, for ZIP codes.', NULL),
+  ('areas', 'county', 'County most of its people live in.', NULL),
+  ('areas', 'metro', 'Metro area it belongs to, such as Austin-Round Rock-San Marcos, TX. NULL outside of one. Search with ILIKE ''austin%''.', NULL),
   ('areas', 'state', 'Two letters, such as TX.', NULL),
   ('areas', 'latitude', 'Where its people live on average. static_miles(lat1, lon1, lat2, lon2) gives miles between two spots.', 'degrees'),
   ('areas', 'longitude', 'Where its people live on average.', 'degrees'),
@@ -149,21 +188,26 @@ INSERT INTO said VALUES
   ('areas', 'district_students_per_teacher', 'Students for each teacher, for kind = school_district.', 'students'),
   ('areas', 'home_value_percent_in_state', 'Place of home_value among areas of its kind in the state: 0 the cheapest, 100 the dearest.', '0 to 100'),
   ('areas', 'rent_percent_in_state', 'Place of rent among areas of its kind in the state: 0 the cheapest, 100 the dearest.', '0 to 100'),
-  ('areas', 'tags', 'Labels such as walkable or near_beach; the table tags says what each means. Ask with list_contains(tags, ''walkable'') or list_has_all(tags, [''walkable'', ''by_the_train'']).', NULL),
+  ('areas', 'tags', 'Labels such as walkable or near_beach; the table tags says what each means. For all of several ask list_has_all(tags, [''walkable'', ''by_the_train'']); for one or the other ask list_has_any(tags, [''near_beach'', ''near_lake'']) and never write OR. A tag is missing also where the number behind it is not known: to rule something out, ask as well that its column IS NOT NULL, such as NOT list_contains(tags, ''high_crime_town'') AND violent_crime IS NOT NULL.', NULL),
+  ('areas', 'within_half_mile', 'Kinds of places within half a mile of where its people live, as in places.kind and also highway, railway, lake, ocean, beach. All of them: list_has_all(within_half_mile, [''park'', ''grocery'']). One or the other: list_has_any(within_half_mile, [''gym'', ''swimming_pool'']). To stay away from something: NOT list_has_any(within_half_mile, [''highway'', ''railway'']). For a city or anything larger: of its middle neighborhood.', NULL),
+  ('areas', 'within_1_mile', 'The same within a mile.', NULL), ('areas', 'within_3_miles', 'The same within 3 miles.', NULL), ('areas', 'within_5_miles', 'The same within 5 miles.', NULL),
+  ('areas', 'chains_within_5_miles', 'Chains with a shop within 5 miles, for ZIP codes: supermarkets, pharmacies, coffee shops, gyms and hardware stores. The biggest: ' || (SELECT string_agg(chain, ', ' ORDER BY chain) FROM (SELECT chain FROM chains ORDER BY shops DESC LIMIT 60)) || '.', NULL),
+  ('areas', 'kitchens_within_3_miles', 'Kitchens of the restaurants within 3 miles, for ZIP codes, such as ' || (SELECT string_agg(detail, ', ' ORDER BY detail) FROM (SELECT detail FROM static_points WHERE kind = 'restaurant' AND detail IS NOT NULL GROUP BY detail ORDER BY count(*) DESC LIMIT 40)) || '.', NULL),
   ('nearby', '*', 'What is around each ZIP code: one row for each ZIP code and kind of place, with the nearest by name and how many there are. No row: none within 10 miles.', NULL),
   ('nearby', 'zip_code', 'ZIP code.', NULL),
   ('nearby', 'kind', 'Kind of place, as in places, and also highway, main_road, railway, lake, ocean, beach.', NULL),
   ('nearby', 'miles', 'From where the people of the ZIP code live to the nearest, in a straight line. For a park or lake to its edge.', 'miles'),
   ('nearby', 'nearest', 'Name of the nearest that has one.', NULL),
   ('nearby', 'nearest_five', 'The five nearest with a name: a list of {name, detail, miles}.', NULL),
-  ('nearby', 'within_1_mile', 'How many within a mile.', 'places'),
+  ('nearby', 'within_1_mile', 'How many within a mile. NULL for what is a line or an edge and cannot be counted (highway, main_road, railway, lake, ocean, beach): use miles.', 'places'),
   ('nearby', 'within_3_miles', 'How many within 3 miles.', 'places'),
   ('nearby', 'within_5_miles', 'How many within 5 miles.', 'places'),
   ('nearby', 'within_10_miles', 'How many within 10 miles.', 'places'),
-  ('places', '*', 'Every single place: schools, stations, parks, restaurants, shops, hospitals and more, 2.7 million. Always filter on kind and on state or zip_code.', NULL),
+  ('places', '*', 'Every single place: schools, stations, parks, restaurants, shops, hospitals and more, 2.7 million. Always filter on kind and on state or zip_code. A count is of entries: a big park in several parts, or a shop that moved, can be there twice, so say about how many, or count(DISTINCT name).', NULL),
   ('places', 'kind', 'Kinds: ' || (SELECT string_agg(DISTINCT kind, ', ' ORDER BY kind) FROM static_points WHERE NOT outline) || '.', NULL),
   ('places', 'name', 'Name, NULL for some parks and playgrounds. Search with ILIKE.', NULL),
   ('places', 'detail', 'More on it, in small letters: the kitchen of a restaurant (ethiopian), kind of station (subway, Amtrak), of hospital (trauma level, emergency room), of school (public, private, charter).', NULL),
+  ('places', 'tags', 'The same as words in a list. Schools: public, private, charter, high, has_grade_12, has_kindergarten, large (1,000 students or more), small (under 300), small_classes, good_results (better than two of three in the state), top_results (the best tenth), nearly_all_graduate. Stations: subway, light_rail, amtrak. Hospitals: emergency_room, level_i_trauma_center. Restaurants: the kitchen. Ask list_has_all(tags, [''public'', ''top_results'']) for all, list_has_any(tags, [''thai'', ''vietnamese'']) for one or the other.', NULL),
   ('places', 'state', 'Two letters.', NULL),
   ('places', 'zip_code', 'ZIP code it stands in.', NULL),
   ('places', 'latitude', 'Where it is.', 'degrees'),
@@ -174,9 +218,17 @@ INSERT INTO said VALUES
   ('places', 'students', 'Students of a public school, 2025-26. NULL not known. 0 for programs whose students belong to other schools, so ask for students > 0.', 'students'),
   ('places', 'students_per_teacher', 'Students for each teacher of a public school.', 'students'),
   ('places', 'district', 'District or charter that runs a public school.', NULL),
+  ('places', 'test_rank', 'How the students of a public school did in the state''s reading and math tests of 2018-19 against schools of the same level in the state: 0 the lowest, 100 the best. NULL not known. Say the year. Never compare across states.', '0 to 100'),
+  ('places', 'reading_percent', 'Students of the school who passed the state''s reading test, 2018-19.', 'percent'),
+  ('places', 'math_percent', 'Students of the school who passed the state''s math test, 2018-19.', 'percent'),
+  ('places', 'graduation_percent', 'Students who finished high school in four years, 2019-20.', 'percent'),
+  ('drive_times', '*', 'Minutes by car between ZIP codes, for every pair up to 90 minutes apart, without traffic. For "within 40 minutes of work": filter on to_zip_code and join areas on from_zip_code.', NULL),
+  ('drive_times', 'from_zip_code', 'Where the drive starts.', NULL),
+  ('drive_times', 'to_zip_code', 'Where it ends. A ZIP code is not listed with itself.', NULL),
+  ('drive_times', 'minutes', 'Minutes on empty roads. In a big city at rush hour count on half as much again or double; say that it is without traffic.', 'minutes'),
   ('ranks', '*', 'Every number of every ZIP code, city, county and school district in long form, with its place in the state and the country. For the most, the least, or how unusual a place is.', NULL),
   ('ranks', 'id', 'Key of the area, as in areas.', NULL),
-  ('ranks', 'kind', 'zip, city, county or school_district.', NULL),
+  ('ranks', 'kind', 'zip, city, county, metro or school_district.', NULL),
   ('ranks', 'zip_code', 'ZIP code, for kind = zip.', NULL),
   ('ranks', 'state', 'Two letters.', NULL),
   ('ranks', 'fact', 'Name of the number: a column of areas.', NULL),
@@ -184,7 +236,7 @@ INSERT INTO said VALUES
   ('ranks', 'percent_in_state', '0 the lowest among areas of its kind in the state, 100 the highest. High is not always good.', '0 to 100'),
   ('ranks', 'percent_in_country', 'The same in the country.', '0 to 100'),
   ('ranges', '*', 'How each number is spread, by kind of area, for each state and the country (state = US). Look here first to know what is cheap, cold or walkable in a place.', NULL),
-  ('ranges', 'kind', 'zip, neighborhood, city, county or school_district.', NULL),
+  ('ranges', 'kind', 'zip, neighborhood, city, county, metro or school_district.', NULL),
   ('ranges', 'state', 'Two letters, or US for the whole country.', NULL),
   ('ranges', 'fact', 'Name of the number: a column of areas.', NULL),
   ('ranges', 'areas', 'How many areas it is known for.', 'areas'),
@@ -198,11 +250,11 @@ INSERT INTO said VALUES
   ('tags', 'tag', 'The word.', NULL), ('tags', 'meaning', 'What it says about an area.', NULL), ('tags', 'rule', 'The rule over the columns of areas that gives it.', NULL), ('tags', 'zip_codes', 'How many ZIP codes have it.', 'ZIP codes'),
   ('dictionary', '*', 'What every table and column here means.', NULL), ('dictionary', 'table_name', 'The table.', NULL), ('dictionary', 'column_name', 'The column, or * for the table itself.', NULL), ('dictionary', 'meaning', 'What it holds.', NULL), ('dictionary', 'unit', 'What it is counted in.', NULL);
 INSERT INTO said SELECT 'areas', name, description, unit FROM static_fact_names WHERE (name) NOT IN (SELECT column_name FROM said WHERE table_name = 'areas');
-INSERT INTO said SELECT 'areas', column_name, CASE WHEN column_name LIKE 'miles_to_%' THEN 'Miles in a straight line from where its people live to the nearest ' || replace(column_name[10:], '_', ' ') || '. NULL when none is within 60 miles. For neighborhoods and ZIP codes.'
-                                              ELSE replace(regexp_replace(column_name, '_within_mile$', ''), '_', ' ') || ' within a mile of where its people live. For neighborhoods and ZIP codes.' END, CASE WHEN column_name LIKE 'miles_to_%' THEN 'miles' ELSE 'places' END
+INSERT INTO said SELECT 'areas', column_name, CASE WHEN column_name LIKE 'miles_to_%' THEN 'Miles in a straight line from where its people live to the nearest ' || replace(column_name[10:], '_', ' ') || '. NULL when none is within 60 miles. For a city or anything larger: the middle of its neighborhoods.'
+                                              ELSE replace(regexp_replace(column_name, '_within_mile$', ''), '_', ' ') || ' within a mile of where its people live. For a city or anything larger: the middle of its neighborhoods.' END, CASE WHEN column_name LIKE 'miles_to_%' THEN 'miles' ELSE 'places' END
 FROM (DESCRIBE placed) WHERE (column_name LIKE 'miles_to_%' OR column_name LIKE '%_within_mile') AND column_name NOT IN (SELECT column_name FROM said WHERE table_name = 'areas');
 SELECT CASE WHEN count(*) > 0 THEN error('no line in the dictionary for ' || string_agg(table_name || '.' || column_name, ', ')) END
 FROM (SELECT 'areas' AS table_name, column_name FROM (DESCRIBE FROM 'db/static/data/ask/areas.parquet') UNION ALL SELECT 'nearby', column_name FROM (DESCRIBE FROM 'db/static/data/ask/nearby.parquet')
       UNION ALL SELECT 'places', column_name FROM (DESCRIBE FROM 'db/static/data/ask/places.parquet') UNION ALL SELECT 'ranks', column_name FROM (DESCRIBE FROM 'db/static/data/ask/ranks.parquet')
-      UNION ALL SELECT 'ranges', column_name FROM (DESCRIBE FROM 'db/static/data/ask/ranges.parquet') UNION ALL SELECT 'alike', column_name FROM (DESCRIBE FROM 'db/static/data/ask/alike.parquet')) ANTI JOIN said USING (table_name, column_name);
+      UNION ALL SELECT 'ranges', column_name FROM (DESCRIBE FROM 'db/static/data/ask/ranges.parquet') UNION ALL SELECT 'alike', column_name FROM (DESCRIBE FROM 'db/static/data/ask/alike.parquet') UNION ALL SELECT 'drive_times', column_name FROM (DESCRIBE FROM 'db/static/data/ask/drive_times.parquet')) ANTI JOIN said USING (table_name, column_name);
 COPY (FROM said ORDER BY table_name, column_name <> '*', column_name) TO 'db/static/data/ask/dictionary.parquet' (FORMAT parquet);

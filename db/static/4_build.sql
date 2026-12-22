@@ -4,7 +4,7 @@
 -- unions them all, finds the state and ZIP code each thing is in, and writes one table. `kind` says what a row is:
 --   something to be near   school, college, grocery, small_grocery, pharmacy, hospital, library, park, nature_reserve,
 --                          playground, dog_park, train_station, bus_stop, ferry_terminal, airport
---   an area                country, state, city, town (a township or borough), zip: with how many homes it has (homes), and for a ZIP code what is in it (zip_facts)
+--   an area                country, state, metro, county, school_district, neighborhood, city, town (a township or borough), zip: with how many homes it has (homes), and for a ZIP code what is in it (zip_facts)
 --   a name people use      city_name: which ZIP codes 'st louis' means (zip_codes, in the order worth reading them)
 --   a line on the map      transit_line
 .read db/static/0_setup.sql
@@ -18,7 +18,7 @@ CREATE OR REPLACE TEMP MACRO branch(name) AS coalesce(tidy(regexp_replace(name, 
 CREATE OR REPLACE TEMP TABLE states AS SELECT DISTINCT STATEFP AS fips, STUSPS AS state, STATE_NAME AS state_name FROM 'data/static/landed/county_shapes.parquet' WHERE STATEFP <= '56';  -- 50 states and DC
 CREATE OR REPLACE TEMP TABLE found (kind VARCHAR, name VARCHAR, detail VARCHAR, latitude DOUBLE, longitude DOUBLE, outline BOOLEAN, source VARCHAR,
     -- only for schools
-    level VARCHAR, low_grade VARCHAR, high_grade VARCHAR, students INTEGER, students_per_teacher DOUBLE, run_by VARCHAR);
+    level VARCHAR, low_grade VARCHAR, high_grade VARCHAR, students INTEGER, students_per_teacher DOUBLE, run_by VARCHAR, test_rank UTINYINT, reading_percent UTINYINT, math_percent UTINYINT, graduation_percent UTINYINT);
 
 -- 1. PLACES TO BE NEAR. For parks there is more than one row each: a home next to a big park is near it however far its
 -- middle is, so rows with outline = true repeat the park about every 300 metres of its edge (a nature reserve every 800).
@@ -30,13 +30,22 @@ CREATE OR REPLACE TEMP TABLE found (kind VARCHAR, name VARCHAR, detail VARCHAR, 
 -- The level by the official word, and for a school of nearly every grade by what it spans, so that asking for 'high' finds it.
 CREATE OR REPLACE TEMP MACRO taught(level, low, high) AS CASE WHEN level IN ('Prekindergarten', 'Elementary', 'Middle', 'High', 'Secondary') THEN lower(level)
   WHEN high IN ('11', '12', '13') THEN CASE WHEN low IN ('PK', 'KG', '01', '02', '03', '04', '05') THEN 'elementary to high' ELSE 'middle to high' END END;
+-- How its students did in the state's own tests (EDFacts, 2018-19, the last year open to everybody and untouched by the
+-- pandemic). Every state has its own test, so a school is only ranked against those of its state and level: 100 is the best.
+CREATE OR REPLACE TEMP TABLE results AS
+SELECT NCESSCH, LEAID, tested, round(100 * percent_rank() OVER (PARTITION BY LEAID[1:2], level ORDER BY score))::UTINYINT AS test_rank, round(read_percent)::UTINYINT AS reading_percent, round(math_percent)::UTINYINT AS math_percent
+FROM (SELECT NCESSCH, LEAID, taught(g.LEVEL, GSLO, GSHI) AS level, greatest(read_tested, math_tested) AS tested, CASE WHEN read_percent >= 0 THEN read_percent END AS read_percent, CASE WHEN math_percent >= 0 THEN math_percent END AS math_percent,
+             coalesce(read_percent + math_percent, 2 * read_percent, 2 * math_percent) AS score
+      FROM 'data/static/landed/school_results.parquet' JOIN 'data/static/landed/school_grades.parquet' g USING (NCESSCH) WHERE year = 2018 OR (year = 2020 AND NCESSCH[1:2] IN ('50', '54')))  -- Vermont and West Virginia: only 2020-21
+WHERE tested >= 20 AND score IS NOT NULL;
 INSERT INTO found BY NAME
 SELECT 'school' AS kind, calm(tidy(NAME)) AS name, concat_ws(', ', CASE WHEN CHARTER_TEXT = 'Yes' THEN 'public charter' ELSE 'public' END, taught(g.LEVEL, GSLO, GSHI),
          CASE WHEN regexp_matches(GSLO || GSHI, '^(PK|KG|\d\d){2}$') THEN 'grades ' || ltrim(GSLO, '0') || '-' || ltrim(GSHI, '0') END) AS detail, LAT AS latitude, LON AS longitude, false AS outline, 'nces' AS source,
        taught(g.LEVEL, GSLO, GSHI) AS level, CASE WHEN regexp_matches(GSLO, '^(PK|KG|\d\d)$') THEN ltrim(GSLO, '0') END AS low_grade, CASE WHEN regexp_matches(GSHI, '^(PK|KG|\d\d)$') THEN ltrim(GSHI, '0') END AS high_grade,
-       STUDENT_COUNT AS students, CASE WHEN STUDENT_COUNT > 0 AND TEACHERS >= 1 AND STUDENT_COUNT / TEACHERS < 60 THEN round(STUDENT_COUNT / TEACHERS, 1) END AS students_per_teacher, calm(tidy(g.LEA_NAME)) AS run_by
+       STUDENT_COUNT AS students, CASE WHEN STUDENT_COUNT > 0 AND TEACHERS >= 1 AND STUDENT_COUNT / TEACHERS < 60 THEN round(STUDENT_COUNT / TEACHERS, 1) END AS students_per_teacher, calm(tidy(g.LEA_NAME)) AS run_by, test_rank, reading_percent, math_percent, graduation_percent
 FROM 'data/static/landed/public_schools.parquet' JOIN 'data/static/landed/school_grades.parquet' g USING (NCESSCH)
 LEFT JOIN (SELECT NCESSCH, STUDENT_COUNT FROM 'data/static/landed/school_students.parquet') USING (NCESSCH) LEFT JOIN (SELECT NCESSCH, TEACHERS FROM 'data/static/landed/school_teachers.parquet') USING (NCESSCH)
+LEFT JOIN results USING (NCESSCH) LEFT JOIN 'data/static/landed/school_graduation.parquet' USING (NCESSCH)
 WHERE SY_STATUS_TEXT NOT IN ('Closed', 'Inactive', 'Future') AND g.LEVEL NOT IN ('Adult Education', 'Not applicable');
 INSERT INTO found (kind, name, detail, latitude, longitude, outline, source) SELECT 'school', calm(tidy(NAME)), 'private', LAT, LON, false, 'nces' FROM 'data/static/landed/private_schools.parquet';
 INSERT INTO found (kind, name, detail, latitude, longitude, outline, source) SELECT 'college', calm(tidy(NAME)), NULL, LAT, LON, false, 'nces' FROM 'data/static/landed/colleges.parquet';
@@ -44,7 +53,7 @@ INSERT INTO found (kind, name, detail, latitude, longitude, outline, source) SEL
 -- Food stores (USDA, the stores that take SNAP, which nearly every supermarket does). Corner shops are their own kind.
 INSERT INTO found (kind, name, detail, latitude, longitude, outline, source)
 SELECT CASE WHEN Store_Type = 'Grocery Store' THEN 'small_grocery' ELSE 'grocery' END, calm(branch(Store_Name)), CASE Store_Type WHEN 'Supermarket' THEN 'supermarket' WHEN 'Super Store' THEN 'superstore' END, Latitude, Longitude, false, 'usda'
-FROM 'data/static/landed/food_stores.parquet' WHERE Store_Type IN ('Supermarket', 'Super Store', 'Grocery Store');
+FROM 'data/static/landed/food_stores.parquet' WHERE Store_Type IN ('Supermarket', 'Super Store', 'Grocery Store') AND NOT regexp_matches(Store_Name, '^www\.|\.(com|net|org)\b', 'i');  -- a web shop is nowhere
 
 -- Transit stops (US DOT National Transit Map: the agencies' own feeds). A station is one row, not one per platform or door.
 CREATE OR REPLACE TEMP TABLE stops AS
@@ -130,6 +139,20 @@ WHERE kind IS NOT NULL AND (confidence >= 0.9 OR kind IN ('pharmacy', 'library')
     WHEN 'post_office' THEN regexp_matches(name, 'post(al)? |usps|post office', 'i') ELSE true END
 GROUP BY kind, lower(split_part(name, ' ', 1)), round(latitude, 3), round(longitude, 3);
 
+-- One ski resort is listed up to eight times, and with it its hotels, car parks and peaks. What is left of a name without the
+-- words every resort has, 'deervalley', says which rows are one: within about 10 miles (70 where all of it is the same) the row with the shortest name stays.
+CREATE OR REPLACE TEMP TABLE slopes AS
+SELECT rowid AS r, latitude, longitude, length(name) AS long, regexp_matches(name, '\bski\b|resort', 'i') AS sure,
+       regexp_replace(regexp_replace(regexp_replace(lower(name), '(,|-| at | / | \().*$', ''), '\b(the|ski|snow park|resorts?|resrt|area|mountain|mount|mt\.?|hill|and|of|in|utah|colorado|vermont|new|hampshire|co|a|sun|sports|main|base)\b', '', 'g'), '[^a-z0-9]', '', 'g') AS key,
+       regexp_matches(name, 'parking|summit|\bat\b|\binc$|phone|\bweek\b|jupiter peak|seasons|cabin|tubing|hotel|inn\b|hyatt|sheraton|marriott|westgate|montage|chateau|villa|retreat|spa\b|touring|heli|jump|course|corporation|conference|complex|vacation|house|\btop\b|\d|square|grand colorado|run resort|gold point|kindred|peak$|^paradise|time ?share|condominium|outfitter|apartment|realty|properties|instruct|academy', 'i') AS other,
+       -- an office in town has more restaurants around than the mountain
+       (SELECT floor(ln(1 + count(*))) FROM found t WHERE t.kind = 'restaurant' AND abs(t.latitude - found.latitude) < 0.05 AND abs(t.longitude - found.longitude) < 0.06) AS town
+FROM found WHERE kind = 'ski_resort';
+DELETE FROM found WHERE kind = 'ski_resort' AND rowid IN (
+  SELECT a.r FROM slopes a WHERE other OR length(key) < 3 OR EXISTS (FROM slopes b WHERE b.r <> a.r AND NOT b.other AND length(b.key) >= 3 
+    AND (starts_with(a.key, b.key) AND abs(a.latitude - b.latitude) < 0.15 AND abs(a.longitude - b.longitude) < 0.2 OR a.key = b.key AND abs(a.latitude - b.latitude) < 1 AND abs(a.longitude - b.longitude) < 1.3)
+    AND (length(b.key), b.town, NOT b.sure, b.long, b.r) < (length(a.key), a.town, NOT a.sure, a.long, a.r)));
+
 -- Hospitals (HIFLD, US Department of Homeland Security): where one goes when ill or hurt, so not psychiatric, rehabilitation
 -- or long-term care. Kansas files its general hospitals as long-term care, so one with an emergency room counts whatever it is
 -- filed as. The Department of Veterans Affairs' are filed as military. detail says 'emergency room' where the trauma list
@@ -145,6 +168,20 @@ WHERE STATUS = 'OPEN' AND (TYPE IN ('GENERAL ACUTE CARE', 'CRITICAL ACCESS', 'CH
 
 -- The worst polluted ground in the country (EPA, the National Priorities List): sites on it now, not those cleaned up and taken off.
 INSERT INTO found (kind, name, detail, latitude, longitude, outline, source) SELECT 'superfund_site', calm(tidy(Site_Name)), NULL, Latitude, Longitude, false, 'epa' FROM 'data/static/landed/superfund.parquet' WHERE Status = 'NPL Site';
+
+-- Chargers for electric cars that anybody may use (Department of Energy): one row for each spot, with its plugs.
+INSERT INTO found (kind, name, detail, latitude, longitude, outline, source)
+SELECT 'ev_charger', any_value(calm(tidy(name))), concat_ws(', ', CASE WHEN sum(fast_plugs) > 0 THEN sum(fast_plugs) || ' fast' END, CASE WHEN sum(plugs) > 0 THEN sum(plugs) || ' slow' END, any_value(network) FILTER (network <> 'Non-Networked')), avg(latitude), avg(longitude), false, 'doe'
+FROM 'data/static/landed/ev_chargers.parquet' GROUP BY round(latitude, 3), round(longitude, 3);
+
+-- The National Register of Historic Places (National Park Service): single buildings and sites, and whole districts by their middle.
+INSERT INTO found (kind, name, detail, latitude, longitude, outline, source)
+SELECT 'historic_place', any_value(calm(tidy(name))), any_value(lower(category)), avg(latitude), avg(longitude), false, 'nps' FROM 'data/static/landed/historic_places.parquet' WHERE lower(category) <> 'district' GROUP BY reference_number
+UNION ALL SELECT 'historic_district', any_value(calm(tidy(name))), NULL, avg(latitude), avg(longitude), false, 'nps' FROM 'data/static/landed/historic_districts.parquet' GROUP BY reference_number;
+
+-- Where somebody died on the road in 2022, 2023 or 2024 (NHTSA).
+INSERT INTO found (kind, name, detail, latitude, longitude, outline, source)
+SELECT 'fatal_crash', NULL, concat_ws(', ', year, CASE WHEN on_foot > 0 THEN 'on foot' END), latitude, longitude, false, 'nhtsa' FROM 'data/static/landed/fatal_crashes.parquet';
 
 -- Parks, dog parks and playgrounds, by their grounds. Not what is private.
 CREATE OR REPLACE TEMP TABLE grounds AS
@@ -176,6 +213,19 @@ INSERT INTO found (kind, name, detail, latitude, longitude, outline, source)
 SELECT DISTINCT ON (kind, round(ST_X(spot) / cell), round(ST_Y(spot) / cell)) kind, trim(name), detail, round(ST_Y(spot), 4), round(ST_X(spot), 4), true, 'overture'
 FROM (SELECT kind, name, detail, cell, unnest(ST_Dump(ST_LineInterpolatePoints(line, step / ST_Length(line), true))).geom AS spot FROM lines WHERE ST_Length(line) > step
       UNION ALL SELECT kind, name, detail, cell, ST_LineInterpolatePoint(line, 0.5) FROM lines WHERE ST_Length(line) BETWEEN 0.000001 AND step);
+
+-- What is filed under a kind but is not one: a wrong place does more harm than a missing one.
+-- Pharmacies must say so or be a known chain (a lender, a vitamin shop and a wheelchair supplier did not); a library must be
+-- one that anybody may walk into, so not a school's, a university's or a charity's.
+CREATE OR REPLACE TEMP TABLE campus AS  -- the squares of about 100 metres with a school or college in or beside them
+SELECT DISTINCT floor(latitude / 0.0009)::INTEGER + dy AS cy, floor(longitude / 0.0011)::INTEGER + dx AS cx FROM found, (VALUES (-1), (0), (1)) i(dx), (VALUES (-1), (0), (1)) j(dy) WHERE kind IN ('school', 'college');
+DELETE FROM found WHERE source = 'overture' AND NOT outline AND (
+  regexp_matches(name, '^www|\.(com|net|org)\b|online', 'i')
+  OR kind = 'pharmacy' AND (NOT regexp_matches(name, 'pharm|drug|\brx|rx\b|apothec|farmacia|botica|prescription|medicine|chemist|cvs|walgreen|rite.?aid|duane|bartell|kroger|walmart|target|costco|sam''s club|h-?e-?b\b|safeway|publix|kaiser|albertson|kinney|hy-?vee|meijer|giant|fred meyer|longs|wegmans|winn-?dixie|health mart|city market|shop .?n save', 'i') OR regexp_matches(name, 'animal|\bpet|\bvet|surgical|cannabis|dispensar|consult|college|school|staffing|benefit', 'i'))
+  OR kind = 'coffee_shop' AND regexp_matches(name, 'sausage|herbalife|nutrition|hookah|vending|wholesale|equipment|roasting supply|gaming|internet', 'i')
+  OR kind = 'movie_theater' AND regexp_matches(name, 'funflicks|rental|outdoor movie|inflatable|production|home theat|party|studios?$|office|imax film', 'i')
+  OR kind = 'library' AND NOT regexp_matches(name, 'public|branch|county|city of|town of|township|regional', 'i') AND (regexp_matches(name, 'school|elementary|academy|universit|college|seminary|institute|planning|medical|health|\blaw\b|libraries of|society|digital|tool librar|toy librar|church|temple|genealog|corporate|\b[A-Z]?HS\b|presidential|archive|research', 'i')
+    OR NOT regexp_matches(name, 'memorial|free library|community', 'i') AND (floor(latitude / 0.0009)::INTEGER, floor(longitude / 0.0011)::INTEGER) IN (SELECT (cy, cx) FROM campus)));
 
 CREATE OR REPLACE TEMP TABLE us_tiles AS  -- the map tiles with a home or anything else of the US on them
 SELECT DISTINCT tile_x(longitude) + dx AS x, tile_y(latitude) + dy AS y FROM (SELECT INTPTLONG AS longitude, INTPTLAT AS latitude FROM 'data/static/landed/zcta_points.parquet' UNION ALL SELECT LONGITUDE, LATITUDE FROM 'data/static/landed/population_centres.parquet' WHERE STATEFP <= '56' UNION ALL SELECT longitude, latitude FROM found WHERE source IN ('nces', 'usda', 'ntm')),
@@ -225,7 +275,7 @@ QUALIFY row_number() OVER (PARTITION BY GEOID_ZCTA5_20 ORDER BY AREALAND_PART DE
 CREATE OR REPLACE TEMP TABLE housing AS
 SELECT GEO_ID AS geo_id, B25001_E001 AS homes, B25003_E002 AS owned, B25003_E003 AS rented, B25004_E002 AS for_rent, B25004_E004 AS for_sale
 FROM 'data/static/landed/acs_b25001.parquet' JOIN 'data/static/landed/acs_b25003.parquet' USING (GEO_ID) JOIN 'data/static/landed/acs_b25004.parquet' USING (GEO_ID)
-WHERE regexp_matches(GEO_ID, '^(0100000US|0400000US\d\d|0500000US\d{5}|1400000US\d{11}|9[567]00000US\d{7}|1600000US\d{7}|0600000US\d{10}|860Z200US\d{5})$');
+WHERE regexp_matches(GEO_ID, '^(0100000US|0400000US\d\d|0500000US\d{5}|1400000US\d{11}|9[567]00000US\d{7}|1600000US\d{7}|0600000US\d{10}|860Z200US\d{5}|310M700US\d{5})$');
 CREATE OR REPLACE TEMP TABLE zips AS
 SELECT zip_code, coalesce(c.state, a.state) AS state,
        -- 'Bozeman' on an envelope, 'Four Corners' on the map: people use both
@@ -279,6 +329,8 @@ SELECT state, agency, name, short_name, mode, any_value(color) AS color, ST_Unio
 CREATE OR REPLACE TEMP MACRO static_miles(lat1, lon1, lat2, lon2) AS  -- as in read.sql
   7917.5 * asin(sqrt(sin(radians(lat2 - lat1) / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(radians(lon2 - lon1) / 2) ** 2));
 CREATE OR REPLACE TEMP TABLE counties AS SELECT STUSPS AS state, GEOID AS county_id, NAMELSAD AS county, geom::GEOMETRY AS shape FROM 'data/static/landed/county_shapes.parquet' WHERE STATEFP <= '56';
+-- Metro areas (Census Bureau, 2023): the counties that belong to one big town, by where people go to work.
+CREATE OR REPLACE TEMP TABLE metros AS SELECT '310M700US' || metro_id AS metro_geo, metro, size, county_id FROM 'data/static/landed/metros.parquet' SEMI JOIN counties USING (county_id);
 CREATE OR REPLACE TEMP TABLE zip_shapes AS SELECT ZCTA5CE20 AS zip_code, geom::GEOMETRY AS shape FROM 'data/static/landed/zcta_shapes.parquet';
 CREATE OR REPLACE TEMP TABLE tracts AS SELECT GEOID AS tract, STUSPS AS state, NAMELSAD AS name, NAMELSADCO AS county, geom::GEOMETRY AS shape FROM 'data/static/landed/tract_shapes.parquet' WHERE STATEFP <= '56';
 CREATE OR REPLACE TEMP TABLE districts AS SELECT kind, GEOID AS district, NAME AS name, STUSPS AS state, LOGRADE, HIGRADE, geom::GEOMETRY AS shape FROM 'data/static/landed/district_shapes.parquet' WHERE STATEFP <= '56' AND GEOID NOT LIKE '%99999' AND GEOID NOT LIKE '%99997';
@@ -323,40 +375,72 @@ SELECT TRACTFIPS AS tract, IFLD_ALR_NPCTL AS flood, CFLD_ALR_NPCTL AS coastal_fl
 -- Climate (NOAA, normals of 1991 to 2020): from the four nearest stations within about 60 miles, the nearer the more.
 CREATE OR REPLACE TEMP TABLE weather AS
 WITH st AS (SELECT LATITUDE AS lat, LONGITUDE AS lon, floor(LATITUDE)::INTEGER AS cy, floor(LONGITUDE / 1.5)::INTEGER AS cx,
-              unnest([{'what': 'winter_low', 'v': "DJF-TMIN-NORMAL"}, {'what': 'summer_high', 'v': "JJA-TMAX-NORMAL"}, {'what': 'rain_inches', 'v': "ANN-PRCP-NORMAL"}, {'what': 'snow_inches', 'v': "ANN-SNOW-NORMAL"}]) AS m FROM 'data/static/landed/climate.parquet'),
+              unnest([{'what': 'winter_low', 'v': "DJF-TMIN-NORMAL"}, {'what': 'summer_high', 'v': "JJA-TMAX-NORMAL"}, {'what': 'rain_inches', 'v': "ANN-PRCP-NORMAL"}, {'what': 'snow_inches', 'v': "ANN-SNOW-NORMAL"}, {'what': 'days_above_90', 'v': "ANN-TMAX-AVGNDS-GRTH090"}, {'what': 'nights_below_32', 'v': "ANN-TMIN-AVGNDS-LSTH032"}, {'what': 'snowy_days', 'v': "ANN-SNOW-AVGNDS-GE001TI"}, {'what': 'heating_degree_days', 'v': "ANN-HTDD-NORMAL"}, {'what': 'cooling_degree_days', 'v': "ANN-CLDD-NORMAL"}]) AS m FROM 'data/static/landed/climate.parquet'),
 near AS (SELECT dot, m.what, m.v, static_miles(d.latitude, d.longitude, st.lat, st.lon) AS miles
          FROM (SELECT dot, latitude, longitude, floor(latitude)::INTEGER + dy AS cy, floor(longitude / 1.5)::INTEGER + dx AS cx FROM dots, (VALUES (-1), (0), (1)) i(dx), (VALUES (-1), (0), (1)) j(dy) WHERE of = 'people') d
-         JOIN st USING (cy, cx) WHERE m.v > -100 QUALIFY miles < 60 AND row_number() OVER (PARTITION BY dot, m.what ORDER BY miles) <= 4)
-SELECT dot, sum(v / (miles + 1)) FILTER (what = 'winter_low') / sum(1 / (miles + 1)) FILTER (what = 'winter_low') AS winter_low, sum(v / (miles + 1)) FILTER (what = 'summer_high') / sum(1 / (miles + 1)) FILTER (what = 'summer_high') AS summer_high, sum(v / (miles + 1)) FILTER (what = 'rain_inches') / sum(1 / (miles + 1)) FILTER (what = 'rain_inches') AS rain_inches, sum(v / (miles + 1)) FILTER (what = 'snow_inches') / sum(1 / (miles + 1)) FILTER (what = 'snow_inches') AS snow_inches FROM near GROUP BY dot;
+         JOIN st USING (cy, cx) WHERE m.v > -100 QUALIFY miles < 60 AND row_number() OVER (PARTITION BY dot, m.what ORDER BY miles) <= 4),
+mixed AS (SELECT dot, what, sum(v / (miles + 1)) / sum(1 / (miles + 1)) AS v FROM near GROUP BY ALL)
+PIVOT mixed ON what IN ('winter_low', 'summer_high', 'rain_inches', 'snow_inches', 'days_above_90', 'nights_below_32', 'snowy_days', 'heating_degree_days', 'cooling_degree_days') USING any_value(v) GROUP BY dot;
+-- Clear skies and sticky air are only measured at some 460 airports, so there from the three nearest within 150 miles.
+CREATE OR REPLACE TEMP TABLE skies AS
+WITH st AS (SELECT LATITUDE AS lat, LONGITUDE AS lon, floor(LATITUDE / 2.5)::INTEGER AS cy, floor(LONGITUDE / 4)::INTEGER AS cx, clear_sky_percent, summer_dew_point FROM 'data/static/landed/climate_hourly.parquet' WHERE clear_sky_percent IS NOT NULL),
+near AS (SELECT dot, clear_sky_percent, summer_dew_point, static_miles(d.latitude, d.longitude, st.lat, st.lon) AS miles
+         FROM (SELECT dot, latitude, longitude, floor(latitude / 2.5)::INTEGER + dy AS cy, floor(longitude / 4)::INTEGER + dx AS cx FROM dots, (VALUES (-1), (0), (1)) i(dx), (VALUES (-1), (0), (1)) j(dy) WHERE of = 'people') d
+         JOIN st USING (cy, cx) QUALIFY miles < 150 AND row_number() OVER (PARTITION BY dot ORDER BY miles) <= 3)
+SELECT dot, sum(clear_sky_percent / (miles + 5)) / sum(1 / (miles + 5)) AS clear_sky_percent, sum(summer_dew_point / (miles + 5)) / sum(1 / (miles + 5)) FILTER (summer_dew_point IS NOT NULL) AS summer_dew_point FROM near GROUP BY dot;
+
+-- What is known by neighborhood: fine particles in the air, how home prices went (Federal Housing Finance Agency, the same
+-- homes sold again), and how the public schools around did in the tests: the five nearest with a rank, within 15 miles.
+-- Connecticut's counties got new numbers in 2022, and its tracts kept theirs: there they meet on the tract's own number.
+CREATE OR REPLACE TEMP MACRO same_tract(tract) AS CASE WHEN tract[1:2] = '09' THEN '09' || tract[6:] ELSE tract END;
+CREATE OR REPLACE TEMP MACRO price_changes(prices) AS TABLE  -- prices: area, year, hpi
+WITH p AS (SELECT area, year, hpi, max(year) OVER () AS now FROM query_table(prices) WHERE hpi > 0),
+y AS (SELECT area, any_value(hpi) FILTER (year = now) AS p0, any_value(hpi) FILTER (year = now - 1) AS p1, any_value(hpi) FILTER (year = now - 5) AS p5, any_value(hpi) FILTER (year = now - 10) AS p10 FROM p GROUP BY area)
+SELECT area, p0 / p1 - 1 AS price_change_1_year, p0 / p5 - 1 AS price_change_5_years, p0 / p10 - 1 AS price_change_10_years FROM y WHERE p0 IS NOT NULL;
+CREATE OR REPLACE TEMP TABLE tract_prices AS SELECT same_tract(tract) AS area, year, hpi FROM 'data/static/landed/hpi_tract.parquet';
+CREATE OR REPLACE TEMP TABLE zip_prices AS SELECT zip_code AS area, year, hpi FROM 'data/static/landed/hpi_zip5.parquet';
+CREATE OR REPLACE TEMP TABLE school_ranks AS
+WITH t AS (SELECT tract, sum(latitude * people) / sum(people) AS latitude, sum(longitude * people) / sum(people) AS longitude FROM dots JOIN dot_areas USING (dot) WHERE of = 'people' AND tract IS NOT NULL GROUP BY tract),
+sch AS (SELECT latitude AS lat, longitude AS lon, test_rank, floor(latitude / 0.22)::INTEGER AS cy, floor(longitude / 0.3)::INTEGER AS cx FROM found WHERE kind = 'school' AND test_rank IS NOT NULL)
+SELECT tract, avg(test_rank) AS school_rank FROM (
+  SELECT tract, test_rank FROM (SELECT * , floor(latitude / 0.22)::INTEGER + dy AS cy, floor(longitude / 0.3)::INTEGER + dx AS cx FROM t, (VALUES (-1), (0), (1)) i(dx), (VALUES (-1), (0), (1)) j(dy)) t JOIN sch USING (cy, cx)
+  QUALIFY static_miles(latitude, longitude, lat, lon) < 15 AND row_number() OVER (PARTITION BY tract ORDER BY static_miles(latitude, longitude, lat, lon)) <= 5) GROUP BY tract;
+CREATE OR REPLACE TEMP TABLE by_tract AS
+SELECT t.tract, pm25 AS fine_particles, price_change_1_year, price_change_5_years, price_change_10_years, school_rank
+FROM tracts t LEFT JOIN (SELECT same_tract(tract) AS tract, avg(pm25) AS pm25 FROM 'data/static/landed/pm25_tract.parquet' GROUP BY ALL) a ON a.tract = same_tract(t.tract)
+LEFT JOIN price_changes('tract_prices') p ON p.area = same_tract(t.tract) LEFT JOIN school_ranks r ON r.tract = t.tract;
+-- By ZIP code: what a kilowatt hour costs a home in cents, from the companies that deliver it too (OpenEI), and how many home insurance policies the insurers
+-- did not renew (US Treasury, 2020 to 2022; a state with none at all, like Texas, did not report it).
+CREATE OR REPLACE TEMP TABLE by_zip AS
+SELECT zip_code, power_price, not_renewed AS insurance_not_renewed
+FROM (SELECT zip_code, 100 * median(res_rate) AS power_price FROM 'data/static/landed/power_rates.parquet' WHERE res_rate BETWEEN 0.02 AND 1 AND service_type = 'Bundled' GROUP BY zip_code)
+FULL JOIN (SELECT zip_code, avg(not_renewed) AS not_renewed FROM 'data/static/landed/homeowners_insurance.parquet' JOIN zips USING (zip_code) WHERE year >= 2020 GROUP BY zip_code, state QUALIFY max(avg(not_renewed)) OVER (PARTITION BY state) > 0) USING (zip_code);
+-- By county: the EPA's radon zone (1 the highest), how many disasters the President declared in ten years, the pandemic apart
+-- (FEMA), and the homes allowed to be built in 2025 for each 1,000 there are (Census Bureau). Not known: NULL.
+CREATE OR REPLACE TEMP TABLE by_county AS
+WITH d AS (SELECT county_id, count(DISTINCT disasterNumber) FILTER (declarationType = 'DR' AND incidentType <> 'Biological' AND declared >= DATE '2016-12-01') AS disasters FROM 'data/static/landed/disasters.parquet' WHERE county_id NOT LIKE '%000' GROUP BY county_id),
+r AS (SELECT s.state, lower(regexp_replace(county, ' (County|Parish|Borough|Municipality|Census Area|City and Borough|city)$|, VA$', '', 'i')) AS county, z.state = 'VA-CITY' AS town, min(zone::INTEGER) AS zone FROM 'data/static/landed/radon_zones.parquet' z JOIN states s ON lower(s.state_name) = lower(replace(z.state, 'VA-CITY', 'Virginia')) GROUP BY ALL)
+SELECT c.county_id, r.zone AS radon_zone, d.disasters, 1000.0 * p.homes / nullif(h.homes, 0) AS new_homes_per_1000
+FROM counties c LEFT JOIN d USING (county_id) LEFT JOIN r ON r.state = c.state AND r.county = lower(regexp_replace(c.county, ' (County|Parish|Borough|Municipality|Census Area|City and Borough|city)$', '', 'i')) AND r.town = (c.state = 'VA' AND c.county LIKE '% city')
+LEFT JOIN 'data/static/landed/permits_county.parquet' p USING (county_id) LEFT JOIN housing h ON h.geo_id = '0500000US' || c.county_id;
 CREATE OR REPLACE TEMP TABLE measured AS  -- one row per dot and area it is in
-SELECT unnest(list_filter(['1400000US' || a.tract, '860Z200US' || zip_code, '1600000US' || place, '9700000US' || unified, '9600000US' || secondary, '9500000US' || elementary, '0500000US' || a.tract[1:5], '0400000US' || a.tract[1:2], '0100000US'], lambda g: g IS NOT NULL)) AS geo_id,
-       dots.* EXCLUDE (dot), hazards.* EXCLUDE (tract), weather.* EXCLUDE (dot)
-FROM dots JOIN dot_areas a USING (dot) LEFT JOIN hazards ON dots.of = 'people' AND hazards.tract = a.tract LEFT JOIN weather USING (dot);
+SELECT unnest(list_filter(['1400000US' || a.tract, '860Z200US' || a.zip_code, '1600000US' || place, '9700000US' || unified, '9600000US' || secondary, '9500000US' || elementary, '0500000US' || a.tract[1:5], metro_geo, '0400000US' || a.tract[1:2], '0100000US'], lambda g: g IS NOT NULL)) AS geo_id,
+       dots.* EXCLUDE (dot), hazards.* EXCLUDE (tract), weather.* EXCLUDE (dot), skies.* EXCLUDE (dot), by_tract.* EXCLUDE (tract), by_zip.* EXCLUDE (zip_code), by_county.* EXCLUDE (county_id)
+FROM dots JOIN dot_areas a USING (dot) LEFT JOIN hazards ON dots.of = 'people' AND hazards.tract = a.tract LEFT JOIN weather USING (dot) LEFT JOIN skies USING (dot)
+LEFT JOIN by_tract ON dots.of = 'people' AND by_tract.tract = a.tract LEFT JOIN by_zip ON dots.of = 'people' AND by_zip.zip_code = a.zip_code LEFT JOIN by_county ON dots.of = 'people' AND by_county.county_id = a.tract[1:5] LEFT JOIN metros m ON m.county_id = a.tract[1:5];
 CREATE OR REPLACE TEMP TABLE likeness AS
 SELECT geo_id, sum(latitude * people) FILTER (of = 'people') / sum(people) FILTER (of = 'people') AS latitude, sum(longitude * people) FILTER (of = 'people') / sum(people) FILTER (of = 'people') AS longitude,
        coalesce(sum(wet), 0) / nullif(sum(buildings), 0) AS in_flood_zone,
-       sum(walkability * people) FILTER (walkability IS NOT NULL) / nullif(sum(people) FILTER (walkability IS NOT NULL), 0) AS walkability,
-       sum(jobs_by_car * people) FILTER (jobs_by_car IS NOT NULL) / nullif(sum(people) FILTER (jobs_by_car IS NOT NULL), 0) AS jobs_by_car,
-       sum(jobs_by_transit * people) FILTER (jobs_by_transit IS NOT NULL) / nullif(sum(people) FILTER (jobs_by_transit IS NOT NULL), 0) AS jobs_by_transit,
-       sum(flood * people) FILTER (flood IS NOT NULL) / nullif(sum(people) FILTER (flood IS NOT NULL), 0) AS flood,
-       sum(coastal_flood * people) FILTER (coastal_flood IS NOT NULL) / nullif(sum(people) FILTER (coastal_flood IS NOT NULL), 0) AS coastal_flood,
-       sum(wildfire * people) FILTER (wildfire IS NOT NULL) / nullif(sum(people) FILTER (wildfire IS NOT NULL), 0) AS wildfire,
-       sum(hurricane * people) FILTER (hurricane IS NOT NULL) / nullif(sum(people) FILTER (hurricane IS NOT NULL), 0) AS hurricane,
-       sum(tornado * people) FILTER (tornado IS NOT NULL) / nullif(sum(people) FILTER (tornado IS NOT NULL), 0) AS tornado,
-       sum(earthquake * people) FILTER (earthquake IS NOT NULL) / nullif(sum(people) FILTER (earthquake IS NOT NULL), 0) AS earthquake,
-       sum(heat * people) FILTER (heat IS NOT NULL) / nullif(sum(people) FILTER (heat IS NOT NULL), 0) AS heat,
-       sum(winter_storm * people) FILTER (winter_storm IS NOT NULL) / nullif(sum(people) FILTER (winter_storm IS NOT NULL), 0) AS winter_storm,
-       sum(hail * people) FILTER (hail IS NOT NULL) / nullif(sum(people) FILTER (hail IS NOT NULL), 0) AS hail,
-       sum(winter_low * people) FILTER (winter_low IS NOT NULL) / nullif(sum(people) FILTER (winter_low IS NOT NULL), 0) AS winter_low,
-       sum(summer_high * people) FILTER (summer_high IS NOT NULL) / nullif(sum(people) FILTER (summer_high IS NOT NULL), 0) AS summer_high,
-       sum(rain_inches * people) FILTER (rain_inches IS NOT NULL) / nullif(sum(people) FILTER (rain_inches IS NOT NULL), 0) AS rain_inches,
-       sum(snow_inches * people) FILTER (snow_inches IS NOT NULL) / nullif(sum(people) FILTER (snow_inches IS NOT NULL), 0) AS snow_inches
+       sum(COLUMNS(* EXCLUDE (geo_id, of, latitude, longitude, people, buildings, wet)) * people) / sum(CASE WHEN COLUMNS(* EXCLUDE (geo_id, of, latitude, longitude, people, buildings, wet)) IS NOT NULL THEN people END)
 FROM measured GROUP BY geo_id;
 -- A ZIP code or city that no block group of 2010 has its middle in walks like the neighborhood around its own middle.
 UPDATE likeness SET walkability = t.walkability, jobs_by_car = t.jobs_by_car, jobs_by_transit = t.jobs_by_transit
 FROM (SELECT * FROM (SELECT area, arg_max(tract, people) AS tract FROM (SELECT unnest(['860Z200US' || zip_code, '1600000US' || place]) AS area, tract, people FROM dots JOIN dot_areas USING (dot) WHERE of = 'people') GROUP BY area)
       JOIN likeness ON geo_id = '1400000US' || tract) t
 WHERE likeness.geo_id = t.area AND likeness.walkability IS NULL;
+-- A ZIP code has price figures of its own, and a school district the ranks of its own schools.
+UPDATE likeness SET price_change_1_year = p.price_change_1_year, price_change_5_years = p.price_change_5_years, price_change_10_years = p.price_change_10_years FROM price_changes('zip_prices') p WHERE geo_id = '860Z200US' || p.area;
+UPDATE likeness SET school_rank = r.school_rank FROM (SELECT LEAID, sum(test_rank * tested) / sum(tested) AS school_rank FROM results GROUP BY LEAID) r WHERE geo_id[10:] = LEAID AND geo_id[1:3] IN ('950', '960', '970');
 CREATE OR REPLACE TEMP TABLE of_district AS  -- the school district most people of an area live in; the secondary one where there are two
 SELECT geo_id, arg_max(district, n) AS district FROM (
   SELECT geo_id, district, sum(people) AS n FROM (
@@ -371,6 +455,8 @@ FROM likeness l JOIN housing USING (geo_id) WHERE l.geo_id = '860Z200US' || zip_
 -- Who asks "above 100,000 dollars" or "a short commute" asks the American Community Survey. Its codes for "too few answers"
 -- are negative; its highest values are caps (income 250,001, home value 2,000,001, rent 3,501, tax 10,001).
 CREATE OR REPLACE TEMP MACRO known(n) AS CASE WHEN n >= 0 THEN n END;
+-- The middle of answers given in bands: how many chose each, and where the bands begin (and the last one ends).
+CREATE OR REPLACE TEMP MACRO middle_of(n, edges) AS list_transform(list_filter(range(1, len(n) + 1), lambda i: list_sum(n[1:i]) * 2 >= list_sum(n))[1:1], lambda i: edges[i] + (edges[i + 1] - edges[i]) * (list_sum(n) / 2 - coalesce(list_sum(n[1:i - 1]), 0)) / nullif(n[i], 0))[1];
 CREATE OR REPLACE TEMP TABLE survey AS
 SELECT GEO_ID AS geo_id, B01003_E001 AS people,
   {'household_income': known(B19013_E001), 'home_value': known(B25077_E001), 'rent': known(B25064_E001), 'property_tax': known(B25103_E001),
@@ -378,11 +464,22 @@ SELECT GEO_ID AS geo_id, B01003_E001 AS people,
    'commute_minutes': round((2.5 * B08303_E002 + 7 * B08303_E003 + 12 * B08303_E004 + 17 * B08303_E005 + 22 * B08303_E006 + 27 * B08303_E007 + 32 * B08303_E008 + 37 * B08303_E009 + 42 * B08303_E010 + 52 * B08303_E011 + 74 * B08303_E012 + 100 * B08303_E013) / nullif(B08303_E001, 0), 1)::DECIMAL(6, 1),
    'transit_share': round(B08301_E010 / nullif(B08301_E001, 0), 3)::DECIMAL(4, 3), 'walk_share': round(B08301_E019 / nullif(B08301_E001, 0), 3)::DECIMAL(4, 3), 'home_office_share': round(B08301_E021 / nullif(B08301_E001, 0), 3)::DECIMAL(4, 3),
    'year_built': CASE WHEN B25035_E001 BETWEEN 1700 AND 2100 THEN B25035_E001 END,  -- the middle home
+   'rent_1_bedroom': known(B25031_E003), 'rent_2_bedrooms': known(B25031_E004), 'rent_3_bedrooms': known(B25031_E005),
+   'home_insurance': round(middle_of([B25141_E004 + B25141_E017, B25141_E005 + B25141_E018, B25141_E006 + B25141_E019, B25141_E007 + B25141_E020, B25141_E008 + B25141_E021, B25141_E009 + B25141_E022, B25141_E010 + B25141_E023, B25141_E011 + B25141_E024, B25141_E012 + B25141_E025, B25141_E013 + B25141_E026, B25141_E014 + B25141_E027], [100, 300, 500, 800, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4000]))::INTEGER,  -- of owners who pay 100 or more, as less is hardly insurance; 4,000 is 4,000 or more
+   'electricity_bill': round(middle_of([B25132_E004, B25132_E005, B25132_E006, B25132_E007, B25132_E008, B25132_E009], [0, 50, 100, 150, 200, 250, 250]))::INTEGER,  -- a month; 250 is 250 or more
+   'three_bedroom_share': round((B25041_E005 + B25041_E006 + B25041_E007) / nullif(B25041_E001, 0), 3)::DECIMAL(4, 3), 'wired_internet_share': round(B28002_E007 / nullif(B28002_E001, 0), 3)::DECIMAL(4, 3),
    'detached_share': round(B25024_E002 / nullif(B25024_E001, 0), 3)::DECIMAL(4, 3), 'townhouse_share': round(B25024_E003 / nullif(B25024_E001, 0), 3)::DECIMAL(4, 3),
    'apartment_share': round((B25024_E006 + B25024_E007 + B25024_E008 + B25024_E009) / nullif(B25024_E001, 0), 3)::DECIMAL(4, 3)} AS living
 FROM 'data/static/landed/acs_b01003.parquet' LEFT JOIN 'data/static/landed/acs_b19013.parquet' USING (GEO_ID) LEFT JOIN 'data/static/landed/acs_b25077.parquet' USING (GEO_ID) LEFT JOIN 'data/static/landed/acs_b25064.parquet' USING (GEO_ID)
 LEFT JOIN 'data/static/landed/acs_b25103.parquet' USING (GEO_ID) LEFT JOIN 'data/static/landed/acs_b15003.parquet' USING (GEO_ID) LEFT JOIN 'data/static/landed/acs_b08303.parquet' USING (GEO_ID) LEFT JOIN 'data/static/landed/acs_b08301.parquet' USING (GEO_ID)
-LEFT JOIN 'data/static/landed/acs_b25035.parquet' USING (GEO_ID) LEFT JOIN 'data/static/landed/acs_b25024.parquet' USING (GEO_ID);
+LEFT JOIN 'data/static/landed/acs_b25035.parquet' USING (GEO_ID) LEFT JOIN 'data/static/landed/acs_b25024.parquet' USING (GEO_ID)
+LEFT JOIN 'data/static/landed/acs_b25031.parquet' USING (GEO_ID) LEFT JOIN 'data/static/landed/acs_b25141.parquet' USING (GEO_ID) LEFT JOIN 'data/static/landed/acs_b25132.parquet' USING (GEO_ID) LEFT JOIN 'data/static/landed/acs_b25041.parquet' USING (GEO_ID) LEFT JOIN 'data/static/landed/acs_b28002.parquet' USING (GEO_ID);
+
+-- What a state collects in income tax and in sales tax for each person living there (Census Bureau, fiscal 2025), in dollars. 0: it has none.
+-- What Oregon files as sales tax is a tax on big companies: nothing is added in its shops.
+CREATE OR REPLACE TEMP TABLE state_taxes AS
+SELECT s.state, round(1000.0 * sum(thousands) FILTER (item = 'T40') / any_value(people))::INTEGER AS income_tax_per_person, round(1000.0 * coalesce(sum(thousands) FILTER (item = 'T09' AND s.state <> 'OR'), 0) / any_value(people))::INTEGER AS sales_tax_per_person
+FROM (SELECT state_name, trim("Item") AS item, coalesce(TRY_CAST(replace(thousands, ',', '') AS DOUBLE), 0) AS thousands FROM 'data/static/landed/state_taxes.parquet') t JOIN states s ON lower(s.state_name) = lower(trim(t.state_name)) JOIN survey v ON v.geo_id = '0400000US' || s.fips GROUP BY s.state;
 
 -- Townships and New York's boroughs: Connecticut's have new county numbers in the survey, so they meet on state and town
 CREATE OR REPLACE TEMP TABLE towns AS
@@ -426,6 +523,14 @@ SELECT geo_id, {'violent': round(violent, 1)::DECIMAL(6, 1), 'property': round(p
   UNION ALL
   SELECT '0400000US' || fips, 1000.0 * sum(violent) / sum(population), 1000.0 * sum(property) / sum(population), 'the cities that report' FROM city_crime JOIN states USING (state) GROUP BY fips
 ) WHERE violent IS NOT NULL OR property IS NOT NULL;
+-- The larger areas that no single police force answers for: the average of their neighborhoods, by people, where most have a report.
+CREATE OR REPLACE TEMP TABLE neighborhoods_in AS  -- which neighborhoods each larger area has, with how many people
+SELECT geo_id, tract, sum(people) AS people FROM (SELECT unnest(list_filter(['1600000US' || a.place, '9700000US' || a.unified, '9600000US' || a.secondary, '9500000US' || a.elementary, '0500000US' || a.tract[1:5], metro_geo, '0400000US' || a.tract[1:2], '0100000US'], lambda g: g IS NOT NULL)) AS geo_id, tract, people
+  FROM dots JOIN dot_areas a USING (dot) LEFT JOIN metros m ON m.county_id = a.tract[1:5] WHERE of = 'people' AND tract IS NOT NULL) GROUP BY ALL;
+INSERT INTO crime
+SELECT geo_id, {'violent': round(violent, 1)::DECIMAL(6, 1), 'property': round(property, 1)::DECIMAL(6, 1), 'reported_by': 'the police forces in it'} FROM (
+  SELECT n.geo_id, sum(n.people * c.crime.violent) / sum(n.people) FILTER (c.crime.violent IS NOT NULL) AS violent, sum(n.people * c.crime.property) / sum(n.people) FILTER (c.crime.property IS NOT NULL) AS property
+  FROM neighborhoods_in n LEFT JOIN crime c ON c.geo_id = '1400000US' || n.tract WHERE n.geo_id[1:3] IN ('050', '310', '010') GROUP BY n.geo_id HAVING sum(n.people) FILTER (c.crime.violent IS NOT NULL) > 0.6 * sum(n.people));
 
 -- How far the nearest of each kind is from where the people of a neighborhood or ZIP code live, and how many are within a
 -- mile. In three rounds, each only for what the one before did not find: within 1 mile, 6 miles, 60 miles.
@@ -444,13 +549,19 @@ CREATE OR REPLACE TEMP TABLE round_2 AS FROM round_1 ANTI JOIN found_1 USING (ge
 CREATE OR REPLACE TEMP TABLE found_2 AS FROM around('round_2', 0.0875, 0.215, 6);
 CREATE OR REPLACE TEMP TABLE round_3 AS FROM round_2 ANTI JOIN found_2 USING (geo_id, kind);
 CREATE OR REPLACE TEMP TABLE found_3 AS FROM around('round_3', 0.875, 2.15, 60);
+CREATE OR REPLACE TEMP TABLE each_near AS FROM found_1 UNION ALL FROM found_2 UNION ALL FROM found_3;
+-- Added up: for a city, school district, county, metro area, state and the country, the middle of its neighborhoods, so that
+-- half of them are nearer and have more. None within 60 miles counts as far away.
+INSERT INTO each_near
+SELECT neighborhoods_in.geo_id, k.kind, CASE WHEN median(coalesce(miles, 99)) <= 60 THEN median(coalesce(miles, 99)) END, floor(median(coalesce(within_mile, 0)))::INTEGER
+FROM neighborhoods_in CROSS JOIN (SELECT DISTINCT kind FROM targets) k LEFT JOIN each_near n ON n.geo_id = '1400000US' || tract AND n.kind = k.kind GROUP BY ALL;
 CREATE OR REPLACE TEMP TABLE nearest AS
-WITH n AS (FROM found_1 UNION ALL FROM found_2 UNION ALL FROM found_3),
-far AS (PIVOT n ON kind IN ('highway', 'main_road', 'railway', 'train_station', 'bus_stop', 'ferry_terminal', 'airport', 'school', 'college', 'daycare', 'library', 'park', 'playground', 'dog_park', 'nature_reserve', 'hiking_trail', 'swimming_pool', 'community_center', 'golf_course', 'ski_resort', 'marina', 'beach', 'ocean', 'lake', 'grocery', 'small_grocery', 'pharmacy', 'hospital', 'urgent_care', 'veterinarian', 'restaurant', 'coffee_shop', 'bar', 'gym', 'farmers_market', 'movie_theater', 'live_venue', 'museum', 'hardware_store', 'post_office', 'police_station', 'fire_station', 'superfund_site') USING round(any_value(miles), 2)::DECIMAL(5, 2) GROUP BY geo_id),
-many AS (PIVOT n ON kind IN ('restaurant', 'coffee_shop', 'bar', 'grocery', 'small_grocery', 'pharmacy', 'park', 'playground', 'school', 'daycare', 'library', 'gym', 'bus_stop', 'train_station', 'museum', 'live_venue') USING any_value(within_mile)::INTEGER GROUP BY geo_id)
+WITH n AS (FROM each_near WHERE miles IS NOT NULL OR within_mile IS NOT NULL),
+far AS (PIVOT n ON kind IN ('highway', 'main_road', 'railway', 'train_station', 'bus_stop', 'ferry_terminal', 'airport', 'school', 'college', 'daycare', 'library', 'park', 'playground', 'dog_park', 'nature_reserve', 'hiking_trail', 'swimming_pool', 'community_center', 'golf_course', 'ski_resort', 'marina', 'beach', 'ocean', 'lake', 'grocery', 'small_grocery', 'pharmacy', 'hospital', 'urgent_care', 'veterinarian', 'restaurant', 'coffee_shop', 'bar', 'gym', 'farmers_market', 'movie_theater', 'live_venue', 'museum', 'hardware_store', 'post_office', 'police_station', 'fire_station', 'superfund_site', 'ev_charger', 'historic_place', 'historic_district') USING round(any_value(miles), 2)::DECIMAL(5, 2) GROUP BY geo_id),
+many AS (PIVOT n ON kind IN ('restaurant', 'coffee_shop', 'bar', 'grocery', 'small_grocery', 'pharmacy', 'park', 'playground', 'school', 'daycare', 'library', 'gym', 'bus_stop', 'train_station', 'museum', 'live_venue', 'ev_charger', 'historic_place', 'fatal_crash') USING any_value(within_mile)::INTEGER GROUP BY geo_id)
 SELECT geo_id, -- NULL: none within 60 miles
-  {'highway': far.highway, 'main_road': far.main_road, 'railway': far.railway, 'train_station': far.train_station, 'bus_stop': far.bus_stop, 'ferry_terminal': far.ferry_terminal, 'airport': far.airport, 'school': far.school, 'college': far.college, 'daycare': far.daycare, 'library': far.library, 'park': far.park, 'playground': far.playground, 'dog_park': far.dog_park, 'nature_reserve': far.nature_reserve, 'hiking_trail': far.hiking_trail, 'swimming_pool': far.swimming_pool, 'community_center': far.community_center, 'golf_course': far.golf_course, 'ski_resort': far.ski_resort, 'marina': far.marina, 'beach': far.beach, 'ocean': far.ocean, 'lake': far.lake, 'grocery': far.grocery, 'small_grocery': far.small_grocery, 'pharmacy': far.pharmacy, 'hospital': far.hospital, 'urgent_care': far.urgent_care, 'veterinarian': far.veterinarian, 'restaurant': far.restaurant, 'coffee_shop': far.coffee_shop, 'bar': far.bar, 'gym': far.gym, 'farmers_market': far.farmers_market, 'movie_theater': far.movie_theater, 'live_venue': far.live_venue, 'museum': far.museum, 'hardware_store': far.hardware_store, 'post_office': far.post_office, 'police_station': far.police_station, 'fire_station': far.fire_station, 'superfund_site': far.superfund_site} AS miles_to,
-  {'restaurant': coalesce(many.restaurant, 0), 'coffee_shop': coalesce(many.coffee_shop, 0), 'bar': coalesce(many.bar, 0), 'grocery': coalesce(many.grocery, 0), 'small_grocery': coalesce(many.small_grocery, 0), 'pharmacy': coalesce(many.pharmacy, 0), 'park': coalesce(many.park, 0), 'playground': coalesce(many.playground, 0), 'school': coalesce(many.school, 0), 'daycare': coalesce(many.daycare, 0), 'library': coalesce(many.library, 0), 'gym': coalesce(many.gym, 0), 'bus_stop': coalesce(many.bus_stop, 0), 'train_station': coalesce(many.train_station, 0), 'museum': coalesce(many.museum, 0), 'live_venue': coalesce(many.live_venue, 0)} AS within_mile
+  {'highway': far.highway, 'main_road': far.main_road, 'railway': far.railway, 'train_station': far.train_station, 'bus_stop': far.bus_stop, 'ferry_terminal': far.ferry_terminal, 'airport': far.airport, 'school': far.school, 'college': far.college, 'daycare': far.daycare, 'library': far.library, 'park': far.park, 'playground': far.playground, 'dog_park': far.dog_park, 'nature_reserve': far.nature_reserve, 'hiking_trail': far.hiking_trail, 'swimming_pool': far.swimming_pool, 'community_center': far.community_center, 'golf_course': far.golf_course, 'ski_resort': far.ski_resort, 'marina': far.marina, 'beach': far.beach, 'ocean': far.ocean, 'lake': far.lake, 'grocery': far.grocery, 'small_grocery': far.small_grocery, 'pharmacy': far.pharmacy, 'hospital': far.hospital, 'urgent_care': far.urgent_care, 'veterinarian': far.veterinarian, 'restaurant': far.restaurant, 'coffee_shop': far.coffee_shop, 'bar': far.bar, 'gym': far.gym, 'farmers_market': far.farmers_market, 'movie_theater': far.movie_theater, 'live_venue': far.live_venue, 'museum': far.museum, 'hardware_store': far.hardware_store, 'post_office': far.post_office, 'police_station': far.police_station, 'fire_station': far.fire_station, 'superfund_site': far.superfund_site, 'ev_charger': far.ev_charger, 'historic_place': far.historic_place, 'historic_district': far.historic_district} AS miles_to,
+  {'restaurant': coalesce(many.restaurant, 0), 'coffee_shop': coalesce(many.coffee_shop, 0), 'bar': coalesce(many.bar, 0), 'grocery': coalesce(many.grocery, 0), 'small_grocery': coalesce(many.small_grocery, 0), 'pharmacy': coalesce(many.pharmacy, 0), 'park': coalesce(many.park, 0), 'playground': coalesce(many.playground, 0), 'school': coalesce(many.school, 0), 'daycare': coalesce(many.daycare, 0), 'library': coalesce(many.library, 0), 'gym': coalesce(many.gym, 0), 'bus_stop': coalesce(many.bus_stop, 0), 'train_station': coalesce(many.train_station, 0), 'museum': coalesce(many.museum, 0), 'live_venue': coalesce(many.live_venue, 0), 'ev_charger': coalesce(many.ev_charger, 0), 'historic_place': coalesce(many.historic_place, 0), 'fatal_crash': coalesce(many.fatal_crash, 0)} AS within_mile
 FROM far JOIN many USING (geo_id);
 
 -- 7. THE TRANSFORMATION: all of it in one table.
@@ -489,6 +600,16 @@ county_rows AS (
   SELECT 'county' AS kind, county AS name, c.state, round(l.latitude, 5) AS latitude, round(l.longitude, 5) AS longitude, 'census' AS source, map_shape(shape) AS shape, '0500000US' || county_id AS geo_id
   FROM counties c LEFT JOIN likeness l ON l.geo_id = '0500000US' || county_id
 ),
+metro_rows AS (  -- filed under the state its name starts with; states has them all
+  SELECT 'metro' AS kind, any_value(metro) AS name, any_value(size) AS detail, regexp_extract(any_value(metro), ', ([A-Z]{2})', 1) AS state, any_value(round(l.latitude, 5)) AS latitude, any_value(round(l.longitude, 5)) AS longitude, 'census' AS source, map_shape(ST_Union_Agg(shape)) AS shape, metro_geo AS geo_id
+  FROM metros JOIN counties USING (county_id) LEFT JOIN likeness l ON l.geo_id = metro_geo GROUP BY metro_geo
+),
+belongs AS (  -- the county most of its people live in, and that county's metro area
+  SELECT b.geo_id, c.county AS in_county, metro AS in_metro FROM (
+    SELECT geo_id, arg_max(county_id, people) AS county_id FROM (SELECT geo_id, tract[1:5] AS county_id, sum(people) AS people FROM (
+      SELECT unnest(list_filter(['1400000US' || tract, '860Z200US' || zip_code, '1600000US' || place, '9700000US' || unified, '9600000US' || secondary, '9500000US' || elementary, '0500000US' || tract[1:5]], lambda g: g IS NOT NULL)) AS geo_id, tract, people FROM dots JOIN dot_areas USING (dot) WHERE of = 'people' AND tract IS NOT NULL) GROUP BY ALL) GROUP BY geo_id) b
+  JOIN counties c USING (county_id) LEFT JOIN metros USING (county_id)
+),
 district_rows AS (
   SELECT 'school_district' AS kind, d.name, CASE d.kind WHEN 'unsd' THEN 'unified' WHEN 'elsd' THEN 'elementary' ELSE 'secondary' END AS detail, d.state, round(l.latitude, 5) AS latitude, round(l.longitude, 5) AS longitude, 'census' AS source, map_shape(shape) AS shape,
          CASE d.kind WHEN 'unsd' THEN '9700000US' WHEN 'elsd' THEN '9500000US' ELSE '9600000US' END || district AS geo_id, ltrim(LOGRADE, '0') AS low_grade, ltrim(HIGRADE, '0') AS high_grade, n.students, n.students_per_teacher
@@ -500,12 +621,13 @@ district_rows AS (
 ),
 state_rows AS (SELECT 'state' AS kind, state_name AS name, state, 'census' AS source, '0400000US' || fips AS geo_id FROM states),
 everything AS (
-  SELECT kind, name, detail, state, tile_x(longitude) AS x, tile_y(latitude) AS y, latitude, longitude, outline, zip_code, source, level, low_grade, high_grade, students, students_per_teacher, run_by FROM located
+  SELECT kind, name, detail, state, tile_x(longitude) AS x, tile_y(latitude) AS y, latitude, longitude, outline, zip_code, source, level, low_grade, high_grade, students, students_per_teacher, run_by, test_rank, reading_percent, math_percent, graduation_percent FROM located
   UNION ALL BY NAME FROM zip_rows
   UNION ALL BY NAME FROM city_rows
   UNION ALL BY NAME FROM towns
   UNION ALL BY NAME FROM neighborhood_rows
   UNION ALL BY NAME FROM county_rows
+  UNION ALL BY NAME FROM metro_rows
   UNION ALL BY NAME FROM district_rows
   UNION ALL BY NAME FROM state_rows
   UNION ALL BY NAME SELECT 'country' AS kind, 'United States' AS name, 'US' AS state, 'census' AS source, '0100000US' AS geo_id
@@ -516,12 +638,14 @@ SELECT e.kind, e.name, e.detail, e.state, zip_code, e.latitude, e.longitude, x, 
        CASE WHEN geo_id IS NOT NULL AND homes IS NOT NULL THEN {'total': homes, 'owned': owned, 'rented': rented, 'for_rent': for_rent, 'for_sale': for_sale} END AS homes,
        survey.people, survey.living, crime.crime, district_name AS school_district, miles_to, within_mile,
        CASE WHEN l.geo_id IS NOT NULL THEN {'walkability': round(l.walkability, 1)::DECIMAL(6, 1), 'jobs_by_car': round(l.jobs_by_car)::INTEGER, 'jobs_by_transit': round(l.jobs_by_transit)::INTEGER} END AS getting_around,
-       CASE WHEN l.geo_id IS NOT NULL THEN {'in_flood_zone': round(l.in_flood_zone, 3)::DECIMAL(4, 3), 'flood': round(l.flood)::UTINYINT, 'coastal_flood': round(l.coastal_flood)::UTINYINT, 'wildfire': round(l.wildfire)::UTINYINT, 'hurricane': round(l.hurricane)::UTINYINT, 'tornado': round(l.tornado)::UTINYINT, 'earthquake': round(l.earthquake)::UTINYINT, 'heat': round(l.heat)::UTINYINT, 'winter_storm': round(l.winter_storm)::UTINYINT, 'hail': round(l.hail)::UTINYINT} END AS risk,
-       CASE WHEN l.geo_id IS NOT NULL THEN {'winter_low': round(l.winter_low)::SMALLINT, 'summer_high': round(l.summer_high)::SMALLINT, 'rain_inches': round(l.rain_inches)::SMALLINT, 'snow_inches': round(l.snow_inches)::SMALLINT} END AS climate,
+       CASE WHEN l.geo_id IS NOT NULL THEN {'in_flood_zone': round(l.in_flood_zone, 3)::DECIMAL(4, 3), 'flood': round(l.flood)::UTINYINT, 'coastal_flood': round(l.coastal_flood)::UTINYINT, 'wildfire': round(l.wildfire)::UTINYINT, 'hurricane': round(l.hurricane)::UTINYINT, 'tornado': round(l.tornado)::UTINYINT, 'earthquake': round(l.earthquake)::UTINYINT, 'heat': round(l.heat)::UTINYINT, 'winter_storm': round(l.winter_storm)::UTINYINT, 'hail': round(l.hail)::UTINYINT, 'disasters': round(l.disasters)::UTINYINT, 'fine_particles': round(l.fine_particles, 1)::DECIMAL(4, 1), 'radon_zone': round(l.radon_zone)::UTINYINT} END AS risk,
+       CASE WHEN l.geo_id IS NOT NULL THEN {'winter_low': round(l.winter_low)::SMALLINT, 'summer_high': round(l.summer_high)::SMALLINT, 'rain_inches': round(l.rain_inches)::SMALLINT, 'snow_inches': round(l.snow_inches)::SMALLINT, 'days_above_90': round(l.days_above_90)::SMALLINT, 'nights_below_32': round(l.nights_below_32)::SMALLINT, 'snowy_days': round(l.snowy_days)::SMALLINT, 'heating_degree_days': round(l.heating_degree_days)::SMALLINT, 'cooling_degree_days': round(l.cooling_degree_days)::SMALLINT, 'summer_dew_point': round(l.summer_dew_point)::SMALLINT, 'clear_sky_percent': round(l.clear_sky_percent)::UTINYINT} END AS climate,
+       CASE WHEN l.geo_id IS NOT NULL THEN {'price_change_1_year': round(l.price_change_1_year, 3)::DECIMAL(6, 3), 'price_change_5_years': round(l.price_change_5_years, 3)::DECIMAL(6, 3), 'price_change_10_years': round(l.price_change_10_years, 3)::DECIMAL(6, 3), 'new_homes_per_1000': round(l.new_homes_per_1000, 1)::DECIMAL(6, 1), 'power_price': round(l.power_price, 1)::DECIMAL(4, 1), 'insurance_not_renewed': round(l.insurance_not_renewed, 4)::DECIMAL(5, 4), 'income_tax_per_person': income_tax_per_person, 'sales_tax_per_person': sales_tax_per_person} END AS market,
+       round(l.school_rank)::UTINYINT AS school_rank, test_rank, reading_percent, math_percent, graduation_percent,
        level, low_grade, high_grade, students, students_per_teacher, run_by,
        CASE WHEN shape IS NOT NULL AND kind <> 'transit_line' THEN {'west': ST_XMin(shape)::FLOAT, 'south': ST_YMin(shape)::FLOAT, 'east': ST_XMax(shape)::FLOAT, 'north': ST_YMax(shape)::FLOAT} END AS box,
-       in_city, zip_facts, city_key, also_called, rank, zip_codes, agency, short_name, color, shape
-FROM everything e LEFT JOIN housing USING (geo_id) LEFT JOIN survey USING (geo_id) LEFT JOIN crime USING (geo_id) LEFT JOIN nearest USING (geo_id) LEFT JOIN likeness l USING (geo_id)
+       in_city, in_county, in_metro, zip_facts, city_key, also_called, rank, zip_codes, agency, short_name, color, shape
+FROM everything e LEFT JOIN housing USING (geo_id) LEFT JOIN survey USING (geo_id) LEFT JOIN crime USING (geo_id) LEFT JOIN nearest USING (geo_id) LEFT JOIN likeness l USING (geo_id) LEFT JOIN belongs USING (geo_id) LEFT JOIN state_taxes ON state_taxes.state = e.state
 LEFT JOIN of_district o USING (geo_id) LEFT JOIN (SELECT district, any_value(name) AS district_name FROM districts GROUP BY district) d USING (district);
 
 -- Whole numbers of 0.00001 degrees take half the room of floating point ones; read.sql turns them back.
