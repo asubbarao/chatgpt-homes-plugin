@@ -38,6 +38,19 @@ FROM chosen c
 LEFT JOIN around ON around.zip_code = c.zip_code AND c.kind = 'zip'
 LEFT JOIN pieces ON pieces.zip_code = c.zip_code AND c.kind = 'zip';
 
+-- What lies inside the edges of a map: at most 30 of each kind, those nearest its middle. Asked for a high school, only high
+-- schools come back.
+CREATE OR REPLACE ROUTE map_places POST '/places' GROUP map
+  BODY TYPE '{"south":"DOUBLE","west":"DOUBLE","north":"DOUBLE","east":"DOUBLE","asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER","max_students":"INTEGER"}]}' AS
+WITH asks AS MATERIALIZED (
+  SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students FROM (SELECT unnest($body.asks) AS a)
+)
+SELECT kind, name, latitude, longitude FROM places p
+WHERE latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east
+  AND EXISTS (FROM asks a WHERE a.kind = p.kind AND contains(lower(coalesce(p.detail, '')), coalesce(a.detail, '')) AND contains(lower(coalesce(p.name, '')), coalesce(a.name, ''))
+    AND coalesce(p.students, 0) BETWEEN coalesce(a.min_students, 0) AND coalesce(a.max_students, 1000000))
+QUALIFY row_number() OVER (PARTITION BY kind ORDER BY static_miles(latitude, longitude, ($body.south + $body.north) / 2, ($body.west + $body.east) / 2), name) <= 30;
+
 -- What is outside each door: the nearest place of each kind within a mile, nearest first. door in the answer counts from 0.
 CREATE OR REPLACE ROUTE map_walks POST '/walks' GROUP map BODY TYPE '{"doors":[{"latitude":"DOUBLE","longitude":"DOUBLE"}],"kinds":["VARCHAR"]}' AS
 WITH doors AS MATERIALIZED (

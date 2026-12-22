@@ -21,9 +21,8 @@ mkdirSync("data", { recursive: true });
 if (!process.env.UV_THREADPOOL_SIZE) console.warn("UV_THREADPOOL_SIZE is not set: only four fetches can run at once. Use npm start.");
 // READ_SITES=no answers from the homes already saved, for work without the network.
 const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", process.env.READ_SITES !== "no");
-// The map's own tables, for ChatGPT to query: there once the static data has been derived (db/static/ask.sql).
-// Opened twice, each a process of its own: what is outside a home's door never waits behind ChatGPT's questions, nor ends with one.
-const [places, door] = existsSync("db/static/ask.sql") ? await Promise.all([Places.open(), Places.open()]) : [];
+// The map of the country, served by Quack API (db/serve_map.sql). Opened twice, each a process of its own: what is outside a home's door never waits behind ChatGPT's questions, nor ends with one.
+const [places, door] = existsSync("db/static/data/ask") ? await Promise.all([Places.open(), Places.open()]) : [];
 
 const app = createMcpExpressApp({ host, allowedHosts, allowedOrigins });
 // MCP_PATH makes the address hard to guess while the server runs on somebody's own computer: it has no sign-in.
@@ -45,7 +44,7 @@ app.all(path, (_req, res) => { res.status(405).set("Allow", "POST").json({ jsonr
 // Healthy is when the homes and the map both answer a question. The version says which commit is running.
 app.get("/health", async (_req, res) => {
   try {
-    await Promise.all([homes.query("SELECT 1"), door?.ask("SELECT 1 AS up")]);
+    await Promise.all([homes.query("SELECT 1"), door?.rows("/tags")]);
     res.json({ status: "ok", "service.version": VERSION });
   } catch (error) {
     log("health", { outcome: "error", "error.type": reason(error) }, "ERROR");

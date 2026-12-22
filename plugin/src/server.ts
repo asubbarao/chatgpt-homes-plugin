@@ -105,7 +105,7 @@ function registerAreas(server: McpServer, places: Places, uri: string) {
     annotations: readOnly,
     _meta: { ui: { resourceUri: uri }, "openai/toolInvocation/invoking": "Drawing the areas…", "openai/toolInvocation/invoked": "Areas shown" },
   }, async ({ areas: wanted, ...asked }) => {
-    const { rows } = await places.ask("SELECT tag FROM tags"), known = new Set(rows.map((r) => r.tag)), unknown = (asked.tags ?? []).filter((t) => !known.has(t)), found = await areasOf(places, wanted);
+    const known = new Set((await places.rows<{ tag: string }>("/tags")).map((r) => r.tag)), unknown = (asked.tags ?? []).filter((t) => !known.has(t)), found = await areasOf(places, wanted);
     asked.tags = asked.tags?.filter((t) => known.has(t));
     if (!found.length) return problem("None of those areas is on the map. Pass ZIP codes from find_areas, ids from the areas table, or a city as 'Austin, TX'.");
     const line = (a: Area) => {
@@ -296,7 +296,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     annotations: readOnly,
     _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
   }, async ({ box, kinds, nearby }) => {
-    const places = await placesIn(homes, box, kinds, nearby);
+    const places = door ? await placesIn(door, box, kinds, nearby) : [];
     return { structuredContent: { found: places.length }, _meta: { places }, content: [{ type: "text", text: `${places.length} places.` }] };
   });
 

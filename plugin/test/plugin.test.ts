@@ -648,7 +648,7 @@ test("a rent that looks like one bedroom's is kept, says so, and does not meet a
 
 test("what is outside a door comes from the map, nearest first, and is said in a sentence", async () => {
   const at = (home_id: string, latitude: number | null, longitude: number | null) => ({ home_id, latitude, longitude }) as Home;
-  const found = await walks(await Places.open(undefined, undefined, ".."), [at("austin", 30.2652, -97.729), at("sea", 40, -50), at("unplaced", null, null)]);
+  const found = await walks(await Places.open(".."), [at("austin", 30.2652, -97.729), at("sea", 40, -50), at("unplaced", null, null)]);
   expect(Object.keys(found)).toEqual(["austin"]); // nothing within a mile at sea
   const steps = found.austin!;
   expect(steps.length).toBeLessThanOrEqual(9);

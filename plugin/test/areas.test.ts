@@ -10,7 +10,7 @@ import { database } from "./database.js";
 
 let places: Places, client: Client;
 beforeAll(async () => {
-  places = await Places.open(undefined, undefined, "..");
+  places = await Places.open("..");
   client = new Client({ name: "test", version: "0" });
   const [mine, theirs] = InMemoryTransport.createLinkedPair();
   const server = createServer(new Homes(await database()), undefined, places);
