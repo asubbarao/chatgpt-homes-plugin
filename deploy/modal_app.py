@@ -3,7 +3,7 @@
     PUBLIC_HOST=<workspace>--homes-web.us-east.modal.run MODAL_IMAGE_BUILDER_VERSION=2025.06 modal deploy deploy/modal_app.py
 
 PUBLIC_HOST must be exactly the host the deploy prints: the server answers to no other name. Apartment List asks Modal's machines
-for proof of a browser, which is a refusal, so it is closed there and could_not_read says so.
+for proof of a browser, which is a refusal, so HOMES_CLOSED_SOURCES asks it for nothing and could_not_read says it is missing.
 
 It runs only while somebody is asking and for 15 minutes after. The homes it has read are kept for as long as it runs: they
 are today's listings, so a fresh start reads them again. The map of the country ships inside the image.
@@ -16,7 +16,8 @@ import modal
 PORT = 8000
 REPO = "/app"
 # npm start sets the same number; see plugin/src/index.ts for why.
-ENV = {"HOST": "0.0.0.0", "PORT": str(PORT), "PUBLIC_HOST": os.environ.get("PUBLIC_HOST", ""), "UV_THREADPOOL_SIZE": "128"}
+ENV = {"HOST": "0.0.0.0", "PORT": str(PORT), "PUBLIC_HOST": os.environ.get("PUBLIC_HOST", ""), "UV_THREADPOOL_SIZE": "128",
+       "HOMES_CLOSED_SOURCES": "apartmentlist"}
 LOCAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
 image = modal.Image.debian_slim(python_version="3.12").apt_install("curl", "ca-certificates").dockerfile_commands(
