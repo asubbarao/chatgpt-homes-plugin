@@ -5,7 +5,7 @@ export type Area = { city: string; state: string; zip_code?: string; looking_to:
 // What a search may name: one city, one ZIP code, or the ZIP codes find_areas chose. Each ZIP code is then an Area of its own.
 export type Where = Omit<Area, "city"> & { city?: string; zip_codes?: string[] };
 // What the question requires and a site may be asked for (db/sources/filters.sql). Never what it would only be nice to have.
-export type Filters = { zip_code?: string; min_price?: number; max_price?: number; min_bedrooms?: number; property_types?: string[] };
+export type Filters = { zip_code?: string; min_price?: number; max_price?: number; min_bedrooms?: number; max_bedrooms?: number; property_types?: string[] };
 // One page of one reading. `filters` is what the site is asked for, as JSON.
 export type Page = { url: string; city: string; state: string; kind: string; page: number; filters: string; area: string; leaves_out: string | null };
 type Address = Pick<Page, "url" | "filters" | "area" | "leaves_out"> & { source: string; name: string; reading: string };
@@ -38,9 +38,11 @@ export async function plan(rows: Rows, q: Area, filters: Filters): Promise<Plan>
     (await rows<Address & { covered_by: string | null }>("FROM first_pages(?::VARCHAR, ?::VARCHAR, ?::VARCHAR, filters_from(?::JSON))", [q.city, q.state, kind, JSON.stringify(filters)]))
       .map((address) => ({ ...address, kind }))))).flat();
   const readings = [...new Set(first.map((a) => a.covered_by ?? a.reading))];
-  // Pages of the same readings that failed or went stale since: the first page alone would not bring them back.
+  // Pages of the same readings that failed or went stale since, and lookups of where homes are that failed, a first page's too:
+  // the first page alone would not bring them back.
   const again = await rows<Omit<Task, "detail"> & { detail: string }>(`SELECT task, t.source, t.area, label, detail::VARCHAR AS detail, place FROM fetch_tasks t LEFT JOIN site_totals s ON s.reading = t.area
-    WHERE list_contains(?::JSON::VARCHAR[], t.area) AND state IN ('done', 'failed') AND due_again <= now() AND (state = 'failed' OR starts_with(task, 'page|')) AND place BETWEEN 2 AND coalesce(s.pages, 1)`, [JSON.stringify(readings)]);
+    WHERE list_contains(?::JSON::VARCHAR[], t.area) AND state IN ('done', 'failed') AND due_again <= now() AND place <= coalesce(s.pages, 1)
+      AND CASE WHEN starts_with(task, 'page|') THEN place >= 2 ELSE state = 'failed' END`, [JSON.stringify(readings)]);
   const tasks = [...first.filter((a) => !a.covered_by).map(({ covered_by: _, kind, ...a }) => pageTask(a, { ...q, kind }, 1)), ...again.map((t) => ({ ...t, detail: JSON.parse(t.detail) })), ...zipTasks(zips)];
   const named = new Set(tasks.map((t) => t.task));
   return { tasks, readings, zips, named, mine: ({ task, area }) => named.has(task) || (area !== null && readings.includes(area)) };

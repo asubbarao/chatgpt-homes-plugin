@@ -30,11 +30,11 @@ async function save(db: DuckDBConnection, query: string, folder: string, name: s
   return file;
 }
 
-// Until when a refusal holds: as long as the site says, else a day.
+// Until when a refusal holds: as long as the site says, up to a month, else a day.
 export function refusedUntil(retryAfter: string | null, now = new Date()): Date {
   const seconds = Number(retryAfter), date = new Date(retryAfter ?? "");
-  if (retryAfter && Number.isFinite(seconds)) return new Date(now.getTime() + seconds * 1000);
-  return retryAfter && date > now ? date : new Date(now.getTime() + 864e5);
+  const day = 864e5, asked = retryAfter && Number.isFinite(seconds) ? now.getTime() + seconds * 1000 : retryAfter && date > now ? date.getTime() : now.getTime() + day;
+  return new Date(Math.min(Math.max(asked, now.getTime()), now.getTime() + 30 * day)); // a header that says a century is not believed past a month
 }
 
 // One page of one site: saved as it came, then read. Leads to its later pages, and to the places of homes the site does not locate.
@@ -115,6 +115,7 @@ export async function liveRunner(instance: DuckDBInstance): Promise<Runner> {
     await db.run(script("db/load.sql"));
     // Sources that refuse this host (HOMES_CLOSED_SOURCES=apartmentlist,...): asked for nothing from here, and every answer says they are missing.
     const closed = (process.env.HOMES_CLOSED_SOURCES ?? "").split(",").map((source) => source.trim()).filter(Boolean);
+    await reader(db)("UPDATE fetch_sources SET closed_until = NULL, closed_because = NULL WHERE closed_because = 'not read from this host'"); // taken off the list since: open again
     if (closed.length) await reader(db)("UPDATE fetch_sources SET closed_until = now() + INTERVAL 10 YEARS, closed_because = 'not read from this host' WHERE list_contains(?::JSON::VARCHAR[], source)", [JSON.stringify(closed)]);
   });
   const runner = await taskRunner(instance, fetchWith(instance));

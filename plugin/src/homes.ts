@@ -31,8 +31,8 @@ const KINDS = ["school", "college", "grocery", "small_grocery", "pharmacy", "hos
 const featureNames = Object.keys(FEATURES) as (keyof typeof FEATURES)[];
 
 export const criteriaShape = {
-  max_price_usd: z.number().positive().optional().describe("Most they will pay: monthly rent when renting, asking price when buying."),
-  min_price_usd: z.number().positive().optional(),
+  max_price_usd: z.number().positive().max(1e9).optional().describe("Most they will pay: monthly rent when renting, asking price when buying."),
+  min_price_usd: z.number().positive().max(1e9).optional(),
   min_bedrooms: z.number().min(0).optional().describe("0 means a studio is fine."),
   max_bedrooms: z.number().min(0).optional().describe("With min_bedrooms set to the same number: exactly that many."),
   min_bathrooms: z.number().min(0).optional(),
@@ -41,7 +41,7 @@ export const criteriaShape = {
   max_sqft: z.number().positive().optional().describe("'About 1,500 sq ft' is min_sqft 1300 and max_sqft 1700."),
   min_year_built: z.number().int().optional(),
   max_year_built: z.number().int().optional().describe("'Built in the 1960s' is min_year_built 1960 and max_year_built 1969; 'prewar' is max_year_built 1939."),
-  street: z.string().min(2).optional().describe("Words the street address must contain, e.g. 'Lake Shore Drive' or '400 Elm'. Spelled either way: Drive or Dr."),
+  street: z.string().regex(/[a-z0-9]/i).optional().describe("The street the home must be on, with the house number if they gave one, e.g. 'Lake Shore Drive' or '400 Elm'. Spelled either way: Drive or Dr."),
   property_types: z.array(z.enum(["single-family", "condo", "townhouse", "multi-family", "apartment"])).optional(),
   features: z.array(z.enum(featureNames as [keyof typeof FEATURES, ...(keyof typeof FEATURES)[]])).optional().describe("Put anything not in this list in other_wishes."),
 };
@@ -168,7 +168,7 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
     // Listings name what a home has, not what it lacks, so an unlisted feature is unknown, not missing.
     found.push({
       ask: feature.replaceAll("_", " "), must_have: must,
-      sql: "CASE WHEN len(list_filter(features, lambda f: regexp_matches(f, ?, 'i'))) > 0 THEN true END", values: [FEATURES[feature]],
+      sql: "CASE WHEN len(list_filter(features, lambda f: regexp_matches(f, ?, 'i') AND NOT regexp_matches(f, '^\\s*(no|not)\\b', 'i'))) > 0 THEN true END", values: [FEATURES[feature]],
     });
   }
   return found;
@@ -183,6 +183,7 @@ export function filtersFor(where: Where, { must_have: must }: Wants): Filters {
     min_price: priced && must?.min_price_usd !== undefined ? Math.floor(must.min_price_usd) : undefined,
     max_price: priced && must?.max_price_usd !== undefined ? Math.ceil(must.max_price_usd) : undefined,
     min_bedrooms: must?.min_bedrooms ? Math.ceil(must.min_bedrooms) : undefined,
+    max_bedrooms: must?.max_bedrooms !== undefined && must.min_bedrooms ? Math.floor(must.max_bedrooms) : undefined,
     property_types: must?.property_types?.length ? must.property_types : undefined,
   };
 }
@@ -352,6 +353,7 @@ export class Homes {
   // city the person named with their ZIP code stands.
   private async areas(where: Where): Promise<Area[]> {
     const { looking_to } = where, city = where.city ?? "", zip_codes = where.zip_codes?.length ? where.zip_codes : where.zip_code && !city ? [where.zip_code] : [];
+    if (!zip_codes.length && !city.trim()) throw new Error("Name a city or a ZIP code: a state alone is too wide to search for homes. find_areas narrows a state to ZIP codes.");
     if (!zip_codes.length) return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
     const known = new Map((await this.query<{ zip_code: string; city: string; state: string }>("FROM zip_places(?::JSON::VARCHAR[])", [JSON.stringify(zip_codes)])).map((z) => [z.zip_code, z]));
     return [...new Set(zip_codes)].map((zip_code) => ({ city: known.get(zip_code)?.city ?? city, state: known.get(zip_code)?.state ?? where.state, zip_code, looking_to }));
@@ -374,7 +376,8 @@ export class Homes {
       `WITH candidates AS MATERIALIZED (SELECT *, ${passes(criteria)} AS fits FROM (${checked.sql})), best AS (
          SELECT *, row_number() OVER (ORDER BY ${order}) AS rank FROM candidates WHERE fits
          QUALIFY row_number() OVER (PARTITION BY place_id ORDER BY ${order}) = 1 ORDER BY ${order} LIMIT ${limit}),
-       showing AS (SELECT * EXCLUDE (rank) FROM best UNION FROM candidates WHERE list_contains(?::JSON::VARCHAR[], home_id)),
+       -- a home on screen stays, unless a better listing of the same place has taken its row
+       showing AS (SELECT * EXCLUDE (rank) FROM best UNION FROM candidates WHERE list_contains(?::JSON::VARCHAR[], home_id) AND place_id NOT IN (SELECT place_id FROM best)),
        counts AS (
          SELECT ${count("true")} AS homes_in_area, ${count("fits")} AS total_matches,
            [${musts.map((i) => count(passes(criteria, i))).join(", ")}]::INTEGER[] AS without FROM candidates)
@@ -433,7 +436,7 @@ export class Homes {
 
   // The home records of each ZIP code where a listing has landed since last time.
   private async askRecords(where: Area, { zips, named }: Plan) {
-    const found = await this.runner!.rows<{ zip_code: string }>("SELECT zip_code FROM listings_in(?::VARCHAR, ?::VARCHAR, ?::VARCHAR) WHERE status = ? AND zip_code IS NOT NULL AND NOT list_contains(?::JSON::VARCHAR[], zip_code) GROUP BY zip_code ORDER BY count(*) DESC, zip_code",
+    const found = await this.runner!.rows<{ zip_code: string }>("SELECT zip_code FROM listings_in(?::VARCHAR, ?::VARCHAR, ?::VARCHAR) WHERE status = ? AND regexp_matches(zip_code, '^\\d{5}$') AND NOT list_contains(?::JSON::VARCHAR[], zip_code) GROUP BY zip_code ORDER BY count(*) DESC, zip_code",
       [where.city, where.state, where.zip_code ?? null, where.looking_to === "rent" ? "for_rent" : "for_sale", JSON.stringify(zips)]);
     const tasks = zipTasks(found.map((row) => row.zip_code));
     zips.push(...found.map((row) => row.zip_code));

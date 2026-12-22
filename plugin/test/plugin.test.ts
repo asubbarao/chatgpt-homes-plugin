@@ -499,3 +499,21 @@ test("a home can be asked for by a range and by its street: exactly three bedroo
   expect(await ask({ min_bedrooms: 3, max_bedrooms: 3, min_sqft: 1300, max_sqft: 1700, min_year_built: 1960, max_year_built: 1969 })).toEqual(["1 Elm Street", "5 Oak Ave"]);
   expect(await ask({ street: "elm st", max_bedrooms: 3, max_sqft: 1700, max_year_built: 1969 })).toEqual(["1 Elm Street"]);
 });
+
+test("a street is its whole name and house number, 'no pets' is not pets allowed, and a state alone is refused", async () => {
+  const load = new Homes(await database()), listing = (id: string, address: string, features: string) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}:1' AS home_id, '${id}' AS source,
+    'https://${id}' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '${address}' AS address, 'Wordville' AS city, 'TX' AS state, '00003' AS zip_code,
+    1500 AS price_usd, 'rent_monthly' AS price_kind, ['${features}'] AS features`);
+  await listing("a", "400 Elm Street", "No pets allowed"); await listing("b", "1400 Elm St", "Pets allowed"); await listing("c", "12 Elmwood Ave", "Pool");
+  const ask = (must_have: object) => load.search({ city: "Wordville", state: "TX", looking_to: "rent" }, { must_have }, 10).then((found) => found.homes.filter((h) => h.criteria.every((c) => c.result === "met")).map((h) => h.address));
+  expect(await ask({ street: "400 Elm" })).toEqual(["400 Elm Street"]);
+  expect((await ask({ street: "Elm" })).sort()).toEqual(["1400 Elm St", "400 Elm Street"]);
+  expect(await ask({ features: ["pets_allowed"] })).toEqual(["1400 Elm St"]);
+  await expect(load.search({ state: "TX", looking_to: "rent" }, {}, 10)).rejects.toThrow("Name a city or a ZIP code");
+  expect(await load.query(`SELECT street_key('34 14th St') <> street_key('341 4th St') AS apart, street_key('120 Broadway') <> street_key('120 Broad') AS two`)).toEqual([{ apart: true, two: true }]);
+});
+
+test("a phone number or an email after a line break is taken out, and the facts stay readable", async () => {
+  const [row] = await homes.query<{ facts: string }>(`SELECT without_contacts('{"description":"Call\\n512-555-0188 or\\nsam@example.com today","beds":2}'::JSON)::VARCHAR AS facts`);
+  expect(JSON.parse(row!.facts)).toEqual({ description: "Call\n or\n today", beds: 2 });
+});

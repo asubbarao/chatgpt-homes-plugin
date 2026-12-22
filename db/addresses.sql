@@ -54,8 +54,9 @@ CREATE OR REPLACE MACRO key_direction(address_key) AS split_part(address_key, ' 
 CREATE OR REPLACE MACRO key_unit(address_key) AS split_part(split_part(address_key, ' ', 5), '|', 1);
 -- The same key whatever kind of street it names: a site that writes '4633 Douglas' means the home at '4633 Douglas Street'.
 CREATE OR REPLACE MACRO untyped_key(address_key) AS concat_ws(' ', key_house(address_key), key_name(address_key), key_unit(address_key), split_part(address_key, '|', 2));
--- Is this address on the street somebody named ('Lake Shore Drive', '400 Elm', 'elm st')? Both are keys.
-CREATE OR REPLACE MACRO on_street(address_key, asked_key) AS contains(key_name(address_key), key_name(asked_key)) AND key_house(asked_key) IN ('-', key_house(address_key))
+-- Is this address on the street somebody named ('Lake Shore Drive', '400 Elm', 'elm st')? Both are keys. The whole name, so that Elm is
+-- not Elmwood, and the same house number if one was given, so that 400 Elm is not 1400 Elm.
+CREATE OR REPLACE MACRO on_street(address_key, asked_key) AS key_name(address_key) = key_name(asked_key) AND key_house(asked_key) IN ('-', key_house(address_key))
   AND key_kind(asked_key) IN ('-', key_kind(address_key)) AND key_direction(asked_key) IN ('-', key_direction(address_key));
 
 -- What a listing calls a room in somebody's home, or a share or some weeks of one: neither has the price of a home.

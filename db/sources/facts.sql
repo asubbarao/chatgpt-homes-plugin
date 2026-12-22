@@ -13,5 +13,5 @@ CREATE OR REPLACE MACRO without_contacts(p_facts) AS (
         lambda inside, name: concat('{', CASE WHEN starts_with(name, '"') THEN name ELSE concat('"', name, '"') END, ':', inside, '}'))::JSON AS cut
       FROM json_tree(p_facts) WHERE regexp_matches(key, '(?i)agent|realtor|broker|owner|landlord|phone|fax|e_?mail|contact|courtesy|remarks|office_?name'))
     )::VARCHAR,
-    '(^|[\s">(:,])(?:(?:\+?1[-. ]?)?(?:\(\d{3}\)[-. ]?|\d{3}[-. ])\d{3}[-. ]\d{4}|\+1\d{10})\b', '\1', 'g'),
-    '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+', '', 'g')::JSON);
+    '(^|[\s">(:,]|\\[nrt])(?:(?:\+?1[-. ]?)?(?:\(\d{3}\)[-. ]?|\d{3}[-. ])\d{3}[-. ]\d{4}|\+1\d{10})\b', '\1', 'g'),
+    '((?:\\[nrt])?)[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]+', '\1', 'g')::JSON);  -- in JSON text a line break is \n: it stays, what follows it goes
