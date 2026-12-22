@@ -47,11 +47,19 @@ export async function taskRunner(instance: DuckDBInstance, work: Work) {
     start();
   };
 
+  const broke = (error: unknown) => log("control_table", { error: reason(error) }, "ERROR");
+
   const end = async (task: string, source: string, error?: unknown) => {
     const state = error === undefined ? "done" : "failed";
+    // A task must never stay 'running' once its work has ended, or every search that asked for it waits for good. If the
+    // bookkeeping itself fails, the task is put down as failed in the plainest way there is, and may be asked for again at once.
     const ended = await rows<Landed>(`UPDATE fetch_tasks SET state = ?, finished_at = now(), landed = nextval('landings'), error = ?,
         due_again = now() + (SELECT CASE WHEN ? = 'failed' THEN retry_after_failure ELSE fresh_for END FROM fetch_sources WHERE source = ?)
-      WHERE task = ? ${ENDED}`, [state, error === undefined ? null : message(error), state, source, task]);
+      WHERE task = ? ${ENDED}`, [state, error === undefined ? null : message(error), state, source, task]).catch(async (failure: unknown) => {
+      broke(failure);
+      return rows<Landed>(`UPDATE fetch_tasks SET state = 'failed', finished_at = now(), landed = (SELECT coalesce(max(landed), 0) + 1 FROM fetch_tasks), error = ?, due_again = now() WHERE task = ? ${ENDED}`,
+        [`its ending could not be written: ${message(failure)}`, task]);
+    });
     if (error instanceof Refused) {
       const until = error.until.toISOString(), why = `not asked: ${error.message}, closed to us until ${until}`;
       await rows("UPDATE fetch_sources SET closed_until = ?::TIMESTAMPTZ, closed_because = ? WHERE source = ?", [until, why, source]);
@@ -65,7 +73,6 @@ export async function taskRunner(instance: DuckDBInstance, work: Work) {
     log("fetch.task", { source, kind: task.split("|")[0], state, ...took, refused: error instanceof Refused, ...(error === undefined ? {} : { error: reason(error) }) }, error === undefined ? "INFO" : "WARN");
   };
 
-  const broke = (error: unknown) => log("control_table", { error: reason(error) }, "ERROR");
 
   // One statement both picks and claims, so nothing is ever started twice.
   const start = () => {

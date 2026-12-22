@@ -1,5 +1,8 @@
 // How fetching runs. The fetches here are stand-ins that end when the test says so, so what is proven is the order of
 // events, never a duration.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { DuckDBInstance } from "@duckdb/node-api";
 import { Homes } from "../src/homes.js";
@@ -315,4 +318,47 @@ test("first searches that come together all answer, also when each has its own H
   const instance = await database(), areas = ["Testville", "Othertown", "Thirdton"];
   const answers = await Promise.all([1, 2].flatMap(() => { const homes = new Homes(instance); return areas.map((city) => homes.search({ city, state: "TX", looking_to: "rent" }, {}, 10)); }));
   expect(answers.map((a) => a.total_matches)).toEqual([0, 0, 0, 0, 0, 0]);
+});
+
+// ---- The third audit (docs/reviews/2026-12-22-third.md) ----
+
+test("a reading of a whole city stands in for one ZIP code only when its homes say their ZIP codes", async () => {
+  const { homes } = await city();
+  await landed(homes, "rentable", {}, { reported: 5, pages: 1, kind: "rent" });
+  const covered = async () => (await homes.query("SELECT covered_by FROM first_pages('Testville', 'TX', 'rent', site_filters('00001', NULL, NULL, NULL, NULL, NULL)) WHERE source = 'rentable'"))[0]!.covered_by;
+  expect(await covered()).toBe(reading("rentable"));
+  await homes.query("UPDATE listings SET zip_code = NULL WHERE source = 'rentable'"); // as the site's cards really are
+  expect(await covered()).toBeNull(); // so its page for the ZIP code is asked for
+});
+
+test("Rentable's homes keep their city however it was typed", async () => {
+  const { homes } = await city(), folder = mkdtempSync(join(tmpdir(), "cards-"));
+  const read = async (asked: string, state: string, on_card: string) => {
+    const file = join(folder, `${asked.replaceAll(" ", "")}.parquet`);
+    const body = `<div>1 - 1 of 1 Results</div><div id="serp-item-property-id-7"><div class="property-name "> <a href="/x/one">One</a></div><div class="property-address">12 Main St ${on_card}, ${state}</div><div class="rent-range-item"> $950 </div></div>`;
+    await homes.query(`COPY (SELECT 'https://www.rentable.co/x' AS url, ?::VARCHAR AS city, ?::VARCHAR AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [asked, state, body]);
+    return (await homes.query(`SELECT address, city FROM rentable_homes('${file}')`))[0];
+  };
+  expect(await read("New York City", "NY", "New York")).toEqual({ address: "12 Main St", city: "New York City" });
+  expect(await read("Winston Salem", "NC", "Winston-Salem")).toEqual({ address: "12 Main St", city: "Winston Salem" });
+  expect(await read("Austin", "TX", "Austin")).toEqual({ address: "12 Main St", city: "Austin" });
+});
+
+test("a page for a ZIP code that does not name its city is one reading, whichever city the person put beside it", async () => {
+  const { homes } = await city();
+  const readings = async (named: string) => Object.fromEntries((await homes.query("SELECT source, url, reading FROM site_pages(?, 'TX', 'sale', 1, site_filters('78746', NULL, NULL, NULL, NULL, NULL))", [named])).map((p) => [p.source, [p.url, p.reading]]));
+  const austin = await readings("Austin"), hills = await readings("West Lake Hills");
+  for (const source of Object.keys(austin)) expect(austin[source]![0] === hills[source]![0], source).toBe(austin[source]![1] === hills[source]![1]); // the same address, the same reading; another address, another
+  expect(austin.coldwellbanker).toEqual(hills.coldwellbanker);
+});
+
+test("a task whose ending cannot be written is put down as failed, and nobody waits for it for good", async () => {
+  const instance = await database(), { work, started, end } = standIn(), runner = await taskRunner(instance, work);
+  await runner.ask([page("page|a")]);
+  await started(1);
+  await runner.rows("DROP SEQUENCE landings"); // what the ending is counted with
+  const landing = runner.next((t) => t.task === "page|a").heard;
+  end("page|a");
+  await landing;
+  expect(await new Homes(instance).query("SELECT state, error LIKE 'its ending could not be written%' AS said, due_again <= now() AS again FROM fetch_tasks")).toEqual([{ state: "failed", said: true, again: true }]);
 });
