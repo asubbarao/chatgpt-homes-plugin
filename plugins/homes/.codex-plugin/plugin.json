@@ -24,7 +24,7 @@
     "shortDescription": "Find US homes that fit you",
     "longDescription": "Search homes anywhere in the US by price, bedrooms, size, year built, features and what is nearby, such as schools, train stations, parks and groceries. Results come from public home records and live listings, merged so each home appears once, and every requirement is marked met, missed or not known.",
     "developerName": "alok",
-    "category": "Lifestyle",
+    "category": "Other",
     "capabilities": [
       "Interactive",
       "Read"
