@@ -283,6 +283,7 @@ export const factAsk = z.object({
   min: z.number().optional(), max: z.number().optional(),
 });
 export type FactAsk = z.infer<typeof factAsk>;
+const TOP: Partial<Record<FactAsk["fact"], number>> = { home_value_usd: 2_000_001, rent_usd: 3_501 };
 export type PlaceAsk = z.input<typeof placeAsk>;
 const area_ = z.object({
   zip_code: z.string(), state: z.string(), city: z.string().nullable(), county: z.string().nullable(),
@@ -504,7 +505,9 @@ export class Homes {
     const ask = (asks: unknown[], facts: unknown[], district: string | null, limit: number) => this.query(`FROM areas_for(?::VARCHAR, ?::VARCHAR, ?::DOUBLE, ?::DOUBLE, ?::DOUBLE,
       ?::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, max_miles DOUBLE, min_count INTEGER, min_students INTEGER, max_students INTEGER)[], ?::JSON::STRUCT(fact VARCHAR, min DOUBLE, max DOUBLE)[], ?::VARCHAR) LIMIT ${limit}`,
       [scope.state ?? null, scope.city ?? null, scope.around?.latitude ?? null, scope.around?.longitude ?? null, scope.around?.within_miles ?? null, JSON.stringify(asks), JSON.stringify(facts), district]);
-    const found = await ask(asks, facts.map((f) => ({ fact: f.fact, min: f.min ?? null, max: f.max ?? null })), school_district ?? null, limit);
+    // The Census Bureau records nothing above these: asked for more, the places at the top are the answer, not none.
+    const atMost = (f: FactAsk) => (f.min !== undefined && TOP[f.fact] !== undefined ? Math.min(f.min, TOP[f.fact]!) : f.min ?? null);
+    const found = await ask(asks, facts.map((f) => ({ fact: f.fact, min: atMost(f), max: f.max ?? null })), school_district ?? null, limit);
     // None fits: how many were looked at, so that "none of these" is told apart from "no such place".
     const looked_at = found.length ? Number(found[0]!.looked_at) : Number((await ask([], [], null, 1))[0]?.looked_at ?? 0);
     const said = (p: PlaceAsk) => `${p.min_count && p.min_count > 1 ? `${p.min_count}+ ` : ""}${called(p)} in it or within ${p.max_miles ?? 1} mi of it`;
