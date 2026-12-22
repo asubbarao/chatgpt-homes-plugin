@@ -238,9 +238,9 @@ for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1
     if (scene.startsWith("list")) await chat.landed();
     else await expect(chat.view.getByRole("heading").first()).toBeVisible();
     // The view is see-through and lies on the chat's own colour, which axe takes for white. A pin sits where its home is, and
-    // every home on the map is in the list too, so pins may touch.
+    // every home and area on the map is in the list too, so pins may touch.
     await chat.view.locator("body").evaluate((body) => { body.style.background = "var(--bg)"; });
-    const { violations } = await new AxeBuilder({ page: chat.page as never }).include("iframe").exclude(["iframe", ".pin"]).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+    const { violations } = await new AxeBuilder({ page: chat.page as never }).include("iframe").exclude(["iframe", ".pin"]).exclude(["iframe", ".areapin"]).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`)).toEqual([]);
     expect(await chat.view.locator("html").evaluate((html) => html.scrollWidth - html.clientWidth), "wider than the screen").toBeLessThanOrEqual(0);
   });

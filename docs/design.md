@@ -16,7 +16,7 @@ flowchart LR
   P([Person]) <--> C[ChatGPT]
   C -->|"about places"| M
   C -->|"about homes"| H
-  C -->|"show it"| V[List, map, comparison<br/>drawn in the chat]
+  C -->|"show it"| V[Areas, list, map, comparison<br/>drawn in the chat]
   subgraph S["One server: TypeScript with DuckDB inside"]
     M[("The map<br/>a process of its own")]
     H["Search"] --> D[("Homes<br/>merged when asked")]
@@ -35,6 +35,7 @@ flowchart LR
 | "2-bed rentals in Austin under $2,400, pets ok" | `search_homes` on the live sites, then `show_homes` |
 | "Near a big public high school, with parks and a grocery, anywhere in Travis County" | `find_areas` picks the ZIP codes from the map, and only those are searched |
 | "Walkable, by a train, out of flood zones, near a beach **or** a lake" | `query_places`: one question to the tags finds 158 ZIP codes in 16 states |
+| "Where in Denver should I live, near a train and a park?" | `find_areas` or `query_places`, then `show_areas`: the areas on a map, what each is like, and a button for the homes there |
 | "Like 78704 in Austin, but cheaper" | `query_places` on the table of similar ZIP codes: 75063 and 75206 in Dallas and 28209 in Charlotte, where the middle home is worth about $300,000 less |
 | "How does this ZIP code compare with the rest of Texas?" | `query_places` on ranks and ranges |
 | "Cheaper, and it must have a garage" | The search again with everything kept. What was read today is not read again |
