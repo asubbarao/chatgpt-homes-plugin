@@ -81,6 +81,11 @@ What `static_areas` knows. `NULL` always means not known, never none.
 | `school_district`, `students`, `students_per_teacher` | the district most of its people live in; the last two for school districts |
 | `miles_to.<kind>`, `within_mile.<kind>` | for neighborhoods and ZIP codes: miles to the nearest, and how many within a mile |
 
+`static_facts` is the list of numbers a search can ask for, with what each means, its unit, its lowest and highest value and
+which way people usually want it. `static_fact_values` holds them, one row for each ZIP code and fact. The plugin reads the
+list when it starts, so a new fact is one more line in `read.sql`. Household income and college share are not on it: homes are
+not to be chosen by who lives around them.
+
 `.read db/static/at.sql` adds `area_at(30.2649, -97.7475)`: the neighborhood, ZIP code, city, school district and county a
 spot is in, each with all of the above. It needs the `spatial` extension. `FROM flood_zone_at(25.7805, -80.1310)` needs none.
 
