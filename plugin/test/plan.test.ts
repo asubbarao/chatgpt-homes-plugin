@@ -124,6 +124,13 @@ for (const [city, state] of [["Capitol Hill", "WA"], ["Hyde Park", "IL"], ["Trav
     expect(said).toMatch(/neighborhood|county/i);
   });
 
+built("A2 a neighborhood is searched by the ZIP codes it stands in, and one name in several cities is asked about", async () => {
+  const load = new Homes(await database(true));
+  await list(load, [{ address: "1 Pine Street", city: "Seattle", state: "WA", zip_code: "98102" }, { address: "2 Far Street", city: "Seattle", state: "WA", zip_code: "98199" }]);
+  expect((await load.search({ city: "Capitol Hill", state: "WA", looking_to: "rent" }, {}, 12)).homes.map((h) => h.address)).toEqual(["1 Pine Street"]);
+  await expect(load.search({ city: "Downtown", state: "TX", looking_to: "rent" }, {}, 12)).rejects.toThrow(/several cities.*Austin/);
+});
+
 for (const [city, state, zip] of [["Washington DC", "DC", "20001"], ["NYC", "NY", "10001"]] as const)
   built(`A2 a city is found by the name people use: ${city}`, async () => { expect((await homes.query("FROM zips_of(?, ?)", [city, state])).map((r) => r.zip_code)).toContain(zip); });
 
