@@ -16,3 +16,19 @@ FROM read_csv(concat('curl -sS --fail --max-time 180 -F addressFile=@', p_file, 
   -- the columns are spelled out because an answer in which nothing matched has only the first three
   auto_detect = false, header = false, delim = ',', quote = '"', escape = '"', null_padding = true,
   columns = {asked: 'VARCHAR', address: 'VARCHAR', found: 'VARCHAR', how: 'VARCHAR', matched: 'VARCHAR', lon_lat: 'VARCHAR', tiger_id: 'VARCHAR', side: 'VARCHAR'});
+
+-- One address as a person wrote it, placed by the same geocoder: where somebody works, for homes near it. No row: it knows none.
+CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE
+SELECT (found->>'$.coordinates.y')::DOUBLE AS latitude, (found->>'$.coordinates.x')::DOUBLE AS longitude, found->>'$.matchedAddress' AS matched
+FROM (SELECT TRY_CAST(content AS JSON)->'$.result.addressMatches[0]' AS found
+      -- the address is the person's own words: it goes to curl as one quoted word, and curl puts it in the URL
+      FROM read_text(concat('curl -sS --fail --max-time 30 --get --data benchmark=Public_AR_Current --data format=json --data-urlencode address=',
+        '''', replace(p_address, '''', '''\'''''), '''', ' https://geocoding.geo.census.gov/geocoder/locations/onelineaddress |')))
+WHERE found IS NOT NULL;
+
+-- The ZIP codes whose homes can lie within a distance of a spot, nearest first: a search near a spot is a search of these,
+-- whichever city each is in. A ZIP code reaches about as far from its middle as a circle of its size would.
+CREATE OR REPLACE MACRO zips_around(p_lat, p_lon, p_miles) AS TABLE
+SELECT zip_code FROM static_zips
+WHERE static_miles(p_lat, p_lon, latitude, longitude) <= p_miles + sqrt(coalesce(land_sq_miles, 0) / pi()) AND homes.total IS DISTINCT FROM 0
+ORDER BY static_miles(p_lat, p_lon, latitude, longitude), zip_code;

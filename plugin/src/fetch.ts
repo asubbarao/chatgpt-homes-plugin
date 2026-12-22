@@ -75,7 +75,7 @@ export async function readPage(db: DuckDBConnection, source: string, reading: st
   // If that fails the page has still been read: its homes are there, and the task below asks for the places.
   await db.run("INSERT INTO geocodes BY NAME FROM placed_by_records").catch((error: unknown) => log("fetch.place", { source, outcome: "error", "error.type": reason(error) }, "WARN"));
   const lost = await rows<{ asked: string }>(`SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked FROM listings WHERE page = ? AND address IS NOT NULL AND city IS NOT NULL AND latitude IS NULL
-    AND geocode_key(address, city, state, zip_code) NOT IN (SELECT asked FROM geocodes) ORDER BY 1`, [p.url]);
+    AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL) ORDER BY 1`, [p.url]);
   const locate: Task[] = lost.length ? [{ task: `locate|${createHash("md5").update(JSON.stringify(lost)).digest("hex")}`, source: "census", area: reading, label: "where some of the homes are", detail: {}, place: p.page }] : [];
   await ask([...(await Promise.all(later.map((n) => laterPage(rows, source, p, n)))).flat(), ...locate]);
 }

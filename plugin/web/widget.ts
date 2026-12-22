@@ -300,11 +300,13 @@ async function loadPlaces() {
   } catch { if (key === placesFor) placesFor = ""; return; }
   drawMarks();
 }
+// The place asked to be near, when ChatGPT gave where it is: one given as an address alone is not drawn.
+const nearSpot = () => { const n = input.near; return n && n.latitude !== undefined && n.longitude !== undefined ? { label: n.label ?? n.address ?? "", latitude: n.latitude, longitude: n.longitude } : null; };
 function drawMarks() {
   const ids = inOrder(current()).slice(0, full || all ? undefined : first());
   const anchor = like?.like && home(like.like);
   map.show({
-    chosen: shown === "areas" ? area?.id ?? null : chosen, spot: input.near && !like ? { ...input.near } : anchor && anchor.latitude !== null ? { label: words.name(anchor), latitude: anchor.latitude, longitude: anchor.longitude! } : null,
+    chosen: shown === "areas" ? area?.id ?? null : chosen, spot: nearSpot() && !like ? nearSpot() : anchor && anchor.latitude !== null ? { label: words.name(anchor), latitude: anchor.latitude, longitude: anchor.longitude! } : null,
     pins: get(ids).filter((h) => h.latitude !== null && h.longitude !== null).map((h) => ({ id: h.home_id, number: tag(h.home_id), name: words.name(h), latitude: h.latitude!, longitude: h.longitude! })),
     places: places.filter((p) => layers.has(p.kind)), walk: outside(),
     areas: (shown === "areas" ? areas : area ? [area] : []).map((a) => ({ id: a.id, name: words.areaPlace(a), label: shown === "areas" ? words.areaName(a) : null, latitude: a.latitude, longitude: a.longitude, parts: a.parts })),
@@ -319,7 +321,8 @@ let fitted = "", fittedPage = "";
 function fitMap() {
   const ids = inOrder(current()).slice(0, full || all ? undefined : first()), spots = get(ids).filter((h) => h.latitude !== null).map((h) => ({ latitude: h.latitude!, longitude: h.longitude! }));
   const anchor = like?.like ? home(like.like) : null;
-  if (spots.length && input.near && !like) spots.push(input.near);
+  const near = nearSpot();
+  if (spots.length && near && !like) spots.push(near);
   if (anchor && anchor.latitude !== null) spots.push({ latitude: anchor.latitude, longitude: anchor.longitude! });
   if (shown === "areas") for (const a of areas) spots.push(...corners(a.parts));
   const key = JSON.stringify([ids.toSorted(), full, like?.like, spots.length, shown]);

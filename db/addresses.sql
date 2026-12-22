@@ -61,8 +61,11 @@ CREATE OR REPLACE MACRO key_unit(address_key) AS split_part(split_part(address_k
 CREATE OR REPLACE MACRO untyped_key(address_key) AS concat_ws(' ', key_house(address_key), key_name(address_key), key_unit(address_key), split_part(address_key, '|', 2));
 -- Is this address on the street somebody named ('Lake Shore Drive', '400 Elm', 'elm st')? Both are keys. The whole name, so that Elm is
 -- not Elmwood, and the same house number if one was given, so that 400 Elm is not 1400 Elm.
+-- A kind of street or a direction that only one of the two gives does not count against them: a site that writes '4633 Douglas'
+-- or '304 92nd St' is on Douglas Street and on West 92nd Street.
 CREATE OR REPLACE MACRO on_street(address_key, asked_key) AS key_name(address_key) = key_name(asked_key) AND key_house(asked_key) IN ('-', key_house(address_key))
-  AND key_kind(asked_key) IN ('-', key_kind(address_key)) AND key_direction(asked_key) IN ('-', key_direction(address_key));
+  AND (key_kind(asked_key) = key_kind(address_key) OR '-' IN (key_kind(asked_key), key_kind(address_key)))
+  AND (key_direction(asked_key) = key_direction(address_key) OR '-' IN (key_direction(asked_key), key_direction(address_key)));
 
 -- What a listing calls a room in somebody's home, or a share or some weeks of one: neither has the price of a home.
 CREATE OR REPLACE MACRO is_room(title) AS coalesce(regexp_matches(title, '(?i)\b(rooms? for rent|roommates? wanted|seeking (a )?roommates?|private (bed)?room (in|for|and|&))( |$)')
