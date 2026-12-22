@@ -102,7 +102,7 @@ test("a site that refuses is asked for nothing more, and other sites carry on", 
 
 test("a server that stopped half way carries on when it starts again", async () => {
   const instance = await database(), before = standIn(), after = standIn();
-  taskRunner(instance, before.work).ask([file("zip|1"), file("zip|2")]);
+  await taskRunner(instance, before.work).ask([file("zip|1"), file("zip|2")]);
   await before.started(2);
   await instance.query(readFileSync("../db/0_control.sql", "utf8"));
   taskRunner(instance, after.work).start();

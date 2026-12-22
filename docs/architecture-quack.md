@@ -64,7 +64,7 @@ Before these changes DuckDB was a library loaded into the Node process (`@duckdb
 1. Node asks which ZIP codes the place is, and which pages answer the question. Both are SELECTs over the map and the list of sites.
 2. `/fetch/ask` writes those pages down as tasks and leaves out what is running or still fresh. `/fetch/claim` hands them out up to what each site may have open.
 3. Each task is one request to `/fetch/page`, which reads the page with `curl` and lands its homes. Forty pages are forty requests under way, each on a worker of the database. Node waits for all of them and holds none of what they read.
-4. At a landing `/homes/merge` makes one table of the homes in those ZIP codes, shared by everybody who looks there, and `/homes/rank` answers the question from it.
+4. `/homes/merge` makes one table of the homes in those ZIP codes, shared by everybody who looks there, and `/homes/rank` answers the question from it. At a landing `/homes/stamps` says which ZIP codes changed; only those are merged again and the rest is taken from the table before.
 
 What a home must have goes to `/homes/rank` as typed rows (`{"what":"max_price","most":2000}`) and is judged by one macro, `home_meets` in `db/7_criteria.sql`. Before, Node wrote that part of the SQL as text for every question.
 

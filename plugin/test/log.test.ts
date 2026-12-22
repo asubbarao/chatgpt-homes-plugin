@@ -46,7 +46,7 @@ test("a caller who leaves first, and a request that is no tool call, leave a lin
 });
 
 test("a fetch that ends leaves a line that does not name the page", async () => {
-  const lines = written(), runner = await taskRunner(await database(), async ({ task }) => { if (task.endsWith("no")) throw new Refused(403, new Date(Date.now() + 1000)); });
+  const lines = written(), runner = taskRunner(await database(), async ({ task }) => { if (task.endsWith("no")) throw new Refused(403, new Date(Date.now() + 1000)); });
   const task = (name: string, source: string) => ({ task: `page|https://site.example/secretville-tx/${name}`, source, area: null, label: "x", detail: {}, place: 1 });
   await runner.ask([task("yes", "xome"), task("no", "rentable")]);
   await vi.waitFor(() => expect(lines()).toHaveLength(2));
