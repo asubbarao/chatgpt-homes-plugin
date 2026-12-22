@@ -118,7 +118,9 @@ test("no matches says which requirement to loosen", async () => {
 
 test("a city not on file is said plainly", async () => {
   const result = await call("search_homes", { city: "Nowhere", state: "TX", looking_to: "rent" });
-  expect((result.content as { text: string }[])[0]!.text).toContain("No homes to rent found in Nowhere, TX");
+  expect((result.content as { text: string }[])[0]!.text).toContain("The map has no city called Nowhere in TX");
+  // a city the map knows, with nothing read there, is an honest "no homes"
+  expect(((await call("search_homes", { city: "Marfa", state: "TX", looking_to: "rent" })).content as { text: string }[])[0]!.text).toContain("No homes to rent found in Marfa, TX");
 });
 
 test("quotes in what people type are data, not SQL", async () => {
@@ -572,7 +574,7 @@ test("a home is measured to a school of the size asked for, not to the nearest s
 
 test("a rent that looks like one bedroom's is kept, says so, and does not meet a budget", async () => {
   const load = new Homes(await database());
-  await load.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00005' AS zip_code, {'total': 500} AS homes, {'rent': 1500.0} AS living");
+  await load.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00005' AS zip_code, 'TX' AS state, 'Test' AS county, {'total': 500} AS homes, {'rent': 1500.0} AS living");
   const listing = (id: string, bedrooms: number, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source, 'https://r/${id}' AS source_url, now() AS fetched_at,
     'for_rent' AS status, 'building' AS listing_level, '${id.split("#")[0]} Campus St' AS address, 'Rentville' AS city, 'TX' AS state, '00005' AS zip_code, ${bedrooms} AS bedrooms, ${price} AS price_usd, 'rent_monthly' AS price_kind`);
   await listing("10#4", 4, 650); await listing("20#2", 2, 1400); await listing("30#1", 1, 1300); await listing("30#3", 3, 1150); await listing("40#1", 1, 600);

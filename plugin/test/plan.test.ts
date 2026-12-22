@@ -46,7 +46,7 @@ afterAll(() => client.close());
 
 // ---- Speed ----
 
-todo("S1 twelve ZIP codes are one question, not twelve", async () => {
+built("S1 twelve ZIP codes are one question, not twelve", async () => {
   const load = new Homes(await database(true));
   await list(load, crowd(600));
   const ask = (zip_codes: string[]) => () => load.search({ state: "TX", zip_codes, looking_to: "rent" }, {}, 12);
@@ -62,7 +62,7 @@ built("S1 twelve ZIP codes hold the homes that each of them holds", async () => 
   expect([all.homes_in_area, all.total_matches]).toEqual([each.reduce((n, r) => n + r.homes_in_area, 0), each.reduce((n, r) => n + r.total_matches, 0)]);
 }, 90_000);
 
-todo("S2 home records that are not on the market do not slow a search for ones that are", async () => {
+built("S2 home records that are not on the market do not slow a search for ones that are", async () => {
   const load = new Homes(await database(true)), ask = () => load.search({ city: "Austin", state: "TX", looking_to: "rent" }, PARK, 12);
   await list(load, crowd(600));
   const without = await quickest(ask);
@@ -71,7 +71,7 @@ todo("S2 home records that are not on the market do not slow a search for ones t
   expect((await quickest(ask)) / without).toBeLessThan(1.6);
 }, 90_000);
 
-todo("S3 an address that a home record already places is not looked up again", async () => {
+built("S3 an address that a home record already places is not looked up again", async () => {
   const instance = await database(), load = new Homes(instance), file = `${mkdtempSync(join(tmpdir(), "page-"))}/one.parquet`, url = "https://www.rentable.co/testville-tx/zip-codes/00001";
   const body = `<div>1 - 1 of 1 Results</div><div id="serp-item-property-id-7"><div class="property-name "> <a href="/testville-tx/one">One</a></div><div class="property-address">7 Test St Testville, TX</div><div class="rent-range-item"> $950 </div></div>`;
   await load.query(`COPY (SELECT '${url}' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [body]);
@@ -118,7 +118,7 @@ todo("A1 every ZIP code with homes in it has a city, so none is asked of the sit
 });
 
 for (const [city, state] of [["Capitol Hill", "WA"], ["Hyde Park", "IL"], ["Travis County", "TX"]] as const)
-  todo(`A2 a neighborhood or county is not said to have no homes: ${city}`, async () => {
+  built(`A2 a neighborhood or county is not said to have no homes: ${city}`, async () => {
     const { said } = await call("search_homes", { city, state, looking_to: "rent" });
     expect(said).not.toMatch(/No homes to rent found/);
     expect(said).toMatch(/neighborhood|county/i);
@@ -173,7 +173,7 @@ todo("A10 a budget is not met by a rent that is known to leave out fees without 
 
 // ---- What it cannot do today ----
 
-todo("B1 a county can be asked for", async () => {
+built("B1 a county can be asked for", async () => {
   const { structuredContent } = await call("find_areas", { state: "TX", county: "Travis", limit: 12 });
   const areas = (structuredContent as { areas: { county: string | null }[] }).areas;
   expect(areas.length).toBeGreaterThan(5);
