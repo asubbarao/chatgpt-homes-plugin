@@ -34,11 +34,13 @@ The server sleeps when nobody uses it, so the first question can take some secon
 
 ## Run it yourself
 
-You need Node 22.
+You need Node 22 and DuckDB 2.0.1, which serves the data over HTTP with [Quack API](https://github.com/asubbarao/quackapi).
 
 ```sh
+sudo sh deploy/install_duckdb.sh   # or put duckdb 2.0.1 on your PATH yourself
 cd plugin
 npm ci
+npm run extensions # once: downloads Quack API and the other DuckDB extensions
 npm start          # http://127.0.0.1:3000/mcp
 npm run view       # the view in a stand-in for ChatGPT: http://127.0.0.1:3200/?scene=list
 ```

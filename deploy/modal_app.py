@@ -47,6 +47,8 @@ if modal.is_local():  # what to copy is only known on the machine that deploys
         .add_local_file(f"{LOCAL}/plugin/package-lock.json", f"{REPO}/plugin/package-lock.json", copy=True)
         .run_commands(f"cd {REPO}/plugin && npm ci --no-audit --no-fund")
         .add_local_dir(f"{LOCAL}/db", f"{REPO}/db", copy=True)
+        .add_local_file(f"{LOCAL}/deploy/install_duckdb.sh", f"{REPO}/deploy/install_duckdb.sh", copy=True)
+        .run_commands(f"sh {REPO}/deploy/install_duckdb.sh")
         .add_local_dir(f"{LOCAL}/plugin", f"{REPO}/plugin", copy=True, ignore=["node_modules", "dist", "test", "evals"])
         # DuckDB's extensions are downloaded into the image, so that a cold start waits for none of them.
         .run_commands(f"cd {REPO}/plugin && node build.mjs && npm run --silent extensions")
@@ -77,7 +79,7 @@ def newest_map(repo: Path, kept: Path, key: str) -> str:
 
 
 # One machine, so that a list on screen always asks the server that is reading for it. Four gigabytes are set aside; the homes
-# (3 GB at most) and the map's own process (1.2 GB) together may pass that, and nothing may pass eight.
+# (3 GB at most) and the map's own Quack API processes (under 1 GB each) together may pass that, and nothing may pass eight.
 @app.function(cpu=2.0, memory=(4096, 8192), max_containers=1, scaledown_window=900, timeout=3600, volumes={str(KEPT): volume.read_only()})
 @modal.concurrent(max_inputs=100)
 @modal.web_server(PORT, startup_timeout=90)

@@ -56,5 +56,5 @@ export const lead = (file: string, line: number, text: string, ask: string): Lea
 export const linesLike = (paths: RegExp, pattern: RegExp, ask: string, except?: RegExp): Check => ({ files }) => files.filter((f) => paths.test(f.path)).flatMap((f) =>
   f.text.split("\n").flatMap((text, i) => f.added.has(i + 1) && pattern.test(text) && !except?.test(text) ? [lead(f.path, i + 1, text, ask)] : []));
 // Several checks as one.
-export const all = (...checks: Check[]): Check => async (scope) => (await Promise.all(checks.map((check) => check(scope)))).flat();
+export const all = (...checks: Check[]): Check => async (scope) => (await Promise.all(checks.map(async (check) => check(scope)))).flat();
 export const lineOf = (text: string, at: number) => text.slice(0, at).split("\n").length;

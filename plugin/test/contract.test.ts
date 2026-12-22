@@ -18,7 +18,7 @@ beforeAll(async () => {
   if (process.env.MCP_URL) client = await connect();
   else {
     const [near, far] = InMemoryTransport.createLinkedPair();
-    await createServer(new Homes(await database(true)), undefined, await Places.open(undefined, undefined, "..")).connect(far);
+    await createServer(new Homes(await database(true)), undefined, await Places.open("..")).connect(far);
     client = new Client({ name: "contract", version: "0" });
     await client.connect(near);
   }

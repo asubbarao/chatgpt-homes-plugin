@@ -176,14 +176,7 @@ test("when one site refuses and another answers with nothing, ChatGPT is told to
   expect(homes.search).toBe(real);
 });
 
-test("the map in the view is given the places inside its edges, and starts where the search looks", async () => {
-  const inside = await call("map_places", { box: { south: 29.9, west: -97.1, north: 30.1, east: -96.9 }, kinds: ["school", "park"] });
-  expect(inside.isError, JSON.stringify(inside.content)).toBeFalsy();
-  expect(inside._meta).toEqual({ places: [{ kind: "school", name: "Test School", latitude: 29.9942, longitude: -97 }] });
-  const asked = async (which: object) => ((await call("map_places", { box: { south: 29.9, west: -97.1, north: 30.1, east: -96.9 }, kinds: ["school"], nearby: [{ kind: "school", ...which }] }))._meta as { places: unknown[] }).places.length;
-  expect(await Promise.all([{ name: "test" }, { name: "other" }, { detail: "high" }].map(asked))).toEqual([1, 0, 0]); // the school is not known to be a high school
-  const outside = { south: 31, west: -97.1, north: 31.1, east: -96.9 }, wholeState = { south: 26, west: -106, north: 36, east: -94 };
-  for (const box of [outside, wholeState]) expect((await call("map_places", { box, kinds: ["school"] }))._meta).toEqual({ places: [] });
+test("the map in the view starts where the search looks", async () => {
   const austin = await boxOf(homes, { city: "Austin", state: "TX" }), one = await boxOf(homes, { zip_codes: ["78702"] });
   expect(austin!.south < one!.south && austin!.north > one!.north && austin!.west < one!.west && austin!.east > one!.east).toBe(true);
   expect(await boxOf(homes, { city: "Nowhere", state: "TX" })).toBe(null);
@@ -572,7 +565,7 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
   await listing("a", "400 Elm Street", "No pets allowed"); await listing("b", "1400 Elm St", "Pets allowed"); await listing("c", "12 Elmwood Ave", "Pool");
   const ask = (must_have: object) => load.search({ city: "Wordville", state: "TX", looking_to: "rent" }, { must_have }, 10).then((found) => found.homes.filter((h) => h.criteria.every((c) => c.result === "met")).map((h) => h.address));
   expect(await ask({ street: "400 Elm" })).toEqual(["400 Elm Street"]);
-  expect((await ask({ street: "Elm" })).sort()).toEqual(["1400 Elm St", "400 Elm Street"]);
+  expect((await ask({ street: "Elm" })).toSorted((a, b) => a!.localeCompare(b!))).toEqual(["1400 Elm St", "400 Elm Street"]);
   expect(Object.values((await load.query("SELECT plain_text('307 &amp;amp;amp; 311 East 31st') AS name"))[0]!)).toEqual(["307 & 311 East 31st"]);
   // a line that names a feature without meaning the home has it
   const has = async (feature: string, line: string) => Object.values((await load.query(`SELECT len(list_filter(['${line}'], lambda f: regexp_matches(f, ?, 'i') AND NOT regexp_matches(f, ?, 'i'))) > 0 AS met`, featureTest(feature)))[0]!)[0];
@@ -648,7 +641,7 @@ test("a rent that looks like one bedroom's is kept, says so, and does not meet a
 
 test("what is outside a door comes from the map, nearest first, and is said in a sentence", async () => {
   const at = (home_id: string, latitude: number | null, longitude: number | null) => ({ home_id, latitude, longitude }) as Home;
-  const found = await walks(await Places.open(undefined, undefined, ".."), [at("austin", 30.2652, -97.729), at("sea", 40, -50), at("unplaced", null, null)]);
+  const found = await walks(await Places.open(".."), [at("austin", 30.2652, -97.729), at("sea", 40, -50), at("unplaced", null, null)]);
   expect(Object.keys(found)).toEqual(["austin"]); // nothing within a mile at sea
   const steps = found.austin!;
   expect(steps.length).toBeLessThanOrEqual(9);

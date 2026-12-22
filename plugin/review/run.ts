@@ -10,7 +10,7 @@ import * as typescript from "./checks/typescript.js";
 
 // One group per review skill. A new skill is a line here, a file in checks/ and a SKILL.md.
 const GROUPS: Record<string, Record<string, Check>> = {
-  architecture: { chosen_stack: architecture.chosen_stack, stack_taken_out: architecture.stack_taken_out },
+  architecture: { chosen_stack: architecture.chosen_stack, stack_taken_out: architecture.stack_taken_out, direct_duckdb: architecture.direct_duckdb },
   correctness: { gates_weakened: correctness.gates_weakened, swallowed_errors: correctness.swallowed_errors },
   security: { secrets: security.secrets, code_from_text: security.code_from_text, sql_from_text: security.sql_from_text, commands_in_sql: security.commands_in_sql },
   plugin: { offer: plugin.offer },
