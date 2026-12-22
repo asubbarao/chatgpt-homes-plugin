@@ -1,6 +1,7 @@
 // Each review check is given a planted fault it must point at, and the sound version of the same thing it must leave alone.
 import { expect, test } from "vitest";
 import { madeUp, type Check } from "../review/lib.js";
+import { STACK, chosen_stack, stack_taken_out } from "../review/checks/architecture.js";
 import * as correctness from "../review/checks/correctness.js";
 import { offerLeads } from "../review/checks/plugin.js";
 import * as security from "../review/checks/security.js";
@@ -28,6 +29,16 @@ test.each<[string, Check, string, string, string]>([
 
 test("gates_weakened sees an assertion that was taken out", async () => {
   expect(await correctness.gates_weakened(madeUp({ "plugin/test/x.test.ts": "" }, { "plugin/test/x.test.ts": ["  expect(total).toBe(3);"] }))).toHaveLength(1);
+});
+
+test("a chosen piece counts as used only where the product calls it, and is noticed when it goes", async () => {
+  const used = "CREATE OR REPLACE ROUTE a GET '/a' AS SELECT 1;";
+  const missing = async (texts: Record<string, string>) => (await chosen_stack(madeUp(texts))).map((l) => l.text.split(":")[0]);
+  expect(await missing({ "db/routes.sql": used })).toEqual(STACK.map((s) => s.name).filter((name) => name !== "quackapi"));
+  for (const texts of [{ "db/setup.sql": "INSTALL quackapi FROM community; LOAD quackapi;  -- quackapi_selfdispatch(" }, { "db/crawl/web.sql": "SELECT quackapi_selfdispatch(a)" }, { "db/a.sql": `-- ${used}` }] as Record<string, string>[])
+    expect(await missing(texts)).toContain("quackapi");
+  expect(await stack_taken_out(madeUp({ "db/routes.sql": "SELECT 1;" }, { "db/routes.sql": [used] }))).toHaveLength(1);
+  expect(await stack_taken_out(madeUp({ "db/routes.sql": used }, { "db/routes.sql": [used] }))).toEqual([]);
 });
 
 test("unreached names the macros and extensions the server never gets to, through any number of steps", () => {

@@ -15,8 +15,8 @@ IDs such as B5 are items of [the plan](plan.md). When something changes, change 
 | 5 | All 50 states | Done: 52 of 52 searches returned homes, and random real homes were found 39 of 39 and 34 of 35 times | `plugin/test/states.mts`, `random.mts` |
 | 6 | Real time, nothing nationwide stored for listings | Done | `plugin/src/plan.ts`, `fetch.ts` |
 | 7 | alok runs nothing | Standing rule | |
-| 8 | quackapi, with "the simple fundamental" routes on it | Missing: only the first prototype used it. The server is TypeScript with DuckDB inside. Waiting for alok's choice | |
-| 9 | Sitemap, webbed and netquack for reading pages | Partial: used to read OpenAI's documentation (`db/crawl/`), not for listings | `db/crawl/` |
+| 8 | quackapi, with "the simple fundamental" routes on it | Missing: only the first prototype used it, and it was dropped without asking alok. Being put back as the data server the plugin reads through | [stack.md](stack.md) |
+| 9 | Sitemap, webbed and netquack for reading pages | Partial: sitemap and webbed only read OpenAI's documentation (`db/crawl/`), not listings; netquack is not used | [stack.md](stack.md) |
 
 ## Data
 
@@ -25,10 +25,10 @@ IDs such as B5 are items of [the plan](plan.md). When something changes, change 
 | 10 | Raw pages by source and day; landed whole in a VARIANT; one clean shape; one row per home with every source's facts | Done | `db/1_raw.sql`, `db/2_landed.sql`, `db/3_homes.sql` |
 | 11 | Our own reader of many sites, "every source" | Partial: five listing sites and the home records. Zillow, Redfin and 20 others refuse, and are not worked around | `db/sources/` |
 | 12 | One adapter per site, joined by a plain UNION ALL | Done | `db/sources/pages.sql` |
-| 13 | A rich static dataset of the US, many sources in one transformation | Done: questions about places right 86 of 92 times and the other 6 in no open data | `db/static/` |
+| 13 | A rich static dataset of the US, many sources in one transformation | Done: questions about places right 90 of 96 times and the other 6 in no open data | `db/static/` |
 | 14 | It alone answers hard questions about places; tables with aggregates at several levels, distances and tags, asked by ChatGPT | Done | `query_places`, `db/static/5_derive.sql` |
 | 15 | It is "always being included, upgraded", and refreshes by itself | Partial: a weekly job rebuilds it, checks it and keeps it only if every check passes. It has not run yet: it needs a Modal token or alok's Mac. The server does not pick its result up yet, and a new year of a yearly source is found by the loop but taken in by hand | `deploy/refresh_map.py` |
-| 16 | More public datasets for what people ask | Partial: the next ones are ranked, not yet added: rents by ZIP code, railway crossings, loan limits, rural loan areas, hospital ratings | [home-seekers.md](research/home-seekers.md) |
+| 16 | More public datasets for what people ask | Done for the five ranked first: fair rents by ZIP code, railway crossings with quiet zones, mortgage limits, rural loan areas, hospital stars. More are ranked in the research note | [home-seekers.md](research/home-seekers.md) |
 | 17 | `us_address_standardizer` | Partial: set up and tested; matching one home across sites uses our own key | `db/static/standardize.sql`, `db/addresses.sql` |
 | 18 | Never `OR` for either/or: `list_has_any` | Partial: choices among tags and kinds use lists. Other conditions, such as "or not known", still use `OR` in 37 lines | `db/` |
 | 19 | Know how many homes there should be, and say when an answer is short | Done | `db/5_coverage.sql` |
@@ -63,7 +63,7 @@ IDs such as B5 are items of [the plan](plan.md). When something changes, change 
 | 33 | Evaluate every piece, with golden sets | Partial: everything but the 74 prompts, which no model has run. They need an OpenAI key | [evaluation](evaluation/README.md) |
 | 34 | Telemetry on every part | Partial: every tool call and every fetch. Missing: the steps inside a search, how many homes a fetch gave, how big an answer was, whether the view drew | [telemetry.md](evaluation/telemetry.md) |
 | 35 | CI/CD, thorough but minimal, industry standard | Partial: every push runs types, lint, tests, the view in a browser, a real server, an audit of dependencies and a scan for secrets. Deploying, daily live checks and the loop start once this is on `main` with a Modal token | `.github/workflows/` |
-| 36 | A review agent and review skills, chosen from gstack, pstack, thermo-nuclear, ponytail and others | Done | `.claude/`, [code-review-tools.md](research/code-review-tools.md) |
+| 36 | A review agent and review skills, chosen from gstack, pstack, thermo-nuclear, ponytail and others | Done; since 2026-12-22 every review also checks the build against the chosen stack | `.claude/`, [code-review-tools.md](research/code-review-tools.md) |
 | 37 | All code audited with them; SQL audited; TypeScript and Node "pristine" | Partial: audited, 22 findings; 18 are fixed, among them every one in search and the map and the ways the server could crash or hang | [third review](reviews/2026-12-22-third.md) |
 | 38 | Self-improving: "you should be able to just continually be improving it" | Partial: built, starts once on `main` | [improvement-loop.md](improvement-loop.md) |
 | 39 | Research: OpenAI's pages, MCP Apps and SDK, DuckDB extensions, what people look for, who to follow | Done, renewed 2026-12-22 | [research](research/) |

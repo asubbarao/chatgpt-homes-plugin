@@ -19,14 +19,25 @@ get() {  # get <file> <url>; the transit and store hubs answer 202 while they pr
 CENSUS=https://www2.census.gov/geo
 NCES=https://nces.ed.gov
 TRANSIT=https://ngda-transportation-geoplatform.hub.arcgis.com/api/download/v1/items
-layer() {  # layer <file> <address of an ArcGIS layer> <fields>: all of a map layer, a page of 1,000 at a time, into <file>_<n>.geojson
+newest() {  # newest <file> <url with YYYY or YY in it>...: the newest year that is there, up to next year; the first address that works
+  [ -s "$1" ] && return 0
+  local file=$1 year url; shift
+  for year in $(seq $(($(date +%Y) + 1)) -1 $(($(date +%Y) - 3))); do
+    for url in "$@"; do
+      url=${url//YYYY/$year}; url=${url//YY/${year:2}}
+      if curl -sSfL --retry 2 --max-time 900 -o "$file.part" "$url" 2>/dev/null; then mv "$file.part" "$file"; echo "$file ($year)"; return 0; fi
+    done
+  done
+  echo "FAILED $file: no year of it found" >&2; return 1
+}
+layer() {  # layer <file> <address of an ArcGIS layer> <fields> [json]: all of a map layer or table, a page of 1,000 at a time, into <file>_<n>.geojson
   [ -e "$1.done" ] && return 0
   local n=0 page
   while :; do
     page=$1_$n.geojson
-    curl -sSfG --retry 5 --retry-all-errors --max-time 600 -o "$page" "$2/query" --data-urlencode "where=1=1" -d "outFields=$3" -d "outSR=4326&geometryPrecision=5&maxAllowableOffset=0.0002&orderByFields=OBJECTID&resultOffset=$((n * 1000))&resultRecordCount=1000&f=geojson" || { echo "FAILED $page" >&2; return 1; }
+    curl -sSfG --retry 5 --retry-all-errors --max-time 600 -o "$page" "$2/query" --data-urlencode "where=1=1" -d "outFields=$3" -d "outSR=4326&geometryPrecision=5&maxAllowableOffset=0.0002&orderByFields=OBJECTID&resultOffset=$((n * 1000))&resultRecordCount=1000&f=${4:-geojson}" || { echo "FAILED $page" >&2; return 1; }
     grep -q '"error"' "$page" && { echo "FAILED $page: $(head -c 200 "$page")" >&2; return 1; }
-    grep -q '"Feature"' "$page" || { rm -f "$page"; break; }
+    grep -q '"Feature"\|"attributes"' "$page" || { rm -f "$page"; break; }
     n=$((n + 1))
   done
   [ $n -gt 0 ] && touch "$1.done" && echo "$1, $n pages"
@@ -67,14 +78,14 @@ fetch school_students.zip  $NCES/ccd/Data/zip/ccd_sch_052_2526_l_1a_072926.zip
 fetch school_teachers.zip  $NCES/ccd/Data/zip/ccd_sch_059_2526_l_1a_072926.zip
 # Environmental Protection Agency: the walkability index with jobs in reach, and the Superfund sites
 fetch walkability.csv      https://edg.epa.gov/EPADataCommons/public/OA/EPA_SmartLocationDatabase_V3_Jan_2021_Final.csv
-[ -s superfund.json ] || curl -g -sSf -o superfund.json "https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/Superfund_National_Priorities_List_(NPL)_Sites_with_Status_Information/FeatureServer/0/query?where=1%3D1&outFields=*&returnGeometry=false&orderByFields=ObjectId2&resultRecordCount=2000&f=json"
-# FEMA: natural hazards by tract, and the flood zones of the country (2.5 GB, put into one file by the boettiger lab)
+[ -s superfund.json ] || curl -g -sSf -o superfund.json "https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/Superfund_National_Priorities_List_(NPL)_Sites_with_Status_Information/FeatureServer/0/query?where=1%3D1&outFields=*&returnGeometry=false&orderByFields=ObjectId2&resultRecordCount=2000&f=json" || rm -f superfund.json
+# FEMA: natural hazards by tract (its site refuses cloud machines: deploy/refresh_map.py keeps a copy), and the flood zones of the country (2.5 GB, put into one file by the boettiger lab)
 fetch risk_index.zip       https://www.fema.gov/about/reports-and-data/openfema/nri/v120/NRI_Table_CensusTracts.zip
 fetch flood_zones.parquet  https://s3-west.nrp-nautilus.io/public-hazard/flood-hazard.parquet
 # FBI: crimes the city police (table 8) and the county police (table 10) reported. The address gives a link that works for a
 # few minutes, and always the newest year, which 2_land.sql reads from the title.
 for table in 8 10; do
-  [ -s crime_table$table.xlsx ] || curl -sSf -o crime_table$table.xlsx "$(curl -sS "https://cde.ucr.cjis.gov/LATEST/s3/signedurl?key=_all/Table$table.xlsx" | grep -o 'https://[^"]*' | head -1)"
+  [ -s crime_table$table.xlsx ] || curl -sSf -o crime_table$table.xlsx "$(curl -sS "https://cde.ucr.cjis.gov/LATEST/s3/signedurl?key=_all/Table$table.xlsx" | grep -o 'https://[^"]*' | head -1)" || rm -f crime_table$table.xlsx
 done
 # FAA: the airports with airline flights and their passengers in 2025. The year is in the name: the newest is linked from
 # https://www.faa.gov/airports/planning_capacity/passenger_allcargo_stats/passenger
@@ -90,7 +101,7 @@ fetch hpi_zip5.xlsx        https://www.fhfa.gov/hpi/download/annual/hpi_at_zip5.
 fetch homeowners_insurance.xlsx "https://home.treasury.gov/system/files/311/Supporting_Underlying_Metrics_and_Disclaimer_for_Analyses_of_US_Homeowners_Insurance_Markets_2018-2022.xlsx"
 fetch power_rates_iou.csv     https://data.openei.org/files/8563/iou_zipcodes_2024.csv
 fetch power_rates_non_iou.csv https://data.openei.org/files/8563/non_iou_zipcodes_2024.csv
-[ -s pm25_tract_2022.csv ] || curl -sSfG -o pm25_tract_2022.csv https://data.cdc.gov/resource/vpk8-vfhm.csv --data-urlencode "\$select=ctfips,avg(ds_pm_pred) as pm25_avg,count(*) as days" --data-urlencode "\$where=year='2022'" --data-urlencode "\$group=ctfips" --data-urlencode "\$order=ctfips" --data-urlencode "\$limit=100000"
+[ -s pm25_tract_2022.csv ] || curl -sSfG -o pm25_tract_2022.csv https://data.cdc.gov/resource/vpk8-vfhm.csv --data-urlencode "\$select=ctfips,avg(ds_pm_pred) as pm25_avg,count(*) as days" --data-urlencode "\$where=year='2022'" --data-urlencode "\$group=ctfips" --data-urlencode "\$order=ctfips" --data-urlencode "\$limit=100000" || rm -f pm25_tract_2022.csv
 fetch ev_chargers.csv      "https://developer.nlr.gov/api/alt-fuel-stations/v1.csv?api_key=DEMO_KEY&fuel_type=ELEC&status=E&access=public"
 cp ../../../db/static/radon_zones.csv . # the EPA has them only as an old .xls: https://www.epa.gov/system/files/documents/2024-05/radon_zones-spreadsheet.xls
 # Fatal crashes, declared disasters, building permits, state taxes
@@ -100,9 +111,10 @@ done
 fetch disasters.csv        https://www.fema.gov/api/open/v2/DisasterDeclarationsSummaries.csv
 fetch permits_county_2025.txt https://www2.census.gov/econ/bps/County/co2025a.txt
 fetch state_taxes_2025.xlsx   https://www2.census.gov/programs-surveys/stc/tables/2025/FY2025-STC-Detailed-Table-Transposed.xlsx
+# The quote character is said, because DuckDB guesses it from the first rows, and the first name with a comma in it comes 84,000 rows in.
 # School results of 2018-19 and 2020-21, all students together (1.2 GB, of which 110 MB are kept)
 for year in 2018 2020; do
-  [ -s school_results_all_students_$year.csv ] || { curl -sSf -o results.csv https://educationdata.urban.org/csv/edfacts/schools_edfacts_assessments_$year.csv && duckdb -c "COPY (FROM read_csv('results.csv', all_varchar = true) WHERE race = '99' AND sex = '99' AND lep = '99' AND homeless = '99' AND migrant = '99' AND disability = '99' AND econ_disadvantaged = '99' AND foster_care = '99' AND military_connected = '99') TO 'school_results_all_students_$year.csv'"; rm -f results.csv; }
+  [ -s school_results_all_students_$year.csv ] || { curl -sSf -o results.csv https://educationdata.urban.org/csv/edfacts/schools_edfacts_assessments_$year.csv && duckdb -c "COPY (FROM read_csv('results.csv', all_varchar = true, quote = '\"', escape = '\"') WHERE race = '99' AND sex = '99' AND lep = '99' AND homeless = '99' AND migrant = '99' AND disability = '99' AND econ_disadvantaged = '99' AND foster_care = '99' AND military_connected = '99') TO 'school_results_all_students_$year.csv'"; rm -f results.csv; }
 done
 # Of those who began a high school in 2015-16, how many finished in four years (the last year there is)
 fetch school_graduation_2019.csv https://educationdata.urban.org/csv/edfacts/schools_edfacts_grad_rates_2019.csv
@@ -115,10 +127,19 @@ mkdir -p drive_times
 for fips in 01 02 04 05 06 08 09 10 11 12 13 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 44 45 46 47 48 49 50 51 53 54 55 56; do
   fetch drive_times/$fips.parquet "https://data.opentimes.org/times/version=0.0.1/mode=car/year=2024/geography=zcta/state=$fips/times-0.0.1-car-2024-zcta-$fips-0.parquet"
 done
+# HUD: what a modest home rents for in each ZIP code with heat and power, by bedrooms. FHFA: the largest ordinary mortgage in each county
+layer fair_market_rents https://services.arcgis.com/VTyQ9soqVukalItT/ArcGIS/rest/services/HUD_PDR_Small_Area_Fair_Market_Rents/FeatureServer/1 ID,SAFMR_0BR,SAFMR_1BR,SAFMR_2BR,SAFMR_3BR,SAFMR_4BR json & pids+=($!)
+newest loan_limits.csv https://www.fhfa.gov/document/d/cll/fullcountyloanlimitlistYYYY_hera-based_final_flat.csv & pids+=($!)
+# Federal Railroad Administration: where roads cross railways, with the trains a day and where they may not whistle
+fetch railway_crossings.csv "https://data.transportation.gov/resource/m2f8-22s6.csv?\$select=crossingid,latitude,longitude,statename,crossingclosed,crossingtype,crossingpurpose,crossingposition,totaldaylightthrutrains,totalnighttimethrutrains,totalswitchingtrains,whistleban,revisiondate&\$limit=1000000"
+# US Department of Agriculture: the towns where its loans without a down payment are NOT given
+layer rural_ineligible https://rdgdwe.sc.egov.usda.gov/arcgis/rest/services/Eligibility/Eligibility/MapServer/4 OBJECTID & pids+=($!)
+# Medicare: the stars it gives each hospital. The file's address changes with each release and stands in the catalogue
+[ -s hospital_ratings.csv ] || fetch hospital_ratings.csv "$(curl -sS https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/xubh-q36u | grep -o 'https:[^"]*Hospital_General_Information[^"]*\.csv' | tr -d '\\' | head -1)"
 failed=0
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
 
-for file in superfund.json crime_table8.xlsx crime_table10.xlsx pm25_tract_2022.csv fars_accident_{2022,2023,2024}.csv school_results_all_students_{2018,2020}.csv historic_points.done historic_outlines.done; do
+for file in superfund.json crime_table8.xlsx crime_table10.xlsx pm25_tract_2022.csv fars_accident_{2022,2023,2024}.csv school_results_all_students_{2018,2020}.csv historic_points.done historic_outlines.done rural_ineligible.done fair_market_rents.done; do
   [ -e "$file" ] && { [ -s "$file" ] || [[ $file == *.done ]]; } || { echo "FAILED $file is missing" >&2; failed=1; }
 done
 

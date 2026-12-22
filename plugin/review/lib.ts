@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 export type Lead = { file: string; line: number; text: string; ask: string };
 // `text` is the file as it is now; `added` the numbers of the lines this branch wrote; `removed` the lines it took out.
 export type File = { path: string; text: string; added: Set<number>; removed: string[] };
-export type Scope = { files: File[]; read: (path: string) => string };
+// `files` is what the branch changed, `paths` every file there is.
+export type Scope = { files: File[]; paths: string[]; read: (path: string) => string };
 export type Check = (scope: Scope) => Lead[] | Promise<Lead[]>;
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -33,17 +34,19 @@ export function branch(base: string): Scope {
       else if (row.startsWith("-")) one.removed.push(row.slice(1));
     }
   }
-  for (const path of git("ls-files", "--others", "--exclude-standard", "-z").split("\0").filter((p) => p && !SKIP.test(p))) {
+  const listed = (...which: string[]) => git("ls-files", ...which, "--exclude-standard", "-z").split("\0").filter((p) => p && !SKIP.test(p));
+  for (const path of listed("--others")) {
     const one = file(path);
     one.text.split("\n").forEach((_, i) => one.added.add(i + 1));
   }
-  return { files: [...files.values()], read: (path) => readFileSync(`${ROOT}/${path}`, "utf8") };
+  return { files: [...files.values()], paths: listed("--cached", "--others").filter((p) => existsSync(`${ROOT}/${p}`)), read: (path) => readFileSync(`${ROOT}/${path}`, "utf8") };
 }
 
 // Files made up on the spot, all of it new: how the checks are tested.
 export function madeUp(texts: Record<string, string>, removed: Record<string, string[]> = {}): Scope {
   return {
     files: Object.entries(texts).map(([path, text]) => ({ path, text, added: new Set(text.split("\n").map((_, i) => i + 1)), removed: removed[path] ?? [] })),
+    paths: Object.keys(texts),
     read: (path) => { if (!(path in texts)) throw new Error(`no ${path}`); return texts[path]!; },
   };
 }

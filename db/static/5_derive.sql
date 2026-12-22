@@ -69,6 +69,7 @@ INSERT INTO tags VALUES
   ('low_home_insurance', 'The middle owner pays under 1,000 dollars a year for home insurance', 'home_insurance < 1000'),
   ('high_home_insurance', 'The middle owner pays 3,000 dollars a year or more for home insurance', 'home_insurance >= 3000'),
   ('insurers_leaving', 'Insurers did not renew two in a hundred home policies or more a year', 'insurance_not_renewed >= 0.02'),
+  ('rural_loans', 'Nine in ten people or more live where the Department of Agriculture lends for a home without a down payment; income limits apply', 'rural_loan_share >= 0.9'),
   ('cheap_power', 'Electricity under 12 cents a kilowatt hour', 'power_price < 12'),
   ('prices_rising_fast', 'Home prices rose by 6 percent or more in the last year', 'price_change_1_year >= 0.06'),
   ('prices_falling', 'Home prices fell by 2 percent or more in the last year', 'price_change_1_year <= -0.02'),
@@ -179,7 +180,7 @@ COPY (SELECT kind, name, detail,
              -- the words of detail, one by one, and what can be said of a school
              list_filter(list_distinct(list_transform(string_split(coalesce(detail, ''), ', '), lambda t: replace(lower(regexp_replace(t, '^\d+ ', '')), ' ', '_'))
                  || CASE WHEN kind = 'school' THEN [CASE WHEN detail LIKE 'public charter%' THEN 'public' END, CASE WHEN detail LIKE 'public charter%' THEN 'charter' END, CASE WHEN high_grade = '12' THEN 'has_grade_12' END, CASE WHEN low_grade IN ('PK', 'KG') THEN 'has_kindergarten' END, CASE WHEN students >= 1000 THEN 'large' WHEN students BETWEEN 1 AND 299 THEN 'small' END, CASE WHEN test_rank >= 90 THEN 'top_results' END, CASE WHEN test_rank >= 67 THEN 'good_results' END, CASE WHEN graduation_percent >= 95 THEN 'nearly_all_graduate' END, CASE WHEN students_per_teacher < 14 THEN 'small_classes' END] ELSE [] END), lambda t: t IS NOT NULL AND t <> '' AND NOT regexp_matches(t, '^(grades|\d|public_charter)')) AS tags,
-             state, zip_code, latitude, longitude, level AS school_level, low_grade, high_grade, students, students_per_teacher, run_by AS district, test_rank, reading_percent, math_percent, graduation_percent FROM static_points WHERE NOT outline AND (name IS NOT NULL OR kind IN ('park', 'playground', 'dog_park', 'ferry_terminal', 'fatal_crash')) ORDER BY kind, state, zip_code, name)
+             state, zip_code, latitude, longitude, level AS school_level, low_grade, high_grade, students, students_per_teacher, run_by AS district, test_rank, reading_percent, math_percent, graduation_percent FROM static_points WHERE NOT outline AND (name IS NOT NULL OR kind IN ('park', 'playground', 'dog_park', 'ferry_terminal', 'fatal_crash', 'railway_crossing')) ORDER BY kind, state, zip_code, name)
 TO 'db/static/data/ask/places.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2, ROW_GROUP_SIZE 40960);
 
 -- 7. THE DICTIONARY: what every table and column means. A column without a line here stops the script.
