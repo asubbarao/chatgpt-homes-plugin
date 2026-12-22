@@ -7,7 +7,7 @@ export const KIND: Record<string, string> = {
   school: "School", college: "College", grocery: "Grocery", small_grocery: "Small grocery", pharmacy: "Pharmacy", hospital: "Hospital", library: "Library", park: "Park",
   nature_reserve: "Nature reserve", playground: "Playground", dog_park: "Dog park", train_station: "Train station", bus_stop: "Bus stop", ferry_terminal: "Ferry", airport: "Airport",
 };
-const TYPE: Record<string, string> = { "single-family": "House", condo: "Condo", townhouse: "Townhouse", "multi-family": "Multi-family home", apartment: "Apartment" };
+export const TYPE: Record<string, string> = { "single-family": "House", condo: "Condo", townhouse: "Townhouse", "multi-family": "Multi-family home", apartment: "Apartment" };
 
 export const number = (n: number) => n.toLocaleString("en-US");
 export const usd = (n: number) => `$${number(Math.round(n))}`;
@@ -37,12 +37,14 @@ export const sites = (h: Home) => h.listed_on.map((l) => SITES[l.source] ?? l.so
 
 export const SAID = { met: "Meets", missed: "Misses", not_known: "Not known" } as const;
 const isBudget = (c: Check) => /^(up to|at least) \$/.test(c.ask);
+// How far the home is from the place the person named. A wish in their own words can begin the same way, and is never measured.
+export const away = (c: Check, h: Home) => (c.result !== "not_known" && h.miles_away !== null && /^within [\d.]+ mi of /.test(c.ask) ? miles(h.miles_away) : null);
 // One requirement on one home, in the fewest words that stand without the mark beside them.
 export function said(c: Check, h: Home): string {
   if (c.result === "not_known") return isBudget(c) && h.price_usd !== null ? "Price depends on the unit" : isBudget(c) ? "Price not given" : `${asked(c.ask)}: not mentioned`;
   if (c.detail) return c.detail.replace(/ mi$/, "\u00a0mi");
-  const near = /^within [\d.]+ mi of (.+)$/.exec(c.ask);
-  if (near && h.miles_away !== null) return `${miles(h.miles_away)} to ${near[1]}`;
+  const far = away(c, h);
+  if (far) return `${far} to ${c.ask.replace(/^within [\d.]+ mi of /, "")}`;
   return c.result === "met" ? asked(c.ask) : `Not ${c.ask}`;
 }
 // Said once above the list instead of on every row: what no home on it says anything about.
