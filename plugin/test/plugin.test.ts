@@ -545,3 +545,18 @@ test("a home is measured to a school of the size asked for, not to the nearest s
   expect(await ask({})).toMatchObject({ result: "met", detail: "Small High, 0.07 mi" });
   expect(await ask({ min_students: 800, max_students: 1200 })).toMatchObject({ ask: expect.stringContaining("800 to 1200 students"), result: "met", detail: "Big High, 0.69 mi" });
 });
+
+test("a rent that looks like one bedroom's is kept, says so, and does not meet a budget", async () => {
+  const load = new Homes(await database());
+  await load.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00005' AS zip_code, {'total': 500} AS homes, {'rent': 1500.0} AS living");
+  const listing = (id: string, bedrooms: number, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source, 'https://r/${id}' AS source_url, now() AS fetched_at,
+    'for_rent' AS status, 'building' AS listing_level, '${id.split("#")[0]} Campus St' AS address, 'Rentville' AS city, 'TX' AS state, '00005' AS zip_code, ${bedrooms} AS bedrooms, ${price} AS price_usd, 'rent_monthly' AS price_kind`);
+  await listing("10#4", 4, 650); await listing("20#2", 2, 1400); await listing("30#1", 1, 1300); await listing("30#3", 3, 1150); await listing("40#1", 1, 600);
+  const found = await load.search({ city: "Rentville", state: "TX", looking_to: "rent" }, { must_have: { max_price_usd: 1450 } }, 10);
+  const said = Object.fromEntries(found.homes.map((h) => [h.home_id, [h.price_note, h.criteria[0]!.result]]));
+  expect(said["10#4"]).toEqual(["may be the rent for one bedroom: $650 for 4 bedrooms, where $1500 is typical for a home", "not_known"]);
+  // the three-bedroom shares its building's row with the one-bedroom, which is shown; asked for by itself it says the same
+  expect((await load.byIds(["30#3"]))[0]!.price_note).toBe("may be the rent for one bedroom: $1150 for 3 bedrooms, less than a smaller home in the same building ($1300)");
+  expect(said["20#2"]).toEqual([null, "met"]);
+  expect(said["40#1"]).toEqual([null, "met"]); // a cheap one-bedroom is just cheap
+});
