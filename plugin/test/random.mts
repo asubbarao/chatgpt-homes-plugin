@@ -1,5 +1,5 @@
 // Can the plugin find a home it was not told about? For each state: a real home is picked at random, then described only
-// by what the map says is near it and by its basic facts, the way a person would. The place question goes to find_areas,
+// by what the map says is near it and by its basic facts, the way a person would ("three bedrooms, built in the 1960s, about 1,500 sq ft"). The place question goes to find_areas,
 // its ZIP codes to search_homes, and the home is looked for in the answer. Goes online, so it is not part of npm test.
 // Start the server first (npm start), then:   npx tsx test/random.mts [seed] [state codes]
 import { Homes, type Home } from "../src/homes.js";
@@ -35,10 +35,11 @@ for (const state of states) {
     if (inZips) zipFound += 1;
 
     const looking_to = target.status === "for_rent" ? "rent" : target.status === "for_sale" ? "buy" : "any";
-    const must_have = { min_bedrooms: target.bedrooms!, ...(target.bathrooms !== null ? { min_bathrooms: target.bathrooms } : {}), ...(target.year_built !== null ? { min_year_built: target.year_built } : {}),
-      ...(target.sqft !== null ? { min_sqft: target.sqft } : {}), ...(target.property_type && ["single-family", "condo", "townhouse", "multi-family", "apartment"].includes(target.property_type) ? { property_types: [target.property_type] } : {}) };
+    const decade = target.year_built !== null ? Math.floor(target.year_built / 10) * 10 : null;
+    const must_have = { min_bedrooms: target.bedrooms!, max_bedrooms: target.bedrooms!, ...(target.bathrooms !== null ? { min_bathrooms: target.bathrooms, max_bathrooms: target.bathrooms } : {}),
+      ...(decade !== null ? { min_year_built: decade, max_year_built: decade + 9 } : {}), ...(target.sqft !== null ? { min_sqft: Math.floor(target.sqft * 0.85), max_sqft: Math.ceil(target.sqft * 1.15) } : {}), ...(target.property_type && ["single-family", "condo", "townhouse", "multi-family", "apartment"].includes(target.property_type) ? { property_types: [target.property_type] } : {}) };
     const nearby = near.map((p) => ({ kind: p.kind, max_miles: Math.min(5, Math.ceil(p.miles * 4 + 1) / 4) }));
-    const said = `${looking_to}, ${target.bedrooms} bd${target.year_built ? `, built ${target.year_built}+` : ""}, near ${near.map((p) => `${p.name} (${p.kind}, ${p.miles} mi)`).join(" and ")}`;
+    const said = `${looking_to}, ${target.bedrooms} bd${decade !== null ? `, built in the ${decade}s` : ""}${target.sqft !== null ? `, about ${target.sqft} sq ft` : ""}, near ${near.map((p) => `${p.name} (${p.kind}, ${p.miles} mi)`).join(" and ")}`;
     if (!areas.length) { console.log(`MISS ${state} ${zip.zip_code} | ${said} | find_areas gave no ZIP code`); continue; }
     const { last } = await follow(client, { state, zip_codes: areas, looking_to, must_have, nearby, limit: 25 });
     // The same place may be shown by its listing on another site, which writes "1406 East 11th Street" for "1406 E 11th St".

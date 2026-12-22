@@ -457,3 +457,14 @@ test("a site that leaves out the kind of street still means the same home, unles
   expect(found.homes.map((h) => h.listed_on.map((l) => l.source))).toEqual([["a", "b"], ["c"], ["d"], ["e"]]);
   expect(await load.query(`SELECT street_key('12 County Road 189') = street_key('12 CR 189') AND street_key('5 First Street') = street_key('5 1st St') AND street_key('9 Saint Marks Pl') = street_key('9 St. Marks Place') AS same`)).toEqual([{ same: true }]);
 });
+
+test("a home can be asked for by a range and by its street: exactly three bedrooms, built in the 1960s, about 1,500 sq ft, on Elm", async () => {
+  const load = new Homes(await database()), listing = (id: string, address: string, bedrooms: number, sqft: number, year: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}:1' AS home_id, '${id}' AS source,
+    'https://${id}' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, 'single-family' AS property_type, '${address}' AS address, 'Rangeville' AS city, 'TX' AS state, '00002' AS zip_code,
+    200000 AS price_usd, 'list' AS price_kind, ${bedrooms} AS bedrooms, ${sqft} AS sqft, ${year} AS year_built`);
+  await listing("a", "1 Elm Street", 3, 1500, 1964); await listing("b", "2 Elm St", 4, 1500, 1964); await listing("c", "3 Elm St", 3, 2400, 1964);
+  await listing("d", "4 Elm St", 3, 1500, 1988); await listing("e", "5 Oak Ave", 3, 1500, 1964);
+  const ask = (must_have: object) => load.search({ city: "Rangeville", state: "TX", looking_to: "buy" }, { must_have }, 10).then((found) => found.homes.map((h) => h.address));
+  expect(await ask({ min_bedrooms: 3, max_bedrooms: 3, min_sqft: 1300, max_sqft: 1700, min_year_built: 1960, max_year_built: 1969 })).toEqual(["1 Elm Street", "5 Oak Ave"]);
+  expect(await ask({ street: "elm st", max_bedrooms: 3, max_sqft: 1700, max_year_built: 1969 })).toEqual(["1 Elm Street"]);
+});
