@@ -11,7 +11,7 @@ export async function database(realMap = false): Promise<DuckDBInstance> {
       await db.run(readFileSync(`../db/${file}`, "utf8"));
     }
     // Tests place their own made-up school; the real map of the country is asked only where a test says so.
-    if (!realMap) await db.run("CREATE OR REPLACE VIEW static_points AS FROM read_parquet('db/static/data/points/state=RI/*.parquet', hive_partitioning = true, hive_types = {'state': VARCHAR}) WHERE false");
+    if (!realMap) await db.run("CREATE OR REPLACE VIEW static_points AS FROM read_parquet('db/static/data/us/state=RI/*.parquet', hive_partitioning = true, hive_types = {'state': 'VARCHAR'}) WHERE false");
   });
   return instance;
 }
