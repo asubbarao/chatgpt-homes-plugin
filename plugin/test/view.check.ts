@@ -83,6 +83,15 @@ test("anything asked can be given up with a tap, and put back", async ({ chat })
   await expect(chat.button(/^Pets allowed: give it up/)).toBeVisible();
 });
 
+test("the street map is drawn once its library and its style have come, under the marks of homes and areas", async ({ chat }) => {
+  await chat.page.route("https://tiles.openfreemap.org/styles/**", (route) => route.fulfill({ json: { version: 8, sources: {}, layers: [{ id: "land", type: "background", paint: { "background-color": "#dde" } }] } }));
+  await chat.open("scene=areas");
+  await expect(chat.view.locator(".ground canvas")).toBeVisible();
+  await expect(chat.view.getByText("Streets could not be drawn here.")).toHaveCount(0);
+  const [pin, shade] = [chat.view.locator(".areapin").filter({ hasText: "78704" }), chat.view.locator(".shapes g").nth(1)];
+  await expect.poll(async () => { const p = (await pin.boundingBox())!, s = (await shade.boundingBox())!; return p.x + p.width / 2 > s.x && p.x + p.width / 2 < s.x + s.width && p.y + p.height / 2 > s.y && p.y + p.height / 2 < s.y + s.height; }).toBe(true);
+});
+
 test("areas are drawn on a map, each leads to its homes with everything asked, and back", async ({ chat }) => {
   await chat.open("scene=areas&rent");
   await expect(chat.heading("5 areas to look at")).toBeVisible();

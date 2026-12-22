@@ -195,7 +195,7 @@ Owners are the threads that own the files. "Search" is "Build homes search and f
 
 ### If there is time, or after December 27
 
-S7 (past 40 pages), S8 (shared merging), S9 (one map), U9 (page size), B8 (features of homes for sale), then the "Later" rows above.
+S7 (past 40 pages), S8 (shared merging), S9 (one map), U9 (built: the list is drawn before the map library is read), B8 (features of homes for sale), then the "Later" rows above.
 
 ## How we know it works
 

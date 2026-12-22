@@ -1,10 +1,12 @@
 // One map, moved between the card and full screen. Streets come from OpenFreeMap. Where they cannot be drawn (no WebGL, or
 // the host blocks the address) the homes and places still show, on a plain ground.
-import { Map as StreetMap, AttributionControl, type StyleSpecification } from "maplibre-gl";
+import type { Map as StreetMap, StyleSpecification } from "maplibre-gl";
 import type { Part } from "../src/areas.js";
 import type { Box, MapPlace } from "../src/places.js";
+import type { Streets } from "./streets.js";
 import { button, dot, el, hidden, icon, iconOf, label } from "./dom.js";
 
+const library = () => (globalThis as { streets?: Streets }).streets;
 export type Pin = { id: string; number: string; name: string; latitude: number; longitude: number };
 // An area as the circles of its pieces, run together. Not its outline, which the map does not have. Without a label it is only ground.
 export type Ground = Spot & { id: string; label: string | null; name: string; parts: Part[] };
@@ -56,12 +58,14 @@ export class HomesMap {
   start(theme: "light" | "dark") {
     this.theme = theme;
     if (this.streets) return void this.streets.setStyle(STYLES[theme]);
+    const lib = library();
+    if (!lib) return void addEventListener("streets", () => { if (!this.streets) this.start(this.theme); }, { once: true });
     try {
       const { south, west, north, east } = this.view;
-      const streets = new StreetMap({ container: this.ground, style: STYLES[theme], bounds: [west, south, east, north], attributionControl: false, interactive: true, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 18, fadeDuration: 0 });
+      const streets = new lib.StreetMap({ container: this.ground, style: STYLES[theme], bounds: [west, south, east, north], attributionControl: false, interactive: true, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 18, fadeDuration: 0 });
       this.streets = streets;
       streets.touchZoomRotate.disableRotation();
-      streets.addControl(new AttributionControl({ compact: true }), "bottom-left");
+      streets.addControl(new lib.AttributionControl({ compact: true }), "bottom-left");
       streets.on("move", () => this.place());
       streets.on("moveend", () => this.on.moved(this.bounds()));
       streets.on("dragstart", () => { this.touched = true; });
@@ -76,7 +80,8 @@ export class HomesMap {
         this.cities();
       });
       streets.on("error", () => { if (!styled) this.plain(); });
-      this.interactive(false);
+      this.interactive(!this.element.classList.contains("still"));
+      this.frame();
     } catch { this.plain(); }
   }
   private plain() {
