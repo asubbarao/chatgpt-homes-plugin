@@ -57,7 +57,7 @@ built("S1 twelve ZIP codes are one question, not twelve", async () => {
 built("S8 people who look at the same areas share one merge, and a landing makes a new one", async () => {
   const load = new Homes(await database(true)), ask = () => load.search({ state: "TX", zip_codes: ZIPS, looking_to: "rent" }, PARK, 12);
   const tables = async (like: string) => Number((await load.query("SELECT count(*) AS n FROM duckdb_tables() WHERE database_name = 'merged' AND table_name LIKE ?", [like]))[0]!.n);
-  const merges = () => tables("homes_%"), nearest = () => tables("near_%");
+  const merges = () => tables("homes_%"), nearest = () => tables("squares_%");
   await list(load, crowd(120));
   const [one, other] = await Promise.all([ask(), ask()]);
   expect([other.total_matches, await merges()]).toEqual([one.total_matches, 1]);
@@ -76,6 +76,11 @@ built("S8 people who look at the same areas share one merge, and a landing makes
   expect(await merges()).toBe(1);
   await list(load, [{ home_id: "rentable:late", address: "9 Late Street", zip_code: ZIPS[0]!, latitude: 30.27, longitude: -97.74 }]);
   expect([(await ask()).total_matches, await merges()]).toEqual([one.total_matches + 1, 2]); // the one it replaces goes a minute later
+  // the new merge added its one new square to the nearest places that were already worked out
+  expect(await nearest()).toBe(1);
+  const late = (await load.byIds(["rentable:late"], PARK))[0]!, ranked = (await load.search({ state: "TX", zip_codes: ZIPS, looking_to: "rent" }, PARK, 2000)).homes.find((h) => h.home_id === "rentable:late")!;
+  expect(ranked.nearby).toEqual(late.nearby.filter((n) => n.kind === "park"));
+  expect(ranked.nearby.length).toBeGreaterThan(0);
 }, 90_000);
 
 built("S1 twelve ZIP codes hold the homes that each of them holds", async () => {
