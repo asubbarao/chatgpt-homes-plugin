@@ -368,3 +368,17 @@ test("a search of several ZIP codes holds only their homes, each still measured 
   const { structuredContent } = await call("find_areas", { state: "RI", city: "Newport" });
   expect((structuredContent as { areas: { zip_code: string }[] }).areas.map((a) => a.zip_code)).toContain("02840");
 });
+
+test("an apartment does not take the size of its whole building from the record at its street address", async () => {
+  const load = new Homes(await database()), listing = (id: string, address: string, bedrooms: string) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 's' AS source, 'https://s' AS source_url,
+    now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '${address}' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, ${bedrooms} AS bedrooms, 1500 AS price_usd, 'rent_monthly' AS price_kind`);
+  const record = (id: string, street: string, bedrooms: string, bathrooms: number, sqft: number) => load.query(`INSERT INTO records BY NAME SELECT '${id}' AS record_id, now() AS fetched_at, '${street}' AS street, 'Testville' AS city, 'TX' AS state,
+    '00001' AS zip_code, ${bedrooms} AS bedrooms, ${bathrooms} AS bathrooms, ${sqft} AS sqft, concat(street_key('${street}'), '|00001') AS address_key, 'testville' AS city_key`);
+  await listing("s:1", "1 Block Rd", "2"); await record("r1", "1 Block Rd", "NULL::DOUBLE", 0, 23654); // the building's record
+  await listing("s:2", "2 House Rd", "3"); await record("r2", "2 House Rd", "3", 2, 1600);              // the home's own
+  await listing("s:3", "3 Other Rd", "2"); await record("r3", "3 Other Rd", "40", 40, 30000);           // a building that counts its bedrooms
+  await listing("s:4", "4 Bare Rd", "NULL::DOUBLE"); await record("r4", "4 Bare Rd", "3", 0, 1400);     // 0 baths on record is no count
+  const found = await load.byIds(["s:1", "s:2", "s:3", "s:4"]);
+  expect(found.map((h) => [h.bedrooms, h.bathrooms, h.sqft])).toEqual([[2, null, null], [3, 2, 1600], [2, null, null], [3, null, 1400]]);
+  expect((await load.search({ city: "Testville", state: "TX", looking_to: "rent" }, { must_have: { min_sqft: 5000 } }, 10)).homes.every((h) => h.criteria[0]!.result === "not_known")).toBe(true);
+});

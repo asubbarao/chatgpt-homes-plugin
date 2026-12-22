@@ -25,7 +25,7 @@ SELECT fact.id::VARCHAR AS record_id, now() AS fetched_at,
        fact.street::VARCHAR AS street, fact.unit::VARCHAR AS unit, fact.city::VARCHAR AS city, fact.state::VARCHAR AS state,
        fact.zip::VARCHAR AS zip_code, fact.lat::DOUBLE AS latitude, fact.lng::DOUBLE AS longitude,
        replace(replace(lower(fact.property_type::VARCHAR), '_', '-'), ' ', '-') AS property_type,  -- single-family, condo, townhouse, multi-family, apartment, manufactured, other
-       fact.beds::DOUBLE AS bedrooms, fact.baths::DOUBLE AS bathrooms, TRY_CAST(fact.sqft AS INTEGER) AS sqft,
+       fact.beds::DOUBLE AS bedrooms, nullif(fact.baths::DOUBLE, 0) AS bathrooms, TRY_CAST(fact.sqft AS INTEGER) AS sqft,
        TRY_CAST(fact.lot_sqft AS INTEGER) AS lot_sqft, TRY_CAST(fact.year_built AS INTEGER) AS year_built,
        -- the source marks what a home has and leaves the rest blank, so a blank is unknown, not "no"
        list_filter([CASE WHEN fact.garage::BOOLEAN THEN 'Garage' END, CASE WHEN fact.pool::BOOLEAN THEN 'Pool' END,

@@ -58,20 +58,21 @@ places AS (  -- the union of what every site says about a place
 ), around_here AS MATERIALIZED (  -- the records of these ZIP codes; asked for by ZIP code, the scan skips the rest of the country
   FROM records WHERE zip_code IN (SELECT DISTINCT zip_code FROM l)
 ), record AS (  -- one home's own record
-  SELECT DISTINCT ON (address_key) * FROM around_here WHERE address_key IN (SELECT address_key FROM l) ORDER BY address_key, record_id
+  SELECT DISTINCT ON (address_key) * REPLACE (nullif(bathrooms, 0) AS bathrooms) FROM around_here WHERE address_key IN (SELECT address_key FROM l) ORDER BY address_key, record_id
 ), buildings AS (  -- what the records of a building's other homes agree on
   SELECT building, mode(property_type) AS property_type, mode(year_built) AS year_built, avg(latitude) AS latitude, avg(longitude) AS longitude
   FROM around_here WHERE building IN (SELECT building FROM placed) GROUP BY building
 )
 -- A record describes one home, so it fills a one-home listing fully and a whole-building listing only
--- with what is true of the building.
+-- with what is true of the building. An apartment building often has one record at its street address, with the whole
+-- building's size and no bedroom count: size and bathrooms are taken only from a record that counts the same bedrooms.
 SELECT l.home_id, l.source, l.source_url, l.fetched_at, l.status, l.listing_level, coalesce(l.building_name, p.building_name) AS building_name,
        l.unit, l.address, l.city, l.state, l.zip_code,
        coalesce(l.latitude, p.latitude, r.latitude, b.latitude) AS latitude, coalesce(l.longitude, p.longitude, r.longitude, b.longitude) AS longitude,
        coalesce(l.property_type, p.property_type, r.property_type, b.property_type) AS property_type,
        CASE WHEN l.listing_level = 'unit' THEN coalesce(l.bedrooms, r.bedrooms) ELSE l.bedrooms END AS bedrooms, l.bedrooms_max,
-       coalesce(l.bathrooms, p.bathrooms, CASE WHEN l.listing_level = 'unit' THEN r.bathrooms END) AS bathrooms, CASE WHEN l.bathrooms IS NULL THEN p.bathrooms_max ELSE l.bathrooms_max END AS bathrooms_max,
-       coalesce(l.sqft, p.sqft, CASE WHEN l.listing_level = 'unit' THEN r.sqft END) AS sqft, CASE WHEN l.sqft IS NULL THEN p.sqft_max ELSE l.sqft_max END AS sqft_max,
+       coalesce(l.bathrooms, p.bathrooms, CASE WHEN l.listing_level = 'unit' AND r.bedrooms = coalesce(l.bedrooms, r.bedrooms) THEN r.bathrooms END) AS bathrooms, CASE WHEN l.bathrooms IS NULL THEN p.bathrooms_max ELSE l.bathrooms_max END AS bathrooms_max,
+       coalesce(l.sqft, p.sqft, CASE WHEN l.listing_level = 'unit' AND r.bedrooms = coalesce(l.bedrooms, r.bedrooms) THEN r.sqft END) AS sqft, CASE WHEN l.sqft IS NULL THEN p.sqft_max ELSE l.sqft_max END AS sqft_max,
        coalesce(l.lot_sqft, r.lot_sqft) AS lot_sqft, coalesce(l.year_built, p.year_built, r.year_built, b.year_built) AS year_built,
        l.price_usd, l.price_max_usd, l.price_kind, l.price_includes_fees, coalesce(l.photo_url, p.photo_url) AS photo_url,
        list_sort(list_distinct(list_concat(p.features, coalesce(r.features, [])))) AS features,
@@ -88,7 +89,7 @@ WITH listed AS MATERIALIZED (FROM listed_in(p_city, p_state, p_zip))
 SELECT * EXCLUDE (address_key) FROM listed
 UNION ALL BY NAME
 SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, fetched_at, 'not_listed' AS status, 'unit' AS listing_level,
-       street AS address, unit, city, state, zip_code, latitude, longitude, property_type, bedrooms, bathrooms, sqft, lot_sqft, year_built,
+       street AS address, unit, city, state, zip_code, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft, year_built,
        features, last_sold_usd, last_sold_date, address_key AS place_id, [] AS listed_on
 FROM records WHERE state = upper(p_state) AND CASE WHEN p_zip IS NULL THEN city_key = city_key(p_city) ELSE zip_code = p_zip END
   AND address_key NOT IN (SELECT address_key FROM listed);
