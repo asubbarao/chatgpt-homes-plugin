@@ -90,7 +90,7 @@ CREATE OR REPLACE MACRO apartmentlist_url(p_city, p_state, p_kind, p_page, f) AS
 -- The page's data holds the building twice; the second time its lists are only references ("$49:props:..."), so the line is chosen by a real list.
 -- It need not start its line: after a long text the site starts the next piece of data with no line break, as on 18 of 68 pages read.
 CREATE OR REPLACE MACRO apartmentlist_has_details(p_url) AS regexp_matches(p_url, '^https://www\.apartmentlist\.com/[a-z]{2}/[a-z0-9-]+/[^/?#]+$')
-  AND NOT regexp_matches(p_url, '/page-\d+$');
+  AND NOT starts_with(split_part(p_url, '/', -1), 'page-');
 CREATE OR REPLACE MACRO apartmentlist_details(p_file) AS TABLE
 WITH pages AS (
   SELECT fetched_at, TRY_CAST(nullif(regexp_extract(next_stream(body), '(?m)(\["\$",[^\n]*"available_units":\[[^\n]*)$', 1),
@@ -137,8 +137,8 @@ WITH pages AS (
   FROM parsed
 )
 SELECT 'apartmentlist' AS source, fetched_at AS read_at,
-       CASE WHEN regexp_matches(facts->>'$.place.street', '^\d') THEN plain_text(facts->>'$.place.street') END AS address,
-       nullif(regexp_extract(facts->>'$.place.zip_code', '^\d{5}'), '') AS zip_code, nullif(TRY_CAST(facts->>'$.place.latitude' AS DOUBLE), 0) AS latitude,
+       CASE WHEN left(facts->>'$.place.street', 1) BETWEEN '0' AND '9' THEN plain_text(facts->>'$.place.street') END AS address,
+       zip5(facts->>'$.place.zip_code') AS zip_code, nullif(TRY_CAST(facts->>'$.place.latitude' AS DOUBLE), 0) AS latitude,
        nullif(TRY_CAST(facts->>'$.place.longitude' AS DOUBLE), 0) AS longitude, TRY_CAST(facts->>'$.year_built' AS INTEGER) AS year_built,
        list_transform(p, lambda plan: {'bedrooms': plan.bedrooms, 'bathrooms': plan.bathrooms, 'sqft': plan.sqft, 'sqft_max': plan.sqft_max,
          'rent_usd': list_min([u.rent_usd FOR u IN plan.free]), 'rent_max_usd': list_max([u.rent_usd FOR u IN plan.free]),

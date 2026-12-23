@@ -12,7 +12,7 @@ import * as words from "./words.js";
 
 // What people ask for by name. How listing sites word each is in db/7_criteria.sql (features_named).
 const FEATURES = ["pets_allowed", "in_unit_laundry", "laundry_in_building", "short_lease", "garage", "parking", "pool", "gym", "air_conditioning", "dishwasher", "balcony_or_patio", "hardwood_floors",
-  "walk_in_closet", "fireplace", "elevator", "furnished", "ev_charging", "yard", "basement", "waterfront", "dogs_allowed", "cats_allowed"] as const;
+  "walk_in_closet", "fireplace", "elevator", "furnished", "ev_charging", "yard", "basement", "waterfront", "dogs_allowed", "cats_allowed", "fenced_yard", "price_reduced", "new_construction", "distressed_sale"] as const;
 // What was asked cannot be searched as it stands: an ordinary answer to the person, not a fault of the server.
 // The message is for the model. `said` is the same for the person, when the search was made in the view.
 export class NoPlace extends Error {
@@ -47,6 +47,9 @@ export const criteriaShape = {
   any_features: z.array(z.enum(FEATURES)).min(2).optional().describe("At least one of these: 'a pool or a gym, either one'."),
   min_lot_sqft: z.number().positive().max(1e9).optional().describe("The land the home stands on. An acre is 43,560 sq ft."),
   max_lot_sqft: z.number().positive().max(1e9).optional(),
+  max_hoa_usd_month: z.number().optional().describe("For sale: most the HOA may charge a month. A home whose page names no fee is not_known, never 'no HOA'."),
+  min_garage_spaces: z.number().optional().describe("'Two-car garage' is 2."),
+  max_stories: z.number().optional().describe("'Single story' is 1."),
 };
 const requirements = z.object(criteriaShape);
 
@@ -82,7 +85,7 @@ export const wantsShape = {
   near: nearOf(nearShape).describe("One named place the home should be close to. Straight-line distance. Use a place the person named, never their own location. In a city, homes in the ZIP codes around the place are searched, across the city line too."),
   also_near: z.array(z.object(unsaid(nearShape)).refine(placed, PLACED).refine(limited, LIMITED)).max(3).optional().describe("More named places it must be close to as well, each with its own limit and the same fields as near: a second workplace, a parent's home. near is the first; every one must hold."),
   nearby: z.array(z.object(nearbyShape)).optional().describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance. school is where a school is, not which one a home is assigned to; having no bus_stop on file is weaker evidence than having one."),
-  sort: z.enum(["best", "lowest_price", "newest_built"]).optional().describe("The order among homes that fit equally well. best (left out): the homes most is known about first, then those priced nearest to what is typical there for the size. lowest_price: 'cheapest first'. newest_built: by year built."),
+  sort: z.enum(["best", "lowest_price", "newest_built", "highest_yield"]).optional().describe("The order among homes that fit equally well. best (left out): the homes most is known about first, then those priced nearest to what is typical there for the size. lowest_price: 'cheapest first'. newest_built: by year built. highest_yield: by as_rental.yield_percent, for buying to let."),
   other_wishes: z.array(z.string()).max(10).optional().describe("Anything else they asked for that no other field covers, in their words, e.g. 'quiet street'. Reported as not_known, so nothing they asked for is lost."),
 };
 // For the tools that come after a search and take what it was asked. A word that is not on a list is still turned down, by name;
@@ -95,7 +98,7 @@ export const sameWants = {
   near: nearOf(unsaid(nearShape)),
   also_near: z.array(z.object(unsaid(nearShape)).refine(placed, PLACED).refine(limited, LIMITED)).max(3).optional(),
   nearby: z.array(z.object({ ...unsaid(nearbyShape), kind: oneOf(KINDS) })).optional(),
-  sort: z.enum(["best", "lowest_price", "newest_built"]).optional(),
+  sort: z.enum(["best", "lowest_price", "newest_built", "highest_yield"]).optional(),
   other_wishes: z.array(z.string()).max(10).optional(),
 } as unknown as typeof wantsShape;
 const wants = z.object(wantsShape);
@@ -147,6 +150,11 @@ export const home = z.object({
   price_note: z.string().nullable().describe("Set when the price looks too low to be the whole home's: a rent that may be for one bedroom, or a sale price that may be an opening bid. Say it with the price, and never call the budget met."),
   monthly_costs: z.object({ property_tax_usd: z.number().nullable(), home_insurance_usd: z.number().nullable(), electricity_usd: z.number().nullable() }).nullable()
     .describe("Homes for sale only: what owning it typically costs each month beside the mortgage. Property tax is the rate owners pay in its ZIP code on this asking price; insurance and electricity are the middle bills of that ZIP code (Census Bureau). Typical for the area, not a quote for this home: say so. A part that is null is not known and is left out. Never add a mortgage payment unless the person gives a rate and a deposit."),
+  as_rental: z.object({ fair_rent_usd: z.number(), yield_percent: z.number() }).nullable()
+    .describe("For sale, for buying to let: HUD's fair rent for its ZIP code and bedrooms (with utilities), and a year of it as a percentage of the price, before costs. The area's, not this home's: say so."),
+  sale: z.object({ stories: z.number().nullable(), garage_spaces: z.number().nullable(), hoa_usd_month: z.number().nullable(), tax_usd_year: z.number().nullable(),
+    days_on_market: z.number().nullable(), listed_on: z.string().nullable(), sale_status: z.string().nullable() }).nullable()
+    .describe("For sale, from the home's own page once read: its own HOA fee and tax (monthly_costs is the area's). A null part is not known, never 'none'."),
   last_sold_usd: z.number().nullable(),
   last_sold_date: z.string().nullable(),
   photo_url: z.string().nullable(),
@@ -179,10 +187,10 @@ const named = (feature: string) => feature.replaceAll("_", " ");
 function requirementCriteria(asked: z.infer<typeof requirements> | undefined, must_have: boolean): Criterion[] {
   if (!asked) return [];
   const found: Criterion[] = [];
-  const least = (what: "min_price_usd" | "min_bedrooms" | "min_bathrooms" | "min_sqft" | "min_year_built" | "min_lot_sqft", say: (n: number) => string) => {
+  const least = (what: "min_price_usd" | "min_bedrooms" | "min_bathrooms" | "min_sqft" | "min_year_built" | "min_lot_sqft" | "min_garage_spaces", say: (n: number) => string) => {
     if (asked[what] !== undefined) found.push({ ask: say(asked[what]), must_have, what: what.replace("_usd", ""), least: asked[what] });
   };
-  const most = (what: "max_bedrooms" | "max_bathrooms" | "max_sqft" | "max_year_built" | "max_lot_sqft", say: (n: number) => string) => {
+  const most = (what: "max_bedrooms" | "max_bathrooms" | "max_sqft" | "max_year_built" | "max_lot_sqft" | "max_stories", say: (n: number) => string) => {
     if (asked[what] !== undefined) found.push({ ask: say(asked[what]), must_have, what, most: asked[what] });
   };
   // A building's homes of the size asked for are what its price is judged by.
@@ -200,6 +208,9 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
   if (asked.property_types?.length) found.push({ ask: asked.property_types.join(" or "), must_have, what: "property_type", words: asked.property_types });
   least("min_lot_sqft", (n) => `a lot of ${count(n)}+ sq ft`);
   most("max_lot_sqft", (n) => `a lot up to ${count(n)} sq ft`);
+  if (asked.max_hoa_usd_month !== undefined) found.push({ ask: `HOA fee up to ${money(asked.max_hoa_usd_month)} a month`, must_have, what: "max_hoa", most: asked.max_hoa_usd_month });
+  least("min_garage_spaces", (n) => `a garage for ${n}+ car${n === 1 ? "" : "s"}`);
+  most("max_stories", (n) => (n === 1 ? "single story" : `up to ${n} stories`));
   if (asked.any_features?.length) found.push({ ask: asked.any_features.map(named).join(" or "), must_have, what: "any_feature", words: asked.any_features });
   for (const feature of asked.features ?? []) found.push({ ask: named(feature), must_have, what: "any_feature", words: [feature] });
   return found;
@@ -364,15 +375,15 @@ export function judge(every: Site[], records: Coverage["records"], addresses: nu
 }
 
 const OWN_PAGES = "the shown homes' own pages"; // the label of their tasks (detailTasks in fetch.ts)
-export type Loading = { marker: number; still_loading: string[]; could_not_read: string[]; coverage: Coverage; done: boolean; first_round: boolean };
-export type SearchResult = Omit<Loading, "done" | "first_round"> & {
+export type Loading = { marker: number; still_loading: string[]; could_not_read: string[]; coverage: Coverage; done: boolean; first_round: boolean; lists_landing: boolean };
+export type SearchResult = Omit<Loading, "done" | "first_round" | "lists_landing"> & {
   homes: Home[];
   total_matches: number;  // nothing known is against them
   known_matches: number;  // and every requirement is known to be met
   homes_in_area: number;
   if_you_drop: { ask: string; homes: number }[];
 };
-export type Update = Omit<Loading, "first_round"> & {
+export type Update = Omit<Loading, "first_round" | "lists_landing"> & {
   homes: Home[];    // the ones that are new or changed
   order: string[];  // every home to show now, best first
   replaced: Record<string, string>; // home on screen to the better listing of the same place that takes its row
@@ -614,7 +625,7 @@ export class Homes {
     const loading = mine.filter((t) => t.state === "loading"), done = !loading.length;
     return {
       marker: Math.max(0, ...mine.map((t) => t.landed ?? 0)), still_loading: say("loading"), could_not_read: say("failed"), done,
-      first_round: !loading.some((t) => t.first_round), coverage: judge(sites, records ?? null, addresses, place, done),
+      first_round: !loading.some((t) => t.first_round), lists_landing: loading.some((t) => t.label !== OWN_PAGES && t.source !== "census" && t.source !== "realestatedataset"), coverage: judge(sites, records ?? null, addresses, place, done),
     };
   }
 
@@ -655,7 +666,7 @@ export class Homes {
       const areas = await this.areas(where, asked);
       this.admit(areas);
       const place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
-      return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, coverage: judge([], null, 0, place, true) }, areas, async () => 0))!;
+      return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, lists_landing: false, coverage: judge([], null, 0, place, true) }, areas, async () => 0))!;
     }
     const { ask } = this.runner, { areas, place, planned, addresses } = await this.planned(where, asked);
     this.admit(areas);
@@ -701,11 +712,11 @@ export class Homes {
     const placed = asked.near !== undefined || (asked.also_near ?? []).length > 0 || (asked.nearby ?? []).length > 0, h0 = criteriaFor(asked);
     // What a home's own page tells and its list may not: asked for of the homes about to be shown, and waited for only when one of
     // these is required, and then for the pages of at most three lists, so that a requirement few homes meet does not read a city.
-    const fromPage = h0.some((c) => c.must_have && /bathrooms|sqft/.test(c.what));
+    const fromPage = h0.some((c) => c.must_have && (/bathrooms|sqft|max_hoa|garage_spaces|max_stories|year_built/.test(c.what) || (c.what === "any_feature" && where.looking_to !== "rent")));
     let lists = 0;
     return this.follow(where, asked, async (loading, areas, more) => {
       heard?.(loading);
-      const { done, first_round, ...rest } = loading, { replaced: _, ...found } = await this.rank(areas, asked, limit);
+      const { done, first_round, lists_landing: _lists, ...rest } = loading, { replaced: _, ...found } = await this.rank(areas, asked, limit);
       const begun = await more(found.homes), reading = begun > 0 || rest.still_loading.some((what) => what.startsWith(OWN_PAGES));
       if (begun > 0) lists++;
       if (fromPage && reading && lists <= 3) return undefined;
@@ -723,11 +734,12 @@ export class Homes {
   // What a list on screen is missing: answers at the next landing after `marker`. `shown` maps each home on screen to its version.
   async updates(where: Where, wants: Wants, limit: number, marker: number, shown: Record<string, string>, signal?: AbortSignal): Promise<Update> {
     const asked = await this.settle(wants);
-    return this.follow(where, asked, async ({ first_round: _, ...loading }, areas, more) => {
+    return this.follow(where, asked, async ({ first_round: _, lists_landing, ...loading }, areas, more) => {
       if (loading.marker <= marker && !loading.done) return undefined;
       const { homes, total_matches, known_matches, replaced } = await this.rank(areas, asked, limit, Object.keys(shown));
-      // the homes now on screen have their own pages read too; the list hears of each as it lands
-      if (await more(homes) > 0) Object.assign(loading, { done: false, still_loading: [...loading.still_loading, OWN_PAGES] });
+      // The best homes have their own pages read too, once the sites' lists are in: until then they would hold up the lists, and each that
+      // lands has the whole list made again. Not every home on screen: one that better homes have overtaken stays there. The list hears of each.
+      if (!lists_landing && await more(homes.slice(0, limit)) > 0) Object.assign(loading, { done: false, still_loading: [...loading.still_loading, OWN_PAGES] });
       return { ...loading, total_matches, known_matches, replaced, order: homes.map((h) => h.home_id), homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
     }, signal);
   }
