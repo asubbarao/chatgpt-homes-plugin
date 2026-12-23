@@ -56,6 +56,20 @@ test("everything asked for is running before any of it ends, up to each source's
   expect(running.size).toBe(29);
 });
 
+test("tasks that end together share one look for what comes next, and nothing is left unstarted", async () => {
+  const instance = await database(), { work, started, ran, end, running } = standIn(), asked: string[] = [], rows = instance.rows.bind(instance);
+  instance.rows = ((path: string, body?: unknown) => { asked.push(path); return rows(path, body); }) as typeof instance.rows;
+  const runner = taskRunner(instance, work);
+  await runner.ask(Array.from({ length: 60 }, (_, i) => file(`zip|${i}`, i)));
+  await started(32);
+  asked.length = 0;
+  for (const task of [...running.keys()].slice(0, 28)) end(task);
+  await started(60);
+  expect(new Set(ran).size).toBe(60);
+  expect(asked.filter((path) => path === "/fetch/end")).toHaveLength(28);
+  expect(asked.filter((path) => path === "/fetch/claim").length).toBeLessThan(28);
+});
+
 test("a search does not wait behind another one", async () => {
   const instance = await database(), { work, started, ran, end } = standIn();
   const runner = taskRunner(instance, work);
@@ -351,6 +365,20 @@ test("ZIP codes chosen from the map are fetched by themselves, each page once, a
   await lists("z:1", 1000);
   for (const task of [...running.keys()]) end(task);
   expect((await answer).homes.map((h) => h.home_id)).toEqual(["z:1"]);
+});
+
+test("the ZIP codes homes are listed in are those of the listings themselves, wherever each was learned from", async () => {
+  const db = new Homes(await database());
+  await db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, id AS home_id, 'rentable' AS source, 'https://' || id AS source_url, now() - age * INTERVAL 1 DAY AS fetched_at, status,
+    'unit' AS listing_level, address, city, 'TX' AS state, zip_code FROM (VALUES ('own', '1 Oak St', 'Austin', '78701', 'for_rent', 0), ('page', '2 Oak St', 'Austin', NULL, 'for_rent', 0),
+    ('census', '3 Oak St', 'Austin', NULL, 'for_rent', 0), ('nowhere', '4 Oak St', 'Austin', NULL, 'for_rent', 0), ('sale', '5 Oak St', 'Austin', '78705', 'for_sale', 0),
+    ('old', '6 Oak St', 'Austin', '78706', 'for_rent', 3), ('else', '7 Oak St', 'Dallas', '75201', 'for_rent', 0), ('next', '8 Oak St', 'Westlake', '78701', 'for_rent', 0)) t(id, address, city, zip_code, status, age)`);
+  await db.query("INSERT INTO details (source_url, source, read_at, zip_code) VALUES ('https://page', 'rentable', now(), '78702')");
+  await db.query("INSERT INTO geocodes (asked, latitude, longitude, zip_code, looked_up_at) SELECT geocode_key('3 Oak St', 'Austin', 'TX', NULL), 30, -97, '78703', now()");
+  for (const [areas, expected] of [["[area('Austin', 'TX', NULL)]", ["78701", "78702", "78703", null]], ["[area('Austin', 'TX', '78703'), area('Dallas', 'TX', '75201')]", ["75201", "78703"]]] as const) {
+    expect((await db.query(`SELECT zip_code FROM zips_listed(${areas}, 'for_rent') ORDER BY zip_code`)).map((z) => z.zip_code)).toEqual(expected);
+    expect((await db.query(`SELECT DISTINCT zip_code FROM listings_among(${areas}) WHERE status = 'for_rent' ORDER BY zip_code`)).map((z) => z.zip_code)).toEqual(expected);
+  }
 });
 
 test("a big city's home records place its addresses at once, and one that could be in two ZIP codes is not guessed", async () => {

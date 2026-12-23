@@ -143,8 +143,7 @@ FROM said;
 -- The ZIP codes where a listing of these areas has landed: the ones whose home records are worth reading.
 CREATE OR REPLACE ROUTE homes_landed_zips POST '/landed_zips' GROUP homes
   BODY TYPE '{"areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}],"status":"VARCHAR","known":["VARCHAR"]}' AS
-SELECT DISTINCT zip_code FROM listings_among($body.areas) WHERE status = $body.status AND regexp_matches(zip_code, '^\d{5}$')
-  AND NOT list_contains($body.known, zip_code);
+SELECT zip_code FROM zips_listed($body.areas, $body.status) WHERE regexp_matches(zip_code, '^\d{5}$') AND NOT list_contains($body.known, zip_code);
 
 -- How the process is set: many more threads than there are processors only get in each other's way.
 CREATE OR REPLACE ROUTE homes_settings GET '/settings' GROUP homes AS SELECT current_setting('threads')::INTEGER AS threads,
