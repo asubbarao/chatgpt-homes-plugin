@@ -506,13 +506,15 @@ function photo(h: Home, slot: string) {
 // come with the rest of what its listing says, and one that does not load leaves the row.
 const pictures = new Map<string, HTMLImageElement>(), swiped = new Map<string, number>();
 function gallery(h: Home) {
-  const first = photo(h, "wide"), others = [...new Set(h.listed_on.flatMap((l) => told.get(l.url)?.photos ?? []))].filter((url) => url !== h.photo_url && url.startsWith("https://"));
-  if (!first || !others.length) return first;
+  const lead = photo(h, "wide"), album = [...new Set(h.listed_on.flatMap((l) => told.get(l.url)?.photos ?? []))].filter((url) => url.startsWith("https://"));
+  // A building's own page gives its first photo again at another address, so its photos then stand alone.
+  const first = album.length && !album.includes(h.photo_url ?? "") ? null : lead, others = album.filter((url) => url !== h.photo_url), total = others.length + (first ? 1 : 0);
+  if (total < 2) return lead ?? null;
   const strip = el("div", "strip", first, ...others.map((url, i) => {
     let made = pictures.get(url);
     if (!made) {
       made = el("img", "photo wide");
-      Object.assign(made, { loading: "lazy", alt: `Photo ${i + 2} of ${words.name(h)}` });
+      Object.assign(made, { loading: "lazy", alt: `Photo ${total - others.length + i + 1} of ${words.name(h)}` });
       made.addEventListener("error", () => made!.remove());
       made.src = url;
       pictures.set(url, made);
@@ -524,7 +526,7 @@ function gallery(h: Home) {
   strip.addEventListener("scroll", () => { if (strip.isConnected) swiped.set(h.home_id, strip.scrollLeft); }, { passive: true });
   const step = (by: 1 | -1) => strip.scrollBy({ left: by * strip.clientWidth, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   requestAnimationFrame(() => { strip.scrollLeft = swiped.get(h.home_id) ?? 0; }); // the page is drawn again as homes land
-  return el("div", "gallery", strip, el("span", "howmany", `${others.length + 1} photos`), keyed("photo back", label(button("round", () => step(-1), icon("back", 20)), "Photo before")), keyed("photo next", label(button("round", () => step(1), icon("next", 20)), "Next photo")));
+  return el("div", "gallery", strip, el("span", "howmany", `${total} photos`), keyed("photo back", label(button("round", () => step(-1), icon("back", 20)), "Photo before")), keyed("photo next", label(button("round", () => step(1), icon("next", 20)), "Next photo")));
 }
 const checkLine = (c: words.Check, h: Home) => el("span", "check", mark(c.result), el("span", "", hidden(`${words.SAID[c.result]}: `), words.said(c, h), c.result === "missed" && !c.must_have && el("span", "s", " (nice to have)")));
 const num = (h: Home) => el("span", "num", hidden("Home "), tag(h.home_id));
@@ -712,7 +714,7 @@ function detail(h: Home): Child[] {
   const steps = walks.get(h.home_id) ?? [];
   const near = [...new Map((detailed.get(h.home_id) ?? h.nearby).filter((n) => !steps.some((s) => s.kind === n.kind)).map((n) => [`${n.kind} ${n.name} ${n.miles}`, n])).values()], rank = (kind: string) => { const at = [...wants, ...NEARBY_FIRST].indexOf(kind); return at < 0 ? 99 : at; };
   const prices = h.listed_on.filter((l) => l.price_usd !== null), more = links.flatMap((l) => { const says = told.get(l.url); return says ? [{ ...says, site: words.SITES[l.source] ?? l.source }] : []; });
-  const days = more.find((m) => m.days_listed !== null), tour = more.find((m) => m.tour)?.tour, album = more.find((m) => (m.photos_there ?? 0) > 1);
+  const days = more.find((m) => m.days_listed !== null), tour = more.find((m) => m.tour)?.tour, album = more.find((m) => (m.photos_there ?? 0) > Math.max(1, m.photos?.length ?? 0));
   return [el("div", "detail",
     keyed("back", button("quiet back", () => { open = false; draw(); void tell(); }, icon("back"), comparison ? "Comparison" : "All homes")),
     gallery(h) ?? el("p", "s", unloaded.has(h.home_id) ? "The photo could not be loaded." : h.listed_on.length ? "The listing has no photo." : ""),

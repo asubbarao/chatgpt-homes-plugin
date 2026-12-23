@@ -746,11 +746,13 @@ test("an open home gets what only its own listing says: photos, days on the mark
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, concat(source, ':', url) AS home_id, source, concat('https://', url) AS source_url, now() AS fetched_at, photo_url, facts::JSON::VARIANT AS facts FROM (VALUES
     ('apartmentlist', 'a', 'https://cdn.example/web/1f.jpg', '{"listing":{"all_photos":[{"id":"1f"},{"id":"2e"},{"id":"../x"}]}}'),
     ('rentable', 'r', 'https://img.example/r.webp', '{"texts":["22","Deal"]}'), ('rentable', 'r0', NULL, '{"texts":["$3,000"]}'),
-    ('coldwellbanker', 'c', NULL, '{"daysOnMarket":71,"virtualTour":"https://tour.example/1","threeDTour":"javascript:alert(1)"}')) t(source, url, photo_url, facts)`);
-  const none = { photos: null, photos_there: null, days_listed: null, tour: null }, homes = ["a", "r", "r0", "c", "unknown"].map((url) => ({ listed_on: [{ url: `https://${url}` }] })) as Parameters<Homes["told"]>[0];
+    ('coldwellbanker', 'c', NULL, '{"daysOnMarket":71,"virtualTour":"https://tour.example/1","threeDTour":"javascript:alert(1)"}'), ('rentable', 'own', 'https://img.example/card.webp', '{"texts":["3"]}')) t(source, url, photo_url, facts)`);
+  await load.query(`INSERT INTO details BY NAME SELECT 'https://own' AS source_url, 'rentable' AS source, now() AS read_at, '{"photos":["https://img.example/1.jpg","https://img.example/2.jpg","http://img.example/3.jpg"]}'::JSON::VARIANT AS facts`);
+  const none = { photos: null, photos_there: null, days_listed: null, tour: null }, homes = ["a", "r", "r0", "c", "own", "unknown"].map((url) => ({ listed_on: [{ url: `https://${url}` }] })) as Parameters<Homes["told"]>[0];
   expect(await load.told(homes)).toEqual({
     "https://a": { ...none, photos: ["https://cdn.example/web/1f.jpg", "https://cdn.example/web/2e.jpg"] },
     "https://r": { ...none, photos_there: 22 }, "https://r0": none, "https://c": { ...none, days_listed: 71, tour: "https://tour.example/1" },
+    "https://own": { ...none, photos: ["https://img.example/1.jpg", "https://img.example/2.jpg"], photos_there: 3 },
   });
 });
 
