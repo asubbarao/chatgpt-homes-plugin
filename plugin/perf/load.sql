@@ -21,6 +21,7 @@ CREATE MACRO parse_uri(address) AS {'path': concat('/', array_to_string(string_s
 .read db/sources/fsbo.sql
 .read db/sources/pages.sql
 .read db/sources/records.sql
+.read db/asks.sql
 .read db/4_map.sql
 .read db/3_homes.sql
 .read db/5_coverage.sql

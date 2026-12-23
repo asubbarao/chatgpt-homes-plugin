@@ -306,7 +306,7 @@ WHERE in_part(p_zips, zip_code);
 -- `ask` in the answer is its number. One row for each square of about 100 metres that p_done does not hold yet: the squares are worked
 -- out once and kept, and a landing only adds those it brings. p_ids: only the squares of these homes, or NULL for all.
 CREATE OR REPLACE MACRO squares_nearest(p_table, p_asks, p_done, p_ids := NULL::VARCHAR[]) AS TABLE
-WITH asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask
+WITH asks AS MATERIALIZED (SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask
   FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS ask)
 ), squares AS MATERIALIZED (
   SELECT square, lat, lon, tile_x(lon) AS x, tile_y(lat) AS y, floor(lon / 0.0125)::INTEGER AS cell_x, floor(lat / 0.0125)::INTEGER AS cell_y
