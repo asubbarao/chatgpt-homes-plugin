@@ -27,10 +27,12 @@ test("each kind of fault is named, exceptions first", () => {
     ...times(20, { event_name: "fetch.task", source: "xome", state: "failed", error: "the site answered 502" }),
     { event_name: "fetch.task", source: "rentable", state: "failed", refused: true },
     { event_name: "server.start", duration_ms: 12000 },
+    { event_name: "data.ended", severity_text: "ERROR", serve: "serve_homes.sql", signal: "SIGKILL" },
+    call("get_home", { memory_mb: 950 }),
     { event_name: "map.source_down", severity_text: "WARN", files: ["disasters.csv"] },
     { event_name: "map.refresh", severity_text: "ERROR", step: "check" },
   ])).toEqual([
-    "An error outside a tool: map.refresh", "Our code broke in get_home", "ChatGPT keeps calling find_areas wrongly", "Many searches find nothing",
-    "The server restarts too often or slowly", "rentable refused us", "show_homes is slow", "xome is failing", "A map source could not be downloaded",
+    "An error outside a tool: data.ended", "An error outside a tool: map.refresh", "Our code broke in get_home", "ChatGPT keeps calling find_areas wrongly", "Many searches find nothing",
+    "The server is close to its memory limit", "The server restarts too often or slowly", "rentable refused us", "show_homes is slow", "xome is failing", "A map source could not be downloaded",
   ]);
 });
