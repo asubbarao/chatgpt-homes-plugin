@@ -63,6 +63,8 @@ SELECT must('there is every kind of area', bool_and(n BETWEEN low AND high) AND 
 FROM (SELECT kind, count(*) AS n FROM static_areas GROUP BY kind)
 JOIN (VALUES ('neighborhood', 83000, 86000), ('zip', 33000, 36000), ('city', 31000, 33000), ('county', 3140, 3150), ('school_district', 13000, 13600),
   ('state', 51, 51), ('metro', 900, 940)) t(kind, low, high) USING (kind);
+SELECT must('ZIP codes 98102, 60614 and 02116 are known as Capitol Hill, Lincoln Park and Back Bay', count(zip_code) = 3) FROM static_zips
+  WHERE (zip_code, title_name) IN (('98102', 'Capitol Hill'), ('60614', 'Lincoln Park'), ('02116', 'Back Bay'));
 SELECT must('every ZIP code has the name of a town', count(*) = 0) FROM static_zips WHERE coalesce(post_city, place) IS NULL;
 SELECT must('cities are found by nickname and by the name on the envelope', count(DISTINCT city) = 6) FROM static_city_zips
 WHERE (state, city, zip_code) IN (('DC', 'washington dc', '20001'), ('NY', 'nyc', '10001'), ('NY', 'new york', '10001'), ('CA', 'canoga park', '91303'),

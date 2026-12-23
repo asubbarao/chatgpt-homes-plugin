@@ -588,12 +588,14 @@ CREATE OR REPLACE TEMP TABLE hood_dots AS
 WITH d AS MATERIALIZED (SELECT dot, buildings, ST_Point(longitude, latitude) AS spot FROM dots WHERE of = 'floods')
 SELECT hood, tract, zip_code, place, sum(buildings) AS buildings FROM (SELECT hood, dot, buildings FROM d JOIN hoods ON ST_Intersects(shape, spot))
   JOIN dot_areas USING (dot) GROUP BY ALL;
+-- How many buildings a neighborhood and a ZIP code share (n), of how many the ZIP code has (whole).
+CREATE OR REPLACE TEMP TABLE hood_zip_counts AS
+SELECT hood, zip_code, n, whole FROM (SELECT hood, zip_code, sum(buildings) AS n FROM hood_dots WHERE zip_code IS NOT NULL GROUP BY ALL)
+  JOIN (SELECT zip_code, sum(buildings) AS whole FROM dots JOIN dot_areas USING (dot) WHERE of = 'floods' GROUP BY zip_code) USING (zip_code);
 CREATE OR REPLACE TEMP TABLE hood_zips AS  -- where it has a tenth of its buildings or half of the ZIP code's; one too small to have any: where its middle is
-WITH counted AS (SELECT hood, zip_code, sum(buildings) AS n FROM hood_dots WHERE zip_code IS NOT NULL GROUP BY ALL),
-whole AS (SELECT zip_code, sum(buildings) AS whole FROM dots JOIN dot_areas USING (dot) WHERE of = 'floods' GROUP BY zip_code),
-middle AS (SELECT hood, zip_code, 1 AS n FROM (SELECT hood, ST_Point(longitude, latitude) AS spot FROM hoods ANTI JOIN counted USING (hood))
+WITH middle AS (SELECT hood, zip_code, 1 AS n FROM (SELECT hood, ST_Point(longitude, latitude) AS spot FROM hoods ANTI JOIN hood_zip_counts USING (hood))
   JOIN zip_shapes z ON ST_Intersects(z.shape, spot)),
-kept AS (SELECT hood, zip_code, n FROM counted JOIN whole USING (zip_code) QUALIFY CASE WHEN n >= 0.5 * whole THEN true ELSE n >= 0.1 * sum(n)
+kept AS (SELECT hood, zip_code, n FROM hood_zip_counts QUALIFY CASE WHEN n >= 0.5 * whole THEN true ELSE n >= 0.1 * sum(n)
   OVER (PARTITION BY hood) END)
 SELECT hood, list(zip_code ORDER BY n DESC, zip_code) AS zip_codes FROM (FROM kept UNION ALL FROM middle) GROUP BY hood;
 -- Manhattan is a part of a city and has a point there, but its ZIP codes are known: as of the borough.
@@ -946,6 +948,10 @@ far AS (  -- things worth a drive: the nearest within about 100 miles
         FROM zips z JOIN located l ON l.kind IN ('train_station', 'hospital', 'airport') AND abs(l.latitude - z.latitude) < 1.5
           AND abs(l.longitude - z.longitude) < 2.5) GROUP BY ALL
 ),
+zip_titles AS (  -- the neighborhood a ZIP code is best known by: one that holds a third of its buildings or more, a large one (macrohood) before a small one
+  SELECT zip_code, arg_max(h.name, (h.subtype = 'macrohood', n, h.name)) AS title_name FROM hood_zip_counts JOIN hoods h USING (hood) WHERE 3 * n >= whole
+  GROUP BY zip_code
+),
 zip_rows AS (
   SELECT 'zip' AS kind, z.zip_code AS name, z.state, z.latitude, z.longitude, z.zip_code, 'census' AS source, map_shape(zs.shape) AS shape,
     -- a ZIP code made since 2020 has no outline, so what is in it is unknown (NULL), not none
@@ -955,11 +961,12 @@ zip_rows AS (
      'groceries': counted(i.grocery, has_shape), 'small_groceries': counted(i.small_grocery, has_shape), 'pharmacies': counted(i.pharmacy, has_shape),
      'hospitals': counted(i.hospital, has_shape), 'train_stations': counted(i.train_station, has_shape), 'bus_stops': counted(i.bus_stop, has_shape),
      'nearest_train_station': t.nearest.name, 'train_station_miles': t.nearest.miles, 'nearest_hospital': h.nearest.name, 'hospital_miles': h.nearest.miles,
-     'nearest_airport': a.nearest.name, 'airport_miles': a.nearest.miles} AS zip_facts,
+     'nearest_airport': a.nearest.name, 'airport_miles': a.nearest.miles, 'title_name': title_name} AS zip_facts,
     '860Z200US' || z.zip_code AS geo_id
   FROM zips z LEFT JOIN zip_shapes zs USING (zip_code) LEFT JOIN inside i USING (zip_code) LEFT JOIN far t ON t.zip_code = z.zip_code
     AND t.kind = 'train_station'
   LEFT JOIN far h ON h.zip_code = z.zip_code AND h.kind = 'hospital' LEFT JOIN far a ON a.zip_code = z.zip_code AND a.kind = 'airport'
+  LEFT JOIN zip_titles tn ON tn.zip_code = z.zip_code
 ),
 city_rows AS (
   SELECT 'city' AS kind, NAME AS name, city_key(NAME) AS city_key, census_names(NAMELSAD) AS also_called, STUSPS AS state, INTPTLAT AS latitude,

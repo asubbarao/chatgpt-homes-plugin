@@ -157,9 +157,10 @@ SELECT flat.* EXCLUDE (ranked), CASE WHEN ranked AND home_value IS NOT NULL
   END AS home_value_percent_in_state,
        CASE WHEN ranked AND rent IS NOT NULL
          THEN round(100 * percent_rank() OVER (PARTITION BY kind, state, ranked AND rent IS NOT NULL ORDER BY rent))::UTINYINT END AS rent_percent_in_state,
-         known_as
+         known_as, title_name
 FROM (SELECT *, coalesce(kind IN ('neighborhood', 'named_neighborhood', 'zip', 'city', 'county', 'metro', 'school_district') AND people >= 100, false) AS ranked
-  FROM flat) flat LEFT JOIN names USING (id);
+  FROM flat) flat LEFT JOIN names USING (id)
+  LEFT JOIN (SELECT '860Z200US' || zip_code AS id, title_name FROM static_zips WHERE title_name IS NOT NULL) USING (id);
 DROP TABLE names;
 SET VARIABLE label = (SELECT 'SELECT id, list_filter([' || string_agg('CASE WHEN ' || rule || ' THEN ''' || tag || ''' END', ', ')
   || '], lambda t: t IS NOT NULL) AS tags FROM placed WHERE kind IN (''neighborhood'', ''named_neighborhood'', ''zip'', ''city'', ''county'', ''metro'', '
@@ -301,6 +302,9 @@ INSERT INTO said VALUES
   'such as Wicker Park.', NULL),
   ('areas', 'known_as', 'For a neighborhood or ZIP code: the everyday names of the neighborhoods it is in or holds, such as [Wicker Park, West Town]. Ask '
   'list_contains(known_as, ''Wicker Park'') with the city. NULL where none is known.', NULL),
+  ('areas', 'title_name', 'For a ZIP code: the one neighborhood it is best known by, to show beside the number, such as Capitol Hill for 98102. It holds a '
+  'third '
+  'of the ZIP code''s buildings or more. NULL where no neighborhood does; show the city then.', NULL),
   ('neighborhoods', '*', 'Every neighborhood with a name, 60,000 of them, and the ZIP codes it stands in. Start here when somebody names one: find it with '
   'name ILIKE and the city or state, then pass zip_codes to search_homes, or read what it is like in areas under area_id. Several cities can have one of the '
   'same name: ask which. None found: the name is not known here, which does not mean that there are no homes.', NULL),
