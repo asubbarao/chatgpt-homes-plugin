@@ -35,7 +35,6 @@ SELECT * EXCLUDE (page, lost, by_record) REPLACE (
 FROM inside
 -- the Census Bureau's point before a home record's, which is sometimes half a mile off
 QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY fetched_at DESC, lost, by_record, page) = 1;
-CREATE OR REPLACE MACRO listings_in(p_city, p_state, p_zip) AS TABLE FROM listings_among([area(p_city, p_state, p_zip)]);
 
 -- What rent is typical in a ZIP code (Census Bureau, all sizes of home together), to see a rent that cannot be for the whole home. A
 -- small table made when the database is set up, like zip_middles below: every merge asks it, and the map itself is a large file.

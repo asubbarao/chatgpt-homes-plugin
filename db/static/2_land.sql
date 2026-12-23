@@ -106,7 +106,7 @@ COPY (SELECT v['STATION'] AS STATION, v['LATITUDE']::DOUBLE AS LATITUDE, v['LONG
              trim(v['ANN-SNOW-NORMAL'])::DOUBLE AS "ANN-SNOW-NORMAL", trim(v['ANN-TMAX-AVGNDS-GRTH090'])::DOUBLE AS "ANN-TMAX-AVGNDS-GRTH090", trim(v['ANN-TMIN-AVGNDS-LSTH032'])::DOUBLE AS "ANN-TMIN-AVGNDS-LSTH032",
              trim(v['ANN-SNOW-AVGNDS-GE001TI'])::DOUBLE AS "ANN-SNOW-AVGNDS-GE001TI", trim(v['ANN-HTDD-NORMAL'])::DOUBLE AS "ANN-HTDD-NORMAL", trim(v['ANN-CLDD-NORMAL'])::DOUBLE AS "ANN-CLDD-NORMAL"
       FROM (SELECT map(string_split(trim(max(line) FILTER (starts_with(line, '"STATION"')), '"'), '","'), string_split(trim(max(line) FILTER (NOT starts_with(line, '"STATION"')), '"'), '","')) AS v
-            FROM read_csv(getvariable('raw') || 'climate/*.csv', columns = {'line': 'VARCHAR'}, header = false, delim = chr(1), quote = '', escape = '', auto_detect = false, filename = 'file') GROUP BY file)) TO 'data/static/landed/climate.parquet' (FORMAT parquet, COMPRESSION zstd);
+            FROM read_csv(getvariable('raw') || 'climate/*.csv', columns = {'line': 'VARCHAR'}, header = false, delim = chr(1), quote = '', escape = '', auto_detect = false, filename = 'file', buffer_size = 500000, max_line_size = 200000) GROUP BY file)) TO 'data/static/landed/climate.parquet' (FORMAT parquet, COMPRESSION zstd);
 -- Superfund sites.
 COPY (SELECT a.Site_Name, a.Status, a.Longitude, a.Latitude
       FROM (SELECT feature.attributes AS a FROM read_json(getvariable('raw') || 'superfund_sites_*.ndjson', format = 'newline_delimited', columns = {'feature': 'STRUCT(attributes STRUCT(Site_Name VARCHAR, Status VARCHAR, Longitude DOUBLE, Latitude DOUBLE))'}))) TO 'data/static/landed/superfund.parquet' (FORMAT parquet, COMPRESSION zstd);
@@ -124,9 +124,10 @@ COPY (SELECT "CBSA Code" AS metro_id, "CBSA Title" AS metro, CASE WHEN starts_wi
 -- WHAT ELSE A PLACE COSTS, HOLDS AND SUFFERS.
 -- How clear the sky and how sticky the air is, by the hour, at the 467 stations that measure it: here the share of clear hours from 8
 -- to 18 o'clock, and the dew point of the summer. Each file has columns of its own, so they are matched by name.
+-- A buffer of 2 MB a file and not the usual 32: with 467 files open that is most of the memory.
 COPY (SELECT STATION, LATITUDE, LONGITUDE, avg(clear + few) FILTER (clear >= 0 AND few >= 0 AND hour BETWEEN 8 AND 18) AS clear_sky_percent, avg(dew_point) FILTER (dew_point > -99 AND month IN (6, 7, 8)) AS summer_dew_point
       FROM (SELECT STATION, trim(LATITUDE)::DOUBLE AS LATITUDE, trim(LONGITUDE)::DOUBLE AS LONGITUDE, month::INTEGER AS month, hour::INTEGER AS hour, trim("HLY-CLOD-PCTCLR")::DOUBLE AS clear, trim("HLY-CLOD-PCTFEW")::DOUBLE AS few, trim("HLY-DEWP-NORMAL")::DOUBLE AS dew_point
-            FROM read_csv(getvariable('raw') || 'climate_hourly/*.csv', header = true, quote = '"', escape = '"', all_varchar = true, union_by_name = true)) GROUP BY ALL) TO 'data/static/landed/climate_hourly.parquet' (FORMAT parquet, COMPRESSION zstd);
+            FROM read_csv(getvariable('raw') || 'climate_hourly/*.csv', header = true, quote = '"', escape = '"', all_varchar = true, union_by_name = true, buffer_size = 2000000, max_line_size = 100000)) GROUP BY ALL) TO 'data/static/landed/climate_hourly.parquet' (FORMAT parquet, COMPRESSION zstd);
 -- Home prices by year (Federal Housing Finance Agency, repeat sales of the same homes; 100 is the first year of each area).
 COPY (SELECT tract, year::INTEGER AS year, TRY_CAST(hpi AS DOUBLE) AS hpi FROM read_csv(getvariable('raw') || 'hpi_tract.csv', header = true, quote = '"', escape = '"', all_varchar = true) WHERE year::INTEGER >= 2013) TO 'data/static/landed/hpi_tract.parquet' (FORMAT parquet, COMPRESSION zstd);
 COPY (SELECT lpad(#1, 5, '0') AS zip_code, TRY_CAST(#2 AS INTEGER) AS year, TRY_CAST(#4 AS DOUBLE) AS hpi FROM read_xlsx(getvariable('raw') || 'hpi_zip5.xlsx', header = true, all_varchar = true, range = 'A6:F1048576', stop_at_empty = true) WHERE TRY_CAST(#2 AS INTEGER) >= 2013) TO 'data/static/landed/hpi_zip5.parquet' (FORMAT parquet, COMPRESSION zstd);
@@ -159,9 +160,9 @@ COPY (SELECT lpad(ncessch, 12, '0') AS NCESSCH, max(round(grad_rate_midpt::DOUBL
       WHERE race = '99' AND lep = '99' AND homeless = '99' AND disability = '99' AND econ_disadvantaged = '99' AND foster_care = '99' AND grad_rate_midpt::DOUBLE >= 0 GROUP BY ALL) TO 'data/static/landed/school_graduation.parquet' (FORMAT parquet, COMPRESSION zstd);
 
 -- The National Register of Historic Places, one row for each number: districts by their middle, and everything else. The table is
--- there because the outlines are read once for two files.
+-- there because the outlines are read once for two files. A number that one layer calls a district and the other a building is a district.
 CREATE OR REPLACE TEMP TABLE historic AS
-SELECT reference_number, min(name) AS name, min(category) AS category, avg(ST_Y(middle)) AS latitude, avg(ST_X(middle)) AS longitude
+SELECT reference_number, min(name) AS name, CASE WHEN bool_or(category = 'district') THEN 'district' ELSE min(category) END AS category, avg(ST_Y(middle)) AS latitude, avg(ST_X(middle)) AS longitude
 FROM (SELECT feature.properties.NRIS_Refnum AS reference_number, feature.properties.RESNAME AS name, lower(feature.properties.ResType) AS category, ST_Centroid(ST_GeomFromGeoJSON(feature.geometry)) AS middle
       FROM read_json(getvariable('raw') || 'nrhp_*.ndjson', format = 'newline_delimited', columns = {'feature': 'STRUCT(geometry JSON, properties STRUCT(NRIS_Refnum VARCHAR, RESNAME VARCHAR, ResType VARCHAR))'}))
 WHERE middle IS NOT NULL AND reference_number IS NOT NULL GROUP BY reference_number;

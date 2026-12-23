@@ -642,7 +642,6 @@ test("a rent that looks like one bedroom's is kept, says so, and does not meet a
   const tight = await load.search({ city: "Rentville", state: "TX", looking_to: "rent" }, { must_have: { max_price_usd: 600 } }, 10);
   expect(tight.homes.map((h) => h.home_id)).toEqual(["40#1"]);
   // for sale at a twentieth of what homes there are worth: kept, said, and never first
-  await load.query("INSERT INTO zip_rents BY NAME SELECT '00005' AS zip_code, 1500 AS rent, 300000 AS home_value");
   const sale = (id: string, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'xome' AS source, 'https://x/${id}' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level,
     '${id} Sale St' AS address, 'Rentville' AS city, 'TX' AS state, '00005' AS zip_code, 4 AS bedrooms, 'single-family' AS property_type, ${price} AS price_usd, 'list' AS price_kind`);
   await sale("61", 15000); await sale("62", 280000); await sale("63", 45000);

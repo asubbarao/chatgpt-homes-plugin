@@ -143,11 +143,11 @@ built("S3 a home record places an address at once, and the Census Bureau is stil
   await readPage(instance, "rentable", "reading", page, file, async (tasks) => { asked.push(...tasks); });
   expect((await load.query("SELECT address FROM listings"))).toEqual([{ address: "7 Test St" }]);
   expect(await load.query("SELECT latitude, placed_by FROM geocodes")).toEqual([{ latitude: 30, placed_by: "records" }]);
-  expect((await load.query("SELECT latitude FROM listings_in('Testville', 'TX', NULL)"))).toEqual([{ latitude: 30 }]);
+  expect((await load.query("SELECT latitude FROM listings_among([area('Testville', 'TX', NULL)])"))).toEqual([{ latitude: 30 }]);
   expect(asked.filter((t) => t.source === "census")).toHaveLength(1);
   // the Census Bureau's answer then stands, and nobody asks again
   await load.query("INSERT INTO geocodes SELECT asked, 30.01, -97.01, '00001', now(), 'census' FROM geocodes");
-  expect((await load.query("SELECT latitude FROM listings_in('Testville', 'TX', NULL)"))).toEqual([{ latitude: 30.01 }]);
+  expect((await load.query("SELECT latitude FROM listings_among([area('Testville', 'TX', NULL)])"))).toEqual([{ latitude: 30.01 }]);
   expect(await load.query("FROM lost_addresses")).toEqual([]);
 });
 
