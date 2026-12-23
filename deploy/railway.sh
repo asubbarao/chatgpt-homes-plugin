@@ -5,7 +5,7 @@
 # The map (386 MB) is on a volume, because Railway takes uploads of about 100 MB: it goes up in parts, each a small container that copies its part.
 set -eu
 cd "$(dirname "$0")/.."
-HOST=homes-production-4ce59832.up.railway.app VERSION=$(git rev-parse --short=7 HEAD) REPO=$PWD OUT=$(mktemp -d)
+HOST=homes-production-4ce59832.up.railway.app VERSION=${VERSION:-$(git rev-parse --short=7 HEAD)} REPO=$PWD OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 link() { railway link --project 64115d3b-8081-4640-a9cc-b088f7446726 --environment production --service f171eb01-10d2-414c-a769-f947433dea6c > /dev/null; }
 sum() { find ask us -type f | LC_ALL=C sort | xargs "$@" | "$@" | cut -d' ' -f1; }
