@@ -102,7 +102,8 @@ streets AS (  -- the address as a key, if a street was asked for
   SELECT home_id, miles, list(home_meets(h, c) ORDER BY n) FILTER (n IS NOT NULL) AS checks FROM (FROM homes SEMI JOIN showing USING (home_id)) h
     LEFT JOIN criteria ON true GROUP BY home_id, miles
 ), found AS (
-  SELECT h.* EXCLUDE (unit_prices, has), monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
+  SELECT h.* EXCLUDE (unit_prices, has) REPLACE (once_each(features) AS features),
+    monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
          as_rental(h.status, h.price_kind, h.price_usd, h.price_note, h.bedrooms, h.property_type, r.fair) AS as_rental,
          round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, coalesce(checks, []) AS checks, turn
   FROM homes_with_nearest($body.table, $body.squares) h JOIN showing USING (home_id) JOIN checked USING (home_id)
@@ -134,7 +135,8 @@ WITH homes AS MATERIALIZED (
     ON s.square = map_square(h.latitude, h.longitude)
   WHERE list_contains($body.ids, home_id)
 ), checked AS (SELECT home_id, list(home_meets(h, c) ORDER BY n) AS checks FROM homes h CROSS JOIN criteria_read($body.criteria) GROUP BY home_id)
-SELECT homes.* EXCLUDE (miles, own_street, unit_prices, has, fair), round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of,
+SELECT homes.* EXCLUDE (miles, own_street, unit_prices, has, fair) REPLACE (once_each(features) AS features), round(miles, 2) AS miles_away,
+  strftime(fetched_at, '%Y-%m-%d') AS as_of,
   coalesce(checks, []) AS checks
 FROM homes LEFT JOIN checked USING (home_id);
 
