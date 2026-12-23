@@ -7,7 +7,8 @@ Something is looked at, what is wrong becomes an issue, an issue becomes a faili
 | CI | Types, lint, tests, golden sets, the view in a browser | Before a merge (`npm run verify`); on GitHub when a draft is marked ready, by hand, or for a tag | A red check |
 | Evals | Five live searches, and whether the live server is a correct MCP server | Mondays | A red run |
 | [Loop](../../.github/workflows/loop.yml), after those two | Did either fail on `main`? | At once | An issue "CI fails on main" |
-| Loop | Is the server up? What does its last day of logs say? ([limits](../evaluation/telemetry.md)) | Mondays | An issue with what was seen and what to do first |
+| Loop | Is the server up? | Mondays | An issue "The live server is down" |
+| [health.ts](../../plugin/evals/health.ts), by hand | What do the server's logs say? ([limits](../evaluation/telemetry.md)) `railway logs --deployment --since 24h > homes.jsonl` where Railway is signed in, then `npx tsx evals/health.ts homes.jsonl` in `plugin/` | After a deploy | What was seen and what to do first |
 | Loop | Has a source of the map brought out a new year? | Mondays | An issue with the new addresses |
 | [refresh_map.py](../../deploy/refresh_map.py) | Every source of the map again; kept only if every check and question passes | Mondays | A new map, or a failed step in the logs |
 | Prompts through a model (Evals, by hand) | Does ChatGPT choose and use the tools well? | After a tool's wording changes, before a release | A report; needs `OPENAI_API_KEY` |
@@ -24,4 +25,4 @@ An issue has the label `loop`. The same finding never opens a second one, and th
 
 ## What it needs before it runs
 
-GitHub runs schedules only from `main`. Reading the logs and deploying need the repository secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`; the prompts need `OPENAI_API_KEY`. `refresh_map.py` has to be deployed once, and the server has to take the newest map from the volume `homes-map` when it starts.
+GitHub runs schedules only from `main`. Evals and Loop are switched off in the repository's Actions settings until its free minutes are back. Deploying (`deploy/railway.sh`) and reading the logs need Railway's command line, signed in; the prompts need the secret `OPENAI_API_KEY`. `refresh_map.py` has to be deployed once, and the server has to take the newest map from the volume `homes-map` when it starts.
