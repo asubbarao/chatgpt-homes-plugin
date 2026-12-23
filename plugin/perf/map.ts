@@ -13,17 +13,22 @@ export function profileMap(root: string, step: string): Step[] {
   rmSync(folder, { recursive: true, force: true });
   for (const made of ["plans", "db/static/data/ask", "data/static/landed"]) mkdirSync(`${folder}/${made}`, { recursive: true });
   for (const name of ["db/addresses.sql", ...readdirSync(`${root}/db/static`).filter((f) => f.endsWith(".sql")).map((f) => `db/static/${f}`)]) cpSync(`${root}/${name}`, `${folder}/${name}`);
-  symlinkSync(resolve(root, "db/static/data/us"), `${folder}/db/static/data/us`);
-  const steps: Step[] = [];
+  const whole = step === "5_derive"; // the last step reads the map itself; the one before it makes a map, here of one small state
+  if (whole) symlinkSync(resolve(root, "db/static/data/us"), `${folder}/db/static/data/us`);
+  else cpSync(`${root}/plugin/perf/landed`, `${folder}/data/static/landed`, { recursive: true });
+  const taken = new Map<string, number>(), steps: Step[] = [];
   // DuckDB's shell runs dot commands and statements in order. Only what makes a table or a file is worth a profile.
   const lines = [".bail on", ".output /dev/null", "SET memory_limit = '12GB';", "INSTALL spatial;", ...[...sql.matchAll(/^\.read .*$/gm)].map(([read]) => read),
     // what an earlier step landed, taken back from the map it went into
-    "COPY (SELECT from_zip_code AS origin, to_zip_code AS destination, minutes FROM read_parquet(" + quoted(resolve(root, "db/static/data/ask/drive_times.parquet")) + ")) TO 'data/static/landed/drive_times.parquet';"];
+    ...whole ? ["COPY (SELECT from_zip_code AS origin, to_zip_code AS destination, minutes FROM read_parquet(" + quoted(resolve(root, "db/static/data/ask/drive_times.parquet")) + ")) TO 'data/static/landed/drive_times.parquet';"] : []];
   for (const { sql: statement } of statements(sql)) {
-    const made = /^(?:CREATE (?:OR REPLACE )?(?:TEMP )?TABLE (\w+)|INSERT INTO (\w+)|COPY\b[\s\S]*\bTO '[^']*?([^'/]+)')/i.exec(statement);
+    const made = /^(?:CREATE (?:OR REPLACE )?(?:TEMP )?TABLE (\w+)|(?:INSERT INTO|UPDATE) (\w+)|COPY\b[\s\S]*\bTO '(?:[^']*\/)?([^'/]+)')/i.exec(statement);
     if (!made) { lines.push(`${statement};`); continue; }
-    const name = `${step}.sql: ${made[1] ? `table ${made[1]}` : made[2] ? `into ${made[2]}` : made[3]}`, file = `plans/${steps.length}.json`;
-    steps.push({ step: `building the map`, path: name, file: `${folder}/${file}` });
+    // Many statements fill one table: the first thing they name tells them apart, and a number if that is the same too.
+    const said = made[1] ? `table ${made[1]}` : made[2] ? `into ${made[2]} ${/'(\w+)'/.exec(statement)?.[1] ?? ""}`.trim() : made[3]!, times = (taken.get(said) ?? 0) + 1;
+    taken.set(said, times);
+    const name = `${step}.sql: ${said}${times > 1 ? ` ${times}` : ""}`, file = `plans/${steps.length}.json`;
+    steps.push({ step: whole ? "the whole country" : "one small state", path: name, file: `${folder}/${file}` });
     lines.push("SET enable_profiling = 'json';", `SET profiling_output = ${quoted(file)};`, `${statement};`, "RESET enable_profiling;");
   }
   const ran = spawnSync(process.env.DUCKDB ?? "duckdb", ["-no-agent", "-batch", ":memory:"], { cwd: folder, input: `${lines.join("\n")}\n`, encoding: "utf8", maxBuffer: 1 << 28 });

@@ -14,7 +14,7 @@ npm run perf -- sql --write  # after a fix: lowers the limits that can come down
 | `data` | The made-up homes, landed and merged, with DuckDB's extension [dqtest](https://duckdb.org/community_extensions/extensions/dqtest) (`plugin/perf/data.sql`) | A home twice, a home without a key, a ZIP code the map does not have, a price out of range, or fewer homes than there were: a limit met on less data is not met |
 | `plans` | Every request behind every tool, with DuckDB's own profile of it (`EXPLAIN (ANALYZE, FORMAT json)`) | Rows moved or memory over the limit; every row compared with every row; a join that makes five times what it was given; a join that throws away four of five rows a scan has read; the same big table read twice |
 | `times` | Every tool, then every route. The better of two rounds, each on servers that have just started | Longer than the limit |
-| `map` | Each statement of `db/static/5_derive.sql`, which makes ChatGPT's tables, on the real map | The same as `plans`, and time |
+| `map` | Each statement of `db/static/4_build.sql`, which makes the map, on what was landed for Delaware (`plugin/perf/landed`), and of `5_derive.sql`, which makes ChatGPT's tables, on the real map | The same as `plans`, and time |
 
 The homes are made up by `plugin/perf/homes.sql`, always the same ones: 24,000 listings and 320,000 home records in five cities, on the real map of the country. Tools are called the way ChatGPT calls them (`plugin/perf/scenario.ts`), starting with the README's prompts. A route that nothing there reaches fails the run, and so does a README prompt that is not measured. The listing sites are not asked: how long they take is theirs, and is measured on the live server.
 

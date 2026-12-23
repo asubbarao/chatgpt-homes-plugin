@@ -1,7 +1,7 @@
 // npm run perf -- [sql] [data] [plans] [times] [map] [--write]
 // Fails when a query is slow or built in a way that will be. sql: the rules of duckstack, asked of every query in db/. plans: what
-// DuckDB's profiler says of every request behind every tool. data: that the homes all this is measured on are sound (perf/data.sql). times: how long tools and routes take. map: the step that makes ChatGPT's
-// tables. perf/budgets.json holds the limits: `all` is what anything new has to keep to, `known` what was worse when it was
+// DuckDB's profiler says of every request behind every tool. data: that the homes all this is measured on are sound (perf/data.sql). times: how long tools and routes take. map: the steps that make the
+// map and ChatGPT's tables. perf/budgets.json holds the limits: `all` is what anything new has to keep to, `known` what was worse when it was
 // measured, which may only get better. --write lowers what got better and never raises a limit. --accept
 // raises them to what was measured, which is a decision to live with it: say why in the pull request.
 import { appendFileSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -45,7 +45,7 @@ async function times(): Promise<Measure[]> {
 }
 
 function map(): Measure[] {
-  const steps = profileMap(ROOT, "5_derive").map(({ file, ...step }) => ({ ...step, statement: 0, held: 0, plan: JSON.parse(readFileSync(file, "utf8")) as { query: { total_time: number } } }));
+  const steps = ["4_build", "5_derive"].flatMap((step) => profileMap(ROOT, step).map(({ file, ...step }) => ({ ...step, statement: 0, held: 0, plan: JSON.parse(readFileSync(file, "utf8")) as { query: { total_time: number } } })));
   const measures = judgePlans(steps);
   return [...measures.map((m) => ({ ...m, budget: `map_${m.budget}` })), ...steps.map(({ path, step, plan }) => ({ budget: "map_ms", subject: path, amount: plan.query.total_time * 1000, step, seen: null }))];
 }
