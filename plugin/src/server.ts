@@ -257,10 +257,12 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
         left = home_ids.length - found.length;
         if (!found.length) return problem(`None of those homes is on file with an asking price. ${NOT_ON_FILE}`);
         const zips = [...new Set(found.map((h) => h.zip_code ?? ""))], locals = new Map(await Promise.all(zips.map(async (zip) => [zip, await homes.local(zip ? [zip] : [])] as const)));
-        answer = workOut(found.map((home) => ({ home, price: home.price_usd!, bedrooms: home.bedrooms, units: home.property_type === "multi-family", local: locals.get(home.zip_code ?? "")! })), ask);
+        answer = workOut(found.map((home) => ({ home, price: home.price_usd!, bedrooms: home.bedrooms, units: home.property_type === "multi-family", dues: ["condo", "townhouse"].includes(home.property_type ?? ""), local: locals.get(home.zip_code ?? "")! })), ask);
       } else {
         if (!zip_codes?.length && !(city && state)) return problem("Say where: zip_codes, or a city and its state. Tax and insurance depend on it.");
-        const local = await homes.local(zip_codes?.length ? zip_codes : null, city, state);
+        // A neighborhood's name does for a city's, as in search_homes; one name in several cities does not.
+        const named = city && state && !zip_codes?.length ? await homes.placeNamed(city, state) : undefined, hood = named?.kind === "neighborhood" && named.found.length === 1 ? named.found[0]!.zip_codes : null;
+        const local = await homes.local(zip_codes?.length ? zip_codes : hood, city, state);
         if (!local.zips) return problem("The map has no figures for that place. Check the spelling, or pass a ZIP code.");
         answer = price === undefined ? workOutHighest(local, ask) : workOut([{ price, bedrooms: ask.bedrooms ?? null, local }], ask);
       }

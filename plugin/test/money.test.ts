@@ -13,7 +13,7 @@ const one = (price: number, more: Partial<MoneyAsk>, bedrooms: number | null = 3
 test("a payment is the loan, tax, insurance and dues; what nobody knows is named and not counted", () => {
   // $320,000 at 6% over 30 years is $1,918.56 a month, by any loan table
   const plain = one(400_000, {});
-  expect(plain.monthly).toEqual({ loan_usd: 1919, property_tax_usd: 400, home_insurance_usd: 150, mortgage_insurance_usd: 0, hoa_usd: null, total_usd: 2469, within_budget: null });
+  expect(plain.monthly).toEqual({ loan_usd: 1919, property_tax_usd: 400, home_insurance_usd: 150, mortgage_insurance_usd: 0, hoa_usd: null, total_usd: 2469, within_budget: null, is_at_least: false });
   expect(plain.cash_needed).toEqual({ down_payment_usd: 80_000, buying_costs_usd: 12_000, total_usd: 92_000, enough: null });
   expect(plain.not_known).toEqual(["HOA or condo dues"]);
   const bare = one(400_000, { hoa_usd_month: 0 }, 3, false, { ...local, tax_rate: null, insurance: null });
@@ -43,14 +43,32 @@ test("the highest price is the last that fits both the month and the cash, and a
 
 test("a home to let: yield, cap rate and cash flow, on the rent given or the fair rent for its bedrooms, and none for several units", () => {
   const { let_out: fair } = one(200_000, { let_out: true, down_percent: 25, hoa_usd_month: 0 });
-  // rent 2000: 1,656 kept after empty months and a manager; tax 200, insurance 150, upkeep 166.67 leave 1,139.33 a month; the loan takes 899.33
-  expect(fair).toEqual({ rent_usd: 2000, rent_is: "fair_rent", gross_yield_percent: 12, rent_percent_of_price: 1, net_income_usd_year: 13_672, cap_rate_percent: 6.8, cash_flow_usd_month: 240, cash_on_cash_percent: 5.1, rent_to_break_even_usd: 1710 });
-  const even = one(200_000, { let_out: true, down_percent: 25, hoa_usd_month: 0, rent_in_usd_month: fair!.rent_to_break_even_usd }).let_out!;
-  expect([even.rent_is, Math.abs(even.cash_flow_usd_month)]).toEqual(["given", 0]);
+  // rent 2000: 1,656 kept after empty months and a manager; tax 200, insurance 150, upkeep 166.67 and power 150 leave 989.33 a month; the loan takes 899.33
+  expect(fair).toEqual({ rent_usd: 2000, rent_is: "fair_rent", utilities_taken_off_usd: 150, gross_yield_percent: 12, rent_percent_of_price: 1, net_income_usd_year: 11_872, cap_rate_percent: 5.9, cash_flow_usd_month: 90, cash_on_cash_percent: 1.9, rent_to_break_even_usd: 1891 });
+  const even = one(200_000, { let_out: true, down_percent: 25, hoa_usd_month: 0, rent_in_usd_month: 1710 }).let_out!; // a tenant who pays the power: 1,416 kept, 516.67 of costs, 899.33 for the loan
+  expect([even.rent_is, even.utilities_taken_off_usd, Math.abs(even.cash_flow_usd_month)]).toEqual(["given", null, 0]);
   const duplex = one(300_000, { let_out: true }, 4, true);
   expect([duplex.let_out, duplex.not_known.at(-1)]).toEqual([undefined, "what each unit would rent for"]);
   const hacked = one(300_000, { rent_in_usd_month: 1200 }, 4, true);
   expect(hacked.after_rent_in_usd).toBe(hacked.monthly.total_usd - 1200);
+});
+
+test("a cost that is not known is never taken for nothing", () => {
+  const dark = { ...local, tax_rate: null }, all = { let_out: true, down_percent: 25, rent_paid_usd_month: 2000, monthly_budget_usd: 5000 };
+  const unknown = one(300_000, all, 3, false, dark);
+  expect([unknown.let_out, unknown.buying_ahead_from_year, unknown.monthly.within_budget, unknown.monthly.is_at_least]).toEqual([undefined, undefined, null, true]);
+  expect(one(300_000, { ...all, monthly_budget_usd: 1000 }, 3, false, dark).monthly.within_budget).toBe(false); // over already
+  expect(() => workOutHighest(dark, ask({ monthly_budget_usd: 5000 }))).toThrow(/too high/);
+  expect(one(300_000, all, 3, false, { ...local, at_least: ["tax"] }).monthly.within_budget).toBeNull();
+  const condo = (more: Partial<MoneyAsk>) => workOut([{ price: 300_000, bedrooms: 2, dues: true, local }], ask({ monthly_budget_usd: 5000, ...more })).sums[0]!.monthly.within_budget;
+  expect([condo({}), condo({ hoa_usd_month: 300 })]).toEqual([null, true]);
+});
+
+test("a loan that nobody gives is refused, with the least it takes", () => {
+  expect(() => one(400_000, { loan: "fha", down_percent: 0 })).toThrow(/at least 3.5% down/);
+  expect(() => one(400_000, { let_out: true, down_percent: 10 })).toThrow(/at least 15% down/);
+  expect(() => one(400_000, { let_out: true, loan: "va" })).toThrow(/lives in/);
+  expect(one(400_000, { let_out: true, cash_usd: 20_000 }).cash_needed.enough).toBe(false);
 });
 
 test("rent or buy: a dearer rent and faster rising prices bring the year forward", () => {
@@ -79,5 +97,9 @@ test("ChatGPT asks by home or by place, and hears what was assumed", async () =>
   expect(reach.text).toContain(`max_price_usd ${reach.answer.highest_price_usd}`);
   expect((await call({ price_usd: 300_000 })).isError).toBe(true); // no place
   expect((await call({ city: "Nowhereville", state: "OH", price_usd: 300_000 })).isError).toBe(true);
+  const dear = await call({ zip_codes: ["10583"], monthly_budget_usd: 8000, cash_usd: 400_000, rate_percent: 7 }); // Scarsdale: a tax bill past what is counted
+  expect(dear.answer.highest_price_usd).toBeLessThan(1_450_000);
+  expect(dear.text).toMatch(/is under \$/);
+  expect((await call({ city: "Capitol Hill", state: "WA", monthly_budget_usd: 5000 })).isError).toBeFalsy(); // a neighborhood of Seattle
   await client.close();
 });

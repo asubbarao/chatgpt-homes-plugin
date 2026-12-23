@@ -225,7 +225,7 @@ const BY = { foot: "on foot", bike: "by bike", car: "by car" };
 const spot = ({ near }: Wants): Spot | undefined => near && spotFrom(near);
 function spotFrom(near: Near): Spot {
   if (near.latitude === undefined || near.longitude === undefined) throw new NoPlace(`Nobody has looked up where ${near.address} is.`);
-  const label = near.label ?? near.address ?? "that place", by = near.by ?? "car";
+  const label = near.label ?? near.address ?? `${near.latitude.toFixed(3)}, ${near.longitude.toFixed(3)}`, by = near.by ?? "car";
   const max_miles = near.max_miles ?? Math.round(near.max_minutes! / 60 * PACE[by] / DETOUR * 10) / 10;
   const ask = near.max_miles !== undefined ? `within ${max_miles} mi of ${label}` : `about ${near.max_minutes} min ${BY[by]} from ${label} (${max_miles} mi in a straight line)`;
   return { label, latitude: near.latitude, longitude: near.longitude, max_miles, ask, ...(near.max_minutes !== undefined && near.max_miles === undefined ? { trip: { label, by, most: near.max_minutes } } : {}) };
@@ -287,7 +287,7 @@ function detail(criterion: Criterion, row: Row, met: boolean): string | null {
     const { label, by, most } = criterion.trip, minutes = Math.max(1, Math.round(away * DETOUR / PACE[by] * 60));
     return `About ${met ? Math.min(minutes, most) : Math.max(minutes, most + 1)} min ${BY[by]} to ${label}`; // at the edge, rounding must not contradict the mark
   }
-  if (to !== undefined && away !== null) return `${away.toFixed(1)} mi to ${to}`;
+  if (to !== undefined && away !== null) return `${away.toFixed(Math.abs(away - criterion.most!) < 0.05 ? 2 : 1)} mi to ${to}`; // at the edge, rounding must not contradict the mark
   const nearest = criterion.nearby && row.nearby.find((n) => n.ask === criterion.nearby);
   return nearest ? `${nearest.name ?? words.place(nearest)}, ${nearest.miles} mi` : null;
 }
@@ -506,7 +506,8 @@ export class Homes {
   private readonly spots = new Map<string, Promise<{ latitude: number; longitude: number }>>();
   async settle(asked: Wants): Promise<Wants> {
     const [near, also_near] = await Promise.all([asked.near && this.settled(asked.near), asked.also_near && Promise.all(asked.also_near.map((n) => this.settled(n)))]);
-    return near === asked.near && !also_near?.length ? asked : { ...asked, near, also_near };
+    if (near === asked.near && !also_near?.length) return asked;
+    return near ? { ...asked, near, also_near } : { ...asked, near: also_near![0], also_near: also_near!.slice(1) }; // the first place is the one that is searched around
   }
   private async settled(near: Near): Promise<Near> {
     if (near.latitude !== undefined && near.longitude !== undefined) return near;

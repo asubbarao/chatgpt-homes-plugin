@@ -115,6 +115,7 @@ test("two places to be near are each held to their own limit, and either can be 
   expect(without(asked, "within 1 mi of the clinic")).toMatchObject({ near: work, also_near: [] });
   const byBike = await search({ near: work, also_near: [{ ...clinic, max_miles: undefined, max_minutes: 10, by: "bike" }] });
   expect(byBike.homes[0]!.criteria[1]!.detail).toBe("About 5 min by bike to the clinic");
+  expect((await homes.settle({ also_near: [clinic] }))).toEqual({ near: clinic, also_near: [] }); // one place alone is the one searched around
   // opened by id, the same words
   const [home] = await homes.byIds(["a:2"], { near: work, also_near: [clinic] });
   expect(home!.criteria[1]!.detail).toBe("0.7 mi to the clinic");

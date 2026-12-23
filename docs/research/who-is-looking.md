@@ -56,14 +56,15 @@ The code is `plugin/src/money.ts`. Everything assumed is listed in each answer.
 |---|---|---|
 | Payment | L·k / (1 − (1 + k)^−n), k the monthly rate, n the months | Standard |
 | Interest rate | From the person, or looked up by ChatGPT that day. Never kept here, as it goes stale | [7.15% on 2026-12-17](https://www.morningstar.com/news/globe-newswire/9898330/mortgage-rates-fall-to-715) |
-| Tax, insurance, power | Middle of the ZIP code; tax as a share of the price | Census Bureau, in our map |
+| Tax, insurance, power | Middle of the ZIP code; tax as a share of the price. The Census Bureau counts them only up to $10,001 and $4,000 a year and $250 a month: at that limit the answer says "at least". Where tax or insurance is not known at all, no highest price, yield or rent-or-buy year is given | Census Bureau, in our map |
+| A home to let | Conventional loans only; at least 15% down for one unit and 25% for two to four; 25% when nothing is said | [Fannie Mae, 2026-08-05](https://singlefamily.fanniemae.com/media/20786/display) |
 | FHA | 3.5% down; 1.75% added; 0.55% a year, 0.50% from 5% down; 0.20 points more over $726,200 | [Wells Fargo](https://www.wellsfargo.com/mortgage/learn/fha-mortgage-insurance-how-it-works/). HUD may have moved that last limit since: not confirmed |
 | VA, first use | 2.15% added, 1.5% from 5% down, 1.25% from 10% | [VA](https://www.va.gov/housing-assistance/home-loans/funding-fee-and-closing-costs/) |
 | USDA | 1% added, 0.35% a year | [USDA, fiscal 2027](https://content.govdelivery.com/accounts/USDARD/bulletins/42b1054) |
 | Mortgage insurance under 20% down | 1% of the loan a year; buying costs 3%, selling 6% | [Zillow's method](https://www.zillow.com/research/rent-vs-buy-methodology-33621/) |
 | Upkeep | 1% of the price a year. **Disputed**: Zillow uses 0.5%, [NerdWallet](https://nerdwallet.com/calculator/rent-vs-buy-calculator) 3% | Our choice between them |
 | Empty months, manager | 8% and 10% of the rent | [Census, 7.6%](https://www.census.gov/housing/hvs/current/index.html); [8 to 12%](https://ipropertymanagement.com/research/property-management-fees) |
-| Rent, when none is given | HUD's fair rent for the ZIP code and bedrooms, with utilities. None for several units | In our map |
+| Rent, when none is given | HUD's fair rent for the ZIP code and bedrooms (four, for larger homes). It has utilities in it, so the usual power bill is taken off. None for several units | In our map |
 | Cap rate | Rent kept, less costs before the loan, over the asking price | [Walker & Dunlop](https://walkerdunlop.com/insights/multifamily-financing-key-words-definitions) |
 | Rent or buy | First year an owner who sells is ahead of a renter who invested the difference; prices up 2, 3 and 4%, rent up 3%, savings 4.5% | Simplified from [this formula](https://www.independent.org/article/2026/02/02/homo-economicus-rent-vs-buy-calculator/); the growth rates are placeholders |
 
