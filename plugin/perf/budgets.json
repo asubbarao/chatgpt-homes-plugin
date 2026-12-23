@@ -62,7 +62,7 @@
       "db/static/4_build.sql: join of everything": 2,
       "db/static/4_build.sql: or": 1,
       "db/static/4_build.sql: regex": 73,
-      "db/static/4_build.sql: temporary table": 89,
+      "db/static/4_build.sql: temporary table": 90,
       "db/static/5_derive.sql: count(*)": 8,
       "db/static/5_derive.sql: like": 7,
       "db/static/5_derive.sql: or": 2,
