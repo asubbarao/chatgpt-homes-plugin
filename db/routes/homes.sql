@@ -86,8 +86,10 @@ streets AS (  -- the address as a key, if a street was asked for
   SELECT home_id, miles, list(home_meets(h, c) ORDER BY n) FILTER (n IS NOT NULL) AS checks FROM (FROM homes SEMI JOIN showing USING (home_id)) h
     LEFT JOIN criteria ON true GROUP BY home_id, miles
 ), found AS (
-  SELECT h.* EXCLUDE (unit_prices, has), round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, coalesce(checks, []) AS checks, turn
+  SELECT h.* EXCLUDE (unit_prices, has), monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
+         round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, coalesce(checks, []) AS checks, turn
   FROM homes_with_nearest($body.table, $body.squares) h JOIN showing USING (home_id) JOIN checked USING (home_id)
+    LEFT JOIN zip_rents r ON r.zip_code = h.zip_code
 ), near_misses AS (  -- the places that fail one requirement only: what giving it up would add
   SELECT first_failed AS n, count(DISTINCT place_id) AS places FROM candidates ANTI JOIN matching USING (place_id) WHERE failures = 1 GROUP BY n
 )
@@ -106,7 +108,8 @@ CREATE OR REPLACE ROUTE homes_by_id POST '/by_id' GROUP homes
     "most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}]}' AS
 WITH homes AS MATERIALIZED (
   SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
-         miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair
+         miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair,
+         monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs
   FROM query_table($body.table) h LEFT JOIN zip_rents r USING (zip_code)
   LEFT JOIN (FROM squares_nearest($body.table, $body.asks, 'merged.no_squares', p_ids := $body.ids) WHERE len($body.asks) > 0) s
     ON s.square = map_square(h.latitude, h.longitude)

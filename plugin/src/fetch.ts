@@ -51,6 +51,21 @@ export async function readPage(quack: Quack, source: string, reading: string, p:
   await ask([...later.length ? await laterPages(quack, source, p, later) : [], ...locate]);
 }
 
+// A home's own page, for a site whose lists leave out what the page says (bathrooms, size, where it is): saved as it came, then
+// read into `details`. Asked for only for the homes a search shows, never for a whole city.
+type Detail = { url: string };
+export const detailTasks = async (quack: Quack, urls: string[]): Promise<Task[]> => (urls.length ? await quack.rows<{ source: string; url: string }>("/fetch/details_due", { urls }) : [])
+  .map(({ source, url }, place) => ({ task: `detail|${url}`, source, area: null, label: "the shown homes' own pages", detail: { url } satisfies Detail, place }));
+async function detail(quack: Quack, source: string, { url }: Detail) {
+  const [answer] = await quack.rows<{ file: string; status: number; retry_after: string | null; challenge: boolean }>("/fetch/page", { source, url, city: "", state: "", kind: "detail" });
+  const { file, status, retry_after, challenge } = answer!;
+  if (status === 401 || status === 403 || status === 429 || challenge) throw new Refused(challenge ? "it asked for proof of a browser" : status, refusedUntil(retry_after));
+  if (status === 404 || status === 410) return; // the home has gone from the site since its list was read: the list's word stands
+  if (status !== 200) throw new Error(`the site answered ${status}`);
+  const [landed] = await quack.rows<{ plans: number; placed: number }>("/fetch/land_details", { source, url, file });
+  log("fetch.detail", { source, plans: landed!.plans, placed: landed!.placed });
+}
+
 // The home records of one ZIP code: one small file, kept as published, then transformed.
 export async function zip(quack: Quack, zip_code: string, from = RECORDS, folder = "data/records") {
   const file = `${folder}/zip=${zip_code}.parquet`;
@@ -112,10 +127,11 @@ async function sitemap(quack: Quack, source: string, at: Sitemap, ask: (tasks: T
 export const townSitemaps = async (quack: Quack): Promise<Task[]> =>
   (await quack.rows<Sitemap & { source: string }>("/fetch/town_sitemaps", {})).map(({ source, ...at }) => sitemapTask(source, at));
 
-export const fetchWith = (quack: Quack): Work => async ({ task, source, area, detail }, ask) => {
+export const fetchWith = (quack: Quack): Work => async ({ task, source, area, detail: detail_ }, ask) => {
   const [what, name] = task.split("|") as [string, string];
-  if (what === "sitemap") return sitemap(quack, source, detail as Sitemap, ask);
-  if (what === "page") return page(quack, source, area!, detail as Page, ask);
+  if (what === "sitemap") return sitemap(quack, source, detail_ as Sitemap, ask);
+  if (what === "page") return page(quack, source, area!, detail_ as Page, ask);
+  if (what === "detail") return detail(quack, source, detail_ as Detail);
   if (what === "zip") return zip(quack, name);
   if (what === "locate") return locate(quack, name);
   throw new Error(`nothing knows how to fetch ${task}`);
