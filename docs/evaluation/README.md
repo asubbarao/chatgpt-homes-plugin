@@ -14,7 +14,7 @@ There are two kinds of question. **Engineering**: do the data, the tools and the
 | Logs | One JSON line per event, read with DuckDB | One process on one server. `fetch_tasks` already records when each fetch was asked for, started and finished, and why it failed |
 | Not now | OpenTelemetry, a collector, hosted tracing | Nothing crosses a service yet. [When that changes](telemetry.md) |
 
-**When things run.** Every push: no network and no model (`ci.yml`). Every morning: a few searches on the live server (`evals.yml`). On demand: the golden prompts through a model, because each run costs money; start it from Actions > Evals > Run workflow after a change of wording, and with `held_out` before a release. By hand: only ChatGPT itself can show it.
+**When things run.** When a pull request opens and when it is merged: no network and no model (`ci.yml`). Every morning: a few searches on the live server (`evals.yml`). On demand: the golden prompts through a model, because each run costs money; start it from Actions > Evals > Run workflow after a change of wording, and with `held_out` before a release. By hand: only ChatGPT itself can show it.
 
 "To build" means no such check was in the repo on 2026-12-22. GitHub only offers `evals.yml` once it is on the main branch.
 

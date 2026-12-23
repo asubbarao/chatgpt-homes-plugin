@@ -1,14 +1,18 @@
-# Every push is checked, and a pull request shows the checks of its latest commit. main and v* tags are then deployed to Modal.
+# Checked when a pull request is opened or marked ready, when it is merged into main, and when somebody starts it (Actions > CI > Run
+# workflow, on any branch): not at every push, which used up a month of free minutes. main and v* tags are then deployed to Modal.
 name: CI
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     tags: ["v*"]
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency: # a newer push replaces an older run of the same branch, but never a deploy
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type == 'branch' && github.ref_name != 'main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
 
 jobs:
   check:
