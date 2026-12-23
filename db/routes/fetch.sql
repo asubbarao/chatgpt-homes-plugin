@@ -56,7 +56,7 @@ WHERE list_contains($body.readings, t.area) AND state IN ('done', 'failed') AND 
 -- How a question's tasks stand: first_round says that a site's first page is among them.
 CREATE OR REPLACE ROUTE fetch_state POST '/state' GROUP fetch BODY TYPE '{"readings":["VARCHAR"],"tasks":["VARCHAR"]}' AS
 SELECT label, source, CASE WHEN error = 'not read from this host' THEN 'closed' WHEN state IN ('due', 'running') THEN 'loading' ELSE state END AS state, count(*)::INTEGER AS n, max(landed) AS landed, bool_or(area IS NOT NULL AND place <= 1) AS first_round
-FROM fetch_tasks WHERE list_contains($body.readings, area) OR task IN (SELECT unnest($body.tasks)) GROUP BY ALL ORDER BY min(place), label;
+FROM fetch_tasks WHERE CASE WHEN list_contains($body.readings, area) THEN true ELSE list_contains($body.tasks, task) END GROUP BY ALL ORDER BY min(place), label;
 CREATE OR REPLACE ROUTE fetch_coverage POST '/coverage' GROUP fetch BODY TYPE '{"readings":["VARCHAR"]}' AS SELECT * EXCLUDE (source) FROM site_coverage($body.readings);
 CREATE OR REPLACE ROUTE fetch_records_read POST '/records_read' GROUP fetch BODY TYPE '{"zip_codes":["VARCHAR"]}' AS FROM record_coverage($body.zip_codes);
 
@@ -76,7 +76,7 @@ SELECT unnest(from_json(rows, '[{"file":"VARCHAR","status":"INTEGER","retry_afte
 -- The listings of a saved page in place of what was read from that address before. Both steps or neither.
 CREATE OR REPLACE ROUTE fetch_land POST '/land' GROUP fetch BODY TYPE '{"source":"VARCHAR","url":"VARCHAR","file":"VARCHAR"}' AS
 SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM listings WHERE page = ', quoted($body.url), '; INSERT INTO listings BY NAME SELECT *, ', quoted($body.url), ' AS page FROM page_homes(',
-  quoted($body.source), ', ', quoted($body.file), ') QUALIFY row_number() OVER (PARTITION BY home_id) = 1; COMMIT; SELECT count(*) AS homes FROM listings WHERE page = ', quoted($body.url)))), '[{"homes":"INTEGER"}]'), recursive := true);
+  quoted($body.source), ', ', quoted($body.file), ') QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY price_usd, source_url) = 1; COMMIT; SELECT count(*) AS homes FROM listings WHERE page = ', quoted($body.url)))), '[{"homes":"INTEGER"}]'), recursive := true);
 
 -- How many pages the site says there are, the most we read of it, and how many homes it says match. No page count means no later pages.
 CREATE OR REPLACE ROUTE fetch_page_says POST '/page_says' GROUP fetch BODY TYPE '{"source":"VARCHAR","file":"VARCHAR"}' AS

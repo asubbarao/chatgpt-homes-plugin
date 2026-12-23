@@ -39,14 +39,14 @@ SELECT must('nearly every ZIP code area has a count of homes', count(homes) > 0.
 
 -- Known neighbours, at distances checked against a map.
 SELECT must('Central Park is beside the Museum of Natural History', bool_or(kind = 'park' AND name = 'Central Park' AND miles < 0.1)) FROM nearest_places(40.7810, -73.9730, ['park'], 1);
-SELECT must('the museum has its subway stop', bool_or(name LIKE '81 St%' AND detail = 'subway')) FROM nearest_places(40.7810, -73.9730, ['train_station'], 1);
-SELECT must('Amtrak stations are here', count(*) FILTER (detail LIKE '%Amtrak%') > 300) FROM static_points WHERE kind = 'train_station';
-SELECT must('Union Station in Washington is a station', bool_or(name ILIKE '%union station%' AND miles < 0.2)) FROM nearest_places(38.8977, -77.0063, ['train_station'], 1);
+SELECT must('the museum has its subway stop', bool_or(starts_with(name, '81 St') AND detail = 'subway')) FROM nearest_places(40.7810, -73.9730, ['train_station'], 1);
+SELECT must('Amtrak stations are here', count(*) FILTER (contains(detail, 'Amtrak')) > 300) FROM static_points WHERE kind = 'train_station';
+SELECT must('Union Station in Washington is a station', bool_or(contains(lower(name), 'union station') AND miles < 0.2)) FROM nearest_places(38.8977, -77.0063, ['train_station'], 1);
 SELECT must('Yellowstone has no train station within 5 miles of Old Faithful', count(*) = 0) FROM nearest_places(44.4605, -110.8281, ['train_station'], 5);
 
 -- Schools: how big, which district, which grades.
 SELECT must('most public schools have a count of students', count(students) FILTER (public) > 0.9 * count(*) FILTER (public)) FROM static_schools;
-SELECT must('Brooklyn Tech has 5,000 to 6,500 students', count(*) = 1) FROM static_schools WHERE name ILIKE 'brooklyn technical%' AND students BETWEEN 5000 AND 6500;
+SELECT must('Brooklyn Tech has 5,000 to 6,500 students', count(*) = 1) FROM static_schools WHERE starts_with(lower(name), 'brooklyn technical') AND students BETWEEN 5000 AND 6500;
 SELECT must('New York City and Los Angeles are the biggest school districts', list(name ORDER BY students DESC)[1:2] = ['New York City Department Of Education', 'Los Angeles Unified School District']) FROM static_areas WHERE kind = 'school_district' AND students IS NOT NULL;
 
 -- What areas are like, against numbers known from elsewhere.
@@ -60,9 +60,9 @@ SELECT must('neighborhoods are found by name, in the right ZIP code', count(*) =
 FROM (VALUES ('Capitol Hill', 'WA', 'Seattle', '98102'), ('Hyde Park', 'IL', 'Chicago', '60615'), ('Astoria', 'NY', 'Queens', '11102'), ('SoHo', 'NY', 'New York', '10012'), ('Hyde Park', 'TX', 'Austin', '78751'), ('Wicker Park', 'IL', 'Chicago', '60622'), ('Capitol Hill', 'DC', 'Washington', '20003'), ('Midtown', 'GA', 'Atlanta', '30308')) t(n, s, c, z)
 WHERE EXISTS (FROM static_named_neighborhoods h WHERE h.state = s AND name_key = city_key(n) AND (city = c OR list_contains(parts, c)) AND list_contains(h.zip_codes, z));
 SELECT must('there are neighborhoods by name, once for each city, and all with a ZIP code', count(*) BETWEEN 50000 AND 65000 AND count(*) = count(DISTINCT (state, city, name_key)) AND bool_and(len(zip_codes) > 0) AND bool_and(shape IS NOT NULL)) FROM static_named_neighborhoods;
-SELECT must('every school is listed once', count(*) = count(DISTINCT (state, name, latitude, longitude, detail, students, coalesce(run_by, '')))) FROM static_us WHERE kind = 'school' AND source = 'nces' AND detail LIKE 'public%' AND students > 0;
+SELECT must('every school is listed once', count(*) = count(DISTINCT (state, name, latitude, longitude, detail, students, coalesce(run_by, '')))) FROM static_us WHERE kind = 'school' AND source = 'nces' AND starts_with(detail, 'public') AND students > 0;
 SELECT must('no school has two test results', bool_and(ranks <= 1)) FROM (SELECT count(DISTINCT test_rank) AS ranks FROM static_us WHERE kind = 'school' GROUP BY state, name, latitude, longitude, detail, students);
-SELECT must('no name has &amp; in it', count(*) = 0) FROM static_us WHERE name LIKE '%&amp;%';
+SELECT must('no name has &amp; in it', count(*) = 0) FROM static_us WHERE contains(name, '&amp;');
 SELECT must('areas are listed once', count(*) = count(DISTINCT geo_id)) FROM static_areas;
 SELECT must('nearly every neighborhood with people knows what it is like', bool_and(share > 0.97))
 FROM (SELECT unnest([count(walkability), count(flood_risk), count(winter_low), count(miles_to), count(school_district)]) / count(*) AS share FROM static_areas WHERE kind = 'neighborhood' AND people > 100);
@@ -80,14 +80,14 @@ SELECT must('two of three public schools have test results, and the best high sc
 SELECT must('nearly every neighborhood with people knows its schools, air, prices and disasters', bool_and(share > 0.9))
 FROM (SELECT unnest([count(school_rank), count(fine_particles), count(disasters), count(clear_sky_percent), count(power_price)]) / count(*) AS share FROM static_areas WHERE kind = 'neighborhood' AND people > 100);
 
-SELECT must('metro areas are known: New York is the biggest, Austin has five counties of Texas', (SELECT arg_max(name, people) FROM static_areas WHERE kind = 'metro') LIKE 'New York%' AND (SELECT count(*) FROM static_areas WHERE kind = 'county' AND metro LIKE 'Austin-%') = 5);
+SELECT must('metro areas are known: New York is the biggest, Austin has five counties of Texas', (SELECT arg_max(name, people) FROM static_areas WHERE kind = 'metro')[:8] = 'New York' AND (SELECT count(*) FROM static_areas WHERE kind = 'county' AND starts_with(metro, 'Austin-')) = 5);
 SELECT must('levels add up: the counties of a metro area have its people', max(abs(m.people - c.people) / m.people) < 0.001) FROM static_areas m JOIN (SELECT metro, sum(people) AS people FROM static_areas WHERE kind = 'county' GROUP BY metro) c ON c.metro = m.name WHERE m.kind = 'metro';
 
 -- The five sources added last.
 SELECT must('fair rents and mortgage limits are known for nearly every ZIP code', count(fair_rent_2_bedrooms) > 0.95 * count(*) AND count(loan_limit) > 0.95 * count(*) AND min(loan_limit) >= 500000 AND min(fair_rent_2_bedrooms) >= 300) FROM 'db/static/data/ask/areas.parquet' WHERE kind = 'zip' AND people > 0;
 SELECT must('Manhattan gets no rural loan and rural Montana does', bool_and(rural_loan_share = CASE name WHEN '10001' THEN 0 ELSE 1 END) AND count(*) = 2) FROM 'db/static/data/ask/areas.parquet' WHERE kind = 'zip' AND name IN ('10001', '59001');
-SELECT must('railway crossings are in the 50 states and some are quiet zones', count(*) > 80000 AND count(*) FILTER (detail LIKE '%quiet zone%') > 2000 AND min(latitude) > 17 AND max(longitude) < -64) FROM 'db/static/data/ask/places.parquet' WHERE kind = 'railway_crossing';
-SELECT must('four hospitals in ten with stars have them here', count(*) FILTER (detail LIKE '%rated%') > 2500) FROM 'db/static/data/ask/places.parquet' WHERE kind = 'hospital';
+SELECT must('railway crossings are in the 50 states and some are quiet zones', count(*) > 80000 AND count(*) FILTER (contains(detail, 'quiet zone')) > 2000 AND min(latitude) > 17 AND max(longitude) < -64) FROM 'db/static/data/ask/places.parquet' WHERE kind = 'railway_crossing';
+SELECT must('four hospitals in ten with stars have them here', count(*) FILTER (contains(detail, 'rated')) > 2500) FROM 'db/static/data/ask/places.parquet' WHERE kind = 'hospital';
 
 -- What can be searched.
 SELECT must('every fact on the list is known for many ZIP codes', (SELECT count(*) FROM static_facts WHERE zip_codes > 7000) = (SELECT count(*) FROM static_fact_names));

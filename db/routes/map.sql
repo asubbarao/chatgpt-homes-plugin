@@ -16,11 +16,13 @@ SELECT tag, meaning, rule, zip_codes FROM tags ORDER BY tag;
 -- the map is absent. miles is the circle with as much land as the area; parts are its neighborhoods.
 CREATE OR REPLACE ROUTE map_areas POST '/areas' GROUP map BODY TYPE '{"areas":["VARCHAR"]}' AS
 WITH asked AS MATERIALIZED (
-  SELECT DISTINCT ask, CASE WHEN regexp_full_match(ask, '\d{5}') THEN '860Z200US' || ask ELSE ask END AS id FROM (SELECT unnest($body.areas[:12]) AS ask)
-), chosen AS MATERIALIZED (
-  SELECT ask, areas.* FROM areas JOIN asked USING (id)
+  SELECT DISTINCT ask, CASE WHEN regexp_full_match(ask, '\d{5}') THEN '860Z200US' || ask ELSE ask END AS id, ask[:-5] AS name, ask[-2:] AS state FROM (SELECT unnest($body.areas[:12]) AS ask)
+), chosen AS MATERIALIZED (  -- of the areas' many columns only those the answer has
+  SELECT ask, id, kind, a.name, city, county, a.state, zip_code, latitude, longitude, people, people_per_sq_mile, rent, home_value, property_tax, commute_minutes,
+         restaurants_within_mile, coffee_shops_within_mile, parks_within_mile, tags FROM areas a JOIN asked USING (id)
   UNION ALL BY NAME
-  SELECT ask, areas.* FROM areas JOIN asked ON areas.name || ', ' || areas.state = ask WHERE kind = 'city'
+  SELECT ask, a.id, kind, name, city, county, state, zip_code, latitude, longitude, people, people_per_sq_mile, rent, home_value, property_tax, commute_minutes,
+         restaurants_within_mile, coffee_shops_within_mile, parks_within_mile, tags FROM areas a JOIN (FROM asked WHERE ask[-4:-3] = ', ') USING (name, state) WHERE kind = 'city'
   QUALIFY row_number() OVER (PARTITION BY ask ORDER BY people DESC) = 1
 ), around AS (
   SELECT zip_code, list({'kind': kind, 'name': nearest, 'miles': miles, 'within_1_mile': within_1_mile} ORDER BY miles, kind) AS near
@@ -58,7 +60,7 @@ WITH doors AS MATERIALIZED (
   SELECT door, kind, name, p.latitude, p.longitude, static_miles(p.latitude, p.longitude, la, lo) AS miles
   FROM doors JOIN places p ON p.latitude BETWEEN la - 1 / 69 AND la + 1 / 69
     AND p.longitude BETWEEN lo - 1 / (69 * cos(radians(la))) AND lo + 1 / (69 * cos(radians(la)))
-  WHERE list_contains($body.kinds, kind) AND (kind IN ('park', 'playground') OR name IS NOT NULL)
+  WHERE list_contains($body.kinds, kind) AND CASE WHEN kind NOT IN ('park', 'playground') THEN name IS NOT NULL ELSE true END
     AND NOT regexp_matches(coalesce(name, ''), '\.(com|net|org)$', 'i')
 )
 SELECT door, kind, name, round(near.miles, 2) AS miles, round(latitude, 5) AS latitude, round(longitude, 5) AS longitude

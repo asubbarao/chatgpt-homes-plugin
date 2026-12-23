@@ -44,11 +44,19 @@ test("a chosen piece counts as used only where the product calls it, and is noti
 
 test("unreached names the macros and extensions the server never gets to, through any number of steps", () => {
   const scope = madeUp({
-    "db/load.sql": ".read db/setup.sql\n.read db/a.sql",
+    "db/serve_homes.sql": ".read db/setup.sql\n.read db/a.sql\n.read db/routes/homes.sql",
+    "db/serve_map.sql": ".read db/static/ask.sql",
+    "db/static/ask.sql": "CREATE OR REPLACE VIEW for_chatgpt AS FROM 'a.parquet';",
+    "db/routes/homes.sql": "CREATE OR REPLACE ROUTE homes GET '/homes' AS FROM by_a_route();",
     "db/setup.sql": "INSTALL used FROM community; LOAD used;  -- fetch_it('curl ... |')\nINSTALL idle FROM community; LOAD idle;  -- parse_it",
-    "db/a.sql": "-- outer_one uses inner_one\nCREATE OR REPLACE MACRO inner_one(a) AS fetch_it(a);\nCREATE OR REPLACE MACRO outer_one(a) AS TABLE SELECT inner_one(a);  -- note; more\nCREATE OR REPLACE MACRO left_over(a) AS parse_it(a);",
+    "db/a.sql": "-- outer_one uses inner_one\nCREATE OR REPLACE MACRO inner_one(a) AS fetch_it(a);\nCREATE OR REPLACE MACRO outer_one(a) AS TABLE SELECT inner_one(a);  -- note; more\nCREATE OR REPLACE MACRO left_over(a) AS parse_it(a);\nCREATE OR REPLACE MACRO by_a_route() AS TABLE SELECT 1;",
   });
   expect(sql.unreached(scope, "rows('FROM outer_one(?)')").map((l) => [l.text, l.line])).toEqual([["left_over", 4], ["idle", 2]]);
+});
+
+test("a query that matches by pattern or reads a file whole is pointed at, a comment is not", async () => {
+  const scope = madeUp({ "db/a.sql": "-- LIKE 'x%' and read_text('f')\nSELECT 1 FROM read_text('f');\nSELECT 1 WHERE a LIKE 'x%';" });
+  expect([await sql.words_by_pattern(scope), await sql.whole_files(scope)].map((leads) => leads.map((l) => l.line))).toEqual([[3], [2]]);
 });
 
 test("offerLeads points at what the model is not told, and passes over tools only the view calls", () => {
