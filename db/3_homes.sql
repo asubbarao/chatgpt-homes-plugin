@@ -17,6 +17,8 @@ SELECT DISTINCT upper(a.state) AS state, a.zip_code, CASE WHEN a.zip_code IS NUL
 -- again after a day, so a listing older than two is no longer shown.
 -- The floor plans of a building's own page that a listing of it is about: those with as many bedrooms as the listing says (all of
 -- them if it says none), and of those the ones with a home free now, if any is.
+-- The single home on a building's own page that a listing is: the one with the id the site's list gave it ('apartmentlist:<id>').
+CREATE OR REPLACE MACRO unit_of(units, home_id) AS list_filter(units, lambda unit: unit.unit_id = split_part(home_id, ':', 2))[1];
 CREATE OR REPLACE MACRO plans_sized(plans, low, high) AS
   list_filter(plans, lambda plan: coalesce(plan.bedrooms >= low, true) AND coalesce(plan.bedrooms <= coalesce(high, low), true));
 CREATE OR REPLACE MACRO plans_of(plans, low, high) AS CASE WHEN len(list_filter(plans_sized(plans, low, high), lambda plan: plan.available > 0)) > 0
@@ -28,10 +30,14 @@ read_lately AS MATERIALIZED (  -- of the states asked for, placed by its address
   SELECT l.* EXCLUDE (facts, from_nearby) REPLACE (coalesce(l.zip_code, d.zip_code, g.zip_code) AS zip_code,
     coalesce(l.latitude, d.latitude, g.latitude) AS latitude, coalesce(l.longitude, d.longitude, g.longitude) AS longitude,
     coalesce(l.address, d.address) AS address, coalesce(l.year_built, d.year_built) AS year_built,
-    coalesce(l.bathrooms, list_min([plan.bathrooms FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS bathrooms,
-    coalesce(l.bathrooms_max, l.bathrooms, list_max([plan.bathrooms FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS bathrooms_max,
-    coalesce(l.sqft, list_min([plan.sqft FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS sqft,
-    coalesce(l.sqft_max, l.sqft, list_max([plan.sqft_max FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS sqft_max,
+    -- its own unit on that page, if the page names it; else the floor plans of its size
+    coalesce(l.bathrooms, unit_of(d.units, l.home_id).bathrooms,
+    list_min([plan.bathrooms FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS bathrooms,
+    coalesce(l.bathrooms_max, l.bathrooms, unit_of(d.units, l.home_id).bathrooms,
+      list_max([plan.bathrooms FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS bathrooms_max,
+    coalesce(l.sqft, unit_of(d.units, l.home_id).sqft, list_min([plan.sqft FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS sqft,
+    coalesce(l.sqft_max, l.sqft, unit_of(d.units, l.home_id).sqft,
+      list_max([plan.sqft_max FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS sqft_max,
     CASE WHEN d.features IS NULL THEN l.features ELSE list_distinct(list_concat(coalesce(l.features, []), d.features)) END AS features),
          g.latitude IS NULL AS lost, g.placed_by IS NOT DISTINCT FROM 'records' AS by_record
   FROM listings l SEMI JOIN asked USING (state) LEFT JOIN details d USING (source_url) LEFT JOIN geocodes g ON g.asked = CASE WHEN l.address IS NOT NULL

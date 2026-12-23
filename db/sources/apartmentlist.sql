@@ -82,3 +82,67 @@ CREATE OR REPLACE MACRO apartmentlist_asks(f) AS
 CREATE OR REPLACE MACRO apartmentlist_url(p_city, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'rent' THEN
   concat('https://www.apartmentlist.com/', state_slug(p_state), '/', city_slug(p_city), CASE WHEN p_page > 1 THEN concat('/page-', p_page) ELSE '' END,
     query_string(['beds=' || array_to_string(range(f.min_bedrooms, 4), ','), 'price_min=' || f.min_price, 'price_max=' || f.max_price])) END;
+
+-- A building's own page -> what the city page leaves out: where it is, when it was built, and the bathrooms and size of each floor plan and of
+-- each single unit that is free. robots.txt allows the page. Seen on six pages on 2026-12-23: all gave the street, ZIP code and place on the
+-- map, and bathrooms for every plan; two of six a year built. A unit has the unit_rental_id of the city page, and the rent there is its
+-- total_price, or its price where there is none. Free now or from a date the page gives: both count as available.
+-- The page's data holds the building twice; the second time its lists are only references ("$49:props:..."), so the line is chosen by a real list.
+CREATE OR REPLACE MACRO apartmentlist_has_details(p_url) AS regexp_matches(p_url, '^https://www\.apartmentlist\.com/[a-z]{2}/[a-z0-9-]+/[^/?#]+$')
+  AND NOT regexp_matches(p_url, '/page-\d+$');
+CREATE OR REPLACE MACRO apartmentlist_details(p_file) AS TABLE
+WITH pages AS (
+  SELECT fetched_at, TRY_CAST(nullif(regexp_extract(next_stream(body), '(?m)^[0-9a-f]+:(\[[^\n]*"available_units":\[[^\n]*)$', 1),
+    '') AS JSON)->'$[3].listing' AS b
+  FROM read_parquet(p_file)
+), landed AS (  -- step one: the facts of the building by name, never the manager, a phone number or the long description
+  SELECT fetched_at, without_contacts({
+           'rental_id': b->>'$.rental_id', 'name': b->>'$.display_name', 'rental_type': b->>'$.rental_type',
+           'place': {'street': b->>'$.street', 'zip_code': b->>'$.zip', 'latitude': b->>'$.lat', 'longitude': b->>'$.lon'},
+           'year_built': b->>'$.year_built', 'units_in_building': b->>'$.total_units_count',
+           'plans': list_transform(from_json(b->'$.available_units', '["JSON"]'), lambda plan: {
+             'name': plan->>'$.name', 'bed': plan->>'$.bed', 'bath': plan->>'$.bath', 'sqft': plan->>'$.sqft', 'sqft_max': plan->>'$.sqft_max',
+             'units': list_transform(from_json(plan->'$.units', '["JSON"]'), lambda u: {
+               'unit_rental_id': u->>'$.unit_rental_id', 'display_name': u->>'$.display_name', 'sqft': u->>'$.sqft', 'price': u->>'$.price',
+               'total_price': u->>'$.total_price', 'availability': u->>'$.availability', 'available_on': u->>'$.available_on'})}),
+           'amenities': list_sort(list_distinct(list_concat(coalesce(from_json(b->'$.unit_amenities[*].display_name', '["VARCHAR"]'), []),
+             coalesce(from_json(b->'$.community_amenities[*].display_name', '["VARCHAR"]'), [])))),
+           -- the site writes "$$50 per applicant" for "$50 per applicant", and some managers only "300.00"
+           'terms': list_transform(list_filter([
+             {'what': 'Lease Length', 'said': b->>'$.lease_terms_text'}, {'what': 'Security Deposit', 'said': b->>'$.deposit_fee_text'},
+             {'what': 'Application Fee', 'said': b->>'$.application_fee_text'}, {'what': 'Move-in Fee', 'said': b->>'$.move_in_fees_text'},
+             {'what': 'Utilities Included', 'said': b->>'$.utilities_included_text'}, {'what': 'Pet Rent', 'said': b->>'$.pet_policies.general.rent'},
+             {'what': 'Pet Fee', 'said': b->>'$.pet_policies.general.fee'}, {'what': 'Pet Deposit', 'said': b->>'$.pet_policies.general.deposit'},
+             {'what': 'Pet Limit', 'said': b->>'$.pet_policies.general.limit'},
+             {'what': 'Pet Restrictions', 'said': b->>'$.pet_policies.general.restrictions'}],
+             lambda t: coalesce(t.said, '') <> ''),
+             lambda t: concat(t.what, ': ', CASE WHEN t.what <> 'Pet Limit' AND regexp_matches(t.said, '^\d+(\.\d+)?$') THEN '$' ELSE '' END,
+               replace(t.said, '$$', '$')))}::JSON) AS facts
+  FROM pages
+), parsed AS (  -- step two: the columns read from it
+  SELECT fetched_at, facts, from_json(facts->'$.plans', '[{"name":"VARCHAR","bed":"DOUBLE","bath":"DOUBLE","sqft":"DOUBLE","sqft_max":"DOUBLE",
+    "units":[{"unit_rental_id":"VARCHAR","display_name":"VARCHAR","sqft":"DOUBLE","price":"DOUBLE","total_price":"DOUBLE","availability":"VARCHAR"}]}]') AS p
+  FROM landed
+), sized AS (  -- no home is under 100 square feet, and 0 dollars is no rent
+  SELECT fetched_at, facts, list_transform(p, lambda plan: {'bedrooms': plan.bed, 'bathrooms': nullif(plan.bath, 0),
+    'sqft': CASE WHEN plan.sqft >= 100 THEN plan.sqft WHEN plan.sqft_max >= 100 THEN plan.sqft_max END::INTEGER,
+    'sqft_max': CASE WHEN plan.sqft_max >= 100 THEN plan.sqft_max WHEN plan.sqft >= 100 THEN plan.sqft END::INTEGER,
+    'free': list_transform(list_filter(plan.units, lambda u: u.availability = 'available'), lambda u: {'unit_id': u.unit_rental_id,
+      'title': concat('Unit ', u.display_name), 'sqft': CASE WHEN u.sqft >= 100 THEN u.sqft END::INTEGER,
+      'rent_usd': round(coalesce(nullif(u.total_price, 0), nullif(u.price, 0)))::INTEGER})}) AS p
+  FROM parsed
+)
+SELECT 'apartmentlist' AS source, fetched_at AS read_at,
+       CASE WHEN regexp_matches(facts->>'$.place.street', '^\d') THEN plain_text(facts->>'$.place.street') END AS address,
+       nullif(regexp_extract(facts->>'$.place.zip_code', '^\d{5}'), '') AS zip_code, nullif(TRY_CAST(facts->>'$.place.latitude' AS DOUBLE), 0) AS latitude,
+       nullif(TRY_CAST(facts->>'$.place.longitude' AS DOUBLE), 0) AS longitude, TRY_CAST(facts->>'$.year_built' AS INTEGER) AS year_built,
+       list_transform(p, lambda plan: {'bedrooms': plan.bedrooms, 'bathrooms': plan.bathrooms, 'sqft': plan.sqft, 'sqft_max': plan.sqft_max,
+         'rent_usd': list_min([u.rent_usd FOR u IN plan.free]), 'rent_max_usd': list_max([u.rent_usd FOR u IN plan.free]),
+         'available': len(plan.free)::INTEGER}) AS plans,
+       -- a unit without a size of its own has its plan's, where the plan has only one
+       flatten(list_transform(p, lambda plan: list_transform(plan.free, lambda u: {'unit_id': u.unit_id, 'title': u.title, 'bedrooms': plan.bedrooms,
+         'bathrooms': plan.bathrooms, 'sqft': coalesce(u.sqft, CASE WHEN plan.sqft = plan.sqft_max THEN plan.sqft END), 'rent_usd': u.rent_usd}))) AS units,
+       nullif(list_concat(coalesce(from_json(facts->'$.amenities', '["VARCHAR"]'), []), coalesce(from_json(facts->'$.terms', '["VARCHAR"]'), [])),
+       []) AS features,
+       facts::VARIANT AS facts
+FROM sized;

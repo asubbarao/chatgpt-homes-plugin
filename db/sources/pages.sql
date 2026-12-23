@@ -43,6 +43,8 @@ CREATE OR REPLACE MACRO page_facts(p_source, p_file) AS TABLE
 
 -- A home's own page, for a site whose list leaves out what the page has. Which addresses have one, and what one saved page says:
 -- the columns of `details` in ../2_landed.sql. One line per site that has such pages, as above.
-CREATE OR REPLACE MACRO has_detail_page(p_source, p_url) AS CASE p_source WHEN 'rentable' THEN rentable_has_details(p_url) ELSE false END;
+CREATE OR REPLACE MACRO has_detail_page(p_source, p_url) AS CASE p_source WHEN 'rentable' THEN rentable_has_details(p_url)
+  WHEN 'apartmentlist' THEN apartmentlist_has_details(p_url) ELSE false END;
 CREATE OR REPLACE MACRO page_details(p_source, p_file) AS TABLE
-  SELECT * FROM rentable_details(p_file) WHERE p_source = 'rentable';
+  SELECT * FROM rentable_details(p_file) WHERE p_source = 'rentable'
+  UNION ALL BY NAME SELECT * FROM apartmentlist_details(p_file) WHERE p_source = 'apartmentlist';
