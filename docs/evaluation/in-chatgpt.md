@@ -56,6 +56,7 @@ This installs the server alone, without the `find-homes` skill of `plugins/homes
 | 2026-12-23, 04:45Z to 05:10Z | efee6d4, then 8667ffd, as their deploys reported | Free, web, Chrome, light | Only the purchase in Austin, the switch, an open home and comparing: all worked, with two faults found |
 | 2026-12-23, 05:57Z to 06:03Z | 1d43a2c, as its deploy reported | Free, web, Chrome, light | Only a purchase in Houston: 14 s to the whole answer, and "Look through more homes" went from 197 to 558 homes that fit in about 20 s. **Off market** for the whole city failed: no answer within a minute. The view now looks around the homes on the list instead |
 | 2026-12-23, 07:51Z to 07:54Z | 5d5f5a5, as its deploy reported | Free, web, Chrome, light | The same purchase in Houston, homes not for sale, the large map and one home's page: all worked, with three small faults of the map, since fixed |
+| 2026-12-23, 08:23Z to 08:26Z | 74f4528, as its deploy reported | Free, web, Chrome, light | Only a purchase in Austin and the three fixes: 21 s to the whole answer, homes not for sale as small houses, no home under the buttons. The photo at a pin still stayed when the pointer jumped straight into the chat |
 
 ### Eighth run, 5d5f5a5: homes not for sale, the map and one home
 
@@ -70,7 +71,7 @@ Asked: a 3-bedroom house with a garage to buy in Houston under $350,000.
 | One home's page | Pass | Price per sq ft against the list, year, land; $1,871 a month with loan, tax and insurance; the arrows lead to the next home |
 | The large map in the full window | Pass, with a fault | 46 homes, none under the message box or the credits. In the side panel one lay half under the zoom buttons |
 
-The faults are fixed, with tests for the photo and the numbers: homes not for sale now carry a small house, because they have no row on the list.
+The faults are fixed, with tests for the photo and the numbers: homes not for sale now carry a small house, because they have no row on the list. On 74f4528 the houses and the room beside the buttons were seen in ChatGPT. The photo goes as soon as the pointer moves inside the view, but still stayed after a jump into the chat: the pointer there is moved by a program, which may not tell the view that it left, and a hand on the mouse was not tried.
 
 ### A look at the calmer view, 8de5186
 
