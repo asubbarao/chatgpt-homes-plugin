@@ -55,7 +55,7 @@ SELECT homes.*, coalesce(named.has, []) AS has FROM homes LEFT JOIN named USING 
 -- homes are joined to them: a lambda over a list of them copies a home once for each, which took 14 seconds for a big city.
 CREATE OR REPLACE MACRO criteria_read(p_criteria) AS TABLE
 SELECT n::INTEGER AS n, c.must_have AS must_have, {'what': c.what, 'least': c.least, 'most': c.most, 'low': c.low, 'high': c.high, 'words': c.words,
-  'ask': c.ask,
+  'ask': c.ask, 'latitude': c.latitude, 'longitude': c.longitude,
          'street': CASE WHEN c.what = 'street' THEN street_key(c.text) END} AS c
 FROM (SELECT unnest(p_criteria) AS c, generate_subscripts(p_criteria, 1) AS n);
 
@@ -99,5 +99,6 @@ CREATE OR REPLACE MACRO home_meets(h, c) AS CASE c.what
   -- listings name what a home has, not what it lacks, so an unlisted feature is unknown, not missing
   WHEN 'any_feature' THEN CASE WHEN list_has_any(h.has, c.words) THEN true END
   WHEN 'near' THEN h.miles <= c.most
+  WHEN 'also_near' THEN miles_between(h.latitude, h.longitude, c.latitude, c.longitude) <= c.most
   WHEN 'nearby' THEN CASE WHEN h.map_known THEN coalesce(list_filter(h.nearby, lambda n: n.ask = c.ask)[1].miles <= c.most, false) END
 END;

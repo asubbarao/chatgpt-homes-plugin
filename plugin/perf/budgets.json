@@ -184,8 +184,9 @@
       "search_homes: four ZIP codes by a station": 2833,
       "search_homes: near an address": 4842,
       "search_homes: README, first time: Find a 2 bedroom rental in Austin under $2,500 that allows pets": 2639,
-      "search_homes: README, first time: Show homes in 78704 with 3+ bedrooms built after 2000, near a school": 2613,
+      "search_homes: README, first time: Find a 3 bedroom house in Austin under $450,000 near a public elementary school and a park": 2613,
       "search_homes: the same with 3 wishes and 2 places": 2642,
+      "search_homes: within reach of two places": 2502,
       "show_homes: twelve with their search": 1101
     }
   },
@@ -202,10 +203,9 @@
       "5_derive.sql: table alike: compares every pair": 1,
       "5_derive.sql: table alike: join explodes": 1,
       "5_derive.sql: table flat: reads a table again": 1,
-      "5_derive.sql: table homes_at: compares every pair": 1,
       "5_derive.sql: table nearby: join explodes": 1,
-      "5_derive.sql: table placed: filters too late": 1,
-      "5_derive.sql: table shops: join explodes": 1
+      "5_derive.sql: table shops: join explodes": 1,
+      "5_derive.sql: table shops: reads a table again": 1
     }
   },
   "map_rows": {
@@ -213,13 +213,10 @@
     "room": 1.1,
     "unit": "rows",
     "known": {
-      "5_derive.sql: ranks.parquet": 54454875,
-      "5_derive.sql: table alike": 2443049516,
-      "5_derive.sql: table around": 57695906,
-      "5_derive.sql: table facts": 100553851,
-      "5_derive.sql: table nearby": 569577272,
-      "5_derive.sql: table ranges": 274009971,
-      "5_derive.sql: table shops": 175845502
+      "5_derive.sql: ranks.parquet": 110373523,
+      "5_derive.sql: table alike": 180109256,
+      "5_derive.sql: table nearby": 699719020,
+      "5_derive.sql: table shops": 61501094
     }
   },
   "map_megabytes": {
@@ -227,12 +224,9 @@
     "room": 1.3,
     "unit": "MB",
     "known": {
-      "5_derive.sql: areas.parquet": 4306,
-      "5_derive.sql: nearby.parquet": 3373,
-      "5_derive.sql: places.parquet": 4294,
-      "5_derive.sql: ranks.parquet": 4786,
-      "5_derive.sql: table around": 3501,
-      "5_derive.sql: table nearby": 3833
+      "5_derive.sql: areas.parquet": 3122,
+      "5_derive.sql: places.parquet": 3165,
+      "5_derive.sql: ranks.parquet": 3659
     }
   },
   "map_ms": {
@@ -240,13 +234,9 @@
     "room": 2,
     "unit": "ms",
     "known": {
-      "5_derive.sql: places.parquet": 11682,
       "5_derive.sql: ranks.parquet": 14234,
-      "5_derive.sql: table alike": 209802,
-      "5_derive.sql: table facts": 19424,
-      "5_derive.sql: table nearby": 97548,
-      "5_derive.sql: table ranges": 10314,
-      "5_derive.sql: table shops": 35330
+      "5_derive.sql: table alike": 20000,
+      "5_derive.sql: table nearby": 30577
     }
   }
 }

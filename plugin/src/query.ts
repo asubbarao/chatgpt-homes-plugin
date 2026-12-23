@@ -29,8 +29,12 @@ export class Places {
   // Over a server that somebody else set up, as the speed tests do.
   static async over(quack: Quack): Promise<Places> { return new Places(quack, await quack.rows<Column>("/map/dictionary")); }
 
-  // One of the map's own routes.
-  rows<Row>(path: string, body?: unknown): Promise<Row[]> { return this.quack.rows<Row>(`/map${path}`, body); }
+  // One of the map's own routes. They only read, so one whose process ended meanwhile, as when the machine is out of memory, is
+  // asked once more of the new process. ChatGPT's own SQL is not: it may be what ended it.
+  async rows<Row>(path: string, body?: unknown): Promise<Row[]> {
+    const ask = () => this.quack.rows<Row>(`/map${path}`, body);
+    return ask().catch((error: unknown) => { if (error instanceof QuackEnded && path !== "/ask") return ask(); throw error; });
+  }
 
   // The names in the dictionary most like the ones a failed question used, so that the next try can be right.
   private nearest(failure: string): string {

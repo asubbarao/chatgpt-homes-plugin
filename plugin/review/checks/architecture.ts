@@ -1,6 +1,6 @@
 import { lead, type Check, type Scope } from "../lib.js";
 
-// What alok chose to build with, and the job each piece was chosen for (docs/internal/stack.md has the words and the state of each).
+// What alok chose to build with, and the job each piece was chosen for (docs/internal/stack.md has the state of each).
 // `call` is what a line that really uses it looks like: an INSTALL or LOAD is not a use, and neither is a comment.
 type Piece = { name: string; job: string; call: RegExp };
 export const STACK: Piece[] = [
@@ -17,14 +17,14 @@ const code = (text: string) => text.replace(/^\s*(--|\/\/|#).*$/gm, "").replace(
 export const chosen_stack: Check = ({ paths, read }: Scope) => {
   const product = paths.filter((path) => PRODUCT.test(path)).map((path) => code(read(path)));
   return STACK.filter(({ call }) => !product.some((text) => call.test(text))).map(({ name, job }) =>
-    lead("docs/internal/stack.md", 0, `${name}: ${job}`, "alok chose this and nothing in the product uses it. Put it to its job, or quote where alok agreed to go without it. A session's own reason is not enough."));
+    lead("docs/internal/stack.md", 0, `${name}: ${job}`, "alok chose this and nothing in the product uses it. Put it to its job, or say when alok agreed to go without it. A session's own reason is not enough."));
 };
 
 // The moment a piece goes: lines this branch took out that used it.
 export const stack_taken_out: Check = ({ files }) => STACK.flatMap(({ name, call }) => files.filter((f) => PRODUCT.test(f.path) && !call.test(code(f.text)))
   .flatMap((f) => f.removed.filter((row) => call.test(code(row))).slice(0, 1).map((row) => lead(f.path, 0, row, `This branch stops using ${name} here. Did alok say so, or does it carry on elsewhere?`))));
 
-// alok, 2026-12-22: "You should never call DuckDB directly." Asked of the whole project: application code reaches DuckDB only
+// The plugin never calls DuckDB directly. Asked of the whole project: application code reaches DuckDB only
 // through a route. What serves the routes is SQL in db/, started by plugin/src/quack.ts.
 const APP = /^(plugin\/(src|evals|web)\/|deploy\/).*\.(ts|js|py)$/, DIRECT = /@duckdb\/|\bimport duckdb\b|\bduckdb\.connect\(|\bDuckDBInstance\b|\bnew Database\(/;
 export const direct_duckdb: Check = ({ paths, read }) => paths.filter((path) => APP.test(path)).flatMap((path) => {

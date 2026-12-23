@@ -45,7 +45,8 @@ CREATE OR REPLACE ROUTE homes_areas_of POST '/areas_of' GROUP homes BODY TYPE '{
 -- each criterion whether the home meets it (true, false, or null for not known). One statement, so the counts and the homes agree.
 CREATE OR REPLACE ROUTE homes_rank POST '/rank' GROUP homes
   BODY TYPE '{"table":"VARCHAR","squares":"VARCHAR","status":"VARCHAR","near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR",
-    "must_have":"BOOLEAN","least":"DOUBLE","most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}],
+    "must_have":"BOOLEAN","least":"DOUBLE","most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER",
+    "latitude":"DOUBLE","longitude":"DOUBLE"}],
     "most":"INTEGER","shown":["VARCHAR"],"sort":"VARCHAR"}' AS
 WITH criteria AS MATERIALIZED (FROM criteria_read($body.criteria)),
 streets AS (  -- the address as a key, if a street was asked for
@@ -53,7 +54,7 @@ streets AS (  -- the address as a key, if a street was asked for
     FROM (SELECT DISTINCT address FROM query_table($body.table) WHERE (SELECT bool_or(c.what = 'street') FROM criteria))
 ), homes AS MATERIALIZED (  -- what a home is judged and ordered by; the rest of it is read only if it is shown
   SELECT home_id, place_id, status, listing_level, price_kind, price_usd, price_max_usd, price_note, unit_prices, bedrooms, bedrooms_max, bathrooms,
-    bathrooms_max, sqft, sqft_max, year_built, lot_sqft, property_type, has, sale,
+    bathrooms_max, sqft, sqft_max, year_built, lot_sqft, property_type, has, sale, latitude, longitude,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, own_street, nearby, map_known, r.fair,
          CASE price_kind WHEN 'rent_monthly' THEN fair_rent(r.fair, bedrooms) WHEN 'list' THEN r.home_value END AS typical,
          coalesce(coalesce(bedrooms_max, bedrooms) = bedrooms, false)::INTEGER + coalesce(coalesce(price_max_usd, price_usd) = price_usd, false)::INTEGER
@@ -107,7 +108,8 @@ SELECT (SELECT count(DISTINCT place_id) FROM candidates)::INTEGER AS homes_in_ar
 CREATE OR REPLACE ROUTE homes_by_id POST '/by_id' GROUP homes
   BODY TYPE '{"table":"VARCHAR","ids":["VARCHAR"],"asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER",
     "max_students":"INTEGER"}],"near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE",
-    "most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}]}' AS
+    "most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER",
+    "latitude":"DOUBLE","longitude":"DOUBLE"}]}' AS
 WITH homes AS MATERIALIZED (
   SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair,
@@ -122,15 +124,19 @@ SELECT homes.* EXCLUDE (miles, own_street, unit_prices, has, fair), round(miles,
   coalesce(checks, []) AS checks
 FROM homes LEFT JOIN checked USING (home_id);
 
--- What a listing says that is only shown once its home is opened, by the listing's address: its other photos (Apartment List names them
--- by id, at the same address as the first), how many photos its own page has, days on the market, and a tour.
+-- What a listing says that is only shown once its home is opened, by the listing's address: its photos (from its own page where that was read,
+-- else Apartment List names them by id, at the same address as the first), how many its own page has, days on the market, and a tour.
 CREATE OR REPLACE ROUTE homes_told POST '/told' GROUP homes BODY TYPE '{"urls":["VARCHAR"]}' AS
 WITH newest AS MATERIALIZED (
   SELECT source, source_url, photo_url, facts FROM listings SEMI JOIN (SELECT unnest($body.urls) AS source_url) USING (source_url)
   QUALIFY row_number() OVER (PARTITION BY source_url ORDER BY fetched_at DESC, home_id, page) = 1
-), said AS (SELECT * EXCLUDE (facts), facts::JSON AS facts FROM newest)
+), own AS MATERIALIZED (
+  SELECT source_url, from_json(facts::JSON->'$.photos', '["VARCHAR"]')[:24] AS album FROM details
+    SEMI JOIN (SELECT unnest($body.urls) AS source_url) USING (source_url)
+), said AS (SELECT newest.* EXCLUDE (facts), facts::JSON AS facts, nullif(album, []) AS album FROM newest LEFT JOIN own USING (source_url))
 SELECT source_url AS url,
-  CASE WHEN source = 'apartmentlist' AND photo_url IS NOT NULL
+  CASE WHEN album IS NOT NULL THEN list_filter(album, lambda link: starts_with(link, 'https://'))
+    WHEN source = 'apartmentlist' AND photo_url IS NOT NULL
     THEN list_transform(list_filter(facts->>'$.listing.all_photos[*].id', lambda id: regexp_full_match(id, '\w+'))[:24],
       lambda id: regexp_replace(photo_url, '[^/]+(\.\w+)$', concat(id, '\1'))) END AS photos,
   CASE WHEN source = 'rentable' AND photo_url IS NOT NULL THEN TRY_CAST(facts->>'$.texts[0]' AS INTEGER) END AS photos_there,

@@ -321,24 +321,27 @@ FROM listings WHERE address IS NOT NULL AND city IS NOT NULL AND latitude IS NUL
   AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL
     AND placed_by IS DISTINCT FROM 'records');
 
--- Where each ZIP code's middle is and how far it reaches from there, as a circle of its size would. A small table made when
+-- Where each ZIP code's middle is, how far it reaches from there, as a circle of its size would, and how many homes the Census Bureau counts. A small table
+-- made when
 -- the database is set up, since every page that lands asks it and the map itself is a large file.
-CREATE OR REPLACE TABLE zip_middles AS SELECT zip_code, latitude, longitude, sqrt(coalesce(land_sq_miles, 0) / pi()) AS reach FROM static_zips;
+CREATE OR REPLACE TABLE zip_middles AS SELECT zip_code, latitude, longitude, sqrt(coalesce(land_sq_miles, 0) / pi()) AS reach, homes.total AS homes
+FROM static_zips;
 
 -- The ones a home record already places: the record at that address in its ZIP code, or with no ZIP code, in its city when
 -- only one ZIP code of the city has such an address. Nobody needs to be asked about these.
--- The keys are worked out before the join: inside its condition, street_key makes DuckDB pair every address with every record.
+-- The keys are worked out before the join: inside its condition, street_key makes DuckDB pair every address with every record. An address
+-- with no ZIP code is tried in each ZIP code of its city, so that all of them meet the records on one whole key.
 CREATE OR REPLACE VIEW placed_by_records AS
 WITH lost AS MATERIALIZED (SELECT asked, state, city_key(city) AS city_key, zip_code, street_key(street) AS street_key FROM lost_addresses
   WHERE asked NOT IN (SELECT asked FROM geocodes WHERE placed_by = 'records'))
 SELECT p.*, 'records' AS placed_by FROM (SELECT asked, avg(latitude) AS latitude, avg(longitude) AS longitude, min(zip_code) AS zip_code, now() AS looked_up_at
   FROM (
-  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (SELECT asked, concat(street_key, '|', zip_code) AS address_key FROM lost) a
-    JOIN records r USING (address_key)
-  WHERE r.latitude IS NOT NULL
-  UNION ALL
-  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (FROM lost WHERE zip_code IS NULL) a
-    JOIN (SELECT *, split_part(address_key, '|', 1) AS street_key FROM records WHERE latitude IS NOT NULL) r USING (state, city_key, street_key))
+  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (
+    SELECT asked, concat(street_key, '|', zip_code) AS address_key, NULL AS city_key FROM lost WHERE zip_code IS NOT NULL
+    UNION ALL
+    SELECT asked, concat(street_key, '|', z.zip_code), city_key FROM (FROM lost WHERE zip_code IS NULL) JOIN record_zips z USING (state, city_key)
+  ) a JOIN records r USING (address_key)
+  WHERE r.latitude IS NOT NULL AND a.city_key IS NOT DISTINCT FROM CASE WHEN a.city_key IS NOT NULL THEN r.city_key END)
 -- A record's point is not always its home's: one for 3211 Tom Green St lay two miles off, on the river. A point that is not
 -- about where its ZIP code is places nothing, and the address is asked of the Census Bureau like any other.
 GROUP BY asked HAVING count(DISTINCT zip_code) = 1) p LEFT JOIN zip_middles z USING (zip_code)
@@ -350,11 +353,15 @@ WHERE z.zip_code IS NULL OR static_miles(p.latitude, p.longitude, z.latitude, z.
 -- listing or a record there landed, changed or was placed. plugin/src/homes.ts merges again only the ZIP codes whose text moved.
 CREATE OR REPLACE MACRO merge_stamps(p_areas) AS TABLE
 WITH l AS MATERIALIZED (SELECT home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code, bathrooms, sqft, lot_sqft, sale FROM listings_among(p_areas)),
+asked AS MATERIALIZED (FROM areas_asked(p_areas)),
 listed AS (SELECT coalesce(zip_code, '') AS part,
   concat_ws(' ', count(*), bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude, bathrooms, sqft, lot_sqft, sale))) AS stamp
   FROM l GROUP BY part),
 recorded AS (
-  SELECT zip_code AS part, concat_ws(' ', count(*), max(fetched_at)) AS stamp FROM (
-    SELECT zip_code, fetched_at FROM records SEMI JOIN l USING (zip_code) UNION ALL SELECT zip_code, fetched_at FROM records_among(p_areas)
-      ANTI JOIN l USING (zip_code)) GROUP BY part)
+  SELECT zip_code AS part, concat_ws(' ', sum(homes), max(fetched_at)) AS stamp FROM (
+    FROM record_zips SEMI JOIN l USING (zip_code)
+    UNION ALL
+    FROM record_zips SEMI JOIN asked USING (state, zip_code) ANTI JOIN l USING (zip_code)
+    UNION ALL
+    FROM record_zips SEMI JOIN asked USING (state, city_key) ANTI JOIN asked USING (state, zip_code) ANTI JOIN l USING (zip_code)) GROUP BY part)
 SELECT part, concat_ws(' / ', coalesce(listed.stamp, '-'), coalesce(recorded.stamp, '-')) AS stamp FROM listed FULL JOIN recorded USING (part);

@@ -117,8 +117,7 @@ export function unpriced(homes: Home[]): string {
 export const checkedFor = (homes: Home[], leaveOut: string[] = []) => list((homes[0]?.criteria ?? []).filter((c) => !leaveOut.includes(c.ask)).map((c) => tidy(c.ask)));
 const ORDER = { missed: 0, not_known: 1, met: 2 } as const;
 // How many homes fit. One whose listing leaves out something that was required may fit, and is not counted as fitting.
-export const fitting = (known: number, all: number) => known === all ? count(all, "home fits", "homes fit")
-  : known === 0 ? `${count(all, "home")} may fit` : `${count(known, "home fits", "homes fit")}, ${number(all - known)} more may`;
+export const fitting = (known: number, all: number, done = true) => `${known === 0 && all > 0 ? `${count(all, "home")} may fit` : count(known, "home fits", "homes fit")}${done ? "" : " so far"}${known > 0 && known < all ? `, ${number(all - known)} more may` : ""}`;
 
 // What a row says: how many asks fit, then what is missed, then what is not known, then how far things are. A plain yes is only counted.
 export function fit(h: Home, leaveOut: string[] = []) {

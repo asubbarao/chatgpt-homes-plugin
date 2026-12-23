@@ -279,6 +279,80 @@ test("homes like one keep the budget and the wishes, and the homes saved before"
   await expect.poll(() => chat.onScreen()).not.toContain("homes like Medina House");
 });
 
+test("homes like one are found from the card too, without leaving the chat", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await chat.button("More like this Larkspur Flats").click();
+  await expect(chat.heading(/^\d+ homes? like Larkspur Flats$/)).toBeVisible();
+  await chat.button("All homes").click();
+  await expect(chat.heading(LANDED)).toBeVisible();
+});
+
+test("a new search is made in the view, and the one before is a tap away, as it was", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await chat.button("Save Larkspur Flats").click();
+  await chat.button("New search").click();
+  await expect(chat.view.getByLabel("City and state, or ZIP code")).toHaveValue("Austin, TX");
+  await chat.view.getByLabel("Up to, in dollars").fill("2.2k");
+  await chat.view.getByLabel("Bedrooms").selectOption("2 or more");
+  await chat.button("Search").click();
+  await chat.landed();
+  await expect(chat.rows().locator(".num").first()).toHaveText("Home 1");
+  await expect(chat.button("Save 1912 Holly St")).toBeVisible();
+  await expect(chat.button(/Larkspur Flats/)).toHaveCount(0); // $2,250
+  await expect.poll(() => chat.onScreen()).toMatch(/takes the place of yours.*"max_price_usd":2200/);
+  await chat.button("Back to the search before: Rent in Austin, TX").click();
+  await expect(chat.button("Save Larkspur Flats")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => chat.onScreen()).not.toContain("takes the place of yours");
+});
+
+test("a new chat offers the searches made before, and they can be cleared", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await chat.open("scene=none");
+  await chat.button("New search").click();
+  await chat.button(/^Rent in Austin, TX 2\+ bedrooms, up to \$2,400.*just now$/).click();
+  await chat.landed();
+  await expect(chat.rows()).toHaveCount(3);
+  await chat.button("New search").click();
+  await chat.button("Search").click(); // the same place, anything in it
+  await chat.landed();
+  await chat.button("New search").click();
+  await chat.button("Clear these").click();
+  await expect(chat.heading("Go back to a search")).toHaveCount(0);
+  await chat.button("This list").click();
+  await expect(chat.button("New search")).toBeFocused();
+});
+
+test("a place nobody can find is said in the form, with what was typed still there", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  await chat.button("New search").click();
+  await chat.view.getByLabel("City and state, or ZIP code").fill("somewhere 12");
+  await chat.button("Search").click();
+  await expect(chat.view.getByRole("alert")).toContainText("such as Boise, ID, or a ZIP code");
+  await chat.view.getByLabel("City and state, or ZIP code").fill("00000");
+  await chat.button("Search").click();
+  await expect(chat.view.getByRole("alert")).toContainText("The map has no such place");
+  await expect(chat.view.getByLabel("City and state, or ZIP code")).toHaveValue("00000");
+  await chat.button("This list").click();
+  await expect(chat.rows().first()).toBeVisible();
+});
+
+test("words of one's own in a new search go to ChatGPT with the rest of it", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await chat.button("New search").click();
+  await chat.button("Buy").click();
+  await chat.view.getByLabel("City and state, or ZIP code").fill("boise idaho");
+  await chat.view.getByLabel("Up to, in dollars").fill("450,000");
+  await chat.view.getByRole("checkbox").check();
+  await chat.view.getByLabel("Anything else, in your own words").fill("a big yard");
+  await chat.button("Search").click();
+  await expect.poll(async () => (await chat.seen()).messages.at(-1)?.content[0]?.text).toMatch(/^Find homes to buy in boise, ID, up to \$450,000, pets allowed.*Also: a big yard$/);
+});
+
 test("ChatGPT is told when a home is closed, and the keyboard goes on from that home", async ({ chat }) => {
   await chat.open("scene=list");
   await chat.landed();
@@ -399,11 +473,12 @@ test("everything can be reached with the keyboard", async ({ chat }) => {
   await expect(chat.button("Save Larkspur Flats")).toBeVisible();
 });
 
-for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1", "areas", "compare", "none"])
+for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1", "list&new", "areas", "compare", "none"])
   test(`no accessibility fault and nothing cut off: ${scene}, ${theme}`, async ({ chat }) => {
     await chat.open(`scene=${scene}&theme=${theme}`);
     if (scene.startsWith("list")) await chat.landed();
     else await expect(chat.view.getByRole("heading").first()).toBeVisible();
+    if (scene.endsWith("new")) await chat.button("New search").click();
     // The view is see-through and lies on the chat's own colour, which axe takes for white. A pin sits where its home is, and
     // every home and area on the map is in the list too, so pins may touch.
     await chat.view.locator("body").evaluate((body) => { body.style.background = "var(--bg)"; });

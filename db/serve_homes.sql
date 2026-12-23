@@ -12,6 +12,7 @@ SET memory_limit = getvariable('memory');
 SET temp_directory = 'data/landed.duckdb.tmp';
 SET max_temp_directory_size = '2GB';
 SET VARIABLE closed = list_filter(list_transform(string_split(coalesce(getenv('HOMES_CLOSED_SOURCES'), ''), ','), lambda s: trim(s)), lambda s: s <> '');
+SET VARIABLE records_at_once = nullif(getenv('HOMES_RECORDS_AT_ONCE'), '')::INTEGER;
 .read db/load.sql
 .read db/carry_on.sql
 LOAD quackapi;

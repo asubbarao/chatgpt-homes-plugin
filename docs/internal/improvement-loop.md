@@ -11,7 +11,7 @@ Something is looked at, what is wrong becomes an issue, an issue becomes a faili
 | Evals | Five live searches, and whether the live server is a correct MCP server | Mondays | A red run |
 | [Loop](../../.github/workflows/loop.yml), after those two | Did either fail on `main`? | At once | An issue "CI fails on main" |
 | Loop | Is the server up? | Mondays | An issue "The live server is down" |
-| [health.ts](../../plugin/evals/health.ts), by hand | What do the server's logs say? ([limits](../evaluation/telemetry.md)) `railway logs --deployment --since 24h > homes.jsonl` where Railway is signed in, then `npx tsx evals/health.ts homes.jsonl` in `plugin/` | After a deploy | What was seen and what to do first |
+| [health.ts](../../plugin/evals/health.ts), by hand | What do the server's logs say? ([limits](../evaluation/telemetry.md)) `railway logs --deployment --since 24h --lines 5000 --json > /tmp/homes.jsonl` where Railway is signed in, then `npx tsx evals/health.ts /tmp/homes.jsonl` in `plugin/` | After a deploy | What was seen and what to do first |
 | Loop | Has a source of the map brought out a new year? | Mondays | An issue with the new addresses |
 | [refresh_map.py](../../deploy/refresh_map.py) | Every source of the map again; kept only if every check and question passes | Nowhere yet: it was made for Modal, which is closed | A new map, or a failed step in the logs |
 | Prompts through a model (Evals, by hand) | Does ChatGPT choose and use the tools well? | After a tool's wording changes, before a release | A report; needs `OPENAI_API_KEY` |
