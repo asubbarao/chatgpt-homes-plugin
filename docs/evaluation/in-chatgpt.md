@@ -56,6 +56,14 @@ This installs the server alone, without the `find-homes` skill of `plugins/homes
 | 2026-12-23, 04:45Z to 05:10Z | efee6d4, then 8667ffd, as their deploys reported | Free, web, Chrome, light | Only the purchase in Austin, the switch, an open home and comparing: all worked, with two faults found |
 | 2026-12-23, 05:57Z to 06:03Z | 1d43a2c, as its deploy reported | Free, web, Chrome, light | Only a purchase in Houston: 14 s to the whole answer, and "Look through more homes" went from 197 to 558 homes that fit in about 20 s. **Off market** for the whole city failed: no answer within a minute. The view now looks around the homes on the list instead |
 
+### A look at the calmer view, 8de5186
+
+2026-12-23, 07:30Z, one search: a 3-bedroom house to buy in Austin under $450,000 near a public elementary school and a park. Homes and map were there when it was looked at after 30 seconds. Not a run of the script.
+
+- **Worked:** the card with real streets; in the side panel sorting, filters and "New search" on one line; the line of sites opens to the three of them; "Show on map" opens, and a press on the map closes it; no number covers another; two homes saved and compared, in the panel and in the full window.
+- **Faults:** the look at a home stayed on the map after the pointer had left, and two homes lay half under the map's credits. Both are fixed, the first with a test, and neither fix was seen in ChatGPT yet.
+- **Not looked at**, because the computer went offline: the large map in the full window, a tap on "Not for sale", homes not for sale beside the list, one home's page.
+
 ### Sixth run, 8667ffd: what the fifth had found, and the switch
 
 | What | Result | What was seen |
