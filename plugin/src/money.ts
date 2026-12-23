@@ -3,6 +3,7 @@
 // Where each rule and assumption comes from is in docs/research/who-is-looking.md.
 import { z } from "zod";
 import { sameArea, type Home } from "./homes.js";
+import { BUYING, lenderInsurance, monthlyOf, TYPICAL_RATE } from "./loan.js";
 import { count, list, name, usd } from "./words.js";
 
 // What is typical where the home stands (zip_rents): tax as a share of the price a year, insurance dollars a year, power dollars a
@@ -10,7 +11,7 @@ import { count, list, name, usd } from "./words.js";
 // and are at it, so that the truth is that or more.
 export type Local = { zips: number; tax_rate: number | null; insurance: number | null; power: number | null; fair: (number | null)[] | null; at_least?: ("tax" | "insurance" | "power")[] };
 
-const VACANCY = 0.08, MANAGEMENT = 0.1, UPKEEP = 0.01, BUYING = 0.03, SELLING = 0.06, RENT_GROWTH = 0.03, RETURN = 0.045, GROWTHS = [0.02, 0.03, 0.04], YEARS = 30;
+const VACANCY = 0.08, MANAGEMENT = 0.1, UPKEEP = 0.01, SELLING = 0.06, RENT_GROWTH = 0.03, RETURN = 0.045, GROWTHS = [0.02, 0.03, 0.04], YEARS = 30;
 
 const LOANS = ["conventional", "fha", "va", "usda"] as const;
 type LoanKind = (typeof LOANS)[number];
@@ -18,15 +19,12 @@ type LoanKind = (typeof LOANS)[number];
 const LET_LEAST = { one: 0.15, several: 0.25 };
 // The least that must be paid down, the usual, what is added to the loan at the start and the insurance a year, by share paid down.
 const RULES: Record<LoanKind, { least: number; usual: number; fee: (down: number) => number; insurance: (down: number, loan: number) => number }> = {
-  conventional: { least: 0.03, usual: 0.2, fee: () => 0, insurance: (down) => (down < 0.2 ? 0.01 : 0) },
+  conventional: { least: 0.03, usual: 0.2, fee: () => 0, insurance: lenderInsurance },
   fha: { least: 0.035, usual: 0.035, fee: () => 0.0175, insurance: (down, loan) => (down < 0.05 ? 0.0055 : 0.005) + (loan > 726_200 ? 0.002 : 0) },
   va: { least: 0, usual: 0, fee: (down) => (down < 0.05 ? 0.0215 : down < 0.1 ? 0.015 : 0.0125), insurance: () => 0 },
   usda: { least: 0, usual: 0, fee: () => 0.01, insurance: () => 0.0035 },
 };
 
-// The rate a sum is worked out at when none is given, so that the tool answers and says what it took instead of failing.
-// Freddie Mac's weekly survey of 30-year fixed loans: 7.15% in the middle of December 2026. Out of date by the week; the answer says so.
-export const TYPICAL_RATE = { percent: 7.15, as_of: "December 2026" };
 export const moneyShape = {
   home_ids: z.array(z.string()).min(1).max(12).optional().describe("Homes for sale from search_homes, each at its own price."),
   search: z.object(sameArea).optional().describe("The search the homes came from, as you passed it."),
@@ -64,7 +62,6 @@ export type Sum = z.infer<typeof sumShape>;
 export class NoSum extends Error {}
 
 const dollars = Math.round, percent = (share: number) => Math.round(share * 1000) / 10;
-const monthlyOf = (loan: number, rate: number, years: number) => { const k = rate / 12, n = years * 12; return k === 0 ? loan / n : loan * k / (1 - (1 + k) ** -n); };
 
 // What a home at this price takes to buy and to keep, for these terms.
 function terms(price: number, ask: MoneyAsk, local: Local, units = false) {
@@ -111,7 +108,10 @@ function aheadFrom(price: number, ask: MoneyAsk, local: Local, growth: number): 
 
 // units: several homes in one building. dues: a kind of home that nearly always has them.
 type Subject = { home?: Home; price: number; bedrooms: number | null; units?: boolean; dues?: boolean; local: Local };
-function sum({ home, price, bedrooms, units, dues, local }: Subject, ask: MoneyAsk): Sum {
+function sum({ home, price, bedrooms, units, dues, local: typical }: Subject, given: MoneyAsk): Sum {
+  // The tax and the dues that a home's own page gives take the place of what is typical there, as they do in the view.
+  const own = home?.sale, taxed = own?.tax_usd_year, ask = { ...given, hoa_usd_month: given.hoa_usd_month ?? own?.hoa_usd_month ?? undefined };
+  const local = taxed ? { ...typical, tax_rate: taxed / price, at_least: typical.at_least?.filter((figure) => figure !== "tax") } : typical;
   const t = terms(price, ask, local, units), { parts } = t, upkeep = price * UPKEEP / 12, fair = local.fair && bedrooms !== null && !units ? local.fair[Math.min(4, Math.floor(bedrooms))] ?? null : null;
   const rent = ask.let_out ? ask.rent_in_usd_month ?? fair : null;
   // Without tax or insurance the rest of the sum would flatter the home, most of all where taxes are high: then no yield, cash flow or year is given.
@@ -146,7 +146,7 @@ function assumed(ask: MoneyAsk, sums: Sum[]): string[] {
   const taxed = sums.some((s) => s.monthly.property_tax_usd !== null || s.monthly.home_insurance_usd !== null), letting = sums.find((s) => s.let_out)?.let_out, years = sums.some((s) => s.buying_ahead_from_year), insured = sums.some((s) => s.monthly.mortgage_insurance_usd > 0);
   return [
     `A ${ask.years}-year fixed loan at ${ask.rate_percent ?? TYPICAL_RATE.percent}%${ask.rate_percent === undefined ? `: no rate was given, so this is Freddie Mac's 30-year average of ${TYPICAL_RATE.as_of}, not this week's and not a lender's offer` : ""}${ask.let_out ? "; loans for homes to let usually cost more" : ""}.`,
-    taxed && "Property tax and insurance are what owners who live there typically pay in the ZIP code, not a quote for this home. A new owner's tax bill can be higher than the seller's, and higher again for a home that is let out.",
+    taxed && "Property tax and insurance are what owners who live there typically pay in the ZIP code, not a quote for this home; a tax or HOA fee that the home's own page gives is used instead. A new owner's tax bill can be higher than the seller's, and higher again for a home that is let out.",
     `Costs of buying are taken as ${BUYING * 100}% of the price; they differ by state and lender.`,
     ask.loan === "conventional" ? insured && "Mortgage insurance is taken as 1% of the loan a year with under 20% down; with good credit it is often less."
       : ask.loan === "fha" ? "FHA: 1.75% of the loan added at the start. The county's loan limit and the home's condition were not checked."

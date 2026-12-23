@@ -7,7 +7,7 @@ import type { Streets } from "./streets.js";
 import { button, dot, el, hidden, icon, iconOf, label } from "./dom.js";
 
 const library = () => (globalThis as { streets?: Streets }).streets;
-export type Pin = { id: string; number: string; price: string; name: string; latitude: number; longitude: number };
+export type Pin = { id: string; number: string; price: string; name: string; latitude: number; longitude: number; saved?: boolean; hollow?: boolean };
 // An area as the circles of its pieces, run together. Not its outline, which the map does not have. Without a label it is only ground.
 export type Ground = Spot & { id: string; label: string | null; name: string; parts: Part[] };
 type Spot = { latitude: number; longitude: number };
@@ -40,6 +40,7 @@ export class HomesMap {
   private chosen: string | null = null;
   private drawn = new Map<string, { node: HTMLElement; at: Spot }>();
   private touched = false;
+  private glance: { id: string; node: HTMLElement } | null = null; // what is said of the home under the pointer
   private waits = false; // for its size
   private theme: "light" | "dark" = "light";
 
@@ -179,12 +180,15 @@ export class HomesMap {
     for (const [i, p] of this.pins.entries()) {
       const node = keep(`pin ${p.id}`, p, () => {
         const made = button("pin", () => this.on.pick(p.id), el("span", "num", p.number, el("b", "")), hidden(` Home ${p.number}, ${p.name}`));
-        made.addEventListener("pointerenter", () => this.on.over(p.id));
+        // A finger opens the home at once, so only a mouse or the keyboard asks for a look at it.
+        made.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") this.on.over(p.id); });
         made.addEventListener("pointerleave", () => this.on.over(null));
+        made.addEventListener("focus", () => { if (made.matches(":focus-visible")) this.on.over(p.id); });
+        made.addEventListener("blur", () => this.on.over(null));
         return made;
       });
       node.querySelector("b")!.textContent = p.price;
-      node.classList.toggle("on", p.id === this.chosen);
+      node.classList.toggle("on", p.id === this.chosen); node.classList.toggle("saved", p.saved === true); node.classList.toggle("hollow", p.hollow === true);
       node.style.zIndex = String(p.id === this.chosen ? this.pins.length + 3 : this.pins.length + 2 - i); // where two meet, the one higher in the list is on top
     }
     // The first is the best fit, so it is put on last and keeps its words where two would overlap.
@@ -196,6 +200,21 @@ export class HomesMap {
     for (const [key, { node }] of now) if (!this.drawn.has(key)) this.marks.append(node);
     this.drawn = now;
     this.place();
+  }
+  // A few words beside a home's mark, until told otherwise.
+  peek(id: string | null, node?: HTMLElement) {
+    this.glance?.node.remove();
+    this.glance = id && node ? { id, node } : null;
+    if (!this.glance) return;
+    this.glance.node.setAttribute("aria-hidden", "true"); // the list says the same
+    this.marks.append(this.glance.node);
+    this.place();
+  }
+  private placeGlance(at: (s: Spot) => { x: number; y: number }, w: number) {
+    const g = this.glance, pin = g && this.pins.find((p) => p.id === g.id);
+    if (!g || !pin || !this.drawn.has(`pin ${g.id}`)) { g?.node.remove(); this.glance = null; return; }
+    const { x, y } = at(pin), { offsetWidth: wide, offsetHeight: tall } = g.node, above = y - tall - 22;
+    g.node.style.transform = `translate(${Math.round(Math.max(8, Math.min(w - wide - 8, x - wide / 2)))}px, ${Math.round(above > 8 ? above : y + 22)}px)`;
   }
   // The home whose row is under the pointer.
   light(id: string | null) { for (const p of this.pins) this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("lit", p.id === id); }
@@ -210,6 +229,7 @@ export class HomesMap {
       const { x, y } = at(p), circle = this.shapes.children[i]!.children[j]!;
       for (const [name, value] of [["cx", x], ["cy", y], ["r", Math.max(3, y - at({ ...p, latitude: p.latitude + p.miles / DEGREE }).y)]] as const) circle.setAttribute(name, value.toFixed(1));
     }));
+    if (this.glance) this.placeGlance(at, w);
     const home = this.spot && this.pins.find((p) => p.id === this.chosen);
     this.way.style.display = home ? "" : "none";
     if (home) {
