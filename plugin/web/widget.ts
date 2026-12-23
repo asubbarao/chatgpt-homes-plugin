@@ -230,7 +230,12 @@ async function giveUp(drop: Drop) {
   const { marker: _, ...search } = input.search;
   gaveUp.push(drop.ask);
   undo = { ask: drop.ask, search, wants: asked() };
-  await searchAgain(search, drop.wants);
+  await searchOn(search, drop.wants);
+}
+// Where there is no form to say in why a search was turned down, the list says it.
+async function searchOn(search: Search, wants: Asked) {
+  const refused = await searchAgain(search, wants);
+  if (refused) { trouble = refused; draw(); live.textContent = refused; }
 }
 // Returns why there is nothing to search, where the place is not known.
 async function searchAgain(search: Search, wants: Asked): Promise<string | undefined> {
@@ -409,7 +414,7 @@ function homesIn(a: Area, looking_to: "rent" | "buy") {
   const { areas: _, tags: __, looking_to: ___, ...wants } = areasAsk;
   area = a; shown = "list"; all = false; gaveUp = []; undo = null; like = null; comparison = null; chosen = null; open = false; box = around(corners(a.parts));
   numbers.clear(); picked.clear(); sides.clear();
-  void searchAgain({ state: a.state, looking_to, ...(a.zip_code && a.kind !== "city" ? { zip_code: a.zip_code } : { city: a.name }) }, wants);
+  void searchOn({ state: a.state, looking_to, ...(a.zip_code && a.kind !== "city" ? { zip_code: a.zip_code } : { city: a.name }) }, wants);
 }
 function toAreas() {
   last = null; shown = "areas"; input = areasAsk; main = listing({ done: false }); like = null; comparison = null; chosen = null; open = false; box = null;
@@ -715,14 +720,14 @@ function sitesFold(says: Child[], rows: Child[], failed: Child[]) {
 }
 function putBack(): Child {
   const last = undo;
-  return last && input.search && gaveUp.at(-1) === last.ask && keyed("undo", label(button("quiet likethis", () => { gaveUp.pop(); undo = null; void searchAgain(last.search, last.wants); }, "Put it back"), `${words.asked(last.ask)}: put it back and search again`));
+  return last && input.search && gaveUp.at(-1) === last.ask && keyed("undo", label(button("quiet likethis", () => { gaveUp.pop(); undo = null; void searchOn(last.search, last.wants); }, "Put it back"), `${words.asked(last.ask)}: put it back and search again`));
 }
 function notes(l: Listing, unsaid: string[]): Child[] {
   return [
     trouble && el("p", "warn", icon("warn"), el("span", "", trouble)),
     l === main && gaveUp.length > 0 && el("div", "s gaveup", el("span", "", `Searched without: ${words.list(gaveUp)}.`), putBack()),
     l === main && input.search?.looking_to === "off_market" && input.search.city && input.search.zip_codes?.length ? el("p", "s", `Around the homes you were looking at: ZIP code${input.search.zip_codes.length > 1 ? "s" : ""} ${words.list(input.search.zip_codes)}.`) : null,
-    l.broken && el("p", "warn", icon("warn"), el("span", "", "The rest could not be loaded here. Ask ChatGPT to search again for more.")),
+    l.broken && !trouble && el("p", "warn", icon("warn"), el("span", "", "The rest could not be loaded here. Ask ChatGPT to search again for more.")),
     unsaid.length > 0 && el("p", "s", `No listing ${l.done ? "" : "so far "}says anything about: ${words.list(unsaid.map(words.inside))}.`),
   ];
 }
@@ -926,13 +931,16 @@ function compare(list: Home[]): Child[] {
 
 // What they asked for, while ChatGPT is still writing it down.
 const asking = (of: Asked = input) => words.list(asks(of));
-function asks({ must_have: must, near, also_near, nearby }: Asked): string[] {
+function asks({ must_have: must, near, also_near, nearby, other_wishes }: Asked): string[] {
   const span = (min: number | undefined, max: number | undefined, of: string) => !min && !max ? "" : `${min === max ? words.number(min!) : !max ? `${words.number(min!)}+` : !min ? `up to ${words.number(max)}` : `${words.number(min)} to ${words.number(max)}`} ${of}`;
-  return [span(must?.min_bedrooms, must?.max_bedrooms, "bedrooms"), span(must?.min_bathrooms, must?.max_bathrooms, "bathrooms"), span(must?.min_sqft, must?.max_sqft, "sq ft"), must?.street ? `on ${must.street}` : "", must?.max_price_usd ? `up to ${words.usd(must.max_price_usd)}` : "",
-    ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")), ...[near, ...(also_near ?? [])].map((n) => { const where = n?.label ?? n?.address; return where ? `near ${where}` : ""; }), ...(nearby ?? []).map((n) => {
+  const plain = (feature: string) => feature.replaceAll("_", " "), least = must?.min_year_built, most = must?.max_year_built;
+  return [(must?.property_types ?? []).map((t) => (words.TYPE[t] ?? t).toLowerCase()).join(" or "), span(must?.min_bedrooms, must?.max_bedrooms, "bedrooms"), span(must?.min_bathrooms, must?.max_bathrooms, "bathrooms"), span(must?.min_sqft, must?.max_sqft, "sq ft"), must?.street ? `on ${must.street}` : "", must?.min_price_usd ? `at least ${words.usd(must.min_price_usd)}` : "", must?.max_price_usd ? `up to ${words.usd(must.max_price_usd)}` : "",
+    least && most ? `built ${least} to ${most}` : least ? `built ${least} or later` : most ? `built ${most} or earlier` : "", span(must?.min_lot_sqft, must?.max_lot_sqft, "sq ft of land"),
+    must?.max_hoa_usd_month !== undefined ? `HOA fee up to ${words.usd(must.max_hoa_usd_month)} a month` : "", must?.min_garage_spaces ? `a garage for ${must.min_garage_spaces}+` : "", must?.max_stories ? (must.max_stories === 1 ? "single story" : `up to ${must.max_stories} stories`) : "",
+    ...(must?.features ?? []).map(plain), (must?.any_features ?? []).map(plain).join(" or "), ...[near, ...(also_near ?? [])].map((n) => { const where = n?.label ?? n?.address; return where ? `near ${where}` : ""; }), ...(nearby ?? []).map((n) => {
       const what = n?.kind ? [n.name, words.sort(n.detail, n.kind)].filter(Boolean).join(" ") : "";
       return what && `near ${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
-    })].filter(Boolean);
+    }), ...(other_wishes ?? [])].filter(Boolean);
 }
 
 // Another page in the chat's card starts at its top. The card is as tall as what is in it, so it is the chat that scrolls, and only
@@ -1050,7 +1058,7 @@ app.ontoolresult = async (result) => {
   live.textContent = headline(main);
   own = input;
   if (input.search && said.view === "list" && ids.length && !left) note(question()!);
-  if (left?.asked) { const { search, ...wants } = left.asked as Input; if (search) return void searchAgain(search, wants); }
+  if (left?.asked) { const { search, ...wants } = left.asked as Input; if (search) return void searchOn(search, wants); }
   if (input.search && said.view === "list") void fillIn(main, input.search, asked());
 };
 app.onteardown = () => { alive = false; return {}; };
