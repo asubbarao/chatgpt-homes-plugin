@@ -5,7 +5,7 @@ description: Use when reviewing DuckDB SQL, macros, views, site adapters in db/s
 
 # Review: is the SQL right?
 
-Run `cd plugin && npm run review -- sql`, then read for these. Try each suspicion on `database()` from `plugin/test/database.ts`, which has every table and macro without the network. Report as in `review-branch`.
+Run `cd plugin && npm run review -- sql`, then read for these. Line breaks are not a finding: `npm run format` keeps lines within 160 characters and a test checks it. Try each suspicion on `database()` from `plugin/test/database.ts`, which has every table and macro without the network. Report as in `review-branch`.
 
 - **NULL.** It means "the source did not say". Look for `NOT IN` over a column that can be NULL, a comparison that turns unknown into false, `concat` hiding a missing part of a key, and a filter in WHERE that undoes a LEFT JOIN.
 - **Either/or.** No `OR` in a query. One of several labels is `list_has_any(tags, [...])`, all of them `list_has_all`, one of several values `IN (...)`. Look also at what tool descriptions and `db/static` dictionary lines teach ChatGPT to write.
@@ -15,5 +15,27 @@ Run `cd plugin && npm run review -- sql`, then read for these. Try each suspicio
 - **Site adapters.** All give the same columns. When a site changes its page, the result is NULL or no rows and coverage says so, never a wrong value. `UNION ALL` between them is BY NAME, or the columns are in the same order.
 - **Reach.** A macro or extension the server loads and never uses is a download that can fail at start. If it is one of alok's choices (`docs/stack.md`), the fault is that it is not used, not that it is loaded.
 - **Cost.** Filters on `state`, `zip_code` or tile reach the Parquet scan: look at `EXPLAIN ANALYZE` for the row counts.
+
+## The query itself
+
+alok's rules (`asubbarao/duckstack`: `skills/self-dispatch/RULES.md` 7 to 15, `skills/duck/SKILL.md` 5). For every query a branch adds or changes, run `EXPLAIN ANALYZE` on a big city or the whole country, and report time, peak memory and the rows each step reads. A step that reads a hundred times more rows than it passes on is a finding.
+
+- **Reduce first.** The largest table is filtered and cut to the needed columns before it meets anything. Joins are on the keys needed, in the order that makes the rows fewer soonest.
+- **Each table, column and join is needed.** A table that is stored has a reason written beside it; otherwise it is a view or a CTE. Take a join out: if the answer is the same, it goes.
+- **Stream.** `read_json`, `read_ndjson`, `read_csv`, `read_parquet`, with the columns named and the filter where the reader can use it. `read_text` is for one small answer, never a way to use less memory.
+- **No `OR`, no `LIKE`** in a query. Two ways to match are two joins and a `UNION ALL`; "unless it is not known" is `coalesce(a = b, true)`; "only if asked" is `coalesce(x >= least, least IS NULL)`; words are `starts_with`, `ends_with` or `contains`.
+- **No `any_value`, comma join, or `LIMIT 1` without an order that ends in something unique.** `WITH RECURSIVE` only to follow links, and only from the rows that have one.
+- **CTE names say what the rows are.** Nesting that reads inside out becomes named steps.
+
+What was slow here, and why (December 2026). Look for these first:
+
+- A lambda over a list, inside a query over many rows, copies the whole row for each element: ranking a city took 15 s, and 0.6 s with the criteria as rows, a narrow `CROSS JOIN` and `GROUP BY home`.
+- The planner may join the small lists first and scan the country, or push a filter below a `DISTINCT` that was there to save work. The step that must come first is a CTE of its own, `AS MATERIALIZED`. Read the scan's row count, not the query.
+- A key macro (`street_key`, `city_key`) inside a join condition runs for every pair, and each use makes planning slower. Work it out once per distinct value, before the join.
+- Everything against everything, by distance: group one side into cells, find the few candidates of a cell, then measure those.
+- `x BETWEEN 1 AND NULL` is false for 0, not unknown. An "only if asked" filter needs a test where nothing was asked.
+- Parquet headers are read again for every question unless `parquet_metadata_cache` is on (`db/static/read.sql`, `ask.sql`).
+
+A rewrite is proved by comparing old and new row by row (`EXCEPT ALL` both ways) on several kinds of input, one of them with every option left out. Where they differ, say which of the two is right.
 
 Fetching has no pauses, queues or time limits of its own by decision (`docs/requirements.md` 20). That is not a finding.

@@ -65,9 +65,9 @@ def duckdb(step: str, *commands: str):
 
 def downloads(folder: Path) -> set[str]:
     """What the script fetched in full, without what it unpacked or left half done."""
-    files = [f for f in [*folder.glob("*"), *folder.glob("drive_times/*")] if f.is_file() and f.suffix != ".part"]
-    # A map layer comes as many pages, <layer>_<n>.geojson, and is whole once <layer>.done is there.
-    whole = lambda f: (folder / f"{f.stem.rpartition('_')[0]}.done").exists() if f.suffix == ".geojson" else f.suffix == ".done" or f.stat().st_size > 0
+    files = [f for f in [*folder.glob("*"), *folder.glob("drive_times/*")] if f.is_file() and f.suffix not in (".part", ".geojson", ".done")]  # the last two: map layers as they were kept until December 2026
+    # A map layer comes as many pages, <layer>_<n>.ndjson, and is whole once <layer>.all is there.
+    whole = lambda f: (folder / f"{f.stem.rpartition('_')[0]}.all").exists() if f.suffix == ".ndjson" else f.suffix == ".all" or f.stat().st_size > 0
     return {str(f.relative_to(folder)) for f in files if whole(f)}
 
 

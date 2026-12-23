@@ -12,13 +12,17 @@ CREATE OR REPLACE VIEW source_list AS
 SELECT unnest([
   {'source': 'apartmentlist', 'at_once': 8, 'pages': 40, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 10 MINUTES},
   {'source': 'rentable', 'at_once': 8, 'pages': 40, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 10 MINUTES},
-  {'source': 'xome', 'at_once': 4, 'pages': 40, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 10 MINUTES}, -- did not answer 6 of 20 pages with 8 open
-  {'source': 'coldwellbanker', 'at_once': 4, 'pages': 40, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 10 MINUTES}, -- answered 502 to some pages with 7 or 8 open, to none with 6 or fewer
+  -- did not answer 6 of 20 pages with 8 open
+  {'source': 'xome', 'at_once': 4, 'pages': 40, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 10 MINUTES},
+  -- answered 502 to some pages with 7 or 8 open, to none with 6 or fewer
+  {'source': 'coldwellbanker', 'at_once': 4, 'pages': 40, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 10 MINUTES},
   {'source': 'fsbo', 'at_once': 8, 'pages': 1, 'fresh_for': INTERVAL 1 DAY, 'retry_after_failure': INTERVAL 10 MINUTES},
-  {'source': 'realestatedataset', 'at_once': 32, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES}, -- one file per ZIP code, published to be downloaded
+  -- one file per ZIP code, published to be downloaded
+  {'source': 'realestatedataset', 'at_once': 32, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES},
   {'source': 'census', 'at_once': 4, 'pages': NULL, 'fresh_for': INTERVAL 30 DAYS, 'retry_after_failure': INTERVAL 10 MINUTES}], recursive := true);
 INSERT INTO fetch_sources BY NAME FROM source_list
-ON CONFLICT (source) DO UPDATE SET at_once = excluded.at_once, pages = excluded.pages, fresh_for = excluded.fresh_for, retry_after_failure = excluded.retry_after_failure;
+ON CONFLICT (source) DO UPDATE SET at_once = excluded.at_once, pages = excluded.pages, fresh_for = excluded.fresh_for,
+  retry_after_failure = excluded.retry_after_failure;
 
 CREATE SEQUENCE IF NOT EXISTS landings;
 CREATE TABLE IF NOT EXISTS fetch_tasks (

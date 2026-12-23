@@ -1,0 +1,38 @@
+# GitHub's free plan gives 2,000 minutes a month, so a push runs nothing here: `npm run verify` in plugin/ does the same
+# checks on the machine that wrote the change. This runs them once more on a clean one when a draft pull request is marked
+# ready, by hand (Actions > CI > Run workflow), and for a v* tag. Nothing is deployed from here: the server has no lasting host yet.
+name: CI
+on:
+  pull_request: { types: [ready_for_review] }
+  workflow_dispatch:
+  push: { tags: ["v*"] }
+permissions:
+  contents: read
+  pull-requests: read # so that the scan for keys can list the commits
+concurrency:
+  group: ci-${{ github.ref }}
+
+jobs:
+  check: # one job, because every job is rounded up to a minute and installs everything again
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: plugin } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0, no key or password in the changes
+        env: { GITHUB_TOKEN: "${{ github.token }}", GITLEAKS_ENABLE_COMMENTS: "false" }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
+      - run: npm ci --no-audit --no-fund
+      - run: sudo sh ../deploy/install_duckdb.sh && npm run extensions
+      - run: npx playwright install --with-deps chromium
+      - run: npm run verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with: { name: view-results, path: plugin/dist/view-results, if-no-files-found: ignore }
+      - name: Start the server with the real DuckDB extensions and check it over HTTP
+        run: |
+          npm start > server.log 2>&1 &
+          curl -sSf --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/health || { cat server.log; exit 1; }
+          MCP_URL=http://127.0.0.1:3000/mcp npx vitest run test/contract.test.ts || { cat server.log; exit 1; }

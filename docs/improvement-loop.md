@@ -1,13 +1,13 @@
 # How the plugin keeps getting better
 
-Something is looked at, what is wrong becomes an issue, an issue becomes a failing test, and the test becomes part of every push. Nothing here changes the plugin by itself: a change is always a pull request.
+Something is looked at, what is wrong becomes an issue, an issue becomes a failing test, and the test becomes part of `npm run verify`, which runs before every merge. Nothing here changes the plugin by itself: a change is always a pull request.
 
 | What looks | At what | When | What comes out |
 |---|---|---|---|
-| CI | Types, lint, tests, golden sets, the view in a browser | Every push | A red check |
-| Evals | Five live searches, and whether the live server is a correct MCP server | Every morning | A red run |
+| CI | Types, lint, tests, golden sets, the view in a browser | Before a merge (`npm run verify`); on GitHub when a draft is marked ready, by hand, or for a tag | A red check |
+| Evals | Five live searches, and whether the live server is a correct MCP server | Mondays | A red run |
 | [Loop](../.github/workflows/loop.yml), after those two | Did either fail on `main`? | At once | An issue "CI fails on main" |
-| Loop | Is the server up? What does its last day of logs say? ([limits](evaluation/telemetry.md)) | Every day | An issue with what was seen and what to do first |
+| Loop | Is the server up? What does its last day of logs say? ([limits](evaluation/telemetry.md)) | Mondays | An issue with what was seen and what to do first |
 | Loop | Has a source of the map brought out a new year? | Mondays | An issue with the new addresses |
 | [refresh_map.py](../deploy/refresh_map.py) | Every source of the map again; kept only if every check and question passes | Mondays | A new map, or a failed step in the logs |
 | Prompts through a model (Evals, by hand) | Does ChatGPT choose and use the tools well? | After a tool's wording changes, before a release | A report; needs `OPENAI_API_KEY` |

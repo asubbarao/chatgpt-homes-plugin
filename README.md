@@ -37,6 +37,8 @@ The server sleeps when nobody uses it, so the first question can take some secon
 You need Node 22 and DuckDB 2.0.1, which serves the data over HTTP with [Quack API](https://github.com/asubbarao/quackapi).
 
 ```sh
+git clone --depth 1 https://github.com/asubbarao/greybeam-founding-takehome   # the map's history is large
+cd greybeam-founding-takehome
 sudo sh deploy/install_duckdb.sh   # or put duckdb 2.0.1 on your PATH yourself
 cd plugin
 npm ci
@@ -71,7 +73,7 @@ A search narrows the place on the map first and reads the listing sites last, on
 
 Read next: [architecture](docs/design.md), [requirements and where each stands](docs/requirements.md), [the plan](docs/plan.md).
 
-Every push runs types, lint, tests, the view in a browser and the tools against a running server. A push to `main` or a `v*` tag also deploys.
+`npm run verify` in `plugin/` runs every check: types, lint, tests, the view in a browser and the map's questions. Run it before merging. To save GitHub's free minutes a push runs nothing there; marking a draft pull request ready, a `v*` tag, or Actions > CI > Run workflow does.
 
 ## Good to know
 

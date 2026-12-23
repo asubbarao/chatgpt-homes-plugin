@@ -9,12 +9,12 @@ There are two kinds of question. **Engineering**: do the data, the tools and the
 
 | Job | Pick | Why |
 |---|---|---|
-| Tests | vitest in GitHub Actions, on every push | Already the test runner here; fast and free of network |
+| Tests | vitest, with `npm run verify` before every merge | Already the test runner here; fast and free of network |
 | Prompts through a model | [Promptfoo](https://github.com/promptfoo/promptfoo) | MIT, part of OpenAI, and what OpenAI [names as the replacement](https://developers.openai.com/api/docs/deprecations) for its hosted Evals, shut down on 2026-11-30 |
 | Logs | One JSON line per event, read with DuckDB | One process on one server. `fetch_tasks` already records when each fetch was asked for, started and finished, and why it failed |
 | Not now | OpenTelemetry, a collector, hosted tracing | Nothing crosses a service yet. [When that changes](telemetry.md) |
 
-**When things run.** Every push: no network and no model (`ci.yml`). Every morning: a few searches on the live server (`evals.yml`). On demand: the golden prompts through a model, because each run costs money; start it from Actions > Evals > Run workflow after a change of wording, and with `held_out` before a release. By hand: only ChatGPT itself can show it.
+**When things run.** Before every merge: `npm run verify`, with no model (on GitHub `checks.yml`, only when a draft is marked ready, by hand or for a tag, to save its free minutes). Every Monday: a few searches on the live server (`evals.yml`). On demand: the golden prompts through a model, because each run costs money; start it from Actions > Evals > Run workflow after a change of wording, and with `held_out` before a release. By hand: only ChatGPT itself can show it.
 
 "To build" means no such check was in the repo on 2026-12-22. GitHub only offers `evals.yml` once it is on the main branch.
 
@@ -23,20 +23,20 @@ There are two kinds of question. **Engineering**: do the data, the tools and the
 | What | Question | Measure | Where | When |
 |---|---|---|---|---|
 | Static data | Is the map of the country whole and right? | Counts per kind and state; known cities found | `db/static/check.sql` | After each rebuild, by hand |
-| Static map | Does it answer what people ask about places, with no home involved? | The 55 questions of `db/static/questions.sql` that have an answer in the data | `plugin/evals/places.ts` (`npm run eval:ci`) | Every push |
-| `find_areas` | Are these ZIP codes right, and the reasons true? | 58 questions with known answers; a home's own ZIP code is in the answer | `evals/golden/places.jsonl` through `plugin/test/golden.test.ts`; `plugin/test/random.mts` (live) | Every push; before release |
-| Each source | Does the parser still read the site? | Homes read against the site's own total | Made-up pages in `plugin.test.ts`; `plugin/evals/live.mts` on five searches a day; `states.mts` and `coverage.mts` for all states | Every push; every morning; by hand |
-| Merging | Is one home one row, and are two homes two? | Wrong merges and missed merges | 94 labelled pairs in `evals/golden/same_home.jsonl` through `golden.test.ts` | Every push |
-| Search relevance | Are the best homes first, and none that fail a must-have? | Must-haves broken (must be 0); a known home found in the top 25 | `plugin.test.ts`; `random.mts` (live) | Every push; before release |
-| Tool contract | Do names, inputs, outputs and hints stay as ChatGPT expects? | Every tool called through a real MCP client | `contract.test.ts`, `plugin.test.ts` | Every push; the live server after each deploy |
-| Widget | Does each state draw, can a person do everything in it, and is it readable, in light, dark and phone sizes? | 48 checks in Chromium on a computer and a phone size, with axe for accessibility | `plugin/test/view.check.ts` (`npm run test:view`), against the stand-in of `view.mts` | Every push |
+| Static map | Does it answer what people ask about places, with no home involved? | The 55 questions of `db/static/questions.sql` that have an answer in the data | `plugin/evals/places.ts` (`npm run eval:ci`) | Before a merge |
+| `find_areas` | Are these ZIP codes right, and the reasons true? | 58 questions with known answers; a home's own ZIP code is in the answer | `evals/golden/places.jsonl` through `plugin/test/golden.test.ts`; `plugin/test/random.mts` (live) | Before a merge; before release |
+| Each source | Does the parser still read the site? | Homes read against the site's own total | Made-up pages in `plugin.test.ts`; `plugin/evals/live.mts` on five searches a week; `states.mts` and `coverage.mts` for all states | Before a merge; every Monday; by hand |
+| Merging | Is one home one row, and are two homes two? | Wrong merges and missed merges | 94 labelled pairs in `evals/golden/same_home.jsonl` through `golden.test.ts` | Before a merge |
+| Search relevance | Are the best homes first, and none that fail a must-have? | Must-haves broken (must be 0); a known home found in the top 25 | `plugin.test.ts`; `random.mts` (live) | Before a merge; before release |
+| Tool contract | Do names, inputs, outputs and hints stay as ChatGPT expects? | Every tool called through a real MCP client | `contract.test.ts`, `plugin.test.ts` | Before a merge; the live server after each deploy |
+| Widget | Does each state draw, can a person do everything in it, and is it readable, in light, dark and phone sizes? | 48 checks in Chromium on a computer and a phone size, with axe for accessibility | `plugin/test/view.check.ts` (`npm run test:view`), against the stand-in of `view.mts` | Before a merge |
 | In ChatGPT itself | Is it picked, drawn and passed messages? | 15 steps | [in-chatgpt.md](in-chatgpt.md) | By hand after each deploy |
 | Latency | How long does a person wait? | p50 and p95 per tool | Queries in [telemetry.md](telemetry.md). Each step and whole searches: `plugin/test/speed.mts` (`live` for the real sites) | Weekly from logs; the speed test before a release |
-| Reliability | What happens when a site fails, refuses or the server restarts? | Other sites carry on; nothing is fetched twice | `plugin/test/engine.test.ts` | Every push |
-| The plan | Which items of [the plan](../plan.md) are built? | One test per item, expected to fail until it is | `plugin/test/plan.test.ts` | Every push |
+| Reliability | What happens when a site fails, refuses or the server restarts? | Other sites carry on; nothing is fetched twice | `plugin/test/engine.test.ts` | Before a merge |
+| The plan | Which items of [the plan](../plan.md) are built? | One test per item, expected to fail until it is | `plugin/test/plan.test.ts` | Before a merge |
 | Load | How many people at once before it slows? | p95 and errors at 1, 10 and 50 searches at once, on made-up sites | To build | Before release |
-| Deploy | Is the new version up and answering? | `/health` answers, tools are listed, one saved search works | `contract.test.ts` against the live address, in `ci.yml`. One saved search: `live.mts` | After each deploy; every morning |
-| MCP rules | Is the live server a correct MCP server, and does its page work in ChatGPT? | Checks passed of [MCPJam](https://github.com/MCPJam/inspector): protocol, MCP Apps, ChatGPT on the web and the desktop | the `conformance` job of `evals.yml` | Every morning |
+| Deploy | Is the new version up and answering? | `/health` answers, tools are listed, one saved search works | `contract.test.ts` against the live address, in `checks.yml`. One saved search: `live.mts` | After each deploy; every Monday |
+| MCP rules | Is the live server a correct MCP server, and does its page work in ChatGPT? | Checks passed of [MCPJam](https://github.com/MCPJam/inspector): protocol, MCP Apps, ChatGPT on the web and the desktop | the `conformance` job of `evals.yml` | Every Monday |
 
 ## Agentic
 

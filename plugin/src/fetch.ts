@@ -96,8 +96,27 @@ async function locate(quack: Quack, checksum: string) {
   }
 }
 
+// One sitemap file of a site, saved as it came. An index leads to the files it names, each a task of its own; a file of pages for
+// ZIP codes says which town the site files each under (site_towns), which is what its address for a ZIP code is then made with.
+type Sitemap = { url: string; is_index: boolean };
+const sitemapTask = (source: string, at: Sitemap): Task => ({ task: `sitemap|${at.url}`, source, area: null, label: "the site's own list of its pages", detail: at, place: 0 });
+async function sitemap(quack: Quack, source: string, at: Sitemap, ask: (tasks: Task[]) => Promise<void>) {
+  const [saved] = await quack.rows<{ file: string; status: number; retry_after: string | null }>("/fetch/sitemap", { source, url: at.url });
+  const { file, status, retry_after } = saved!;
+  if (status === 401 || status === 403 || status === 429) throw new Refused(status, refusedUntil(retry_after));
+  if (status === 404 || status === 410) return; // the site has no such file any more: what was read from it before stands
+  if (status !== 200) throw new Error(`the site answered ${status}`);
+  if (at.is_index) return ask((await quack.rows<{ url: string }>("/fetch/sitemap_names", { source, file })).map(({ url }) => sitemapTask(source, { url, is_index: false })));
+  const [landed] = await quack.rows<{ towns: number }>("/fetch/land_towns", { source, url: at.url, file });
+  log("fetch.towns", { source, towns: landed!.towns });
+}
+// The sitemaps to start from. Asked for when the server starts and four times a day: a file read within the day is left alone.
+export const townSitemaps = async (quack: Quack): Promise<Task[]> =>
+  (await quack.rows<Sitemap & { source: string }>("/fetch/town_sitemaps", {})).map(({ source, ...at }) => sitemapTask(source, at));
+
 export const fetchWith = (quack: Quack): Work => async ({ task, source, area, detail }, ask) => {
   const [what, name] = task.split("|") as [string, string];
+  if (what === "sitemap") return sitemap(quack, source, detail as Sitemap, ask);
   if (what === "page") return page(quack, source, area!, detail as Page, ask);
   if (what === "zip") return zip(quack, name);
   if (what === "locate") return locate(quack, name);
@@ -108,5 +127,9 @@ export const fetchWith = (quack: Quack): Work => async ({ task, source, area, de
 export function liveRunner(quack: Quack): Runner {
   const runner = taskRunner(quack, fetchWith(quack));
   runner.start();
+  // No search waits for these: until they have landed a ZIP code is asked for under our own town for it, as it was before.
+  const towns = () => void townSitemaps(quack).then(runner.ask).catch((error: unknown) => log("fetch.towns", { outcome: "error", "error.type": reason(error) }, "WARN"));
+  towns();
+  setInterval(towns, 6 * 3600_000).unref();
   return runner;
 }
