@@ -7,6 +7,7 @@ import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Homes } from "./homes.js";
 import { Places } from "./query.js";
 import { log, reason, VERSION, watch } from "./log.js";
+import { ICON, PAGES } from "./pages.js";
 import { createServer } from "./server.js";
 
 const port = Number(process.env.PORT ?? 3000);
@@ -47,6 +48,8 @@ app.get("/health", async (_req, res) => {
     res.status(503).json({ status: "failing", "service.version": VERSION });
   }
 });
+for (const [at, html] of Object.entries(PAGES)) app.get(at, (_req, res) => { res.type("html").send(html); });
+app.get("/icon.png", (_req, res) => { res.type("png").set("Cache-Control", "public, max-age=86400").send(ICON); });
 const listening = app.listen(port, host, (error?: Error) => {
   if (error) { // somebody else has the port
     log("server.start", { outcome: "error", "error.type": reason(error) }, "ERROR");
