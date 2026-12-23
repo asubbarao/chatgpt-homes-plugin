@@ -191,7 +191,12 @@ doubts AS (
     -- an auction's price is where the bidding opens
     WHEN l.price_kind = 'list' AND greatest(coalesce(l.sale.sale_status = 'auction', false), contains(l.source_url, 'xome.com/auctions/'))
       THEN concat('an auction: $', l.price_usd, ' is the minimum bid, not an asking price')
-    WHEN l.price_kind = 'list' THEN concat('may not be the asking price: $', l.price_usd, ', where $', t.home_value::INTEGER, ' is typical for a home')
+    WHEN l.price_kind = 'list' AND l.price_usd < t.home_value * 0.1
+      THEN concat('may not be the asking price: $', l.price_usd, ', where $', t.home_value::INTEGER, ' is typical for a home')
+    -- a year's fair rent is over a quarter of the price: a $15,000 house led a search for the best return at "85.6%" (Cleveland, 2026-12-23)
+    WHEN l.price_kind = 'list' AND coalesce(l.property_type, '') NOT IN ('multi-family', 'multifamily')
+      THEN concat('priced far below what it could rent for: $', l.price_usd, ', where a fair rent for its size is $',
+        fair_rent(coalesce(t.fair, c.fair), l.bedrooms)::INTEGER, ' a month. It may need major repairs, or not be what it seems')
     WHEN l.price_usd < fair_rent(coalesce(t.fair, c.fair), l.bedrooms) * 0.5
       THEN concat('may be for a room, or for people under an income limit: $', l.price_usd, ' for ', CASE WHEN l.bedrooms < 1 THEN 'a studio'
         WHEN l.bedrooms < 2 THEN '1 bedroom' ELSE concat(l.bedrooms::INTEGER, ' bedrooms') END,
@@ -208,7 +213,8 @@ doubts AS (
                AND contains(a.home_id, '#') AND b.bedrooms < a.bedrooms AND b.price_usd > a.price_usd * 1.1 GROUP BY a.home_id) smaller USING (home_id)
   WHERE CASE l.price_kind WHEN 'rent_monthly' THEN l.price_usd IS NOT NULL
     WHEN 'list' THEN greatest(coalesce(l.price_usd < t.home_value * 0.1, false), coalesce(l.sale.sale_status = 'auction', false),
-      contains(l.source_url, 'xome.com/auctions/')) END
+      contains(l.source_url, 'xome.com/auctions/'), coalesce(fair_rent(coalesce(t.fair, c.fair), l.bedrooms) * 12 > l.price_usd * 0.25
+        AND coalesce(l.property_type, '') NOT IN ('multi-family', 'multifamily'), false)) END
 ),
 -- What a building's homes of each size cost, where its site was asked size by size ('rentable:3#2' is building 3's two-bedrooms): the
 -- building's own row then knows that its three-bedrooms are over a budget, whatever its studios cost.
@@ -281,7 +287,9 @@ FROM placed l JOIN places p USING (place_id) JOIN sites s USING (place_id) LEFT 
 LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.building = l.building
 -- For sale with no type, bedrooms, bathrooms or size from anybody, and no home on record there: an empty lot, not a home.
 WHERE CASE WHEN l.status = 'for_sale' THEN coalesce(l.property_type, p.property_type, r.property_type, b.property_type, l.bedrooms::VARCHAR,
-  p.bathrooms::VARCHAR, p.sqft::VARCHAR) IS NOT NULL ELSE true END;
+  p.bathrooms::VARCHAR, p.sqft::VARCHAR) IS NOT NULL ELSE true END
+  -- Land is not a home, whatever a record of a house that once stood there says (a vacant lot led as "4 bed, 1,527 sq ft", Indianapolis, 2026-12-23).
+  AND coalesce(l.property_type, p.property_type, r.property_type, b.property_type, '') <> 'land';
 
 -- The home records of some areas. By ZIP code and by city apart, so that each is one key to join on and the scan can skip the rest.
 CREATE OR REPLACE MACRO records_among(p_areas) AS TABLE

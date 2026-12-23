@@ -761,9 +761,11 @@ export class Homes {
   async search(where: Where, wants: Wants, limit: number, { signal, heard, round }: { signal?: AbortSignal; heard?: (loading: Loading) => void; round?: number } = {}): Promise<SearchResult> {
     const asked = await this.settle(wants);
     const placed = asked.near !== undefined || (asked.also_near ?? []).length > 0 || (asked.nearby ?? []).length > 0, h0 = criteriaFor(asked);
-    // What a home's own page tells and its list may not: asked for of the homes about to be shown, and waited for only when one of
-    // these is required and hardly a home is known to have it, and then for the pages of at most three lists, so that a requirement few homes meet does not read a city.
-    const fromPage = h0.some((c) => c.must_have && (/bathrooms|sqft|max_hoa|garage_spaces|max_stories|year_built/.test(c.what) || (c.what === "any_feature" && where.looking_to !== "rent")));
+    // What a home's own page tells and its list may not: asked for of the homes about to be shown. Waited for only by a search to rent
+    // that requires bathrooms or a size, which rental lists leave out, while hardly a home is known to have it, and then for the pages of at most three lists. A search to buy
+    // never waits: its lists give those, and waiting for HOA dues or a yard made first answers three to ten times slower on the live
+    // server (Columbus 51 s, 2026-12-23). Such a wish is "not known" in the first answer and filled in as the pages land.
+    const fromPage = where.looking_to === "rent" && h0.some((c) => c.must_have && /bathrooms|sqft/.test(c.what));
     let lists = 0;
     return this.follow(where, asked, async (loading, { areas, more, deeper }) => {
       heard?.(loading);

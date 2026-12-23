@@ -904,3 +904,18 @@ test("a street Coldwell Banker's list cuts short is filled in from the home's li
     fuller_street('6407 Bradsher', '/tx/austin/6407-bradsher-dr--i/lid-P') AS unit, fuller_street('Address Withheld By Seller', '/tx/a/address-withheld-by-seller/lid-P') AS hidden`))
     .toEqual([{ added: "1742 N Westland Dr", same: "12 McRae Ln", differs: "820 Carpet Grass Avenue", number: "1704-1 Redd", unit: "6407 Bradsher Dr", hidden: "Address Withheld By Seller" }]);
 });
+
+// On the live server, 2026-12-23, first answers to buyers took 12 to 51 s where they had taken 4 to 5: a search that required
+// bathrooms, HOA dues or a yard waited for the own page of every home it was about to show.
+test("a search to buy answers before the shown homes' own pages are read, with what they will tell as not known", async () => {
+  const instance = await database(), db = new Homes(instance), url = "https://www.xome.com/realestate/12-test-ln-testville-tx-00001-L431907258";
+  await db.query("CREATE OR REPLACE VIEW static_city_zips AS SELECT 'TX' AS state, 'testville' AS city, 1 AS rank, unnest(['00001', '00002']) AS zip_code, 1 AS turn");
+  await db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'xome:1' AS home_id, 'xome' AS source, '${url}' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level,
+    '12 Test Ln' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 3 AS bedrooms, 2 AS bathrooms, 300000 AS price_usd, 'list' AS price_kind`);
+  const fetches = standIn(), homes = new Homes(instance, taskRunner(instance, (task, ask) => (task.task.startsWith("detail|") ? fetches.work(task, ask) : Promise.resolve())));
+  const first = await homes.search({ city: "Testville", state: "TX", looking_to: "buy" }, { must_have: { min_bathrooms: 2, max_hoa_usd_month: 100, features: ["fenced_yard"] } }, 10);
+  expect(first.homes.map((h) => [h.home_id, h.criteria.map((c) => c.result)])).toEqual([["xome:1", ["met", "not_known", "not_known"]]]);
+  expect(first.still_loading).toContain("the shown homes' own pages");
+  await fetches.started(1); // the page was asked for all the same
+  fetches.end(`detail|${url}`);
+});

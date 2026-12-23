@@ -796,6 +796,9 @@ test("a home for sale says what owning it typically costs each month, names what
   // 1.2 percent of $500,000 is $6,000 a year: $500 a month, with $150 of insurance and $150 of power
   expect(by("1", sale).monthly_costs).toEqual({ property_tax_usd: 500, home_insurance_usd: 150, electricity_usd: 150 });
   expect(words.costs(by("1", sale))).toBe("About $800 a month in property tax, insurance and electricity, as is typical there, before any mortgage");
+  // Its own page says $13,200 of tax a year: $1,100 a month takes the place of the area's $500.
+  expect(words.costs({ ...by("1", sale), sale: { tax_usd_year: 13200 } as Home["sale"] })).toBe("About $1,400 a month in property tax, insurance and electricity, with its own tax and the rest as is typical there, before any mortgage");
+  expect(words.monthly({ ...by("1", sale), sale: { tax_usd_year: 13200 } as Home["sale"] })).toBeCloseTo(1400);
   expect(by("2", sale).monthly_costs).toEqual({ property_tax_usd: null, home_insurance_usd: 200, electricity_usd: null });
   expect(words.costs(by("2", sale))).toBe("About $200 a month in insurance, as is typical there (property tax and electricity not known), before any mortgage");
   expect(by("4", sale).monthly_costs).toBeNull(); // a ZIP code the map has no figures for
@@ -886,4 +889,20 @@ test("a home two sites list has its fullest address, and each thing said of it o
     ["Heating: Forced Air, Natural Gas", "Property Tax: $2,542", "Roof: Shingle", "View: Mountain"]]]);
   const [opened] = await load.byIds([found.homes[0]!.home_id]);
   expect(opened!.features).toEqual(found.homes[0]!.features);
+});
+
+// In ChatGPT, 2026-12-23: "best return" in Indianapolis led with a vacant lot shown as "4 bed, 1,527 sq ft", and in Cleveland with a
+// $15,000 house at "85.6%".
+test("land is not a home, and a price a year's fair rent is over a quarter of is doubted and comes after the rest", async () => {
+  const load = new Homes(await database());
+  await load.query("CREATE OR REPLACE TABLE zip_rents AS SELECT * REPLACE ('00023' AS zip_code) FROM zip_rents LIMIT 1");
+  const rent = (await load.query<{ rent: number }>("SELECT fair_rent(fair, 3)::INTEGER AS rent FROM zip_rents"))[0]!.rent;
+  const home = (id: string, price: number, type: string) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'xome:r${id}' AS home_id, 'xome' AS source, 'https://o/r${id}' AS source_url,
+    now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, '${id} Rent Rd' AS address, 'Yieldville' AS city, 'TX' AS state, '00023' AS zip_code, ${price} AS price_usd, 'list' AS price_kind,
+    3 AS bedrooms, '${type}' AS property_type`);
+  await home("1", rent * 12 * 2, "single-family"); await home("2", rent * 12 * 20, "single-family"); await home("3", rent * 12 * 10, "single-family"); await home("4", rent * 12 * 2, "land");
+  const found = await load.search({ city: "Yieldville", state: "TX", looking_to: "buy" }, { sort: "highest_yield" }, 10);
+  expect(found.homes.map((h) => [h.home_id, h.as_rental?.yield_percent ?? null, h.price_note?.slice(0, 40) ?? null])).toEqual([
+    ["xome:r3", 10, null], ["xome:r2", 5, null], ["xome:r1", null, "priced far below what it could rent for:"]]);
+  expect(found.homes[2]!.price_note).toBe(`priced far below what it could rent for: $${rent * 24}, where a fair rent for its size is $${rent} a month. It may need major repairs, or not be what it seems`);
 });

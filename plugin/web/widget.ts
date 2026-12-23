@@ -143,7 +143,7 @@ async function fillIn(to: Listing, search: Search, wants: Asked, round = 1) {
   for (let failures = 0, heard = false; alive && !to.done && (to === main || to === like);) {
     try {
       const { data, extra } = await call<Update>("homes_updates", { ...wants, limit: Math.min(25, Math.max(LIMIT, to.ids.length)), round, search: { ...search, marker }, shown: Object.fromEntries(to.ids.map((id) => [id, to.versions.get(id) ?? ""])) });
-      if (!alive) return;
+      if (!alive || (to !== main && to !== like)) return; // left while this was on its way: its homes would take numbers from the list now on screen
       failures = 0; heard = true;
       marker = data.marker;
       hold(to, data.homes, extra.versions);
@@ -560,6 +560,8 @@ const checkLine = (c: words.Check, h: Home) => el("span", "check", mark(c.result
 const num = (h: Home) => el("span", "num", hidden("Home "), tag(h.home_id));
 const nameButton = (h: Home, go: () => void) => { const b = button("name", go, words.name(h)); b.dataset.key = `name ${h.home_id}`; return b; };
 const money = (h: Home) => el("p", "price", words.amount(h), words.per(h) && el("span", "per", words.per(h)));
+// What put the homes in this order, when that is what they would bring if let.
+const yields = (h: Home) => input.sort === "highest_yield" && h.as_rental && el("p", "s", `About ${h.as_rental.yield_percent}% of the price a year if you let it, before costs`);
 const doubt = (h: Home) => { const text = words.doubtShort(h) || words.smallest(h); return text && el("p", "s", text); };
 // A line from the door to a mile away, with the nearest place of each kind on it. The gaps grow with the distance, and the
 // places keep their size and their order however narrow the line is.
@@ -603,13 +605,13 @@ const likeThis = (h: Home) => keyed(`like ${h.home_id}`, button("quiet likethis"
 function cardRow(h: Home, leaveOut: string[], list: Home[]) {
   const { telling, all: every, text } = words.fit(h, leaveOut), picture = photo(h, "lead");
   return over(h, el("li", `row${picture ? " led" : ""}`, picture && el("div", "frame", picture), num(h),
-    el("div", "about", money(h), doubt(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h)), whyLine(h, list, current()), noPin(h, current()),
+    el("div", "about", money(h), doubt(h), yields(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h)), whyLine(h, list, current()), noPin(h, current()),
       text && el("div", "checks", el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h))), likeThis(h)), heart(h), doorstep(walks.get(h.home_id))));
 }
 function sideRow(h: Home, leaveOut: string[], list: Home[]) {
   const { telling, all: every, text } = words.fit(h, leaveOut), id = h.home_id, picture = photo(h, "lead");
   return over(h, el("li", `siderow${id === chosen ? " on" : ""}${picture ? " led" : ""}`, picture && el("div", "frame", picture), num(h),
-    el("div", "about", money(h), doubt(h), nameButton(h, () => { chosen = id; open = true; draw(); void lookCloser(id); void tell(); }), el("p", "s", words.facts(h)), whyLine(h, list, current()), noPin(h, current()),
+    el("div", "about", money(h), doubt(h), yields(h), nameButton(h, () => { chosen = id; open = true; draw(); void lookCloser(id); void tell(); }), el("p", "s", words.facts(h)), whyLine(h, list, current()), noPin(h, current()),
       el("div", "checks", text && el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h)))),
     heart(h), el("div", "tools", el("p", "", words.outside(walks.get(id) ?? [])), likeThis(h))));
 }
@@ -617,7 +619,7 @@ const newSearch = () => keyed("new", button("need", () => openForm(), icon("sear
 // Sorting, what was asked with a way to give each thing up, and word of better homes that landed below: all without a chat message.
 function controls(l: Listing): Child[] {
   const select = el("select"), late = l.done && sortBy === "best" ? better(l) : null, last = undo;
-  for (const [key, text] of [["best", input.sort === "lowest_price" ? "Cheapest fit first" : input.sort === "newest_built" ? "Newest fit first" : "Best fit first"], ...orders(l).map((o) => [o.key, o.text] as const)] as const) { const option = el("option", "", text); option.value = key; option.selected = key === sortBy; select.append(option); }
+  for (const [key, text] of [["best", input.sort === "lowest_price" ? "Cheapest fit first" : input.sort === "newest_built" ? "Newest fit first" : input.sort === "highest_yield" ? "Highest yield first" : "Best fit first"], ...orders(l).map((o) => [o.key, o.text] as const)] as const) { const option = el("option", "", text); option.value = key; option.selected = key === sortBy; select.append(option); }
   select.addEventListener("change", () => { sortBy = select.value; draw(); void tell(); });
   const canDrop = l === main && Boolean(input.search), again = l === main ? came : null;
   return [

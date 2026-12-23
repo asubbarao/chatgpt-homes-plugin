@@ -26,6 +26,8 @@ class Landing extends Homes {
     const partial = step >= 3;
     return { sites: NAMES.map((name, i) => ({ name, kind: "rent", reported: 40, read: step > i && !(this.mode === "partial" && i === 1) && this.mode !== "nothing" ? 12 * step : 0, complete: false, why_not: null, leaves_out: null })), records: null, looks_wrong: [], partial, summary: partial ? "Apartment List says 40 homes to rent match and 36 were read (we stop at 40 pages of one list)." : "" };
   }
+  // Off the market takes longer than anything on its way for the list before, as it does live.
+  override search: Homes["search"] = async (where, ...rest) => { if (where.looking_to === "off_market") await new Promise((resume) => setTimeout(resume, 1200)); return Homes.prototype.search.call(this, where, ...rest); };
   override updates: Homes["updates"] = async (where, asked, limit, marker, shown, { round = 1 } = {}) => {
     const step = Math.min(3, marker + 1), further = this.mode === "further" && round === 1;
     await new Promise((resume) => setTimeout(resume, this.mode === "slow" ? 600_000 : 500));
