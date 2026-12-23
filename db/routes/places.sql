@@ -6,8 +6,8 @@ CREATE OR REPLACE GROUP places WITH (prefix='/places', auth=plugin, tags='places
 -- state whose name is spelled nearly the same, the bigger of two; "Pittsburg" is 0.98 like Pittsburgh and 0.85 like the next. At most
 -- two slips of the finger, so that Fairville is not taken for Fairview.
 CREATE OR REPLACE ROUTE places_named POST '/named' GROUP places BODY TYPE '{"name":"VARCHAR","state":"VARCHAR"}' AS
-SELECT (SELECT count(*) > 0 FROM zips_of($body.name, $body.state)) AS city,
-       (SELECT count(*) > 0 FROM static_zips WHERE state = upper($body.state) AND county_key(county) = county_key($body.name)) AS county,
+SELECT (SELECT count(zip_code) > 0 FROM zips_of($body.name, $body.state)) AS city,
+       (SELECT count(zip_code) > 0 FROM zip_middles WHERE state = upper($body.state) AND county_key(county) = county_key($body.name)) AS county,
        (SELECT coalesce(list({'name': name, 'city': city, 'zip_codes': zip_codes, 'outline': outline} ORDER BY city), [])
        FROM neighborhoods_called($body.name, $body.state, NULL) WHERE len(zip_codes) > 0) AS neighborhoods,
        (SELECT max_by(name, (likeness, people)) FROM (SELECT name, people, jaro_winkler_similarity(city_key($body.name), city_key) AS likeness FROM static_us
@@ -40,17 +40,17 @@ WITH asked AS (
   SELECT zip_code, turn FROM (SELECT unnest($body.zip_codes) AS zip_code, generate_subscripts($body.zip_codes, 1) AS turn)
   UNION ALL SELECT zip_code, NULL FROM zips_of($body.city, $body.state) WHERE $body.zip_codes IS NULL
 ), counted AS (
-  SELECT zip_code, turn, coalesce(z.post_city, z.place) AS city, z.state, coalesce(z.homes.total, 0)::INTEGER AS homes, r.home_value,
+  SELECT zip_code, turn, z.city, z.state, coalesce(z.homes, 0)::INTEGER AS homes, r.home_value,
     static_miles($body.latitude, $body.longitude, z.latitude, z.longitude) AS miles
-  FROM asked JOIN static_zips z USING (zip_code) LEFT JOIN zip_rents r USING (zip_code) WHERE coalesce(turn, z.homes.total, 1) > 0
+  FROM asked JOIN zip_middles z USING (zip_code) LEFT JOIN zip_rents r USING (zip_code) WHERE coalesce(turn, z.homes, 1) > 0
 )
 SELECT zip_code, city, state, homes FROM counted ORDER BY miles, turn, abs(home_value - median(home_value) OVER ()), zip_code;
 
 -- Where the middles of some ZIP codes, or of a city's, lie, and how many homes the Census Bureau counts there.
 CREATE OR REPLACE ROUTE places_extent POST '/extent' GROUP places BODY TYPE '{"zip_codes":["VARCHAR"],"city":"VARCHAR","state":"VARCHAR"}' AS
 SELECT min(latitude) - 0.02 AS south, min(longitude) - 0.02 AS west, max(latitude) + 0.02 AS north, max(longitude) + 0.02 AS east,
-  coalesce(sum(homes.total), 0)::INTEGER AS addresses
-FROM static_zips WHERE CASE WHEN $body.zip_codes IS NOT NULL THEN list_contains($body.zip_codes, zip_code) ELSE zip_code
+  coalesce(sum(homes), 0)::INTEGER AS addresses
+FROM zip_middles WHERE CASE WHEN $body.zip_codes IS NOT NULL THEN list_contains($body.zip_codes, zip_code) ELSE zip_code
   IN (SELECT zip_code FROM zips_of($body.city, $body.state)) END;
 
 -- What owning and renting typically cost in some ZIP codes, or in a city's: the middle one of each figure (zip_rents, db/3_homes.sql).
@@ -59,9 +59,9 @@ FROM static_zips WHERE CASE WHEN $body.zip_codes IS NOT NULL THEN list_contains(
 CREATE OR REPLACE ROUTE places_money POST '/money' GROUP places BODY TYPE '{"zip_codes":["VARCHAR"],"city":"VARCHAR","state":"VARCHAR"}' AS
 WITH asked AS (SELECT unnest($body.zip_codes) AS zip_code UNION SELECT zip_code FROM zips_of($body.city, $body.state) WHERE $body.zip_codes IS NULL)
 SELECT count(zip_code)::INTEGER AS zips,
-  median(coalesce(owning.tax_rate, CASE WHEN z.home_value <= 2000000 THEN living.property_tax / z.home_value END)) AS tax_rate,
+  median(coalesce(owning.tax_rate, CASE WHEN z.home_value <= 2000000 THEN property_tax / z.home_value END)) AS tax_rate,
   median(owning.insurance) AS insurance, median(owning.power) AS power,
   [median(fair[1]), median(fair[2]), median(fair[3]), median(fair[4]), median(fair[5])] AS fair,
-  list_filter([CASE WHEN avg((living.property_tax > 10000)::INTEGER) >= 0.5 THEN 'tax' END, CASE WHEN median(owning.insurance) >= 4000 THEN 'insurance' END,
+  list_filter([CASE WHEN avg((property_tax > 10000)::INTEGER) >= 0.5 THEN 'tax' END, CASE WHEN median(owning.insurance) >= 4000 THEN 'insurance' END,
     CASE WHEN median(owning.power) >= 250 THEN 'power' END], lambda figure: figure IS NOT NULL) AS at_least
-FROM zip_rents z SEMI JOIN asked USING (zip_code) LEFT JOIN static_zips USING (zip_code);
+FROM zip_rents z SEMI JOIN asked USING (zip_code);

@@ -20,8 +20,8 @@ WITH pages AS (
 SELECT p.area AS reading, p.source, first(p.label) AS name, first(p.kind) AS kind, first(p.leaves_out) AS leaves_out, first(p.filters) AS filters,
        first(p.reported) AS reported, first(p.page_count) AS pages, coalesce(first(h.read), 0) AS read,
        coalesce(first(h.zip_codes_known), true) AS zip_codes_known,
-       count(*) FILTER (state = 'done')::INTEGER AS pages_read, count(*) FILTER (state = 'failed')::INTEGER AS pages_failed,
-       count(*) FILTER (state IN ('due', 'running'))::INTEGER AS pages_loading, pages_read + pages_failed + pages_loading AS pages_asked,
+       count(p.task) FILTER (state = 'done')::INTEGER AS pages_read, count(p.task) FILTER (state = 'failed')::INTEGER AS pages_failed,
+       count(p.task) FILTER (state IN ('due', 'running'))::INTEGER AS pages_loading, pages_read + pages_failed + pages_loading AS pages_asked,
        coalesce(bool_or(contains(p.error, 'refused')), false) AS refused,
        -- a page that gave neither a count nor a home is a town with none, or a site that changed its page: nobody can tell which
        pages_read > 0 AND first(p.reported) IS NULL AND coalesce(first(h.read), 0) = 0 AS said_nothing,
@@ -33,6 +33,7 @@ FROM pages p LEFT JOIN held h ON h.reading = p.area GROUP BY p.area, p.source;
 CREATE OR REPLACE MACRO first_pages(p_city, p_state, p_kind, p_filters) AS TABLE
 WITH asked AS MATERIALIZED (FROM site_pages(p_city, p_state, p_kind, 1, p_filters)),
 whole AS MATERIALIZED (
+  SELECT source, reading, zip_codes_known, filters_from(filters) AS broad
   FROM readings_as((SELECT list(s.reading) FROM site_totals s WHERE s.area IN (SELECT area FROM asked)))
   WHERE complete AND fresh AND coalesce(read >= reported / 2, true)
 )
@@ -40,11 +41,11 @@ SELECT a.source, a.name, a.url, a.leaves_out, a.filters::JSON::VARCHAR AS filter
        c.covered_by
 FROM asked a LEFT JOIN (  -- its own reading before another
   SELECT a.reading, arg_min(w.reading, {'another': w.reading <> a.reading, 'reading': w.reading}) AS covered_by
-  FROM asked a JOIN whole w USING (source) WHERE filters_cover(filters_from(w.filters), a.filters)
+  FROM asked a JOIN whole w USING (source) WHERE filters_cover(w.broad, a.filters)
     -- a reading of the whole city stands in for one ZIP code only if its homes can be told apart by ZIP code
-    AND CASE WHEN a.filters.zip_code IS NOT NULL AND filters_from(w.filters).zip_code IS NULL THEN w.zip_codes_known ELSE true END
+    AND CASE WHEN a.filters.zip_code IS NOT NULL AND w.broad.zip_code IS NULL THEN w.zip_codes_known ELSE true END
   GROUP BY a.reading
-) c USING (reading);
+) c USING (reading) ORDER BY a.source, a.reading;
 
 -- One line per site for a set of readings. Complete: every page was read, and gave about as many homes as the site says. A
 -- site may show one home on two pages and so another on none, or list lots and rooms, which are left out.
@@ -71,4 +72,4 @@ FROM readings_as(p_readings) r JOIN fetch_sources s USING (source) GROUP BY r.so
 CREATE OR REPLACE MACRO record_coverage(p_zips) AS TABLE
 SELECT (SELECT nullif(sum(homes), 0) FROM zip_middles WHERE list_contains(p_zips, zip_code))::INTEGER AS expected,
        (SELECT coalesce(sum(homes), 0) FROM record_zips WHERE list_contains(p_zips, zip_code))::INTEGER AS read,
-       (SELECT count(*) FROM fetch_tasks WHERE task IN (SELECT concat('zip|', unnest(p_zips))) AND state <> 'done') = 0 AS complete;
+       (SELECT count(task) FROM fetch_tasks WHERE task IN (SELECT concat('zip|', unnest(p_zips))) AND state <> 'done') = 0 AS complete;

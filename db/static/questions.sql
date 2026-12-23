@@ -17,30 +17,35 @@ JOIN static_points p USING (x, y) WHERE miles <= p_miles;
 INSERT INTO answers SELECT 1, 'schools', 'Which ZIP codes around Austin are within a mile of a public high school with 1,000 or more students?', a::VARCHAR,
   coalesce(n BETWEEN 5 AND 60, false) FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(concat_ws(' ', zip, city) ORDER BY s DESC, zip), 5) AS a, count(*) AS n, list(concat_ws(' ', zip, city) ORDER BY s DESC, zip) AS l
-    FROM (SELECT zip, any_value(city) AS city, max(students) AS s FROM near_zips('TX', 1) WHERE kind = 'school' AND level = 'high' AND students >= 1000
+    FROM (SELECT zip, min(city) AS city, max(students) AS s FROM near_zips('TX', 1) WHERE kind = 'school' AND level = 'high' AND students >= 1000
     AND latitude BETWEEN 30.0 AND 30.7 AND longitude BETWEEN -98.1 AND -97.4 GROUP BY zip)) ON true;
-INSERT INTO answers SELECT 2, 'schools', 'Which school district is this address in? (Austin City Hall)', a::VARCHAR, coalesce(a LIKE 'Austin%', false)
+INSERT INTO answers SELECT 2, 'schools', 'Which school district is this address in? (Austin City Hall)', a::VARCHAR, coalesce(starts_with(a, 'Austin'), false)
   FROM (SELECT 1) LEFT JOIN (
   SELECT name AS a, 1 AS n FROM area_at(30.2649, -97.7474) WHERE kind = 'school_district') ON true;
-INSERT INTO answers SELECT 3, 'schools', 'Which school district covers ZIP code 94301?', a::VARCHAR, coalesce(a LIKE 'Palo Alto%', false) FROM (SELECT 1)
+INSERT INTO answers SELECT 3, 'schools', 'Which school district covers ZIP code 94301?', a::VARCHAR, coalesce(starts_with(a, 'Palo Alto'), false)
+  FROM (SELECT 1)
   LEFT JOIN (
   SELECT school_district AS a FROM zips WHERE zip = '94301') ON true;
-INSERT INTO answers SELECT 4, 'schools', 'What is the biggest public high school in New York City?', a::VARCHAR, coalesce(a LIKE 'Brooklyn Tech%', false)
+INSERT INTO answers SELECT 4, 'schools', 'What is the biggest public high school in New York City?', a::VARCHAR,
+  coalesce(starts_with(a, 'Brooklyn Tech'), false)
   FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(name || ' (' || students || ')' ORDER BY students DESC), 3) AS a FROM static_schools WHERE state = 'NY' AND level = 'high'
-    AND run_by ILIKE '%new york city%' OR (state = 'NY' AND level = 'high' AND zip_code LIKE '112%' AND students > 3000)) ON true;
+    AND CASE WHEN contains(lower(run_by), 'new york city') THEN true ELSE starts_with(zip_code, '112') AND students > 3000 END) ON true;
 INSERT INTO answers SELECT 5, 'schools', 'Which elementary schools within a mile of Coolidge Corner, Brookline have at most 13 students for each teacher?',
   a::VARCHAR, coalesce(n > 0, false) FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(name || ' (' || students_per_teacher || ')' ORDER BY students_per_teacher), 5) AS a, count(*) AS n FROM static_schools
     WHERE static_miles(42.3420, -71.1212, latitude, longitude) <= 1 AND level = 'elementary' AND students_per_teacher <= 13) ON true;
 INSERT INTO answers SELECT 6, 'schools', 'Is there a Montessori school within 3 miles of downtown Denver?', a::VARCHAR, coalesce(n > 0, false) FROM (SELECT 1)
   LEFT JOIN (
-  SELECT first(list(name ORDER BY miles), 4) AS a, count(*) AS n FROM places_within(39.7392, -104.9903, 'school', 3) WHERE name ILIKE '%montessori%') ON true;
+  SELECT first(list(name ORDER BY miles), 4) AS a, count(*) AS n FROM places_within(39.7392, -104.9903, 'school', 3) WHERE contains(lower(name), 'montessori'))
+    ON true;
 INSERT INTO answers SELECT 7, 'schools', 'Which charter schools are within 2 miles of ZIP code 85004?', a::VARCHAR, coalesce(n > 0, false) FROM (SELECT 1)
   LEFT JOIN (
-  SELECT first(list(name ORDER BY miles), 4) AS a, count(*) AS n FROM near_zips('AZ', 2) WHERE zip = '85004' AND kind = 'school' AND detail LIKE '%charter%')
+  SELECT first(list(name ORDER BY miles), 4) AS a, count(*) AS n FROM near_zips('AZ', 2) WHERE zip = '85004' AND kind = 'school'
+    AND contains(detail, 'charter'))
     ON true;
-INSERT INTO answers SELECT 8, 'schools', 'Which school districts have the most students?', a::VARCHAR, coalesce(a LIKE 'New York City%', false) FROM (SELECT 1)
+INSERT INTO answers SELECT 8, 'schools', 'Which school districts have the most students?', a::VARCHAR, coalesce(starts_with(a, 'New York City'), false)
+  FROM (SELECT 1)
   LEFT JOIN (
   SELECT first(list(name || ' (' || students || ')' ORDER BY students DESC), 4) AS a FROM static_areas WHERE kind = 'school_district' AND students IS NOT NULL)
     ON true;
@@ -62,17 +67,18 @@ INSERT INTO answers SELECT 12, 'getting around', 'Where do people earn over 100,
   SELECT first(list(concat_ws(' ', zip, city) ORDER BY household_income DESC), 5) AS a, count(*) AS n,
     list(concat_ws(' ', zip, city) ORDER BY household_income DESC) AS l FROM zips WHERE household_income > 100000 AND commute_minutes < 20
     AND people > 5000) ON true;
-INSERT INTO answers SELECT 13, 'getting around', 'Which ZIP code has the most jobs within 45 minutes by transit?', a::VARCHAR, coalesce(l[1] LIKE '1%', false)
+INSERT INTO answers SELECT 13, 'getting around', 'Which ZIP code has the most jobs within 45 minutes by transit?', a::VARCHAR,
+  coalesce(starts_with(l[1], '1'), false)
   FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(concat_ws(' ', zip, city) ORDER BY jobs_by_transit DESC), 3) AS a, count(*) AS n,
     list(concat_ws(' ', zip, city) ORDER BY jobs_by_transit DESC) AS l FROM zips WHERE jobs_by_transit IS NOT NULL) ON true;
 INSERT INTO answers SELECT 14, 'getting around', 'What is the nearest airport with airline flights to ZIP code 83713?', a::VARCHAR,
-  coalesce(a LIKE 'Boise%', false) FROM (SELECT 1) LEFT JOIN (
+  coalesce(starts_with(a, 'Boise'), false) FROM (SELECT 1) LEFT JOIN (
   SELECT arg_min(name, miles) AS a, min(miles) AS n FROM (SELECT p.name, static_miles(z.latitude, z.longitude, p.latitude, p.longitude) AS miles
     FROM zips z, static_points p WHERE zip = '83713' AND p.kind = 'airport')) ON true;
 INSERT INTO answers SELECT 15, 'getting around', 'What is the closest subway stop to the American Museum of Natural History?', a::VARCHAR,
-  coalesce(a LIKE '81 St%', false) FROM (SELECT 1) LEFT JOIN (
-  SELECT name AS a FROM places_within(40.7813, -73.9740, 'train_station', 1) LIMIT 1) ON true;
+  coalesce(starts_with(a, '81 St'), false) FROM (SELECT 1) LEFT JOIN (
+  SELECT name AS a FROM places_within(40.7813, -73.9740, 'train_station', 1) ORDER BY miles, name LIMIT 1) ON true;
 INSERT INTO answers SELECT 16, 'getting around', 'In which cities of 100,000 or more do most people get to work by transit?', a::VARCHAR,
   coalesce(list_contains(l, 'New York, NY'), false) FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(name || ', ' || state ORDER BY transit_share DESC), 5) AS a, count(*) AS n, list(name || ', ' || state ORDER BY transit_share DESC) AS l
@@ -83,7 +89,7 @@ INSERT INTO answers SELECT 17, 'getting around', 'Where do the most people work 
 INSERT INTO answers SELECT 18, 'risk and quiet', 'Which neighborhoods of Travis County, Texas have no highway or railway within half a mile?', a::VARCHAR,
   coalesce(n BETWEEN 20 AND 280, false) FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(name ORDER BY miles_to.highway DESC), 3) AS a, count(*) AS n, list(name ORDER BY miles_to.highway DESC) AS l FROM hoods WHERE state = 'TX'
-    AND name LIKE '%Travis County' AND miles_to.highway > 0.5 AND miles_to.railway > 0.5) ON true;
+    AND ends_with(name, 'Travis County') AND miles_to.highway > 0.5 AND miles_to.railway > 0.5) ON true;
 INSERT INTO answers SELECT 19, 'risk and quiet', 'Is this spot in a flood zone? (Ocean Drive, Miami Beach)', a::VARCHAR, coalesce(a IS NOT NULL, false)
   FROM (SELECT 1) LEFT JOIN (
   SELECT zone AS a FROM flood_zone_at(25.7805, -80.1310)) ON true;
@@ -111,7 +117,7 @@ INSERT INTO answers SELECT 25, 'risk and quiet', 'Is San Francisco riskier for e
   LEFT JOIN (
   SELECT max(earthquake_risk) FILTER (name = 'San Francisco') || ' against ' || max(earthquake_risk) FILTER (name = 'Chicago') AS a, max(earthquake_risk)
     FILTER (name = 'San Francisco') - max(earthquake_risk) FILTER (name = 'Chicago') AS n FROM static_areas WHERE kind = 'city'
-    AND ((name = 'San Francisco' AND state = 'CA') OR (name = 'Chicago' AND state = 'IL'))) ON true;
+    AND (name, state) IN (('San Francisco', 'CA'), ('Chicago', 'IL'))) ON true;
 INSERT INTO answers SELECT 26, 'money', 'Which ZIP codes within 15 miles of downtown Philadelphia have a median household income above 150,000 dollars?',
   a::VARCHAR, coalesce(n BETWEEN 5 AND 60, false) FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(concat_ws(' ', zip, city) ORDER BY household_income DESC), 5) AS a, count(*) AS n,
@@ -127,7 +133,7 @@ INSERT INTO answers SELECT 28, 'money', 'Where is rent under 1,300 dollars in a 
   SELECT first(list(concat_ws(' ', zip, city) ORDER BY walkability DESC), 5) AS a, count(*) AS n, list(concat_ws(' ', zip, city) ORDER BY walkability DESC) AS l
     FROM zips WHERE rent < 1300 AND walkability >= 15 AND people > 10000 AND within_mile.restaurant >= 50) ON true;
 INSERT INTO answers SELECT 29, 'money', 'Which states have the highest and the lowest property tax for the worth of the home?', a::VARCHAR,
-  coalesce(a LIKE '%HI lowest' AND (a LIKE 'NJ%' OR a LIKE 'IL%'), false) FROM (SELECT 1) LEFT JOIN (
+  coalesce(ends_with(a, 'HI lowest') AND a[:2] IN ('NJ', 'IL'), false) FROM (SELECT 1) LEFT JOIN (
   SELECT arg_max(state, tax_rate) || ' highest, ' || arg_min(state, tax_rate) || ' lowest' AS a FROM static_areas WHERE kind = 'state') ON true;
 INSERT INTO answers SELECT 30, 'money', 'Is the typical home in Beverly Hills 90210 worth over 2 million dollars?', a::VARCHAR, coalesce(n >= 2000000, false)
   FROM (SELECT 1) LEFT JOIN (
@@ -148,7 +154,7 @@ INSERT INTO answers SELECT 33, 'safety', 'Is there more violent crime in Dallas 
 INSERT INTO answers SELECT 34, 'safety', 'How far is the nearest hospital with an emergency room from downtown Boise?', a::VARCHAR, coalesce(n < 3, false)
   FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(name || ', ' || miles || ' miles' ORDER BY miles), 2) AS a, min(miles) AS n FROM places_within(43.6150, -116.2023, 'hospital', 10)
-    WHERE detail LIKE '%emergency room%') ON true;
+    WHERE contains(detail, 'emergency room')) ON true;
 INSERT INTO answers SELECT 35, 'safety', 'Which ZIP codes in Montana are more than 30 miles from a hospital?', a::VARCHAR, coalesce(n BETWEEN 20 AND 200, false)
   FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(concat_ws(' ', zip, city) ORDER BY miles_to.hospital DESC), 5) AS a, count(*) AS n,
@@ -159,11 +165,12 @@ INSERT INTO answers SELECT 36, 'close by', 'How many coffee shops are within a 1
 INSERT INTO answers SELECT 37, 'close by', 'Which ZIP codes in Minnesota are within a mile of a Trader Joes?', a::VARCHAR, coalesce(n BETWEEN 2 AND 20, false)
   FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(concat_ws(' ', zip, city) ORDER BY zip), 5) AS a, count(*) AS n, list(concat_ws(' ', zip, city) ORDER BY zip) AS l
-    FROM (SELECT DISTINCT zip, city FROM near_zips('MN', 1) WHERE kind = 'grocery' AND name ILIKE 'trader joe%')) ON true;
-INSERT INTO answers SELECT 38, 'close by', 'How far is the nearest Costco from ZIP code 30309 in Atlanta?', a::VARCHAR, coalesce(a LIKE '%, 6.% miles', false)
+    FROM (SELECT DISTINCT zip, city FROM near_zips('MN', 1) WHERE kind = 'grocery' AND starts_with(lower(name), 'trader joe'))) ON true;
+INSERT INTO answers SELECT 38, 'close by', 'How far is the nearest Costco from ZIP code 30309 in Atlanta?', a::VARCHAR,
+  coalesce(contains(a, ', 6.') AND ends_with(a, ' miles'), false)
   FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(name || ', ' || round(miles, 1) || ' miles' ORDER BY miles), 1) AS a, count(*) AS n FROM near_zips('GA', 15) WHERE zip = '30309'
-    AND kind = 'grocery' AND name ILIKE 'costco%') ON true;
+    AND kind = 'grocery' AND starts_with(lower(name), 'costco')) ON true;
 INSERT INTO answers SELECT 39, 'close by', 'Which Denver neighborhoods have a dog park, a park and a vet within a mile?', a::VARCHAR,
   coalesce(n BETWEEN 10 AND 170, false) FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(name ORDER BY miles_to.dog_park), 3) AS a, count(*) AS n, list(name ORDER BY miles_to.dog_park) AS l FROM hoods WHERE state = 'CO'
@@ -175,7 +182,7 @@ INSERT INTO answers SELECT 40, 'close by', 'Where is the closest Ethiopian resta
 INSERT INTO answers SELECT 41, 'close by', 'Which Seattle area neighborhoods have a gym, a supermarket and a pharmacy within half a mile?', a::VARCHAR,
   coalesce(n BETWEEN 40 AND 400, false) FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(name ORDER BY miles_to.grocery), 3) AS a, count(*) AS n, list(name ORDER BY miles_to.grocery) AS l FROM hoods WHERE state = 'WA'
-    AND name LIKE '%King County' AND miles_to.gym <= 0.5 AND miles_to.grocery <= 0.5 AND miles_to.pharmacy <= 0.5) ON true;
+    AND ends_with(name, 'King County') AND miles_to.gym <= 0.5 AND miles_to.grocery <= 0.5 AND miles_to.pharmacy <= 0.5) ON true;
 INSERT INTO answers SELECT 42, 'close by', 'Which ZIP codes in North Carolina have a daycare, a playground and a library within a mile?', a::VARCHAR,
   coalesce(n BETWEEN 20 AND 400, false) FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(concat_ws(' ', zip, city) ORDER BY miles_to.daycare + miles_to.playground + miles_to.library), 5) AS a, count(*) AS n,
@@ -200,7 +207,7 @@ INSERT INTO answers SELECT 46, 'outdoors and weather', 'Which ZIP codes within 1
   SELECT first(list(zip || ' ' || city || ' ' || state ORDER BY rent), 5) AS a, count(*) AS n, list(zip || ' ' || city || ' ' || state ORDER BY rent) AS l
     FROM zips WHERE miles_to.ski_resort <= 10 AND state IN ('CO', 'UT', 'VT', 'MT', 'ID', 'NH', 'NM') AND rent IS NOT NULL AND people > 2000) ON true;
 INSERT INTO answers SELECT 47, 'outdoors and weather', 'Where are winters mild and summers not hot (nights above 38, days below 80)?', a::VARCHAR,
-  coalesce(n > 20 AND len(list_filter(l, lambda w: w LIKE '% CA')) > 0.8 * n, false) FROM (SELECT 1) LEFT JOIN (
+  coalesce(n > 20 AND len(list_filter(l, lambda w: ends_with(w, ' CA'))) > 0.8 * n, false) FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(zip || ' ' || city || ' ' || state ORDER BY people DESC), 5) AS a, count(*) AS n,
     list(zip || ' ' || city || ' ' || state ORDER BY people DESC) AS l FROM zips WHERE winter_low >= 38 AND summer_high < 80 AND people > 10000) ON true;
 INSERT INTO answers SELECT 48, 'outdoors and weather', 'Does Syracuse get more than 100 inches of snow in a year?', a::VARCHAR, coalesce(n > 100, false)
@@ -240,7 +247,8 @@ INSERT INTO answers SELECT 55, 'everything at once',
 INSERT INTO answers SELECT 56, 'schools', 'How did the students of Thomas Jefferson High School for Science and Technology do in the state tests?', a::VARCHAR,
   coalesce(n >= 98, false) FROM (SELECT 1) LEFT JOIN (
   SELECT name || ': ' || reading_percent || ' percent passed reading, ' || math_percent || ' math, better than ' || test_rank
-    || ' of 100 in the state (2018-19)' AS a, test_rank AS n FROM static_schools WHERE state = 'VA' AND name ILIKE 'thomas jefferson%sci%') ON true;
+    || ' of 100 in the state (2018-19)' AS a, test_rank AS n FROM static_schools WHERE state = 'VA' AND starts_with(lower(name), 'thomas jefferson')
+    AND contains(lower(name), 'sci')) ON true;
 INSERT INTO answers SELECT 58, 'getting around',
   'Which ZIP codes are at most 30 minutes by car, without traffic, from downtown Austin, with a middle home under 400,000 dollars?', a::VARCHAR,
   coalesce(n BETWEEN 5 AND 40 AND NOT list_contains(l, '78704 Austin TX'), false) FROM (SELECT 1) LEFT JOIN (
@@ -258,7 +266,8 @@ INSERT INTO answers SELECT 63, 'schools', 'Which are the best public elementary 
     AND level = 'elementary' AND test_rank >= 80 AND static_miles(41.7731, -88.1483, latitude, longitude) <= 3) ON true;
 INSERT INTO answers SELECT 64, 'schools', 'Are the schools of Scarsdale among the best in New York State?', a::VARCHAR, coalesce(n >= 90, false) FROM (SELECT 1)
   LEFT JOIN (
-  SELECT name || ': ' || school_rank AS a, school_rank AS n FROM static_areas WHERE kind = 'school_district' AND state = 'NY' AND name ILIKE 'scarsdale%')
+  SELECT name || ': ' || school_rank AS a, school_rank AS n FROM static_areas WHERE kind = 'school_district' AND state = 'NY'
+    AND starts_with(lower(name), 'scarsdale'))
     ON true;
 INSERT INTO answers SELECT 65, 'what it costs', 'In which states is there no income tax on wages?', a::VARCHAR,
   coalesce(len(list_intersect(l, ['TX', 'FL', 'NV', 'SD', 'WY', 'AK', 'TN'])) = 7 AND n <= 10, false) FROM (SELECT 1) LEFT JOIN (
@@ -312,7 +321,7 @@ INSERT INTO answers SELECT 76, 'close by', 'Which ZIP codes in Colorado have 20 
     ON true;
 INSERT INTO answers SELECT 77, 'homes', 'Which historic districts lie within a mile of the middle of Savannah?', a::VARCHAR, coalesce(n >= 1, false)
   FROM (SELECT 1) LEFT JOIN (
-  SELECT first(list(name || ', ' || miles || ' miles' ORDER BY miles), 3) AS a, count(*) FILTER (name ILIKE 'savannah%') AS n
+  SELECT first(list(name || ', ' || miles || ' miles' ORDER BY miles), 3) AS a, count(*) FILTER (starts_with(lower(name), 'savannah')) AS n
     FROM places_within(32.0763, -81.0905, 'historic_district', 1)) ON true;
 INSERT INTO answers SELECT 78, 'homes', 'Which counties of 500,000 people or more build the most new homes?', a::VARCHAR,
   coalesce(n > 20 AND NOT list_contains(l[1:15], 'Cook County, IL'), false) FROM (SELECT 1) LEFT JOIN (
@@ -337,10 +346,11 @@ INSERT INTO answers SELECT 83, 'close by',
   'Which ZIP codes of the Chicago metro area have a Trader Joes and a Costco within 5 miles, and a gym or a pool within half a mile?', a::VARCHAR,
   coalesce(n BETWEEN 20 AND 250, false) FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(zip_code || ' ' || city ORDER BY zip_code), 5) AS a, count(*) AS n FROM 'db/static/data/ask/areas.parquet' WHERE kind = 'zip'
-    AND metro ILIKE 'chicago%' AND list_has_any(chains_within_5_miles, ['Trader Joe''s']) AND list_has_any(chains_within_5_miles, ['Costco'])
+    AND starts_with(lower(metro), 'chicago') AND list_has_any(chains_within_5_miles, ['Trader Joe''s']) AND list_has_any(chains_within_5_miles, ['Costco'])
     AND list_has_any(within_half_mile, ['gym', 'swimming_pool'])) ON true;
 INSERT INTO answers SELECT 84, 'getting around', 'Which metro areas of a million people or more have the shortest way to work?', a::VARCHAR,
-  coalesce(n > 40 AND NOT list_contains(l[1:15], (SELECT name FROM 'db/static/data/ask/areas.parquet' WHERE kind = 'metro' AND name LIKE 'New York%')), false)
+  coalesce(n > 40 AND NOT list_contains(l[1:15], (SELECT name FROM 'db/static/data/ask/areas.parquet' WHERE kind = 'metro' AND starts_with(name, 'New York'))),
+  false)
   FROM (SELECT 1) LEFT JOIN (
   SELECT list(name ORDER BY commute_minutes) AS l, first(l, 3) AS a, count(*) AS n FROM 'db/static/data/ask/areas.parquet' WHERE kind = 'metro'
     AND people >= 1000000) ON true;
@@ -400,7 +410,7 @@ INSERT INTO answers SELECT 95, 'risk and quiet',
   'Which railway crossings within a mile of downtown Naperville are in a quiet zone, where trains do not blow the horn?', a::VARCHAR, coalesce(n >= 1, false)
   FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(detail ORDER BY miles), 3) AS a, count(*) AS n FROM places_within(41.7797, -88.1456, 'railway_crossing', 1)
-    WHERE detail LIKE '%quiet zone%') ON true;
+    WHERE contains(detail, 'quiet zone')) ON true;
 INSERT INTO answers SELECT 96, 'health', 'Which hospitals within 10 miles of downtown Dallas does Medicare rate 4 or 5 of 5?', a::VARCHAR,
   coalesce(n BETWEEN 1 AND 40, false) FROM (SELECT 1) LEFT JOIN (
   SELECT first(list(name ORDER BY miles), 3) AS a, count(*) AS n FROM places_within(32.7767, -96.797, 'hospital', 10)

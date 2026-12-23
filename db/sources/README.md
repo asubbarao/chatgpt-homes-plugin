@@ -7,7 +7,7 @@ One site is one file here, plus one line in each union in `pages.sql`. Nothing e
 
    | Macro | Gives |
    |---|---|
-   | `<site>_url(city, state, kind, page, filters)` | The address of one page. `kind` is `rent` or `sale`; `NULL` if the site has no homes of that kind |
+   | `<site>_url(town, state, kind, page, filters)` | The address of one page. `town` and `state` come as sites write them, `st-louis` and `mo`. `kind` is `rent` or `sale`; `NULL` if the site has no homes of that kind |
    | `<site>_asks(filters)` | The filters the site is really asked for, as a list: usually one. A filter it cannot do is `NULL`. More than one if it needs several addresses. Given its own answer, it must answer the same |
    | `<site>_homes(file)` | The homes on one saved page, with the columns of `listings` in `../2_landed.sql`, in two steps. `landed`: all the site says of a home, through `without_contacts` (`facts.sql`), as `facts`. `parsed`: the columns, each read from `facts` |
    | `<site>_pages(file)` | How many pages the site has for what was asked |

@@ -52,6 +52,6 @@ FROM fetch_sources s WHERE s.source = t.source AND t.state = 'due' AND s.closed_
 -- Everything that is due, up to each source's ceiling.
 CREATE OR REPLACE VIEW tasks_to_start AS
 SELECT t.task FROM fetch_tasks t JOIN fetch_sources s USING (source)
-LEFT JOIN (SELECT source, count(*) AS n FROM fetch_tasks WHERE state = 'running' GROUP BY source) r USING (source)
+LEFT JOIN (SELECT source, count(task) AS n FROM fetch_tasks WHERE state = 'running' GROUP BY source) r USING (source)
 WHERE t.state = 'due' AND NOT coalesce(s.closed_until > now(), false)  -- a source that refused us is asked for nothing
 QUALIFY row_number() OVER (PARTITION BY t.source ORDER BY t.place, t.asked_at, t.task) <= s.at_once - coalesce(r.n, 0);

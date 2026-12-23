@@ -30,6 +30,8 @@ alok's rules (`asubbarao/duckstack`: `skills/self-dispatch/RULES.md` 7 to 15, `s
 What was slow here, and why (December 2026). Look for these first:
 
 - A lambda over a list, inside a query over many rows, copies the whole row for each element: ranking a city took 15 s, and 0.6 s with the criteria as rows, a narrow `CROSS JOIN` and `GROUP BY home`.
+- A macro's argument is put in as text wherever the macro names it. Handed an expression, or another macro's call, it is read and worked out that many times: the addresses of a search's first pages took 494 ms, and 184 ms with the filters as a column of a first step.
+- The map's files are split by state. A question by tile or by distance must first find its states in a small table (`tile_states`, `zip_middles` in `db/4_map.sql`), or all 52 files are opened.
 - The planner may join the small lists first and scan the country, or push a filter below a `DISTINCT` that was there to save work. The step that must come first is a CTE of its own, `AS MATERIALIZED`. Read the scan's row count, not the query.
 - A key macro (`street_key`, `city_key`) inside a join condition runs for every pair, and each use makes planning slower. Work it out once per distinct value, before the join.
 - Everything against everything, by distance: group one side into cells, find the few candidates of a cell, then measure those.

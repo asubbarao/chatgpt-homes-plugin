@@ -86,3 +86,22 @@ Live on `22e6ce6`, 2026-12-23, one run each, one after another:
 Asking for more, a comparison and one home each came within 3 s. The Houston question right after the long Dallas list was answered, where the older version had run out of memory on the Mac.
 
 Left as it is: "newest first" reads every page and the home records of every ZIP code, since no list gives a year. Its first homes come as fast as any, and the list goes on filling (Nashville 38.6 s on the Mac the first time, 16.4 s the last).
+
+## Every query, before and after
+
+On 2026-12-23 the same 413 requests, from the scenario above, were asked of `main` at `73c60c3` and of the rewritten queries, on two threads each. Every answer was compared, row by row and whatever the order of the rows: they are the same, but for the stamps that say when a list must be made again, which are a hash of what is read and changed with it. In all the requests took 22.0 s instead of 31.9.
+
+| Request | Median before | After | What was wrong |
+|---|---|---|---|
+| The first pages a search needs | 494 ms | 184 ms | DuckDB puts a macro's argument in wherever the macro names it. The filters, themselves a macro, were written out again about forty times, and reading that text took longer than the work. They are now worked out once, in a step of their own |
+| The later pages | 114 ms | 45 ms | The same |
+| ZIP codes that fit a question about places | 287 ms | 114 ms | The map was read twice, once by tile, which skips nothing in 52 files split by state. A small table now says which states' files hold a tile, and those are read once |
+| The nearest places to each home | 282 ms | 190 ms | All 52 files were read here too, and places too far away were dropped late |
+| ZIP codes around a spot | 122 ms | 15 ms | Read the whole table of areas for four columns. They are in a small table made at the start |
+| Where a city or some ZIP codes lie | 59 ms | 17 ms | The same |
+| One home, opened | 248 ms | 160 ms | All of a home's columns were packed anew for each criterion |
+| What a list is made from | 87 ms | 62 ms | Worked out a key of every address and did not use it |
+
+One order was not always the same: ZIP codes equally close to what was asked for came in the order their distances happened to be added up. The distance is now rounded first, and the ZIP code settles a tie.
+
+Left as it is: making a big city's list (about 450 ms for 6,000 listings and 160,000 home records) and putting it in order (about 170 ms). Their time is spread over some forty steps, none of which reads more than it needs. Landing 20,000 home records (about 220 ms) is mostly writing each address as a key. What is near a door (about 75 ms) is one pass over the places of the country, and would need the file laid out by place first, not by kind.

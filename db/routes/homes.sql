@@ -61,11 +61,13 @@ streets AS (  -- the address as a key, if a street was asked for
          + (photo_url IS NOT NULL)::INTEGER + (latitude IS NOT NULL)::INTEGER AS known_of_it
   FROM homes_with_nearest($body.table, $body.squares) LEFT JOIN streets USING (address) LEFT JOIN zip_rents r USING (zip_code)
     WHERE coalesce(status = $body.status, true)
+), judged AS MATERIALIZED (  -- each home against each criterion, once: the counts below and the checks of the homes shown both read it
+  SELECT home_id, n, must_have, home_meets(h, c) AS met FROM (SELECT home_id, homes AS h FROM homes) CROSS JOIN criteria
 ), verdicts AS (
   SELECT home_id, count(home_id) FILTER (met) AS met, count(home_id) FILTER (must_have AND NOT met) AS failed,
     min(n) FILTER (must_have AND NOT met) AS first_failed,
     count(home_id) FILTER (must_have AND met IS NULL) AS unknown
-  FROM (SELECT home_id, n, must_have, home_meets(h, c) AS met FROM homes h CROSS JOIN criteria) GROUP BY home_id
+  FROM judged GROUP BY home_id
 ), ranked AS (
   -- On the market first, a price that may not be the home's after the ones that are, then fewest unknowns, most wishes met, nearest.
   -- Then, unless the person asked for the cheapest, the newest built or the highest yield: the homes most is known about (an exact
@@ -99,14 +101,14 @@ streets AS (  -- the address as a key, if a street was asked for
 ), showing AS MATERIALIZED (  -- a home on screen stays, unless a better listing of the same place has taken its row
   SELECT home_id, turn FROM best UNION ALL SELECT home_id, turn FROM candidates ANTI JOIN best USING (place_id) WHERE list_contains($body.shown, home_id)
 ), checked AS (
-  SELECT home_id, miles, list(home_meets(h, c) ORDER BY n) FILTER (n IS NOT NULL) AS checks FROM (FROM homes SEMI JOIN showing USING (home_id)) h
-    LEFT JOIN criteria ON true GROUP BY home_id, miles
+  SELECT home_id, list(met ORDER BY n) AS checks FROM judged SEMI JOIN showing USING (home_id) GROUP BY home_id
 ), found AS (
   SELECT h.* EXCLUDE (unit_prices, has) REPLACE (once_each(features) AS features),
     monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
          as_rental(h.status, h.price_kind, h.price_usd, h.price_note, h.bedrooms, h.property_type, r.fair) AS as_rental,
-         round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, coalesce(checks, []) AS checks, turn
-  FROM homes_with_nearest($body.table, $body.squares) h JOIN showing USING (home_id) JOIN checked USING (home_id)
+         round(miles_between(h.latitude, h.longitude, $body.near.latitude, $body.near.longitude), 2) AS miles_away,
+         strftime(fetched_at, '%Y-%m-%d') AS as_of, coalesce(checks, []) AS checks, turn
+  FROM homes_with_nearest($body.table, $body.squares) h JOIN showing USING (home_id) LEFT JOIN checked USING (home_id)
     LEFT JOIN zip_rents r ON r.zip_code = h.zip_code
 ), near_misses AS (  -- the places that fail one requirement only: what giving it up would add
   SELECT first_failed AS n, count(DISTINCT place_id) AS places FROM candidates ANTI JOIN matching USING (place_id) WHERE failures = 1 GROUP BY n
@@ -134,7 +136,10 @@ WITH homes AS MATERIALIZED (
   LEFT JOIN (FROM squares_nearest($body.table, $body.asks, 'merged.no_squares', p_ids := $body.ids) WHERE len($body.asks) > 0) s
     ON s.square = map_square(h.latitude, h.longitude)
   WHERE list_contains($body.ids, home_id)
-), checked AS (SELECT home_id, list(home_meets(h, c) ORDER BY n) AS checks FROM homes h CROSS JOIN criteria_read($body.criteria) GROUP BY home_id)
+), checked AS (
+  SELECT home_id, list(home_meets(h, c) ORDER BY n) AS checks FROM (SELECT home_id, homes AS h FROM homes) CROSS JOIN criteria_read($body.criteria)
+    GROUP BY home_id
+)
 SELECT homes.* EXCLUDE (miles, own_street, unit_prices, has, fair) REPLACE (once_each(features) AS features), round(miles, 2) AS miles_away,
   strftime(fetched_at, '%Y-%m-%d') AS as_of,
   coalesce(checks, []) AS checks

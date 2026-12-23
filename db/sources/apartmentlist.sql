@@ -57,7 +57,7 @@ SELECT concat('apartmentlist:', u->>'$.unit_rental_id') AS home_id, 'apartmentli
        coalesce(nullif(c.city, ''), nullif(path_city, '')) AS city, coalesce(nullif(c.state, ''), nullif(path_state, '')) AS state,
        nullif(c.zip_code, '') AS zip_code,
        NULL::DOUBLE AS latitude, NULL::DOUBLE AS longitude, NULL::VARCHAR AS property_type,
-       CASE WHEN u->>'$.unitType' ILIKE 'studio%' THEN 0
+       CASE WHEN starts_with(lower(u->>'$.unitType'), 'studio') THEN 0
             ELSE TRY_CAST(nullif(regexp_extract(u->>'$.unitType', '^(\d+) Bed', 1), '') AS DOUBLE) END AS bedrooms, bedrooms AS bedrooms_max,
        NULL::DOUBLE AS bathrooms, NULL::DOUBLE AS bathrooms_max, NULL::INTEGER AS sqft, NULL::INTEGER AS sqft_max,
        NULL::INTEGER AS lot_sqft, NULL::INTEGER AS year_built,
@@ -79,8 +79,8 @@ CREATE OR REPLACE MACRO apartmentlist_pages(p_file) AS (
 -- addresses, and they answered with a smaller total on 2026-12-21. No ZIP code and no property type.
 CREATE OR REPLACE MACRO apartmentlist_asks(f) AS
   [site_filters(NULL, f.min_price, f.max_price, CASE WHEN f.min_bedrooms > 0 THEN least(f.min_bedrooms, 3) END, NULL, NULL)];
-CREATE OR REPLACE MACRO apartmentlist_url(p_city, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'rent' THEN
-  concat('https://www.apartmentlist.com/', state_slug(p_state), '/', city_slug(p_city), CASE WHEN p_page > 1 THEN concat('/page-', p_page) ELSE '' END,
+CREATE OR REPLACE MACRO apartmentlist_url(p_town, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'rent' THEN
+  concat('https://www.apartmentlist.com/', p_state, '/', p_town, CASE WHEN p_page > 1 THEN concat('/page-', p_page) ELSE '' END,
     query_string(['beds=' || array_to_string(range(f.min_bedrooms, 4), ','), 'price_min=' || f.min_price, 'price_max=' || f.max_price])) END;
 
 -- A building's own page -> what the city page leaves out: where it is, when it was built, and the bathrooms and size of each floor plan and of

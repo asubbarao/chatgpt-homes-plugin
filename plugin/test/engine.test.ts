@@ -519,7 +519,7 @@ test("the answer says how much of what each site has was read, and why not all",
 
 test("numbers that cannot be right are called out", async () => {
   const { homes } = await city();
-  await homes.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00001' AS zip_code, 'TX' AS state, 'Test' AS county, 30.0 AS latitude, -97.0 AS longitude, {'total': 90000} AS homes, {'rent': NULL::DOUBLE, 'home_value': NULL::DOUBLE} AS living");
+  await homes.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00001' AS zip_code, 'TX' AS state, 'Testville' AS post_city, 'Testville' AS place, 'Test' AS county, 1.0 AS land_sq_miles, 30.0 AS latitude, -97.0 AS longitude, {'total': 90000} AS homes, {'rent': NULL::DOUBLE, 'home_value': NULL::DOUBLE} AS living");
   await landed(homes, "xome", {}, { reported: 60, pages: 2, read: 3 }); // every page read, and nearly nothing on them
   const { coverage } = await homes.search(BUY, {}, 10);
   expect(coverage.partial).toBe(true);

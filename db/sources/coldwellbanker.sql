@@ -55,9 +55,9 @@ CREATE OR REPLACE MACRO coldwellbanker_pages(p_file) AS (ceil(coldwellbanker_tot
 CREATE OR REPLACE MACRO coldwellbanker_asks(f) AS
   [site_filters(f.zip_code, f.min_price, f.max_price, CASE WHEN f.min_bedrooms > 0 THEN least(f.min_bedrooms, 5) END, NULL,
     CASE WHEN list_has_all(['condo', 'multi-family', 'single-family', 'townhouse'], f.property_types) THEN list_sort(f.property_types) END)];
-CREATE OR REPLACE MACRO coldwellbanker_url(p_city, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'sale' THEN
-  concat('https://www.coldwellbanker.com/', CASE WHEN f.zip_code IS NULL THEN concat('city/', state_slug(p_state), '/', city_slug(p_city))
-  ELSE concat('zip/', state_slug(p_state), '/', f.zip_code) END,
+CREATE OR REPLACE MACRO coldwellbanker_url(p_town, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'sale' THEN
+  concat('https://www.coldwellbanker.com/', CASE WHEN f.zip_code IS NULL THEN concat('city/', p_state, '/', p_town)
+  ELSE concat('zip/', p_state, '/', f.zip_code) END,
     query_string([concat('propertyType=', CASE WHEN f.property_types IS NULL THEN 'SFR,MFR,MFD,TOWNHOUSE,CONDO,COOP,FARM'
     ELSE array_to_string(list_transform(f.property_types,
         lambda t: CASE t WHEN 'single-family' THEN 'SFR' WHEN 'multi-family' THEN 'MFR' ELSE upper(t) END), ',') END),
