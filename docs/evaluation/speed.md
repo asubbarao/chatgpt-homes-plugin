@@ -74,4 +74,15 @@ On 2026-12-23, `1d43a2c` with the live server's memory limits, on a Mac: 33 ques
 
 The whole list of questions was then asked again of the new version, on the same Mac. The Mac slept now and then, so the seven questions it had slept through, or that shared their start with one, were asked once more. None ran out of memory, no answer was turned down, every follow-up came within 3 s, and the database process held 0.64 GB at most. First homes came in 0.6 to 5.8 s, the slowest being rentals of a size with two baths.
 
+Live on `22e6ce6`, 2026-12-23, one run each, one after another:
+
+| Question | First homes | Finished |
+|---|---|---|
+| Off the market, 3+ bedrooms and a garage, all of Houston (a first part, one ZIP code) | 9.1 s | 10.9 s |
+| For sale or not, 3+ bedrooms, Boise | 3.7 s | 18.1 s |
+| Cheapest first, San Antonio to buy | 2.1 s | 27.7 s |
+| Cheapest first, Dallas to rent, 2,149 homes up to the price asked for | 5.1 s | 46.4 s |
+
+Asking for more, a comparison and one home each came within 3 s. The Houston question right after the long Dallas list was answered, where the older version had run out of memory on the Mac.
+
 Left as it is: "newest first" reads every page and the home records of every ZIP code, since no list gives a year. Its first homes come as fast as any, and the list goes on filling (Nashville 38.6 s on the Mac the first time, 16.4 s the last).
