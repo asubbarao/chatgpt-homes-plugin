@@ -47,7 +47,9 @@ const numbers = new Map<string, number>(), detailed = new Map<string, Home["near
 const learn = (from: Extra) => { for (const [id, steps] of Object.entries(from.walks ?? {})) walks.set(id, steps); for (const [url, more] of Object.entries(from.told ?? {})) told.set(url, more); };
 let comparison: { ids: string[]; homes: Home[] | null; failed: boolean } | null = null; // the saved homes side by side, in full screen
 // What stands for a home on screen: its number in the list, or a letter in a comparison ChatGPT drew, so that no home gets two numbers.
-const tag = (id: string) => (shown === "compare" ? words.letter(numbers.get(id)! - 1) : String(numbers.get(id)));
+// None for a home that is only on the map beside the list: it has no row.
+const tag = (id: string) => (shown === "compare" ? words.letter(numbers.get(id)! - 1) : String(numbers.get(id) ?? ""));
+const called = (id: string) => tag(id) || words.name(home(id)!);
 // The homes the person saved with the heart, in the order they did.
 const picked = new Set<string>(), layers = new Set<string>();
 
@@ -74,7 +76,7 @@ function hold(to: Listing, found: Home[], said: Record<string, string> = {}) {
 function join(to: Listing, order: string[]) {
   to.best = order;
   for (const id of order) if (to.homes.has(id)) {
-    if (!numbers.has(id)) numbers.set(id, Math.max(0, ...numbers.values()) + 1);
+    if (to !== main.beside && !numbers.has(id)) numbers.set(id, Math.max(0, ...numbers.values()) + 1);
     if (!to.ids.includes(id)) to.ids.push(id);
   }
   if (!to.first.size) to.first = new Set(to.ids);
@@ -111,7 +113,7 @@ function inOrder(l: Listing): string[] {
 // Another site lists the same place better: that listing takes over the row, the number and whatever the person had chosen.
 function swap(to: Listing, replaced: Record<string, string>) {
   for (const [was, now] of Object.entries(replaced)) if (to.ids.includes(was) && to.homes.has(now)) {
-    if (!numbers.has(now)) numbers.set(now, numbers.get(was)!);
+    if (!numbers.has(now) && numbers.has(was)) numbers.set(now, numbers.get(was)!);
     if (to.first.has(was)) to.first.add(now);
     to.ids = to.ids.flatMap((id) => (id !== was ? id : to.ids.includes(now) ? [] : now));
     if (picked.delete(was)) picked.add(now);
@@ -173,7 +175,7 @@ function offer(to: Listing, search: Search, wants: Asked) {
 // What ChatGPT should know is on screen, so that "the second one" means the same home to both. Each call replaces the last.
 function tell() {
   if (shown === "areas") return app.updateModelContext({ content: [{ type: "text", text: areasSay(areas, area) }] }).catch(() => undefined);
-  const line = (h: Home) => `${tag(h.home_id)}. ${words.name(h)} (${h.home_id}), ${[words.price(h), h.price_note].filter(Boolean).join(", ")}, ${words.facts(h)}`;
+  const line = (h: Home) => `${tag(h.home_id) ? `${tag(h.home_id)}.` : "-"} ${words.name(h)} (${h.home_id}), ${[words.price(h), h.price_note].filter(Boolean).join(", ")}, ${words.facts(h)}`;
   const list = current(), text = [
     area ? `In the view the person asked for the homes in ${words.areaName(area)}, out of the areas you showed.` : "",
     shown === "list" && list.ids.length > 1 ? "To compare some of these, call compare_homes with their ids; do not search the web." : "",
@@ -183,8 +185,8 @@ function tell() {
     ...get(inOrder(list)).map(line),
     list === main && main.withBeside && main.beside?.ids.length ? "On the map beside them, homes that are not for sale or for rent as far as anyone knows:" : "",
     ...(list === main && main.withBeside ? get(main.beside?.ids ?? []).map(line) : []),
-    open && chosen ? `They are looking at home ${tag(chosen)}.` : "",
-    comparison ? `They are looking at these side by side: ${words.list(get(comparison.ids).map((h) => tag(h.home_id)))}.` : picked.size ? `They saved these homes with the heart: ${get([...picked]).map((h) => `${tag(h.home_id)} (${h.home_id})`).join(", ")}.` : "",
+    open && chosen ? `They are looking at home ${called(chosen)}.` : "",
+    comparison ? `They are looking at these side by side: ${words.list(get(comparison.ids).map((h) => called(h.home_id)))}.` : picked.size ? `They saved these homes with the heart: ${get([...picked]).map((h) => `${called(h.home_id)} (${h.home_id})`).join(", ")}.` : "",
   ].filter(Boolean).join("\n");
   return app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => undefined);
 }
@@ -315,7 +317,7 @@ function turnTo(side: Side) {
   void enter(to, true).then((refused) => { if (refused) { trouble = refused; draw(); } });
 }
 // The homes there that nobody is selling, on the large map with the ones on the list: hollow, so that no one takes them for an offer.
-// They take the next numbers, like every home that lands later.
+// They have no row there, so they take no number: a list of their own gives them one.
 const canBeside = () => !like && shown === "list" && ["buy", "rent"].includes(input.search?.looking_to ?? "");
 async function toggleBeside() {
   const list = main, now = question();
@@ -613,7 +615,7 @@ function gallery(h: Home) {
   return el("div", "gallery", strip, el("span", "howmany", `${total} photos`), keyed("photo back", label(button("round", () => step(-1), icon("back", 20)), "Photo before")), keyed("photo next", label(button("round", () => step(1), icon("next", 20)), "Next photo")));
 }
 const checkLine = (c: words.Check, h: Home) => el("span", "check", mark(c.result), el("span", "", hidden(`${words.SAID[c.result]}: `), words.said(c, h), c.result === "missed" && !c.must_have && el("span", "s", " (nice to have)")));
-const num = (h: Home) => el("span", "num", hidden("Home "), tag(h.home_id));
+const num = (h: Home) => (tag(h.home_id) ? el("span", "num", hidden("Home "), tag(h.home_id)) : el("span", "num", icon("home", 14)));
 const nameButton = (h: Home, go: () => void) => { const b = button("name", go, words.name(h)); b.dataset.key = `name ${h.home_id}`; return b; };
 const money = (h: Home) => el("p", "price", words.amount(h), words.per(h) && el("span", "per", words.per(h)));
 // What put the homes in this order, when that is what they would bring if let.
@@ -854,7 +856,7 @@ function detail(h: Home): Child[] {
     el("div", "detailhead", keyed("back", button("quiet back", () => { open = false; draw(); void tell(); }, icon("back"), comparison ? "Comparison" : "All homes")), stepper(h)),
     gallery(h) ?? el("p", "s", unloaded.has(h.home_id) ? "The photo could not be loaded." : h.listed_on.length ? "The listing has no photo." : ""),
     el("div", "bigline", el("p", "big", words.amount(h), words.per(h) && el("span", "per", words.per(h))), heart(h)), h.price_note && el("p", "s", `${words.doubt(h)}. Ask before you count on it.`), words.smallest(h) && el("p", "s", `${words.smallest(h)}.`),
-    el("h2", "", `${tag(h.home_id)}. ${words.name(h)}`), el("p", "s", [h.building_name && words.street(h), h.city, h.state, h.zip_code].filter(Boolean).join(", ")),
+    el("h2", "", `${tag(h.home_id) && `${tag(h.home_id)}. `}${words.name(h)}`), el("p", "s", [h.building_name && words.street(h), h.city, h.state, h.zip_code].filter(Boolean).join(", ")),
     el("p", "s", [words.facts(h), words.type(h)].filter(Boolean).join(", ")),
     days && (h.sale?.days_on_market ?? null) === null && el("p", "s", days.days_listed ? `On the market for ${words.count(days.days_listed, "day")}.` : "New on the market today."),
     new Set(prices.map((l) => `${l.price_usd} ${l.price_max_usd}`)).size > 1 && el("p", "s", words.list(prices.map((l) => `${words.SITES[l.source] ?? l.source} says ${words.range(l.price_usd!, l.price_max_usd, words.usd)}`))),
