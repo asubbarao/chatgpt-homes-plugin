@@ -73,7 +73,8 @@ jobs:
         run: |
           P="LOAD dqtest; CALL dq_init(); CREATE TABLE t AS SELECT 1 AS a, 'x' AS b; INSERT INTO dq_tests (test_name, table_name, column_name, test_type, test_params) VALUES ('u','t','a','unique',NULL),('v','t','b','accepted_values','{\"values\": [\"x\"]}'),('r','t','a','range','{\"min\": 0, \"max\": 5}'),('rel','t','a','relationship','{\"to_table\": \"t\", \"to_column\": \"a\"}'),('rc','t',NULL,'row_count','{\"min\": 1, \"max\": 2}'),('c','t',NULL,'custom_sql','{\"sql\": \"SELECT * FROM t WHERE a > 5\"}');"
           duckdb -no-agent -c "INSTALL dqtest FROM community" 
-          for q in "CALL dq_run_tests()" "FROM dq_run_tests(table_name := 't')" "FROM dq_run_tests(table_name := NULL, tag := NULL, test_id := NULL)" "FROM dq_run_tests(table_name := 't', tag := NULL, test_id := NULL)"; do echo "== $q"; duckdb -no-agent -json -c "$P $q; FROM dq_test_results" 2>&1 | tail -30; done || true
+          for q in "FROM dq_run_tests(table_name := '', tag := '', test_id := '')" "FROM dq_run_tests(table_name := 't', tag := '', test_id := '')"; do echo "== $q"; duckdb -no-agent -json -c "$P $q; FROM dq_test_results" 2>&1 | grep -v "duckdb()\|dqtest.duckdb" | tail -40; done || true
+          echo "== dq"; duckdb -no-agent -json -c "INSTALL dq FROM community; LOAD dq; SELECT function_name, function_type, parameters, parameter_types FROM duckdb_functions() WHERE function_name LIKE 'expect%' OR function_name LIKE 'dq%'" || true
       - run: npm run perf -- ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

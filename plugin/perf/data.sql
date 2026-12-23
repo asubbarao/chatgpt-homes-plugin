@@ -20,7 +20,7 @@ SELECT unnest([
   {'test_name': 'no home record went missing', 'table_name': 'records', 'column_name': NULL, 'test_type': 'row_count', 'test_params': '{"min": 319000, "max": 320000}'},
   {'test_name': 'no merged home went missing', 'table_name': 'merged_homes', 'column_name': NULL, 'test_type': 'row_count', 'test_params': '{"min": 150000, "max": 187000}'}
 ], recursive := true);
-CALL dq_run_tests(table_name := NULL, tag := NULL, test_id := NULL);
+CALL dq_run_tests(table_name := '', tag := '', test_id := '');
 
 -- A check that did not run counts as failed.
 CREATE TABLE measures AS
