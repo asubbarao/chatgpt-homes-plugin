@@ -280,6 +280,117 @@ async function untilDone(homes: Homes, land: () => void, wants = {}, round = 1) 
   } finally { clearInterval(landing); }
 }
 
+test("what is on record in a big city is looked through a few ZIP codes at a time, and the answer says which", async () => {
+  const { homes, end, ran, running } = await city();
+  await homes.query("CREATE OR REPLACE VIEW static_city_zips AS SELECT 'TX' AS state, 'testville' AS city, 1 AS rank, zip_code, 1 AS turn FROM static_zips WHERE starts_with(zip_code, '770') AND homes.total > 0");
+  const [zips] = await homes.query("SELECT count(*)::INTEGER AS n FROM static_city_zips"), read = () => ran.filter((t) => t.startsWith("zip|")).map((t) => t.slice(4));
+  const record = (zip: string, n: number) => homes.query(`INSERT INTO records BY NAME SELECT concat('r', '${zip}', i) AS record_id, now() AS fetched_at, concat(i, ' Test St') AS street, 'Testville' AS city, 'TX' AS state, '${zip}' AS zip_code, 'testville' AS city_key,
+    concat(street_key(street), '|', zip_code) AS address_key, concat(building_key(street), '|', zip_code) AS building, 'single-family' AS property_type, 3 AS bedrooms, []::VARCHAR[] AS features, 29.7 AS latitude, -95.4 AS longitude FROM range(${n}) t(i)`);
+  const OFF = { city: "Testville", state: "TX", looking_to: "off_market" } as const;
+  const all = async (where: Parameters<Homes["updates"]>[0], round = 1) => {
+    const landing = setInterval(() => { for (const task of [...running.keys()]) end(task); }, 30);
+    try {
+      let last = await homes.updates(where, {}, 10, 0, {}, { round });
+      while (!last.done) last = await homes.updates(where, {}, 10, last.marker, {}, { round });
+      return last;
+    } finally { clearInterval(landing); }
+  };
+  // Nothing is on record in the first part, so the others are read without anybody asking, and never the whole city.
+  const none = await all(OFF), first = read();
+  expect(first.length).toBeLessThan(zips!.n as number);
+  expect([none.total_matches, none.next_round, none.coverage.partial]).toEqual([0, null, true]);
+  expect(none.coverage.summary).toContain(`in ZIP codes ${first.join(", ")} only`);
+  // the parts hold about as many homes as a merge takes quickly
+  const [held] = await homes.query("SELECT sum(homes.total)::INTEGER AS homes FROM static_zips WHERE list_contains(string_split(?, ','), zip_code)", [first.join(",")]);
+  expect(held!.homes).toBeLessThanOrEqual(120_000);
+  expect(held!.homes).toBeGreaterThan(60_000);
+
+  // With plenty in the first part it stops there and offers the next, which holds what the first held and more.
+  const again = new Homes((homes as unknown as { quack: Data }).quack, (homes as unknown as { runner: ReturnType<typeof taskRunner> }).runner);
+  await record(first[0]!, 60);
+  const one = await again.search(OFF, {}, 10);
+  expect(one.total_matches).toBe(60);
+  expect(one.next_round).toBe(2);
+  const [left] = /in (\d+) more ZIP codes of what was asked/.exec(one.coverage.summary)!.slice(1), two = await again.search(OFF, {}, 10, { round: 2 });
+  expect([two.total_matches, two.next_round]).toEqual([60, 3]);
+  expect(Number(/in (\d+) more ZIP codes of what was asked/.exec(two.coverage.summary)![1])).toBeLessThan(Number(left));
+  // ZIP codes somebody named are gone through to the end without being asked again.
+  const named = await all({ state: "TX", zip_codes: first.slice(0, 5), looking_to: "off_market" });
+  expect([named.next_round, named.coverage.summary]).toEqual([null, expect.not.stringContaining("only, and not in")]);
+}, 60_000);
+
+test("cheapest first: a sample says what cheap is there, and then the cheap homes alone are read, all of them", async () => {
+  for (const enough of [true, false]) {
+    const { homes, lists, end, ran, running } = await city();
+    // the sample, of 900 there: 60 homes from $1,001 up, or 20, which are too few to say what cheap is
+    await lists("z:1", 1000);
+    await homes.query(`INSERT INTO listings BY NAME SELECT listings.* REPLACE (concat('z:', i) AS home_id, concat(i, ' Test St') AS address, concat('https://', i) AS source_url, 900 + i AS price_usd) FROM listings, range(101, ${enough ? 161 : 121}) t(i) WHERE home_id = 'z:1'`);
+    await homes.query("DELETE FROM listings WHERE home_id = 'z:1'");
+    await readBefore(homes, 9, "1 DAY");
+    // Apartment List can be asked for a price, Rentable cannot and is read whole
+    let capped = "";
+    const land = async () => {
+      const task = [...running.keys()].find((t) => t.includes("price_max="));
+      if (task && !capped) {
+        capped = task;
+        await homes.query("INSERT INTO listings BY NAME SELECT listings.* REPLACE (concat('c:', i) AS home_id, concat(i, ' Low St') AS address, concat('https://c', i) AS source_url, 500 + i AS price_usd) FROM listings, range(1, 41) t(i) WHERE home_id = 'z:101'");
+      }
+      for (const task of [...running.keys()]) end(task);
+    };
+    const last = await untilDone(homes, () => void land(), { sort: "lowest_price" }), { homes: best } = await homes.search(RENT, { sort: "lowest_price" }, 12);
+    expect(capped).toBe(enough ? `${APARTMENTLIST}?price_max=1025` : "");
+    expect(ran.filter((t) => t.startsWith(RENTABLE)).length).toBe(21);
+    expect(last.coverage.summary.startsWith("For the cheapest first, the sites were asked for homes up to $1,025.")).toBe(enough);
+    expect(best.map((h) => h.price_usd)).toEqual(Array.from({ length: 12 }, (_, i) => (enough ? 501 : 1001) + i));
+  }
+  // somebody who wants more than the first did gets an answer of their own, not the first one's
+  const { homes, lists, end, running, ran } = await city();
+  await lists("z:1", 1000);
+  await homes.query("INSERT INTO listings BY NAME SELECT listings.* REPLACE (concat('z:', i) AS home_id, concat(i, ' Test St') AS address, concat('https://', i) AS source_url, 900 + i AS price_usd, CASE WHEN i < 140 THEN 500 ELSE 2000 END AS sqft) FROM listings, range(101, 201) t(i) WHERE home_id = 'z:1'");
+  await readBefore(homes, 9, "1 DAY");
+  await homes.query("INSERT INTO site_totals BY NAME SELECT ? AS reading, 'testville|TX|rent' AS area, 'apartmentlist' AS source, '{}'::JSON AS filters, 900 AS reported, 30 AS pages, now() AS read_at", [reading("apartmentlist")]);
+  const land = () => { for (const task of [...running.keys()]) end(task); };
+  await untilDone(homes, land, { sort: "lowest_price" });
+  await untilDone(homes, land, { sort: "lowest_price", must_have: { min_sqft: 1500 } });
+  expect(ran.filter((t) => t.includes("price_max=")).map((t) => t.split("=").at(-1))).toEqual(["1024", "1064"]);
+}, 60_000);
+
+test("a merge that a newer one has replaced goes at once, but never from under who reads it", async () => {
+  const { homes, instance, lists } = await city(), load = new Homes(instance), rows = instance.rows.bind(instance);
+  const tables = async () => (await homes.query("SELECT table_name FROM duckdb_tables() WHERE database_name = 'merged' AND starts_with(table_name, 'homes_') ORDER BY table_name")).length;
+  await lists("z:1", 1000);
+  expect((await load.search(RENT, {}, 10)).total_matches).toBe(1);
+  // one search is held up in the middle of reading its merge, while three more landings each have it made again
+  let go!: () => void, reading!: () => void;
+  const held = new Promise<void>((resolve) => { go = resolve; }), began = new Promise<void>((resolve) => { reading = resolve; });
+  const stop = vi.spyOn(instance, "rows").mockImplementationOnce(rows).mockImplementation((async (path: string, body: unknown) => { if (path === "/homes/rank" && JSON.stringify(body).includes("up to")) { reading(); await held; } return rows(path, body); }) as typeof instance.rows);
+  const slow = load.search(RENT, { other_wishes: ["quiet"], must_have: { max_price_usd: 5000, street: "up to" } }, 10);
+  await began;
+  for (let i = 2; i < 5; i++) { await lists(`z:${i}`, 1000 + i); expect((await load.search(RENT, {}, 10)).total_matches).toBe(i); }
+  await expect.poll(tables).toBe(2); // the newest, and the one still being read
+  go();
+  await slow;
+  await expect.poll(tables).toBe(1);
+  stop.mockRestore();
+});
+
+test("a merge that is replaced while homes are looked for in another is left alone", async () => {
+  const { homes, instance, lists } = await city(), load = new Homes(instance), rows = instance.rows.bind(instance), BUY = { ...RENT, looking_to: "any" } as const;
+  await lists("z:1", 1000);
+  await load.search(RENT, {}, 10); await load.search(BUY, {}, 10);
+  let go!: () => void, asking!: () => void, first = true;
+  const held = new Promise<void>((resolve) => { go = resolve; }), began = new Promise<void>((resolve) => { asking = resolve; });
+  const spy = vi.spyOn(instance, "rows").mockImplementation((async (path: string, body: unknown) => { if (path === "/homes/holding" && first) { first = false; asking(); await held; } return rows(path, body); }) as typeof instance.rows);
+  const opened = load.byIds(["z:2"]); // in neither yet
+  await began;
+  await lists("z:2", 1002);
+  await load.search(RENT, {}, 10);
+  await expect.poll(async () => (await homes.query("SELECT table_name FROM duckdb_tables() WHERE table_name = 'homes_1'")).length).toBe(0);
+  go();
+  expect((await opened).map((h) => h.home_id)).toEqual(["z:2"]);
+  spy.mockRestore();
+});
+
 test("pages read days ago do not count as read, and pages read further by another question are not offered again", async () => {
   for (const [ago, to, summary, next] of [["-3 DAYS", 30, "5 of its 30 pages were read", 2], ["1 DAY", 13, "13 of its 30 pages were read", 3]] as const) {
     const { homes, lists, end, running } = await city();

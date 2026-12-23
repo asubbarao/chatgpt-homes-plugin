@@ -110,7 +110,7 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
       ["/fetch/give_up", { task: "zip|78704", error: "none" }], ["/fetch/close", { source: "fsbo", until, why: "none" }], ["/fetch/refuse", { source: "fsbo", until, why: "none" }],
       ["/fetch/no_answer", { asked: ["nowhere"] }], ["/fetch/none_lost", {}],
       ["/fetch/times"], ["/fetch/errors"], ["/homes/settings"], ["/homes/areas_of", { ids: ids.slice(0, 3) }], ["/homes/drop", { table: "merged.homes_1" }],
-      ["/places/zips_of", AUSTIN], ["/places/zips_around", { latitude: 30.27, longitude: -97.74, miles: 10, most: 13 }],
+      ["/places/zips_of", { ...AUSTIN, zip_codes: null, latitude: null, longitude: null }], ["/places/zips_around", { latitude: 30.27, longitude: -97.74, miles: 10, most: 13 }],
     ];
     await step("routes no tool reached", async () => { for (const [path, body] of rest) await data.rows(path, body); });
 

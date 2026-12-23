@@ -51,7 +51,7 @@ What was changed, each measured beside the old version:
 | Austin, 3+ bedrooms | 43.0 s | 9.1 s | 3.1 s | 2.2 s |
 | Austin, 3+ bedrooms and 1,800 sq ft | 41.6 s | 11.7 s | 9.9 s | 3.0 s |
 | Raleigh, any home | 34.1 s | 9.4 s | 2.9 s | 2.2 s |
-| Austin, 3+ bedrooms, cheapest first, which reads every page | 33.4 s | 25.4 s | 2.8 s | 2.8 s |
+| Austin, 3+ bedrooms, cheapest first, which then still read every page | 33.4 s | 25.4 s | 2.8 s | 2.8 s |
 
 A few pages are a fair sample, since no site orders its list by price or place: the first seven of each reach 43 to 46 ZIP codes in Austin, as many as any later seven, and the middle and the ends of the prices are the same. The first Austin search took 9.7 s of processor time instead of 70.8, and 380 MB at its peak instead of 590. What is given up: the list is the best of about 240 homes, not of 3,100, until more are asked for.
 
@@ -59,3 +59,19 @@ Weighed and not built:
 
 - **One reading for each ZIP code**, as a map loads tiles: Austin would need 90 first pages to show 12 homes, more than reading the city.
 - **Reading popular cities ahead of time:** no visitor pays the wait, but the server does all day, and it runs on a fixed free credit. A page that was read is already kept for a day and shared by everybody.
+
+## Every kind of question, one after another
+
+`MCP_URL=... npx tsx test/stress.mts` asks 40 questions of a running server and follows each as the list in the chat does: huge cities and tiny towns, one ZIP code and six, a neighborhood, near an address; to buy, to rent, off the market, any; investors, the cheapest, the newest; then showing, comparing, opening and costing the homes, and seven questions to the map. It reads the listing sites, so it is run by hand and not against the live server, whose credit is fixed.
+
+On 2026-12-23, `1d43a2c` with the live server's memory limits, on a Mac: 33 questions, first homes in 0.8 to 5.4 s, the map within 0.3 s, no question failed. What stood out, and what was done:
+
+| Question | Before | After | What changed |
+|---|---|---|---|
+| Off the market, 3+ bedrooms, all of Austin (saved records, two processors) | First homes 6.5 s, finished 30.4 s, 52 s of processor time | 2.1 s, 2.1 s, 2.7 s | Home records are looked through a few ZIP codes at a time, about 30,000 homes, starting with those whose homes are worth nearest to the city's middle, or nearest to the spot asked about. The answer names them, and more are read when asked or when few fit. All of Houston, 600,000 homes, had taken the live server over two minutes |
+| Cheapest first (live sites, on the Mac): San Antonio to buy; Jacksonville, 3+ bedrooms | Finished 17.2 and 20.9 s; 25.8 s | 13.3 s; 11.4 s | The sample of each list tells what cheap is there. The sites are then asked for the homes up to that price, and those are read to the last page. If they are too few for a list, everything is read as before |
+| Whatever came after a very long list | Turned down for want of memory, until a minute had passed | Answered | Each landing makes the merged list anew, and the one it replaced was kept a minute. It now goes with its last reader |
+
+The whole list of questions was then asked again of the new version, on the same Mac. The Mac slept now and then, so the seven questions it had slept through, or that shared their start with one, were asked once more. None ran out of memory, no answer was turned down, every follow-up came within 3 s, and the database process held 0.64 GB at most. First homes came in 0.6 to 5.8 s, the slowest being rentals of a size with two baths.
+
+Left as it is: "newest first" reads every page and the home records of every ZIP code, since no list gives a year. Its first homes come as fast as any, and the list goes on filling (Nashville 38.6 s on the Mac the first time, 16.4 s the last).
