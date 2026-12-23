@@ -52,6 +52,8 @@ const alikes: Listing[] = [];
 const home = (id: string) => (like?.homes.get(id) ?? main.homes.get(id) ?? alikes.find((l) => l.homes.has(id))?.homes.get(id));
 const get = (ids: string[]) => ids.flatMap((id) => home(id) ?? []);
 const asked = (): Asked => { const { home_ids: _, search: __, areas: ___, tags: ____, looking_to: _____, ...rest } = input; return rest; };
+// The search the homes came from, so that the server can find them again if it has slept since.
+const from = () => { const { marker: _, ...search } = input.search ?? {}; return input.search && { search }; };
 const where = (s: Search | undefined = input.search) => (s?.city ? s.city : s?.zip_code ? s.zip_code : s?.zip_codes?.length ? words.count(s.zip_codes.length, "ZIP code") : "");
 const narrow = () => innerWidth < 560;
 
@@ -174,7 +176,7 @@ async function say(text: string) {
 async function lookCloser(id: string) {
   if (detailed.has(id)) return;
   try {
-    const { extra } = await call("home_details", { ...asked(), home_ids: [id] });
+    const { extra } = await call("home_details", { ...asked(), ...from(), home_ids: [id] });
     for (const h of extra.homes ?? []) detailed.set(h.home_id, h.nearby);
   } catch { return; }
   if (open && chosen === id) draw();
@@ -190,7 +192,7 @@ async function compareTicked() {
   void tell();
   if (alike) return;
   try {
-    const { extra } = await call("home_details", { ...asked(), home_ids: ids });
+    const { extra } = await call("home_details", { ...asked(), ...from(), home_ids: ids });
     if ((extra.homes?.length ?? 0) < 2) throw new Error("home_details");
     mine.homes = extra.homes!;
   } catch { mine.failed = true; }
@@ -367,7 +369,7 @@ function toArea(a: Area) {
   view.querySelector(`[data-area="${CSS.escape(a.id)}"]`)?.scrollIntoView({ block: "start" });
 }
 function areaRows(): Child[] {
-  const same = words.shared(areas, (a) => words.nice(a, areasAsk)), care = words.shared(areas, words.know);
+  const same = words.shared(areas, (a) => words.nice(a, areasAsk)), care = words.shared(areas, (a) => words.know(a, areasAsk));
   return [
     same.length > 0 && el("p", "s", `${areas.length === 2 ? "Both" : `All ${areas.length}`}: ${words.list(same.map((t) => words.tag(t).toLowerCase()))}.`), care.length > 0 && el("p", "s", `Worth knowing about ${areas.length === 2 ? "both" : `all ${areas.length}`}: ${words.list(care.map((t) => words.tag(t).toLowerCase()))}.`),
     el("ol", "rows", ...seenAreas().map((a) => areaRow(a, { all: areas, asked: areasAsk, leaveOut: [...same, ...care], on: full && a === area, door: doorstep(words.areaSteps(a), words.plenty(a) && `${words.capital(words.plenty(a))} within a mile.`), mark, keyed, open: () => toArea(a), homes: (to) => homesIn(a, to), ask: () => void say(`Which ZIP codes in ${words.areaName(a)} fit best?`) }))),
@@ -701,7 +703,7 @@ app.ontoolresult = async (result) => {
   const ids = (said.homes ?? []).map((h) => h.home_id);
   let found = extra.homes;
   // A host that does not pass the view-only part on: ask for it.
-  if (!found && ids.length) found = await call("home_details", { ...asked(), home_ids: ids }).then((r) => r.extra.homes, () => undefined);
+  if (!found && ids.length) found = await call("home_details", { ...asked(), ...from(), home_ids: ids }).then((r) => r.extra.homes, () => undefined);
   if (ids.length && !found?.length) { shown = "problem"; return draw(); }
   for (const h of found ?? []) detailed.set(h.home_id, h.nearby);
   main = listing({ done: said.view === "compare" || !input.search });

@@ -11,6 +11,8 @@ export const KIND: Record<string, string> = {
   restaurant: "Restaurant", coffee_shop: "Coffee shop", farmers_market: "Farmers market", museum: "Museum", movie_theater: "Cinema", live_venue: "Live music",
   bar: "Bar", gym: "Gym", beach: "Beach", lake: "Lake", daycare: "Daycare", urgent_care: "Urgent care", emergency_room: "Emergency room", veterinarian: "Vet", golf_course: "Golf course", hiking_trail: "Hiking trail", swimming_pool: "Swimming pool", community_center: "Community center",
 };
+// A place as a sentence names it. Many have no name on the map: most playgrounds, for one.
+export const place = ({ kind, name }: { kind: string; name: string | null }) => { const what = (KIND[kind] ?? kind.replaceAll("_", " ")).toLowerCase(); return name ? `${name} (${what})` : `${/^[aeiou]/.test(what) ? "an" : "a"} ${what}`; };
 export const TYPE: Record<string, string> = { "single-family": "House", condo: "Condo", townhouse: "Townhouse", "multi-family": "Multi-family home", apartment: "Apartment" };
 
 export const number = (n: number) => n.toLocaleString("en-US");
@@ -152,7 +154,8 @@ export function areaChecks(a: Area, asked: AreaAsk): AreaCheck[] {
   return [...(asked.tags ?? []).map((t): AreaCheck => (a.tags.includes(t) ? { result: "met", text: tag(t) } : { result: "not_known", text: `Not marked “${tag(t).toLowerCase()}”` })), ...near];
 }
 export const nice = (a: Area, asked: AreaAsk = {}) => labels(a, NICE).filter((t) => !asked.tags?.some((o) => o === t || WEAKER[o] === t));
-export const know = (a: Area) => labels(a, KNOW);
+// Crime is one figure for a whole police force, so it is told to those who asked about it and not held against every other area.
+export const know = (a: Area, asked: AreaAsk = {}) => labels(a, KNOW).filter((t) => t !== "high_crime_town" || asked.tags?.includes("low_crime_town"));
 export const areaName = (a: Area) => (a.kind === "neighborhood" ? a.name.split(",")[0]!.replace("Tract", "tract") : a.name);
 export const areaPlace = (a: Area) => (a.kind === "zip" || a.kind === "neighborhood" ? [a.kind === "neighborhood" && a.zip_code, a.city ?? a.county, a.state].filter(Boolean).join(", ") : a.name.endsWith(a.state) ? "" : a.state);
 export const areaRent = (a: Area) => (a.rent === null ? "" : a.rent > 3500 ? "over $3,500" : usd(a.rent));

@@ -7,12 +7,16 @@ import { log } from "./log.js";
 import { planAll, zipTasks, type Area, type Filters, type Plan, type Where } from "./plan.js";
 import { Quack } from "./quack.js";
 import type { Runner } from "./runner.js";
+import * as words from "./words.js";
 
 // What people ask for by name. How listing sites word each is in db/7_criteria.sql (features_named).
 const FEATURES = ["pets_allowed", "in_unit_laundry", "laundry_in_building", "short_lease", "garage", "parking", "pool", "gym", "air_conditioning", "dishwasher", "balcony_or_patio", "hardwood_floors",
   "walk_in_closet", "fireplace", "elevator", "furnished", "ev_charging", "yard"] as const;
 // What was asked cannot be searched as it stands: an ordinary answer to the person, not a fault of the server.
 export class NoPlace extends Error {}
+// The address has no sign-in, and each new city is read from every listing site. So many new ones a minute and no more, whoever asks;
+// a city read in the last hour is not new. By caller it cannot be counted: everybody who comes through ChatGPT has the same address.
+export const NEW_CITIES = 60;
 export type Neighborhood = { name: string; city: string; zip_codes: string[]; outline: boolean };
 
 // The kinds of place in the static layer (db/static) a home can be asked to be near.
@@ -148,8 +152,8 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
   least("min_bathrooms", (n) => `${n}+ bathrooms`);
   least("min_sqft", (n) => `${count(n)}+ sq ft`);
   least("min_year_built", (n) => `built ${n} or later`);
-  most("max_bedrooms", (n) => `${n} bedrooms or fewer`);
-  most("max_bathrooms", (n) => `${n} bathrooms or fewer`);
+  most("max_bedrooms", (n) => (n === 0 ? "studio" : `up to ${n} bedroom${n === 1 ? "" : "s"}`));
+  most("max_bathrooms", (n) => `up to ${n} bathroom${n === 1 ? "" : "s"}`);
   most("max_sqft", (n) => `up to ${count(n)} sq ft`);
   most("max_year_built", (n) => `built ${n} or earlier`);
   if (asked.street !== undefined) found.push({ ask: `on ${asked.street}`, must_have, what: "street", text: asked.street });
@@ -237,7 +241,7 @@ function detail(criterion: Criterion, row: Row, met: boolean): string | null {
     return `About ${met ? Math.min(minutes, most) : Math.max(minutes, most + 1)} min ${BY[by]} to ${label}`; // at the edge, rounding must not contradict the mark
   }
   const nearest = criterion.nearby && row.nearby.find((n) => n.ask === criterion.nearby);
-  return nearest ? `${nearest.name ?? "unnamed"}, ${nearest.miles} mi` : null;
+  return nearest ? `${nearest.name ?? words.place(nearest)}, ${nearest.miles} mi` : null;
 }
 
 // A question about places, asked of the static layer before any home is fetched.
@@ -554,13 +558,25 @@ export class Homes {
     return made;
   }
 
+  private readonly cities = new Map<string, number>(); // when each was first asked for
+  private admit(areas: Area[]) {
+    const now = Date.now(), wanted = new Set(areas.map((a) => `${a.city}, ${a.state}`.toLowerCase()));
+    for (const [city, at] of this.cities) if (now - at > 3_600_000) this.cities.delete(city);
+    const fresh = [...wanted].filter((city) => !this.cities.has(city)), lately = [...this.cities.values()].filter((at) => now - at < 60_000).length;
+    if (fresh.length && lately + fresh.length > NEW_CITIES) throw new NoPlace("Many people are searching new cities right now, so this one was not read. Nothing is wrong with the search: make the same one again in a minute.");
+    for (const city of fresh) this.cities.set(city, now);
+  }
+
   // Asks for everything the question needs, then reads again each time some of it lands, until `enough` says so.
   private async follow<T>(where: Where, asked: Wants, enough: (loading: Loading, areas: Area[]) => Promise<T | undefined>, signal?: AbortSignal): Promise<T> {
     if (!this.runner) {
-      const areas = await this.areas(where, asked), place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
+      const areas = await this.areas(where, asked);
+      this.admit(areas);
+      const place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
       return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, coverage: judge([], null, 0, place, true) }, areas))!;
     }
     const { ask } = this.runner, { areas, place, planned, addresses } = await this.planned(where, asked);
+    this.admit(areas);
     await ask(planned.tasks);
     for (;;) {
       const landing = this.runner.next(planned.mine, signal); // listens before looking, so nothing lands unheard in between
@@ -608,6 +624,15 @@ export class Homes {
       const { homes, total_matches, known_matches, replaced } = await this.rank(areas, asked, limit, Object.keys(shown));
       return { ...loading, total_matches, known_matches, replaced, order: homes.map((h) => h.home_id), homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
     }, signal);
+  }
+
+  // Homes a chat still names, as byIds. The server forgets what it read when it sleeps, so if fewer than `least` are on file the
+  // search they came from is made again, and answered once all of them have landed or nothing more is coming.
+  async recall(ids: string[], wants: Wants, where?: Where, signal?: AbortSignal, least = 1): Promise<Home[]> {
+    const asked = await this.settle(wants), held = await this.byIds(ids, asked);
+    if (!where || held.length >= least) return held;
+    await this.search(where, asked, 1, { signal });
+    return this.follow(where, asked, async ({ done }) => { const found = await this.byIds(ids, asked); return found.length === ids.length || done ? found : undefined; }, signal);
   }
 
   // Which ZIP codes answer a question about places, from the static layer alone: no home is fetched for it.

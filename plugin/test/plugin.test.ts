@@ -115,6 +115,13 @@ test("a home whose listing does not say is counted as one that may fit, not as o
   expect([words.fitting(3, 3), words.fitting(1, 1), words.fitting(0, 1026), words.fitting(112, 1026)]).toEqual(["3 homes fit", "1 home fits", "1,026 homes may fit", "112 homes fit, 914 more may"]);
 });
 
+test("no bedrooms is a studio, a place without a name is called by its kind, and crime is told to those who ask", () => {
+  expect([0, 1, 2].map((n) => needsOf({ must_have: { max_bedrooms: n } })[0]!.ask)).toEqual(["studio", "up to 1 bedroom", "up to 2 bedrooms"]);
+  expect([words.place({ kind: "playground", name: null }), words.place({ kind: "airport", name: null }), words.place({ kind: "park", name: "Zilker" })]).toEqual(["a playground", "an airport", "Zilker (park)"]);
+  const town = { tags: ["high_crime_town", "flood_prone"] } as Parameters<typeof words.know>[0];
+  expect([words.know(town), words.know(town, { tags: ["low_crime_town"] })]).toEqual([["flood_prone"], ["flood_prone", "high_crime_town"]]);
+});
+
 test("a wish no data covers is reported, not dropped", async () => {
   const found = await search({ other_wishes: ["quiet street"] });
   expect(found.homes[0]!.criteria).toEqual([{ ask: "quiet street", result: "not_known", must_have: false, detail: null }]);
@@ -203,7 +210,7 @@ test("every tool declares all three hints, and only show and compare draw the wi
   expect(forModel.filter((t) => ui(t)?.resourceUri).map((t) => t.name).sort()).toEqual(["compare_homes", "show_homes"]);
   expect(ui(tools.find((t) => t.name === "homes_updates")!)?.visibility).toEqual(["app"]);
   // Every tool that can end in a request to a listing site says so.
-  expect(tools.filter((t) => t.annotations?.openWorldHint).map((t) => t.name).sort()).toEqual(["homes_updates", "search_homes", "show_homes"]);
+  expect(tools.filter((t) => t.annotations?.openWorldHint).map((t) => t.name).sort()).toEqual(["compare_homes", "get_home", "home_details", "homes_updates", "search_homes", "show_homes"]);
   expect(tools.filter((t) => !forModel.includes(t)).map((t) => t.name).sort()).toEqual(["home_details", "homes_updates", "map_places"]);
   const uri = ui(tools.find((t) => t.name === "show_homes")!)!.resourceUri!, { contents } = await client.readResource({ uri });
   expect(contents[0]!.mimeType).toBe("text/html;profile=mcp-app");
