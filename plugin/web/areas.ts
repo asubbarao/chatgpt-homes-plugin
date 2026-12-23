@@ -15,7 +15,7 @@ export function areaRow(a: Area, { all, asked, leaveOut, on, door, mark, keyed, 
   const name = words.areaName(a), place = words.areaPlace(a), low = { rent: lowest(all, (o) => o.rent) === a, home: lowest(all, (o) => o.home_value) === a };
   const nice = words.nice(a, asked).filter((t) => !leaveOut.includes(t)).slice(0, 5), know = words.know(a, asked).filter((t) => !leaveOut.includes(t)).slice(0, 3), checks = words.areaChecks(a, asked);
   const go = (to: "rent" | "buy") => keyed(`homes ${to} ${a.id}`, button("sec", () => homes(to), to === "rent" ? "See homes to rent" : "See homes for sale", hidden(` in ${name}`)));
-  const searchable = a.zip_code !== null || a.kind === "city", ways = asked.looking_to ? [asked.looking_to] : ["rent", "buy"] as const;
+  const searchable = a.zip_code !== null || a.kind === "city", ways = asked.looking_to ? [asked.looking_to] : ["buy", "rent"] as const;
   const row = el("li", `area${on ? " on" : ""}`,
     keyed(`area ${a.id}`, button("name", open, name, place && el("span", "s", ` ${place}`))),
     el("ul", "figures", ...words.figures(a, asked.looking_to).map(([figure, what]) => { const best = (what.includes("rent") && low.rent) || (what === "typical home" && low.home); return el("li", "", el("strong", "", figure), ` ${what}`, best && el("span", "low", ", the lowest here")); })),
