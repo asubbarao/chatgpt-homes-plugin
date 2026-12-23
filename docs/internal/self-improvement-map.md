@@ -14,8 +14,8 @@ As of 2026-12-23 03:05Z, `main` at `cb78702`.
 | Every kind of seeker, investors too | Nearly | [What home seekers ask](../research/home-seekers.md) | Being researched again, wider: investors, relocating, retiring, families |
 | Using it inside ChatGPT | Nearly | [Four runs of the script](../evaluation/in-chatgpt.md); the last one passed all it repeated | A full run of all 16 steps on the version that is live; dark mode and a phone were never seen |
 | The view | Nearly | `npm run test:view`, on a computer and a phone; the new view was used in ChatGPT on 12-23 | "New search" and recent searches are built, not in `main` |
-| The map of the country | Good | `check.sql`, 90 of 96 [questions](../../db/static/questions.sql) | Special schools and lake beaches set apart (item 11) and town names on areas (item 17) are being built |
-| The map refreshing itself | Open | Steps 2 and 5 are lean and proved on the real files | Step 4 is being proved. No full refresh has ended, and it has no place to run since Modal closed |
+| The map of the country | Good | `check.sql`, 90 of 96 [questions](../../db/static/questions.sql); special schools and lake beaches are kinds of their own (item 11) | Town names on areas (item 17) are being built |
+| The map refreshing itself | Nearly | Steps 2 to 5 are lean and proved on the real files: step 3 gives the landed files again, step 4 builds in 6 GB and two builds with different settings give the same places ([table](../../db/static/README.md#what-the-build-takes)) | No full refresh has ended, and it has no place to run since Modal closed |
 | Speed | Nearly | [A limit for every query](../evaluation/speed.md), checked by `npm run verify` | A new city still takes long on the free server: Dallas and Phoenix together 96 s until all is read (item 10) |
 | Built on the chosen stack | Good | [stack.md](stack.md), and the architecture check in every review | Nothing |
 | Code, types and SQL | Good | `npm run verify`; no SQL line over 160 characters | About 190 long lines of TypeScript (item 21) |
