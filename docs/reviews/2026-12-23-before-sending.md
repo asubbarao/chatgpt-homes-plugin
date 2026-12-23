@@ -1,12 +1,14 @@
 # The submission as its readers will meet it
 
-2026-12-23, evening. `main` at `512a47d`, the live server at `6bf1a89`. Read as the hiring team would: first in ChatGPT, then the README, then the code merged that day (pull requests 74 to 81).
+2026-12-23, evening. `main` at `512a47d`, the live server at `6bf1a89`. Read as the hiring team would: first in ChatGPT, then the README, then the code merged that day (pull requests 74 to 79 and 81; the SQL of 80 had a review of its own).
 
 **Verdict: good to send.** Nothing found stops it. Five small faults, put right in the pull request that added this page.
 
 ## In ChatGPT
 
-One conversation with the live version. "We have about $3,000 a month and $60,000 saved. Find us a 3 bedroom house to buy in Raleigh with a yard, near a good park and groceries" worked for 26 seconds: the highest price that budget allows ($398,000), a list of three-bedroom houses with photos, park and grocery distances, a pick with its reason, and the plain statement that most listings do not say whether there is a yard. "How do the second and third compare, and which one is cheaper to own each month?" worked for 11 seconds: the two side by side, $2,500 against $2,382 a month, and a pick for the one whose yard is confirmed. The plugin was not named the second time.
+Three conversations with the live version. "We have about $3,000 a month and $60,000 saved. Find us a 3 bedroom house to buy in Raleigh with a yard, near a good park and groceries" worked for 26 seconds: the highest price that budget allows ($398,000), a list of three-bedroom houses with photos, park and grocery distances, a pick with its reason, and the plain statement that most listings do not say whether there is a yard. "How do the second and third compare, and which one is cheaper to own each month?" worked for 11 seconds: the two side by side, $2,500 against $2,382 a month, and a pick for the one whose yard is confirmed. The plugin was not named the second time.
+
+The README's other two examples, each once: "Where in Denver should I live" worked for 6 seconds and drew four areas on a map with a pick, and the Austin rental with pets worked for 16 seconds and found 73 that fit.
 
 Nine calls straight to the server were answered as they should be: Austin to buy, twice, and to rent with a dog; Port Washington; rentals 15 minutes by bike from an address; Capitol Hill in Seattle; a budget in Columbus; areas of Denver; and Boise with a wish nothing meets. First homes came in 3 to 12 seconds.
 
@@ -28,8 +30,8 @@ Nine calls straight to the server were answered as they should be: Austin to buy
 
 ## Checked
 
-Types, lint and 299 tests without the network pass on `512a47d`. `test/server.test.ts` and `npm run eval:ci` need extensions that cannot be downloaded where this was run.
+Types, lint, 299 tests without the network and 168 browser tests pass on `512a47d`. `test/server.test.ts` and `npm run eval:ci` need extensions that cannot be downloaded where this was run.
 
 ## Not checked
 
-A real phone. Several people searching at once.
+"Near a place" in ChatGPT itself: it goes live with the next deploy. A real phone. Several people searching at once.
