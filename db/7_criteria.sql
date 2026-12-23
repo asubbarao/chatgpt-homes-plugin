@@ -4,11 +4,17 @@
 -- The features a line of a listing names, by the names the search tool uses for them. Sites use hundreds of phrasings for the
 -- same thing. A line can name a feature and not mean the home has it: 'No pets', 'Garage: None', 'Dogs allowed: no', 'Pool table',
 -- 'Garage not included', 'Washer/dryer hookups', 'Unfurnished'. The names are the ones listed in plugin/src/homes.ts.
-CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line, '^\s*(no|not)\b|:\s*(no|none|n/?a|false)\b|\bno (pets?|dogs?|cats?|garage|parking|pool|laundry)\b|\bnot (included|allowed|available|permitted)\b|\bpool table|hook-?ups?\b|\bunfurnished', 'i') THEN []::VARCHAR[] ELSE list_filter([
+CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line,
+  '^\s*(no|not)\b|:\s*(no|none|n/?a|false)\b|\bno (pets?|dogs?|cats?|garage|parking|pool|laundry)\b|\bnot (included|allowed|available|permitted)\b|\bpool '
+  'table|hook-?ups?\b|\bunfurnished', 'i') THEN []::VARCHAR[] ELSE list_filter([
   CASE WHEN regexp_matches(line, '(pet|dog|cat)s?[- ]?friendly|(pets?|dogs?|cats?) (allowed|welcome|ok)|(dog|bark|pet) parks?', 'i') THEN 'pets_allowed' END,
   -- a washer in the building is not one in the home
-  CASE WHEN regexp_matches(line, 'in[- ]?unit (laundry|washer)|(washer\s*(and|&|/)\s*dryer|\bw/d|laundry) in[- ]?(unit|home)|washer (and|&) dryer in|in[- ]home washer', 'i') AND NOT regexp_matches(line, '(laundry|washer|dryer)[^,;]* in (the )?building', 'i') THEN 'in_unit_laundry' END,
-  CASE WHEN regexp_matches(line, '(laundry|washer|dryer)[^,;]* (in|on)[- ]?(the )?(building|site|premises)|on[- ]?site laundry|laundry (room|facilit)|shared laundry|coin[- ]?op', 'i') THEN 'laundry_in_building' END,
+  CASE WHEN regexp_matches(line,
+    'in[- ]?unit (laundry|washer)|(washer\s*(and|&|/)\s*dryer|\bw/d|laundry) in[- ]?(unit|home)|washer (and|&) dryer in|in[- ]home washer', 'i')
+    AND NOT regexp_matches(line, '(laundry|washer|dryer)[^,;]* in (the )?building', 'i') THEN 'in_unit_laundry' END,
+  CASE WHEN regexp_matches(line,
+    '(laundry|washer|dryer)[^,;]* (in|on)[- ]?(the )?(building|site|premises)|on[- ]?site laundry|laundry (room|facilit)|shared laundry|coin[- ]?op',
+    'i') THEN 'laundry_in_building' END,
   CASE WHEN regexp_matches(line, 'short[- ]term|month[- ]to[- ]month|\b[1-6][- ]month lease|flexible lease', 'i') THEN 'short_lease' END,
   CASE WHEN regexp_matches(line, 'garage', 'i') THEN 'garage' END,
   CASE WHEN regexp_matches(line, 'parking|garage|carport', 'i') THEN 'parking' END,
@@ -39,7 +45,8 @@ SELECT homes.*, coalesce(named.has, []) AS has FROM homes LEFT JOIN named USING 
 -- The criteria of a search, a row for each, with the street, if one was named, as a key to compare addresses with. They are rows so that
 -- homes are joined to them: a lambda over a list of them copies a home once for each, which took 14 seconds for a big city.
 CREATE OR REPLACE MACRO criteria_read(p_criteria) AS TABLE
-SELECT n::INTEGER AS n, c.must_have AS must_have, {'what': c.what, 'least': c.least, 'most': c.most, 'low': c.low, 'high': c.high, 'words': c.words, 'ask': c.ask,
+SELECT n::INTEGER AS n, c.must_have AS must_have, {'what': c.what, 'least': c.least, 'most': c.most, 'low': c.low, 'high': c.high, 'words': c.words,
+  'ask': c.ask,
          'street': CASE WHEN c.what = 'street' THEN street_key(c.text) END} AS c
 FROM (SELECT unnest(p_criteria) AS c, generate_subscripts(p_criteria, 1) AS n);
 
@@ -57,7 +64,8 @@ CREATE OR REPLACE MACRO home_meets(h, c) AS CASE c.what
   -- building whose homes of the size asked for (low to high bedrooms) are all over it does not fit, whatever its smaller ones cost.
   -- Nor does a rent under half the fair rent for the size asked for say what such a home costs: a building's "from" rent is its smallest home's.
   WHEN 'max_price' THEN CASE WHEN h.price_usd > c.most THEN false WHEN h.price_note IS NOT NULL THEN NULL
-    WHEN h.price_kind = 'rent_monthly' AND h.price_usd < fair_rent(h.fair, c.low) * 0.5 THEN NULL WHEN coalesce(h.price_max_usd, h.price_usd) <= c.most THEN true
+    WHEN h.price_kind = 'rent_monthly' AND h.price_usd < fair_rent(h.fair, c.low) * 0.5 THEN NULL WHEN coalesce(h.price_max_usd, h.price_usd) <= c.most
+      THEN true
     WHEN len(list_filter(h.unit_prices, lambda u: u.bedrooms BETWEEN c.low AND c.high)) > 0
      AND len(list_filter(h.unit_prices, lambda u: u.bedrooms BETWEEN c.low AND c.high AND u.price_usd <= c.most)) = 0 THEN false END
   WHEN 'min_price' THEN CASE WHEN h.price_usd >= c.least THEN true WHEN coalesce(h.price_max_usd, h.price_usd) < c.least THEN false END

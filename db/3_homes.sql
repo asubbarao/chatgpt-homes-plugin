@@ -18,9 +18,11 @@ SELECT DISTINCT upper(a.state) AS state, a.zip_code, CASE WHEN a.zip_code IS NUL
 CREATE OR REPLACE MACRO listings_among(p_areas) AS TABLE
 WITH asked AS MATERIALIZED (FROM areas_asked(p_areas)),
 read_lately AS MATERIALIZED (  -- of the states asked for, placed by its address: a listing's ZIP code may be known only from there
-  SELECT l.* EXCLUDE (facts, from_nearby) REPLACE (coalesce(l.zip_code, g.zip_code) AS zip_code, coalesce(l.latitude, g.latitude) AS latitude, coalesce(l.longitude, g.longitude) AS longitude),
+  SELECT l.* EXCLUDE (facts, from_nearby) REPLACE (coalesce(l.zip_code, g.zip_code) AS zip_code, coalesce(l.latitude, g.latitude) AS latitude,
+    coalesce(l.longitude, g.longitude) AS longitude),
          g.latitude IS NULL AS lost, g.placed_by IS NOT DISTINCT FROM 'records' AS by_record
-  FROM listings l SEMI JOIN asked USING (state) LEFT JOIN geocodes g ON g.asked = CASE WHEN l.address IS NOT NULL THEN geocode_key(l.address, l.city, l.state, l.zip_code) END
+  FROM listings l SEMI JOIN asked USING (state) LEFT JOIN geocodes g ON g.asked = CASE WHEN l.address IS NOT NULL
+    THEN geocode_key(l.address, l.city, l.state, l.zip_code) END
   WHERE l.fetched_at > now() - INTERVAL 2 DAYS
 ), cities AS (SELECT city, city_key(city) AS city_key FROM (SELECT DISTINCT city FROM read_lately)
 ), inside AS (
@@ -30,8 +32,10 @@ read_lately AS MATERIALIZED (  -- of the states asked for, placed by its address
 )
 SELECT * EXCLUDE (page, lost, by_record) REPLACE (
          -- a $1 house is a site's way of not naming a price, and one for $2,100 is a rental filed as a sale
-         CASE WHEN price_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_usd END AS price_usd, CASE WHEN price_max_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_max_usd END AS price_max_usd),
-       CASE WHEN address IS NOT NULL AND zip_code IS NOT NULL THEN concat(street_key(address), '|', zip_code) ELSE split_part(home_id, '#', 1) END AS address_key
+         CASE WHEN price_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_usd END AS price_usd,
+           CASE WHEN price_max_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_max_usd END AS price_max_usd),
+       CASE WHEN address IS NOT NULL AND zip_code IS NOT NULL THEN concat(street_key(address), '|', zip_code) ELSE split_part(home_id, '#', 1)
+         END AS address_key
 FROM inside
 -- the Census Bureau's point before a home record's, which is sometimes half a mile off
 QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY fetched_at DESC, lost, by_record, page) = 1;
@@ -46,7 +50,8 @@ DROP VIEW IF EXISTS typical_rents; DROP VIEW IF EXISTS typical_city_rents;  -- w
 -- insurance is dollars a year (counted up to 4,000) and power dollars a month (counted up to 250).
 CREATE OR REPLACE TABLE zip_rents AS
 SELECT zip_code, living.rent::DOUBLE AS rent, nullif(living.home_value, 0)::DOUBLE AS home_value,
-       [market.fair_rent_studio, market.fair_rent_1_bedroom, market.fair_rent_2_bedrooms, market.fair_rent_3_bedrooms, market.fair_rent_4_bedrooms]::DOUBLE[] AS fair,
+       [market.fair_rent_studio, market.fair_rent_1_bedroom, market.fair_rent_2_bedrooms, market.fair_rent_3_bedrooms,
+       market.fair_rent_4_bedrooms]::DOUBLE[] AS fair,
        {'tax_rate': CASE WHEN living.property_tax <= 10000 THEN living.property_tax / nullif(living.home_value, 0) END::DOUBLE,
         'insurance': living.home_insurance::DOUBLE, 'power': living.electricity_bill::DOUBLE} AS owning
 FROM static_zips WHERE greatest(living.rent, living.home_value, market.fair_rent_2_bedrooms) > 0;
@@ -61,7 +66,8 @@ CREATE OR REPLACE MACRO monthly_costs(h_status, h_price_kind, h_price_usd, h_pri
        THEN {'property_tax_usd': CASE WHEN h_price_note IS NULL THEN round(owning.tax_rate * h_price_usd / 12) END::INTEGER,
              'home_insurance_usd': round(owning.insurance / 12)::INTEGER, 'electricity_usd': round(owning.power)::INTEGER} END;
 -- The same for a city, for a listing whose ZIP code nobody gives. Of two towns with one name in a state, the bigger.
-CREATE OR REPLACE TABLE city_rents AS SELECT city_key, state, arg_max(living.rent, people)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town') AND living.rent > 0 GROUP BY city_key, state;
+CREATE OR REPLACE TABLE city_rents AS SELECT city_key, state, arg_max(living.rent, people)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town')
+  AND living.rent > 0 GROUP BY city_key, state;
 
 -- The areas' homes on the market, one row per listing. Listings that are the same place on different sites share a
 -- place_id and each other's facts; what is still missing comes from the home's public record.
@@ -75,24 +81,30 @@ WITH RECURSIVE l AS MATERIALIZED (FROM listings_among(p_areas) WHERE in_part(p_z
   -- or a direction that nobody gives is NULL.
   SELECT address_key, min(zip_code) AS zip_code,  -- min, not any_value: the same rows must always give the same places
          avg(latitude) AS latitude, avg(longitude) AS longitude,
-         nullif(regexp_replace(regexp_replace(lower(min(building_name)), '\b(the|apartments?|apartment homes|at)\b', '', 'g'), '[^a-z0-9]', '', 'g'), '') AS name_key,
+         nullif(regexp_replace(regexp_replace(lower(min(building_name)), '\b(the|apartments?|apartment homes|at)\b', '', 'g'), '[^a-z0-9]', '', 'g'),
+         '') AS name_key,
          contains(address_key, ' ') AS is_address,  -- not a listing known only by its id
-         key_house(address_key) AS house, key_name(address_key) AS street, nullif(key_kind(address_key), '-') AS street_kind, nullif(key_direction(address_key), '-') AS direction, key_unit(address_key) AS unit
+         key_house(address_key) AS house, key_name(address_key) AS street, nullif(key_kind(address_key), '-') AS street_kind,
+         nullif(key_direction(address_key), '-') AS direction, key_unit(address_key) AS unit
   FROM l GROUP BY address_key
-), addresses AS MATERIALIZED (SELECT * EXCLUDE (name_key, is_address), untyped_key(address_key) AS untyped_key, regexp_replace(street, '[^0-9]+', ' ', 'g') AS numbers FROM spots WHERE is_address
+), addresses AS MATERIALIZED (SELECT * EXCLUDE (name_key, is_address), untyped_key(address_key) AS untyped_key,
+  regexp_replace(street, '[^0-9]+', ' ', 'g') AS numbers FROM spots WHERE is_address
 ), same AS MATERIALIZED (
   -- Same ZIP code, and one of three things. The same building name: close by when both are on the map (a short name
   -- such as 'Vue' only at the same spot), since two complexes of one name can stand miles apart.
   SELECT a.address_key AS one, b.address_key AS other
   FROM spots a JOIN spots b ON a.zip_code = b.zip_code AND a.name_key = b.name_key AND a.address_key <> b.address_key
-  WHERE coalesce(miles_between(a.latitude, a.longitude, b.latitude, b.longitude) < CASE WHEN length(a.name_key) >= 5 THEN 0.5 ELSE 0.05 END, length(a.name_key) >= 5)
+  WHERE coalesce(miles_between(a.latitude, a.longitude, b.latitude, b.longitude) < CASE WHEN length(a.name_key) >= 5 THEN 0.5 ELSE 0.05 END,
+    length(a.name_key) >= 5)
   UNION ALL
   -- Or the same house number, kind of street and direction at the same spot, with a street name spelled nearly the same and the same unit:
   -- a slip of the finger, never Oak Dr and Oak Ct, N Main and S Main, or apartments 6R and 6S. A direction only one of them gives does not count against them.
   SELECT a.address_key AS one, b.address_key AS other
-  FROM addresses a JOIN addresses b ON a.zip_code = b.zip_code AND a.house = b.house AND a.unit = b.unit AND a.street_kind IS NOT DISTINCT FROM b.street_kind AND a.address_key <> b.address_key
+  FROM addresses a JOIN addresses b ON a.zip_code = b.zip_code AND a.house = b.house AND a.unit = b.unit AND a.street_kind IS NOT DISTINCT FROM b.street_kind
+    AND a.address_key <> b.address_key
     AND a.numbers = b.numbers  -- 92nd is not 93rd
-  WHERE coalesce(a.direction = b.direction, true) AND least(length(a.street), length(b.street)) >= 6  -- a slip of the pen in a long name; Avenue B is not Avenue C
+  -- a slip of the pen in a long name; Avenue B is not Avenue C
+  WHERE coalesce(a.direction = b.direction, true) AND least(length(a.street), length(b.street)) >= 6
     AND jaro_winkler_similarity(a.street, b.street) > 0.85 AND miles_between(a.latitude, a.longitude, b.latitude, b.longitude) < 0.05
   UNION ALL
   -- One site writes '4633 Douglas' and another '4633 Douglas Street', wherever they put it on the map: the same home, unless
@@ -107,7 +119,8 @@ WITH RECURSIVE l AS MATERIALIZED (FROM listings_among(p_areas) WHERE in_part(p_z
   SELECT same.other, reached.place_key FROM reached JOIN same ON same.one = reached.address_key
 ), roots AS (SELECT address_key, min(place_key) AS place_id FROM reached GROUP BY address_key),
 placed AS MATERIALIZED (  -- building: building_key of the address, read from its key, since street_key is slow to plan and to run
-  SELECT l.*, coalesce(place_id, address_key) AS place_id, regexp_replace(address_key, ' [^ |]+\|', ' -|') AS building FROM l LEFT JOIN roots USING (address_key)),
+  SELECT l.*, coalesce(place_id, address_key) AS place_id, regexp_replace(address_key, ' [^ |]+\|', ' -|') AS building FROM l
+    LEFT JOIN roots USING (address_key)),
 -- A rent that cannot be the whole home's. Under half the fair rent of the ZIP code for the listing's size, a building's smallest
 -- size: a room, or a home kept for people under an income limit, which is honest and is not what was asked for. And student
 -- housing is let by the bedroom, its card giving that rent beside "4 BR" without saying so: three or more bedrooms for under
@@ -118,42 +131,52 @@ doubts AS (
     -- for sale at under a tenth of what homes there are worth: an auction's opening bid, a share, a lot or a rental filed as a sale
     WHEN l.price_kind = 'list' THEN concat('may not be the asking price: $', l.price_usd, ', where $', t.home_value::INTEGER, ' is typical for a home')
     WHEN l.price_usd < fair_rent(t.fair, l.bedrooms) * 0.5
-      THEN concat('may be for a room, or for people under an income limit: $', l.price_usd, ' for ', CASE WHEN l.bedrooms < 1 THEN 'a studio' WHEN l.bedrooms < 2 THEN '1 bedroom' ELSE concat(l.bedrooms::INTEGER, ' bedrooms') END,
+      THEN concat('may be for a room, or for people under an income limit: $', l.price_usd, ' for ', CASE WHEN l.bedrooms < 1 THEN 'a studio'
+        WHEN l.bedrooms < 2 THEN '1 bedroom' ELSE concat(l.bedrooms::INTEGER, ' bedrooms') END,
                   ', where $', fair_rent(t.fair, l.bedrooms)::INTEGER, ' is a fair rent')
     WHEN l.bedrooms >= 2 AND l.price_usd < coalesce(t.rent, c.rent) * CASE WHEN l.bedrooms >= 3 THEN 0.75 ELSE 0.5 END
-      THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, where $', coalesce(t.rent, c.rent)::INTEGER, ' is typical for a home')
+      THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, where $', coalesce(t.rent, c.rent)::INTEGER,
+        ' is typical for a home')
     WHEN smaller.price_usd IS NOT NULL
-      THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, less than a smaller home in the same building ($', smaller.price_usd, ')') END AS price_note
+      THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER,
+        ' bedrooms, less than a smaller home in the same building ($', smaller.price_usd, ')') END AS price_note
   FROM l LEFT JOIN zip_rents t USING (zip_code) LEFT JOIN city_rents c ON c.city_key = city_key(l.city) AND c.state = l.state
-  LEFT JOIN (SELECT a.home_id, max(b.price_usd) AS price_usd FROM l a JOIN l b ON b.source = a.source AND split_part(b.home_id, '#', 1) = split_part(a.home_id, '#', 1)
+  LEFT JOIN (SELECT a.home_id, max(b.price_usd) AS price_usd FROM l a JOIN l b ON b.source = a.source
+    AND split_part(b.home_id, '#', 1) = split_part(a.home_id, '#', 1)
                AND contains(a.home_id, '#') AND b.bedrooms < a.bedrooms AND b.price_usd > a.price_usd * 1.1 GROUP BY a.home_id) smaller USING (home_id)
   WHERE CASE l.price_kind WHEN 'rent_monthly' THEN l.price_usd IS NOT NULL WHEN 'list' THEN l.price_usd < t.home_value * 0.1 END
 ),
 -- What a building's homes of each size cost, where its site was asked size by size ('rentable:3#2' is building 3's two-bedrooms): the
 -- building's own row then knows that its three-bedrooms are over a budget, whatever its studios cost.
-sized AS (SELECT split_part(home_id, '#', 1) AS home_id, list({'bedrooms': bedrooms, 'price_usd': price_usd}) AS unit_prices FROM l WHERE contains(home_id, '#') AND bedrooms IS NOT NULL AND price_usd IS NOT NULL GROUP BY 1),
+sized AS (SELECT split_part(home_id, '#', 1) AS home_id, list({'bedrooms': bedrooms, 'price_usd': price_usd}) AS unit_prices FROM l WHERE contains(home_id, '#')
+  AND bedrooms IS NOT NULL AND price_usd IS NOT NULL GROUP BY 1),
 places AS (  -- the union of what every site says about a place
   SELECT place_id, avg(latitude) AS latitude, avg(longitude) AS longitude,
-         min(building_name) AS building_name, min(property_type) AS property_type, first(photo_url ORDER BY home_id) FILTER (photo_url IS NOT NULL) AS photo_url, min(year_built) AS year_built,
+         min(building_name) AS building_name, min(property_type) AS property_type, first(photo_url ORDER BY home_id)
+         FILTER (photo_url IS NOT NULL) AS photo_url, min(year_built) AS year_built,
          min(bathrooms) AS bathrooms, max(coalesce(bathrooms_max, bathrooms)) AS bathrooms_max, min(sqft) AS sqft, max(coalesce(sqft_max, sqft)) AS sqft_max,
          coalesce(flatten(list(features) FILTER (features IS NOT NULL)), []) AS features
   FROM placed GROUP BY place_id
 ), sites AS (
-  SELECT place_id, list({'source': source, 'url': source_url, 'price_usd': price_usd, 'price_max_usd': price_max_usd, 'as_of': as_of} ORDER BY source) AS listed_on
+  SELECT place_id, list({'source': source, 'url': source_url, 'price_usd': price_usd, 'price_max_usd': price_max_usd, 'as_of': as_of}
+    ORDER BY source) AS listed_on
   FROM (SELECT place_id, source, first(source_url ORDER BY price_usd NULLS LAST, source_url) AS source_url, min(price_usd) AS price_usd,
                max(coalesce(price_max_usd, price_usd)) AS price_max_usd, strftime(max(fetched_at), '%Y-%m-%d') AS as_of
         FROM placed GROUP BY place_id, source)
   GROUP BY place_id
 ), around_here AS MATERIALIZED (  -- the records of these ZIP codes; asked for by ZIP code, the scan skips the rest of the country
-  SELECT record_id, address_key, building, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft, year_built, features, last_sold_usd, last_sold_date
+  SELECT record_id, address_key, building, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft, year_built,
+    features, last_sold_usd, last_sold_date
   FROM records SEMI JOIN l USING (zip_code)
 ), kindless AS (  -- listings that leave out the kind of street
   SELECT address_key, untyped_key(address_key) AS untyped_key, nullif(key_direction(address_key), '-') AS direction FROM addresses WHERE street_kind IS NULL
 ), found AS (  -- a home's own record: the one at its address, or for a listing that leaves out the kind of street, the only one it can mean
   SELECT address_key, address_key AS record_key FROM around_here SEMI JOIN l USING (address_key)
   UNION ALL
-  SELECT k.address_key, min(r.address_key) FROM kindless k JOIN (SELECT address_key, untyped_key(address_key) AS untyped_key, nullif(key_direction(address_key), '-') AS direction FROM around_here
-                                                                 WHERE split_part(address_key, ' ', 1) IN (SELECT split_part(address_key, ' ', 1) FROM kindless)) r USING (untyped_key)
+  SELECT k.address_key, min(r.address_key) FROM kindless k
+    JOIN (SELECT address_key, untyped_key(address_key) AS untyped_key, nullif(key_direction(address_key), '-') AS direction FROM around_here
+                                                                 WHERE split_part(address_key, ' ', 1) IN (SELECT split_part(address_key, ' ', 1)
+                                                                   FROM kindless)) r USING (untyped_key)
   WHERE r.address_key <> k.address_key AND coalesce(r.direction = k.direction, true)
   GROUP BY k.address_key HAVING count(*) = 1
 ), record AS (
@@ -171,8 +194,10 @@ SELECT l.home_id, l.source, l.source_url, l.fetched_at, l.status, l.listing_leve
        coalesce(l.latitude, p.latitude, r.latitude, b.latitude) AS latitude, coalesce(l.longitude, p.longitude, r.longitude, b.longitude) AS longitude,
        coalesce(l.property_type, p.property_type, r.property_type, b.property_type) AS property_type,
        CASE WHEN l.listing_level = 'unit' THEN coalesce(l.bedrooms, r.bedrooms) ELSE l.bedrooms END AS bedrooms, l.bedrooms_max,
-       coalesce(l.bathrooms, p.bathrooms, CASE WHEN l.listing_level = 'unit' AND r.bedrooms = coalesce(l.bedrooms, r.bedrooms) THEN r.bathrooms END) AS bathrooms, CASE WHEN l.bathrooms IS NULL THEN p.bathrooms_max ELSE l.bathrooms_max END AS bathrooms_max,
-       coalesce(l.sqft, p.sqft, CASE WHEN l.listing_level = 'unit' AND r.bedrooms = coalesce(l.bedrooms, r.bedrooms) THEN r.sqft END) AS sqft, CASE WHEN l.sqft IS NULL THEN p.sqft_max ELSE l.sqft_max END AS sqft_max,
+       coalesce(l.bathrooms, p.bathrooms, CASE WHEN l.listing_level = 'unit' AND r.bedrooms = coalesce(l.bedrooms, r.bedrooms) THEN r.bathrooms
+       END) AS bathrooms, CASE WHEN l.bathrooms IS NULL THEN p.bathrooms_max ELSE l.bathrooms_max END AS bathrooms_max,
+       coalesce(l.sqft, p.sqft, CASE WHEN l.listing_level = 'unit' AND r.bedrooms = coalesce(l.bedrooms, r.bedrooms) THEN r.sqft END) AS sqft,
+       CASE WHEN l.sqft IS NULL THEN p.sqft_max ELSE l.sqft_max END AS sqft_max,
        coalesce(l.lot_sqft, r.lot_sqft) AS lot_sqft, coalesce(l.year_built, p.year_built, r.year_built, b.year_built) AS year_built,
        l.price_usd, l.price_max_usd, l.price_kind, l.price_includes_fees, d.price_note, z.unit_prices, coalesce(l.photo_url, p.photo_url) AS photo_url,
        list_sort(list_distinct(list_concat(p.features, coalesce(r.features, [])))) AS features,
@@ -180,7 +205,8 @@ SELECT l.home_id, l.source, l.source_url, l.fetched_at, l.status, l.listing_leve
 FROM placed l JOIN places p USING (place_id) JOIN sites s USING (place_id) LEFT JOIN doubts d USING (home_id) LEFT JOIN sized z USING (home_id)
 LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.building = l.building
 -- For sale with no type, bedrooms, bathrooms or size from anybody, and no home on record there: an empty lot, not a home.
-WHERE CASE WHEN l.status = 'for_sale' THEN coalesce(l.property_type, p.property_type, r.property_type, b.property_type, l.bedrooms::VARCHAR, p.bathrooms::VARCHAR, p.sqft::VARCHAR) IS NOT NULL ELSE true END;
+WHERE CASE WHEN l.status = 'for_sale' THEN coalesce(l.property_type, p.property_type, r.property_type, b.property_type, l.bedrooms::VARCHAR,
+  p.bathrooms::VARCHAR, p.sqft::VARCHAR) IS NOT NULL ELSE true END;
 
 -- The home records of some areas. By ZIP code and by city apart, so that each is one key to join on and the scan can skip the rest.
 CREATE OR REPLACE MACRO records_among(p_areas) AS TABLE
@@ -196,7 +222,8 @@ WITH listed AS MATERIALIZED (FROM listed_among(p_areas, p_zips := p_zips))
 SELECT * EXCLUDE (address_key, record_key) FROM listed
 UNION ALL BY NAME
 SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, fetched_at, 'not_listed' AS status, 'unit' AS listing_level,
-       street AS address, unit, city, state, zip_code, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft, year_built,
+       street AS address, unit, city, state, zip_code, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft,
+       year_built,
        features, last_sold_usd, last_sold_date, address_key AS place_id, [] AS listed_on
 FROM records_among(CASE WHEN NOT p_listed THEN p_areas END) ANTI JOIN (SELECT unnest([address_key, record_key]) AS address_key FROM listed) USING (address_key)
 WHERE in_part(p_zips, zip_code);
@@ -206,17 +233,20 @@ WHERE in_part(p_zips, zip_code);
 -- `ask` in the answer is its number. One row for each square of about 100 metres that p_done does not hold yet: the squares are worked
 -- out once and kept, and a landing only adds those it brings. p_ids: only the squares of these homes, or NULL for all.
 CREATE OR REPLACE MACRO squares_nearest(p_table, p_asks, p_done, p_ids := NULL::VARCHAR[]) AS TABLE
-WITH asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS ask)
+WITH asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask
+  FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS ask)
 ), squares AS MATERIALIZED (
   SELECT square, lat, lon, tile_x(lon) AS x, tile_y(lat) AS y, floor(lon / 0.0125)::INTEGER AS cell_x, floor(lat / 0.0125)::INTEGER AS cell_y
   FROM (SELECT map_square(latitude, longitude) AS square, avg(latitude) AS lat, avg(longitude) AS lon FROM query_table(p_table)
         WHERE latitude IS NOT NULL AND coalesce(list_contains(p_ids, home_id), true) GROUP BY 1) ANTI JOIN query_table(p_done) USING (square)
-), cells AS MATERIALIZED (  -- squares within a mile or two of each other look at the same places. By tile and never by state: the nearest school may be across the state line
+-- squares within a mile or two of each other look at the same places. By tile and never by state: the nearest school may be across the state line
+), cells AS MATERIALIZED (
   SELECT x, y, cell_x, cell_y, avg(lat) AS cell_lat, avg(lon) AS cell_lon FROM squares GROUP BY ALL
 ), spread AS (  -- how far a cell's squares lie from its middle
   SELECT x, y, cell_x, cell_y, max(miles_between(cell_lat, cell_lon, lat, lon)) AS spread FROM squares JOIN cells USING (x, y, cell_x, cell_y) GROUP BY ALL
 ), tiles AS MATERIALIZED (SELECT DISTINCT cells.x + dx AS x, cells.y + dy AS y FROM cells CROSS JOIN around
-), points AS MATERIALIZED (  -- by tile first and alone: the scan then skips the rest of the country, which it does not when the asks are joined in the same step
+-- by tile first and alone: the scan then skips the rest of the country, which it does not when the asks are joined in the same step
+), points AS MATERIALIZED (
   SELECT kind, name, detail, students, latitude, longitude, x, y FROM static_points JOIN tiles USING (x, y)  WHERE kind IN (SELECT kind FROM asks)
 ), places AS MATERIALIZED (  -- the places that answer an ask
   SELECT a.ask, t.kind, t.name, t.latitude, t.longitude, t.x, t.y FROM points t JOIN asks a ON answers_ask(t, a)
@@ -224,12 +254,16 @@ WITH asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.nam
   SELECT c.x, c.y, cell_x, cell_y, p.* EXCLUDE (x, y), miles_between(cell_lat, cell_lon, latitude, longitude) AS miles
   FROM (SELECT cells.*, cells.x + dx AS near_x, cells.y + dy AS near_y FROM cells CROSS JOIN around) c JOIN places p ON p.x = near_x AND p.y = near_y
 ), reach AS (  -- a place farther from a cell's middle than the nearest one by twice the spread is nearest to none of its squares
-  SELECT x, y, cell_x, cell_y, ask, min(miles) + 2 * max(spread) + 0.001 AS reach FROM seen JOIN spread USING (x, y, cell_x, cell_y) GROUP BY x, y, cell_x, cell_y, ask
+  SELECT x, y, cell_x, cell_y, ask, min(miles) + 2 * max(spread) + 0.001 AS reach FROM seen JOIN spread USING (x, y, cell_x, cell_y) GROUP BY x, y, cell_x,
+    cell_y, ask
 ), worth_measuring AS (SELECT seen.* EXCLUDE (miles) FROM seen JOIN reach USING (x, y, cell_x, cell_y, ask) WHERE miles <= reach
 ), nearest AS (  -- of two at one distance, the same one every time
-  SELECT square, ask, kind, arg_min({'name': name, 'lat': latitude, 'lon': longitude}, {'miles': miles, 'lat': latitude, 'lon': longitude, 'name': name}) AS spot
-  FROM (SELECT square, p.*, miles_between(lat, lon, latitude, longitude) AS miles FROM squares JOIN worth_measuring p USING (x, y, cell_x, cell_y)) WHERE miles <= 5 GROUP BY square, ask, kind
-), nearby AS (SELECT square, list({'ask': ask, 'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind, ask) AS spots FROM nearest GROUP BY square)
+  SELECT square, ask, kind,
+    arg_min({'name': name, 'lat': latitude, 'lon': longitude}, {'miles': miles, 'lat': latitude, 'lon': longitude, 'name': name}) AS spot
+  FROM (SELECT square, p.*, miles_between(lat, lon, latitude, longitude) AS miles FROM squares JOIN worth_measuring p USING (x, y, cell_x, cell_y))
+    WHERE miles <= 5 GROUP BY square, ask, kind
+), nearby AS (SELECT square, list({'ask': ask, 'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind, ask) AS spots FROM nearest
+  GROUP BY square)
 SELECT square, coalesce(spots, []) AS spots FROM squares LEFT JOIN nearby USING (square);
 -- Homes with the nearest places of their squares. The distance is each home's own, not its square's: "within half a mile" is held to.
 -- map_known false: the home has no location, so nothing is claimed about what is near it.
@@ -251,7 +285,8 @@ CREATE OR REPLACE VIEW lost_addresses AS
 SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked, regexp_replace(address, ',.*', '') AS street, city, state, zip_code
 FROM listings WHERE address IS NOT NULL AND city IS NOT NULL AND latitude IS NULL AND fetched_at > now() - INTERVAL 2 DAYS
   -- a quotation mark never reaches the Census Bureau (the take route, db/routes/fetch.sql), so its answer is filed without it
-  AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL AND placed_by IS DISTINCT FROM 'records');
+  AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL
+    AND placed_by IS DISTINCT FROM 'records');
 
 -- Where each ZIP code's middle is and how far it reaches from there, as a circle of its size would. A small table made when
 -- the database is set up, since every page that lands asks it and the map itself is a large file.
@@ -261,12 +296,16 @@ CREATE OR REPLACE TABLE zip_middles AS SELECT zip_code, latitude, longitude, sqr
 -- only one ZIP code of the city has such an address. Nobody needs to be asked about these.
 -- The keys are worked out before the join: inside its condition, street_key makes DuckDB pair every address with every record.
 CREATE OR REPLACE VIEW placed_by_records AS
-WITH lost AS MATERIALIZED (SELECT asked, state, city_key(city) AS city_key, zip_code, street_key(street) AS street_key FROM lost_addresses WHERE asked NOT IN (SELECT asked FROM geocodes WHERE placed_by = 'records'))
-SELECT p.*, 'records' AS placed_by FROM (SELECT asked, avg(latitude) AS latitude, avg(longitude) AS longitude, min(zip_code) AS zip_code, now() AS looked_up_at FROM (
-  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (SELECT asked, concat(street_key, '|', zip_code) AS address_key FROM lost) a JOIN records r USING (address_key)
+WITH lost AS MATERIALIZED (SELECT asked, state, city_key(city) AS city_key, zip_code, street_key(street) AS street_key FROM lost_addresses
+  WHERE asked NOT IN (SELECT asked FROM geocodes WHERE placed_by = 'records'))
+SELECT p.*, 'records' AS placed_by FROM (SELECT asked, avg(latitude) AS latitude, avg(longitude) AS longitude, min(zip_code) AS zip_code, now() AS looked_up_at
+  FROM (
+  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (SELECT asked, concat(street_key, '|', zip_code) AS address_key FROM lost) a
+    JOIN records r USING (address_key)
   WHERE r.latitude IS NOT NULL
   UNION ALL
-  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (FROM lost WHERE zip_code IS NULL) a JOIN (SELECT *, split_part(address_key, '|', 1) AS street_key FROM records WHERE latitude IS NOT NULL) r USING (state, city_key, street_key))
+  SELECT a.asked, r.latitude, r.longitude, r.zip_code FROM (FROM lost WHERE zip_code IS NULL) a
+    JOIN (SELECT *, split_part(address_key, '|', 1) AS street_key FROM records WHERE latitude IS NOT NULL) r USING (state, city_key, street_key))
 -- A record's point is not always its home's: one for 3211 Tom Green St lay two miles off, on the river. A point that is not
 -- about where its ZIP code is places nothing, and the address is asked of the Census Bureau like any other.
 GROUP BY asked HAVING count(DISTINCT zip_code) = 1) p LEFT JOIN zip_middles z USING (zip_code)
@@ -278,8 +317,10 @@ WHERE z.zip_code IS NULL OR static_miles(p.latitude, p.longitude, z.latitude, z.
 -- listing or a record there landed, changed or was placed. plugin/src/homes.ts merges again only the ZIP codes whose text moved.
 CREATE OR REPLACE MACRO merge_stamps(p_areas) AS TABLE
 WITH l AS MATERIALIZED (SELECT home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code FROM listings_among(p_areas)),
-listed AS (SELECT coalesce(zip_code, '') AS part, concat_ws(' ', count(*), bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude))) AS stamp FROM l GROUP BY part),
+listed AS (SELECT coalesce(zip_code, '') AS part, concat_ws(' ', count(*), bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude))) AS stamp
+  FROM l GROUP BY part),
 recorded AS (
   SELECT zip_code AS part, concat_ws(' ', count(*), max(fetched_at)) AS stamp FROM (
-    SELECT zip_code, fetched_at FROM records SEMI JOIN l USING (zip_code) UNION ALL SELECT zip_code, fetched_at FROM records_among(p_areas) ANTI JOIN l USING (zip_code)) GROUP BY part)
+    SELECT zip_code, fetched_at FROM records SEMI JOIN l USING (zip_code) UNION ALL SELECT zip_code, fetched_at FROM records_among(p_areas)
+      ANTI JOIN l USING (zip_code)) GROUP BY part)
 SELECT part, concat_ws(' / ', coalesce(listed.stamp, '-'), coalesce(recorded.stamp, '-')) AS stamp FROM listed FULL JOIN recorded USING (part);
