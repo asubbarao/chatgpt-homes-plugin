@@ -11,6 +11,8 @@ export const KIND: Record<string, string> = {
   nature_reserve: "Nature reserve", playground: "Playground", dog_park: "Dog park", train_station: "Train station", bus_stop: "Bus stop", ferry_terminal: "Ferry", airport: "Airport",
   restaurant: "Restaurant", coffee_shop: "Coffee shop", farmers_market: "Farmers market", museum: "Museum", movie_theater: "Cinema", live_venue: "Live music",
   bar: "Bar", gym: "Gym", beach: "Beach", lake: "Lake", daycare: "Daycare", urgent_care: "Urgent care", emergency_room: "Emergency room", veterinarian: "Vet", golf_course: "Golf course", hiking_trail: "Hiking trail", swimming_pool: "Swimming pool", community_center: "Community center",
+  historic_place: "Historic place", historic_district: "Historic district", fire_station: "Fire station", police_station: "Police station", post_office: "Post office",
+  hardware_store: "Hardware store", special_school: "Special school", marina: "Marina", ski_resort: "Ski resort",
 };
 // A place as a sentence names it. Many have no name on the map: most playgrounds, for one.
 export const place = ({ kind, name }: { kind: string; name: string | null }) => { const what = (KIND[kind] ?? kind.replaceAll("_", " ")).toLowerCase(); return name ? `${name} (${what})` : `${/^[aeiou]/.test(what) ? "an" : "a"} ${what}`; };

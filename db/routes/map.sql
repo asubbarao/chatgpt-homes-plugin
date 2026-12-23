@@ -58,14 +58,16 @@ WHERE EXISTS (FROM asks a WHERE answers_ask(p, a))
 QUALIFY row_number() OVER (PARTITION BY kind ORDER BY static_miles(latitude, longitude, ($body.south + $body.north) / 2, ($body.west + $body.east) / 2),
   name) <= 30;
 
--- Places called something, inside the edges of a box: "santa clara univ", "zilker". One called just that comes first, then the nearest
--- to the middle. Bus stops are left out: they are called after the streets and places they stand by.
+-- Places called something, inside the edges of a box: "santa clara univ", "zilker park", which is Zilker Metropolitan Park: every word is in
+-- the name, wherever it stands. One called just that comes first, then the nearest to the middle. Left out is what is only called after a place
+-- near it, or is not one to live near: bus stops, chargers and polluted ground.
 CREATE OR REPLACE ROUTE map_called POST '/called' GROUP map
   BODY TYPE '{"south":"DOUBLE","west":"DOUBLE","north":"DOUBLE","east":"DOUBLE","words":"VARCHAR"}' AS
 WITH seen AS (
   SELECT kind, name, latitude, longitude FROM places
-  WHERE latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east AND kind <> 'bus_stop'
-    AND contains(lower(name), lower($body.words))
+  WHERE latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east
+    AND kind NOT IN ('bus_stop', 'ev_charger', 'superfund_site')
+    AND list_bool_and(list_transform(string_split_regex(trim(lower($body.words)), '\s+'), lambda word: contains(lower(name), word)))
 )
 SELECT kind, name, latitude, longitude FROM seen
 QUALIFY row_number() OVER (PARTITION BY lower(name), round(latitude, 2), round(longitude, 2) ORDER BY kind, latitude, longitude) = 1

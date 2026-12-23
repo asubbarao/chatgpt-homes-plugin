@@ -15,6 +15,7 @@ A ChatGPT plugin that finds US homes by whatever matters to you, and tells you w
 - **Works out the money.** "$2,900 a month and $30,000 saved" becomes the highest price to look at. For any home for sale it gives the monthly cost and the cash to buy, what letting it out would leave, and whether renting is the better deal, with everything it assumed.
 - **Says how each home did.** Every wish is met, missed or not known. Not known is never shown as met.
 - **Shows what living there is like.** Each home has a line with the nearest coffee, park, train and grocery by distance. Open one and they appear on the map around it.
+- **Finds homes around a place.** Press a school, a park or a station on the large map, or write down an address, and the list holds the homes within a quarter mile to ten miles of it. All homes that fit are on that map, not only the ones on the list.
 - **Stays in the conversation.** Compare homes, ask for more like one, give up a wish or start a new search inside the view, and ChatGPT knows what is on screen. Recent searches are kept in your browser, so going back to one is quick.
 
 More examples, and what each one does, are in [docs/design.md](docs/design.md).
@@ -80,7 +81,7 @@ Read next: [fast, comprehensive, honest, useful: how it measures up](docs/for-hi
 
 ## Where the homes come from
 
-Listings are read from Apartment List, Rentable, Xome, Coldwell Banker and FSBO.com, and home records from RealEstateDataset.com. Most of the listing sites forbid automated reading in their terms. Reading a few pages of them when somebody asks is a choice for this demo. A product would use a licensed feed: each site is one file in [`db/sources`](db/sources), so a feed replaces a file and nothing else changes. The home records are licensed for non-commercial use.
+Listings are read from Apartment List, Rentable, Xome, Coldwell Banker and FSBO.com, and home records from RealEstateDataset.com. The live server leaves out Apartment List, which turned down requests from a cloud server, so rentals there come from Rentable alone; every answer says so. Run on your own computer, it reads all five. Most of the listing sites forbid automated reading in their terms. Reading a few pages of them when somebody asks is a choice for this demo. A product would use a licensed feed: each site is one file in [`db/sources`](db/sources), so a feed replaces a file and nothing else changes. The home records are licensed for non-commercial use.
 
 ## Good to know
 
