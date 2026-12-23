@@ -17,7 +17,8 @@ export const PAGES: Record<string, string> = {
 <h2>What reaches us</h2><p>What ChatGPT sends for a search: the place, the price, the rooms and the wishes, and an address if you name one to be near. We do not get your name, your account or the rest of the chat. There is no sign-in.</p>
 <h2>Where it goes</h2><p>Listing sites are asked for the homes of a city or ZIP code, with your price, bedrooms and type of home where they take them. An address you name may be looked up with the US Census Bureau. Neither is told who asks. Your browser loads the street map from OpenFreeMap and photos from the listing sites, so those see your browser as any website does.</p>
 <h2>What is kept</h2><p>The server keeps the listing pages and homes it read, and where the addresses it looked up are, so that the next search is quick. Nothing there says who asked. Its log holds which tool was used, how long it took and how many homes came back, never the place, price or wishes. The company that runs the machine, Railway, keeps connection records of its own.</p>
-<p>Your last eight searches are kept in your own browser. "Clear these" under New search removes them.</p>
+<p>Your last eight searches are kept in your own browser. "Clear these" under New search removes them. Which homes you saved, and what is open in the view, may be kept by ChatGPT with the chat.</p>
+<p>A listing page is read again when somebody asks after a day, and a listing older than two days is no longer shown.</p>
 <h2>What we do not do</h2><p>We do not sell or share what you search for, show advertising, or collect the contact details of owners or agents.</p>`),
   "/terms": page("Terms, Doorstep Homes", `<h1>Terms</h1>
 <p>Doorstep Homes is a free demonstration, given as it is and without a promise that it stays available.</p>
