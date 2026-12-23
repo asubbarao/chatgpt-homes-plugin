@@ -88,7 +88,6 @@ dataset. Its `kind` says what a row is, and columns that don't apply to a kind a
 | `static_city_zips` | ZIP code of a city | `state`, `city` (as `city_key` spells it), `rank`, `zip_code`, `turn` |
 | `static_zip_shapes` | ZIP code | `zip_code`, `state`, `shape` |
 | `static_places` | city, town or CDP | `place_id`, `city`, `city_key`, `state`, `latitude`, `longitude`, `homes`, `shape` |
-| `static_transit_lines` | train or ferry route | `agency`, `name`, `short_name`, `mode`, `color`, `state`, `shape` |
 
 What `static_areas` knows. `NULL` always means not known, never none.
 

@@ -38,7 +38,6 @@ WHERE state = upper(p_state) AND list_contains(list_prepend(name_key, also_calle
 -- These have a shape column (GEOMETRY). Turning it into a map needs the spatial extension: ST_AsGeoJSON(shape).
 CREATE OR REPLACE VIEW static_zip_shapes AS SELECT zip_code, state, shape FROM static_us WHERE kind = 'zip' AND shape IS NOT NULL;
 CREATE OR REPLACE VIEW static_places AS SELECT geo_id[10:] AS place_id, name AS city, city_key, state, latitude, longitude, homes, shape FROM static_us WHERE kind = 'city';
-CREATE OR REPLACE VIEW static_transit_lines AS SELECT agency, name, short_name, detail AS mode, color, state, shape FROM static_us WHERE kind = 'transit_line';
 
 -- How many homes an area has: expected_homes('Austin', 'TX', NULL), (NULL, 'TX', '78704'), (NULL, 'TX', NULL) or, for the
 -- country, (NULL, NULL, NULL). total is every home; for_rent and for_sale are the empty ones that were on offer when the

@@ -31,7 +31,7 @@ read_lately AS MATERIALIZED (  -- of the states asked for, placed by its address
 SELECT * EXCLUDE (page, lost, by_record) REPLACE (
          -- a $1 house is a site's way of not naming a price, and one for $2,100 is a rental filed as a sale
          CASE WHEN price_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_usd END AS price_usd, CASE WHEN price_max_usd >= CASE WHEN price_kind = 'list' THEN 5000 ELSE 100 END THEN price_max_usd END AS price_max_usd),
-       CASE WHEN address IS NULL OR zip_code IS NULL THEN split_part(home_id, '#', 1) ELSE concat(street_key(address), '|', zip_code) END AS address_key
+       CASE WHEN address IS NOT NULL AND zip_code IS NOT NULL THEN concat(street_key(address), '|', zip_code) ELSE split_part(home_id, '#', 1) END AS address_key
 FROM inside
 -- the Census Bureau's point before a home record's, which is sometimes half a mile off
 QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY fetched_at DESC, lost, by_record, page) = 1;
@@ -44,7 +44,7 @@ DROP VIEW IF EXISTS typical_rents; DROP VIEW IF EXISTS typical_city_rents;  -- w
 CREATE OR REPLACE TABLE zip_rents AS
 SELECT zip_code, living.rent::DOUBLE AS rent, nullif(living.home_value, 0)::DOUBLE AS home_value,
        [market.fair_rent_studio, market.fair_rent_1_bedroom, market.fair_rent_2_bedrooms, market.fair_rent_3_bedrooms, market.fair_rent_4_bedrooms]::DOUBLE[] AS fair
-FROM static_zips WHERE living.rent > 0 OR living.home_value > 0 OR market.fair_rent_2_bedrooms > 0;
+FROM static_zips WHERE greatest(living.rent, living.home_value, market.fair_rent_2_bedrooms) > 0;
 -- The fair rent for a home of so many bedrooms: five or more count as four.
 CREATE OR REPLACE MACRO fair_rent(fair, bedrooms) AS fair[least(greatest(bedrooms, 0), 4)::INTEGER + 1];
 -- The same for a city, for a listing whose ZIP code nobody gives. Of two towns with one name in a state, the bigger.
