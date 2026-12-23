@@ -119,6 +119,39 @@ test("a site that refuses is asked for nothing more, and other sites carry on", 
   expect(why!.error).toContain("not asked: the site refused (429)");
 });
 
+// The database's process can end at any step, as when the machine runs out of memory: the step fails, and the next call starts it again.
+const failsOnce = (instance: Data, at: string[]) => {
+  const rows = instance.rows.bind(instance), left = new Set(at);
+  instance.rows = (async (path: string, body?: unknown) => { if (left.delete(path)) throw new Error("ended while answering"); return rows(path, body); }) as typeof instance.rows;
+};
+test("a look for what may start that fails is made again, so nothing asked for waits for good", async () => {
+  const instance = await database(), { work, started, ran } = standIn(), runner = taskRunner(instance, work);
+  failsOnce(instance, ["/fetch/claim"]);
+  await runner.ask([file("zip|1")]);
+  await started(1);
+  expect(ran).toEqual(["zip|1"]);
+});
+test.each([["/fetch/close"], ["/fetch/refuse"]])("a refusal that %s could not write down is still told to whoever waits", async (at) => {
+  const instance = await database(), { work, started, end } = standIn(), runner = taskRunner(instance, work);
+  await runner.ask([page("page|0")]);
+  await started(1);
+  failsOnce(instance, [at]);
+  const landed = runner.next((t) => t.task === "page|0").heard;
+  end("page|0", new Refused(429, new Date(Date.now() + 36e5)));
+  await landed;
+  expect(await states(instance)).toEqual({ "page|0": "failed" });
+});
+test("an ending that could not be written at all does not stop what is next in line", async () => {
+  const instance = await database(), { work, started, ran, end } = standIn(), runner = taskRunner(instance, work);
+  await runner.ask(Array.from({ length: 33 }, (_, i) => file(`zip|${i}`, i)));
+  await started(32);
+  failsOnce(instance, ["/fetch/end", "/fetch/give_up"]);
+  await instance.query("UPDATE fetch_tasks SET state = 'due' WHERE task = 'zip|0'"); // as db/0_control.sql does when the process starts again
+  end("zip|0");
+  await started(33);
+  expect(ran).toHaveLength(33);
+});
+
 // Review of 2026-12-22, item 12: a site closed with HOMES_CLOSED_SOURCES went through the words of a site that failed, so every answer apologised.
 test("a site this server is set not to ask has not failed, and a site that refuses has", async () => {
   const { homes, lists, started, end } = await city();
@@ -1024,9 +1057,12 @@ test("a search to buy answers before the shown homes' own pages are read, with w
   await db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'xome:1' AS home_id, 'xome' AS source, '${url}' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level,
     '12 Test Ln' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 3 AS bedrooms, 2 AS bathrooms, 300000 AS price_usd, 'list' AS price_kind`);
   const fetches = standIn(), homes = new Homes(instance, taskRunner(instance, (task, ask) => (task.task.startsWith("detail|") ? fetches.work(task, ask) : Promise.resolve())));
-  const first = await homes.search({ city: "Testville", state: "TX", looking_to: "buy" }, { must_have: { min_bathrooms: 2, max_hoa_usd_month: 100, features: ["fenced_yard"] } }, 10);
+  const where = { city: "Testville", state: "TX", looking_to: "buy" } as const, wants = { must_have: { min_bathrooms: 2, max_hoa_usd_month: 100, features: ["fenced_yard" as const] } };
+  const first = await homes.search(where, wants, 10);
   expect(first.homes.map((h) => [h.home_id, h.criteria.map((c) => c.result)])).toEqual([["xome:1", ["met", "not_known", "not_known"]]]);
-  expect(first.still_loading).toContain("the shown homes' own pages");
-  await fetches.started(1); // the page was asked for all the same
+  // The page is asked for all the same, once the sites' lists are in: on a busy machine that is after the first answer.
+  let { still_loading, marker } = first;
+  while (!still_loading.includes("the shown homes' own pages")) ({ still_loading, marker } = await homes.updates(where, wants, 10, marker, {}));
+  await fetches.started(1);
   fetches.end(`detail|${url}`);
 });
