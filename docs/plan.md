@@ -1,6 +1,6 @@
 # Enhancement plan
 
-Written 2026-12-22 from the code at `4ed94ad`. The take-home is due 2026-12-27. The same plan, easier to read and comment on: [Homes plugin enhancement plan](https://claude.ai/artifact/6kYPg3rt52KD6yHAHMQFRd).
+Written 2026-12-22 from the code at `4ed94ad`. The take-home is due 2026-12-27.
 
 The plugin already answers most of what people ask. Three things stand between it and "wow":
 
@@ -153,7 +153,7 @@ Smaller ones in the view, all under U7 and U8: ticks are cleared by "More like t
 
 The goal is that someone sees it and says "oh, this is a nice place". In order of what it adds:
 
-1. **Places first (U4).** An answer about areas becomes a map with the areas drawn on it, a few tags on each ("walkable", "near a train", "rent $1,450") and **See homes here**. It is what the map makes possible, and it is direction B of the [three designs](https://claude.ai/artifact/EDP4WhYDwuxasijtrVCuDa).
+1. **Places first (U4).** An answer about areas becomes a map with the areas drawn on it, a few tags on each ("walkable", "near a train", "rent $1,450") and **See homes here**. It is what the map makes possible, and it is direction B of three designs.
 2. **Larger, photo-led rows (U10).** One big photo, the price, and one line on why this home. Direction C.
 3. **A list that settles (U5).** Homes keep their place while pages land, with "8 better matches arrived" to sort again.
 4. **Sort and filter without a chat turn (U6).** Price, distance, newest, and a tap on any need to drop it.

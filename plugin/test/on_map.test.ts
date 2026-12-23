@@ -76,3 +76,9 @@ test("a place is found by a part of its name", async () => {
   expect(places.length).toBeGreaterThan(0);
   for (const { name } of places) expect(name.toLowerCase()).toContain("zilker");
 });
+
+test("a place is found by its words though the map puts another between them, and a charger is no place to live near", async () => {
+  const called = async (words: string) => (await client.callTool({ name: "map_places", arguments: { box: { south: 30.25, west: -97.8, north: 30.3, east: -97.7 }, kinds: [], called: words } }))._meta!.places as { kind: string; name: string }[];
+  expect((await called("Zilker  Park")).map((p) => p.name)).toContain("Zilker Metropolitan Park");
+  expect((await called("zilker")).map((p) => p.kind)).not.toContain("ev_charger");
+});

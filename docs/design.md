@@ -1,6 +1,6 @@
 # Architecture: finding a US home in ChatGPT
 
-As built on 2026-12-22. This says what the pieces are, how they fit and why. What a person can do with it, with worked examples, is in [What home search can and can't do](https://claude.ai/artifact/Vv55PRPyN7oiRKpJCpzdC7).
+As built on 2026-12-22. This says what the pieces are, how they fit and why.
 
 ## 1. In one minute
 
@@ -152,7 +152,7 @@ flowchart TB
 
 **How two listings are known to be one home.** An address becomes a key in five parts: house number, street name, kind of street, direction, unit. Two keys must agree on number, kind and unit; the name may be off by a letter if both stand at the same spot. 98 labelled pairs check this in `npm run verify`. Price always stays with the site that gave it.
 
-**Sources.** To rent: Apartment List, Rentable. To buy: Xome, Coldwell Banker, FSBO.com. Home records: RealEstateDataset.com. Locations: the Census geocoder. A new site is one file in `db/sources/` ([how](../db/sources/README.md)).
+**Sources.** To rent: Apartment List, Rentable. To buy: Xome, Coldwell Banker, FSBO.com. The live server does not read Apartment List, which turned down requests from a cloud server (`HOMES_CLOSED_SOURCES`), and its answers say so. Home records: RealEstateDataset.com. Locations: the Census geocoder. A new site is one file in `db/sources/` ([how](../db/sources/README.md)).
 
 ## 6. Fetching
 
@@ -176,6 +176,8 @@ Every fetch is one row in a control table (`fetch_tasks`), and nothing is fetche
 | `get_home` | Everything on file about one home, with source and date | ChatGPT |
 | `show_homes` | Draws the list and map | ChatGPT |
 | `compare_homes` | Draws two to four homes side by side | ChatGPT |
+| `show_areas` | Draws areas on a map, for somebody still choosing where to live | ChatGPT |
+| `work_out_costs` | The highest price a budget allows, the monthly cost, letting out, rent against buying | ChatGPT |
 | `homes_updates` | Homes that landed since | the list |
 | `home_details` | Homes in full | the list |
 | `map_places` | Schools, stations, parks and shops inside the map's edges, or the places of a name | the map |
@@ -201,7 +203,6 @@ One page (`plugin/web/`), plain TypeScript with MapLibre, in ChatGPT's own fonts
 
 In the view, "More like this" looks for homes like one, "New search" starts over with a place, a price and bedrooms (or hands the person's own words to ChatGPT), and the last eight searches can be gone back to. What was asked is kept in the browser only (`plugin/web/searches.ts`), never the homes: the server reads each listing page once a day, so asking again costs no fetching.
 
-The design is [here](https://claude.ai/artifact/LuWtZci5KaPRX9RAvUPHMz). Next for the view: show the answers of `query_places` as areas on the map, each with its tags and a button to see the homes there.
 
 ## 9. Why the answers can be trusted
 
@@ -250,4 +251,4 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 - Distances are straight lines, not travel times.
 - Large listing sites that refuse automated reading are not read, and most of the five we do read forbid it in their terms. That is a choice for this demo; a public release would swap them for licensed feeds, which changes one adapter each.
 - One server on a small machine: many people asking for new cities at once wait for each other, and at most 60 new cities are read a minute.
-- It has been run inside ChatGPT on a Free account in Chrome only: not on a phone, nor in dark mode ([the runs](evaluation/in-chatgpt.md)).
+- It has been run inside ChatGPT on a Free account in Chrome only: at a phone's width but not on a phone ([the runs](evaluation/in-chatgpt.md)).
