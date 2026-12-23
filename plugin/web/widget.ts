@@ -298,10 +298,19 @@ async function enter(q: Question, turning = false): Promise<string | undefined> 
   return refused;
 }
 
+// Of a whole city, every page and every record would have to be read before one home can be said to be not for sale (Houston did not
+// answer within a minute). So those are looked for around the homes on the list: in the ZIP codes of its first ones.
+const AROUND = 3;
+function other(now: Question, side: Side): Question {
+  const { search, wants } = turned(now, side), listed = [...sides.values()].find((q) => q.search.looking_to !== "off_market")?.search ?? search;
+  if (side !== "off_market") return { search: { ...search, zip_codes: listed.zip_codes }, wants };
+  const zips = [...new Set(get(inOrder(main)).flatMap((h) => h.zip_code ?? []))].slice(0, AROUND);
+  return { search: { ...search, ...(search.city && !search.zip_code && !search.zip_codes?.length && zips.length ? { zip_codes: zips } : {}) }, wants };
+}
 function turnTo(side: Side) {
   const now = question();
   if (!now || now.search.looking_to === side) return;
-  const was = SIDES.find(([s]) => s === now.search.looking_to)?.[0], to = sides.get(side) ?? turned(now, side);
+  const was = SIDES.find(([s]) => s === now.search.looking_to)?.[0], to = sides.get(side) ?? other(now, side);
   if (was) sides.set(was, now);
   void enter(to, true).then((refused) => { if (refused) { trouble = refused; draw(); } });
 }
@@ -313,7 +322,7 @@ async function toggleBeside() {
   if (!now) return;
   list.withBeside = !list.withBeside;
   if (!list.withBeside || list.beside) { draw(); void tell(); return; }
-  const mine = list.beside = listing({ done: false }), { search, wants } = turned(now, "off_market");
+  const mine = list.beside = listing({ done: false }), { search, wants } = other(now, "off_market");
   draw();
   live.textContent = besideSays();
   try {
@@ -486,7 +495,7 @@ function drawMarks() {
   });
 }
 // A press on the map puts away what lies over it.
-map.element.addEventListener("pointerdown", () => { const over = view.querySelector<HTMLDetailsElement>("details.layers"); if (over) over.open = false; });
+map.element.addEventListener("pointerdown", () => { unfolded.delete("layers"); const over = view.querySelector<HTMLDetailsElement>("details.layers"); if (over) over.open = false; });
 // The home under the pointer, in a few words beside its mark: enough to know whether to open it.
 function peek(id: string | null) {
   const h = id && full && !(open && chosen === id) && shown !== "areas" ? home(id) : undefined;
@@ -696,7 +705,7 @@ function sitesLine(l: Listing) {
   const doing = (text: string) => (text.startsWith("where ") ? `Finding ${text}` : text.startsWith("the ") ? `Reading ${text}` : text);
   const now = [...new Set(l.loading.map((text) => doing(text.replace(/ \(\d+ pages?\)$/, ""))))];
   rows.push(...now.map((text) => el("span", "site", icon("spin", 16, "spin"), text, hidden(" still loading"))));
-  return sitesFold([icon("spin", 16, "spin"), read.length ? `${listings} so far` : "Reading the listing sites"], rows, failed);
+  return sitesFold([icon("spin", 16, "spin"), read.length ? `${listings} so far` : l.loading.length || l !== main || input.search?.looking_to !== "off_market" ? "Reading the listing sites" : "Making sure that no site lists them"], rows, failed);
 }
 // One line for all of the sites; each of them, and how far it is, is a tap away.
 function sitesFold(says: Child[], rows: Child[], failed: Child[]) {
@@ -710,6 +719,7 @@ function notes(l: Listing, unsaid: string[]): Child[] {
   return [
     trouble && el("p", "warn", icon("warn"), el("span", "", trouble)),
     l === main && gaveUp.length > 0 && el("div", "s gaveup", el("span", "", `Searched without: ${words.list(gaveUp)}.`), putBack()),
+    l === main && input.search?.looking_to === "off_market" && input.search.city && input.search.zip_codes?.length ? el("p", "s", `Around the homes you were looking at: ZIP code${input.search.zip_codes.length > 1 ? "s" : ""} ${words.list(input.search.zip_codes)}.`) : null,
     l.broken && el("p", "warn", icon("warn"), el("span", "", "The rest could not be loaded here. Ask ChatGPT to search again for more.")),
     unsaid.length > 0 && el("p", "s", `No listing ${l.done ? "" : "so far "}says anything about: ${words.list(unsaid.map(words.inside))}.`),
   ];
@@ -935,6 +945,7 @@ function toTop() {
 }
 let panel: HTMLElement | null = null; // kept, so the list stays scrolled where it was when more homes land
 function draw() {
+  if (open) unfolded.delete("layers"); // one home's surroundings are drawn in its place
   if (form?.isConnected && form.dataset.full === String(full)) return; // what is being typed is left alone
   if (form) form.dataset.full = String(full);
   const inside = view.contains(document.activeElement), focus = (document.activeElement as HTMLElement | null)?.dataset?.key, page = form ? "form" : open ? `home ${chosen}` : comparison ? "compare" : like ? `like ${like.like}` : shown === "areas" ? "areas" : "list";
