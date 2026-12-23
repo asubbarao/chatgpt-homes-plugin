@@ -364,15 +364,15 @@ export function judge(every: Site[], records: Coverage["records"], addresses: nu
 }
 
 const OWN_PAGES = "the shown homes' own pages"; // the label of their tasks (detailTasks in fetch.ts)
-export type Loading = { marker: number; still_loading: string[]; could_not_read: string[]; coverage: Coverage; done: boolean; first_round: boolean };
-export type SearchResult = Omit<Loading, "done" | "first_round"> & {
+export type Loading = { marker: number; still_loading: string[]; could_not_read: string[]; coverage: Coverage; done: boolean; first_round: boolean; lists_landing: boolean };
+export type SearchResult = Omit<Loading, "done" | "first_round" | "lists_landing"> & {
   homes: Home[];
   total_matches: number;  // nothing known is against them
   known_matches: number;  // and every requirement is known to be met
   homes_in_area: number;
   if_you_drop: { ask: string; homes: number }[];
 };
-export type Update = Omit<Loading, "first_round"> & {
+export type Update = Omit<Loading, "first_round" | "lists_landing"> & {
   homes: Home[];    // the ones that are new or changed
   order: string[];  // every home to show now, best first
   replaced: Record<string, string>; // home on screen to the better listing of the same place that takes its row
@@ -614,7 +614,7 @@ export class Homes {
     const loading = mine.filter((t) => t.state === "loading"), done = !loading.length;
     return {
       marker: Math.max(0, ...mine.map((t) => t.landed ?? 0)), still_loading: say("loading"), could_not_read: say("failed"), done,
-      first_round: !loading.some((t) => t.first_round), coverage: judge(sites, records ?? null, addresses, place, done),
+      first_round: !loading.some((t) => t.first_round), lists_landing: loading.some((t) => t.label !== OWN_PAGES && t.source !== "census" && t.source !== "realestatedataset"), coverage: judge(sites, records ?? null, addresses, place, done),
     };
   }
 
@@ -655,7 +655,7 @@ export class Homes {
       const areas = await this.areas(where, asked);
       this.admit(areas);
       const place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
-      return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, coverage: judge([], null, 0, place, true) }, areas, async () => 0))!;
+      return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, lists_landing: false, coverage: judge([], null, 0, place, true) }, areas, async () => 0))!;
     }
     const { ask } = this.runner, { areas, place, planned, addresses } = await this.planned(where, asked);
     this.admit(areas);
@@ -705,7 +705,7 @@ export class Homes {
     let lists = 0;
     return this.follow(where, asked, async (loading, areas, more) => {
       heard?.(loading);
-      const { done, first_round, ...rest } = loading, { replaced: _, ...found } = await this.rank(areas, asked, limit);
+      const { done, first_round, lists_landing: _lists, ...rest } = loading, { replaced: _, ...found } = await this.rank(areas, asked, limit);
       const begun = await more(found.homes), reading = begun > 0 || rest.still_loading.some((what) => what.startsWith(OWN_PAGES));
       if (begun > 0) lists++;
       if (fromPage && reading && lists <= 3) return undefined;
@@ -723,11 +723,12 @@ export class Homes {
   // What a list on screen is missing: answers at the next landing after `marker`. `shown` maps each home on screen to its version.
   async updates(where: Where, wants: Wants, limit: number, marker: number, shown: Record<string, string>, signal?: AbortSignal): Promise<Update> {
     const asked = await this.settle(wants);
-    return this.follow(where, asked, async ({ first_round: _, ...loading }, areas, more) => {
+    return this.follow(where, asked, async ({ first_round: _, lists_landing, ...loading }, areas, more) => {
       if (loading.marker <= marker && !loading.done) return undefined;
       const { homes, total_matches, known_matches, replaced } = await this.rank(areas, asked, limit, Object.keys(shown));
-      // the homes now on screen have their own pages read too; the list hears of each as it lands
-      if (await more(homes) > 0) Object.assign(loading, { done: false, still_loading: [...loading.still_loading, OWN_PAGES] });
+      // The best homes have their own pages read too, once the sites' lists are in: until then they would hold up the lists, and each that
+      // lands has the whole list made again. Not every home on screen: one that better homes have overtaken stays there. The list hears of each.
+      if (!lists_landing && await more(homes.slice(0, limit)) > 0) Object.assign(loading, { done: false, still_loading: [...loading.still_loading, OWN_PAGES] });
       return { ...loading, total_matches, known_matches, replaced, order: homes.map((h) => h.home_id), homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
     }, signal);
   }

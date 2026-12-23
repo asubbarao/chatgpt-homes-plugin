@@ -610,6 +610,26 @@ test("the homes a search shows have their own pages read: a rental then has bath
   expect(read).toHaveLength(1);
 });
 
+test("a home that joins the list has its own page read once the sites' lists are in, and only if it is one of the best", async () => {
+  const { homes, instance, started, ran, end } = await city(), db = new Homes(instance), at = (name: string) => `https://www.rentable.co/testville-tx/${name}`;
+  const lands = async (name: string, rent: number) => { await card(db, at(name), name); await db.query("UPDATE listings SET price_usd = ?, price_max_usd = ? WHERE home_id = ?", [rent, rent, name]); };
+  const pages = () => ran.filter((task) => task.startsWith("detail|")).map((task) => task.split("/").at(-1));
+  await lands("first", 1200);
+  const answer = await homes.search(RENT, { sort: "lowest_price" }, 1);
+  await started(3); // two sites and the page of the one home shown
+  expect(pages()).toEqual(["first"]);
+  for (const [name, rent] of [["best", 1000], ["other", 1100]] as const) await lands(name, rent);
+  end(APARTMENTLIST);
+  const update = await homes.updates(RENT, { sort: "lowest_price" }, 1, answer.marker, { first: "", other: "" });
+  expect(update.order).toEqual(["best", "other", "first"]);
+  expect(pages()).toEqual(["first"]); // Rentable's list is still landing
+  end(RENTABLE);
+  const settled = await homes.updates(RENT, { sort: "lowest_price" }, 1, update.marker, { first: "", other: "", best: "" });
+  expect(settled).toMatchObject({ done: false, still_loading: expect.arrayContaining(["the shown homes' own pages"]) });
+  await started(4);
+  expect(pages()).toEqual(["first", "best"]);
+});
+
 test("a search that requires bathrooms waits for the shown homes' own pages, and not when their site is closed to us", async () => {
   const instance = await database(), db = new Homes(instance);
   await db.query("CREATE OR REPLACE VIEW static_city_zips AS SELECT 'TX' AS state, 'testville' AS city, 1 AS rank, unnest(['00001', '00002']) AS zip_code, 1 AS turn");
