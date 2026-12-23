@@ -7,7 +7,6 @@ import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { fetchWith } from "../src/fetch.js";
 import { Refused, taskRunner, type Task } from "../src/runner.js";
 import { fetchWith } from "../src/fetch.js";
 import { database, Homes, webbed, type Data } from "./database.js";
