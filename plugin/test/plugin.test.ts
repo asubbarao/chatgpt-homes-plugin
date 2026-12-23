@@ -289,6 +289,10 @@ test("records land whole, whatever fields a file has, and merge with the listing
     { record_id: "r2", year_built: 2019, features: ["Pool"], last_sold_usd: 410000 },
     { record_id: "r3", year_built: 1950, features: [], last_sold_usd: null },
   ]);
+  // The small table every landing asks says the same as the records themselves, a ZIP code of two cities and the one read twice included.
+  expect(await load.query("SELECT zip_code, city_key, homes::INTEGER AS homes FROM record_zips ORDER BY ALL")).toEqual([
+    { zip_code: "00001", city_key: "testville", homes: 1 }, { zip_code: "00003", city_key: "elsewhere", homes: 1 }, { zip_code: "00003", city_key: "testville", homes: 1 },
+  ]);
   expect(await load.query(`SELECT brand_new_field AS kept FROM '${folder}/saved/zip=00001.parquet'`)).toEqual([{ kept: "gas" }]);
 
   // One listing site shows r1's address for sale with no year or size; the record fills them in.

@@ -92,11 +92,12 @@ saved AS MATERIALIZED (
 )
 SELECT unnest(from_json(rows, '[{"file":"VARCHAR","status":"INTEGER","retry_after":"VARCHAR","challenge":"BOOLEAN"}]'), recursive := true) FROM saved;
 
+-- The site's own macro by name, and not page_homes, which has DuckDB prepare the SQL of all five sites to run one. Only a site on the list.
+CREATE OR REPLACE MACRO own_reader(p_source) AS concat((SELECT source FROM fetch_sources WHERE source = p_source), '_homes');
 -- The listings of a saved page in place of what was read from that address before. Both steps or neither.
 CREATE OR REPLACE ROUTE fetch_land POST '/land' GROUP fetch BODY TYPE '{"source":"VARCHAR","url":"VARCHAR","file":"VARCHAR"}' AS
 SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM listings WHERE page = ', quoted($body.url),
-  '; INSERT INTO listings BY NAME SELECT *, ', quoted($body.url), ' AS page FROM page_homes(',
-  quoted($body.source), ', ', quoted($body.file),
+  '; INSERT INTO listings BY NAME SELECT *, ', quoted($body.url), ' AS page FROM ', own_reader($body.source), '(', quoted($body.file),
   ') QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY price_usd, source_url) = 1; COMMIT; SELECT count(*) AS homes FROM listings WHERE page = ',
   quoted($body.url)))), '[{"homes":"INTEGER"}]'), recursive := true);
 
@@ -160,7 +161,8 @@ SELECT answered(quackapi_selfdispatch(concat('COPY (FROM read_parquet(', quoted(
   ' (FORMAT parquet, USE_TMP_FILE true)'))) AS saved;
 CREATE OR REPLACE ROUTE fetch_land_records POST '/land_records' GROUP fetch BODY TYPE '{"zip_code":"VARCHAR","file":"VARCHAR"}' AS
 SELECT answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM records WHERE zip_code = ', quoted($body.zip_code),
-  '; INSERT INTO records BY NAME FROM record_rows(', quoted($body.file), '); COMMIT; SELECT 1 AS landed'))) AS landed;
+  '; INSERT INTO records BY NAME FROM record_rows(', quoted($body.file), '); DELETE FROM record_zips WHERE zip_code = ', quoted($body.zip_code),
+  '; INSERT INTO record_zips BY NAME FROM zips_recorded(', quoted($body.zip_code), '); COMMIT; SELECT 1 AS landed'))) AS landed;
 
 ---- for whoever looks after it (plugin/test/speed.mts): how long each source took, and what went wrong most
 
