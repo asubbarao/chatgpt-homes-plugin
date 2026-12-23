@@ -8,20 +8,23 @@ WITH pages AS (
   SELECT url, split_part(line, ':', 1) AS mark, line[len(mark) + 2:] AS said FROM (SELECT url, unnest(string_split(stream, E'\n')) AS line FROM pages)
 ), items AS (  -- the page shows no listing number; its data has it beside the same link: ["$","li","<number>",{... "href":"/search/..."}]
   SELECT url, item->>'$[2]' AS listing_id, json_extract_string(item, '$..href')[1] AS path, item->>'$[3].children' AS later
-  FROM (SELECT url, TRY_CAST(said AS JSON) AS said FROM lines WHERE contains(said, '["$","li","')) l, LATERAL (SELECT value AS item FROM json_tree(l.said) WHERE type = 'ARRAY' AND value->>'$[1]' = 'li')
+  FROM (SELECT url, TRY_CAST(said AS JSON) AS said FROM lines WHERE contains(said, '["$","li","')) l,
+    LATERAL (SELECT value AS item FROM json_tree(l.said) WHERE type = 'ARRAY' AND value->>'$[1]' = 'li')
 ), ids AS (  -- what an item holds may be sent later: "$L4a" in it stands for the line that starts with 4a:
   SELECT i.url, listing_id, coalesce(path, min(json_extract_string(TRY_CAST(l.said AS JSON), '$..href')[1])) AS path
   FROM items i LEFT JOIN lines l ON path IS NULL AND l.url = i.url AND l.mark = later[3:]
   WHERE listing_id IS NOT NULL GROUP BY i.url, listing_id, path
 ), cards AS (
-  SELECT fetched_at, url, with_parts(unnest(xml_extract_elements(page, '//a[starts-with(@href, "/search/") and not(starts-with(@href, "/search/list/"))]')::VARCHAR[]), late_parts(page)) AS card
+  SELECT fetched_at, url, with_parts(
+    unnest(xml_extract_elements(page, '//a[starts-with(@href, "/search/") and not(starts-with(@href, "/search/list/"))]')::VARCHAR[]), late_parts(page)) AS card
   FROM (SELECT fetched_at, url, parse_html(body) AS page FROM pages)
 ), landed AS (  -- step one: everything the card says, with each of its texts, so that a new line on it is kept too
   SELECT fetched_at, without_contacts({'listing_id': listing_id, 'path': path, 'address': first_text(card, '//*[contains(@class, "text-offerInk truncate")]'),
          'place': first_text(card, '//*[contains(@class, "text-offerInkMuted truncate")]'),
          'price': ltrim(first_text(card, '//*[contains(@class, "text-fsboGold")]'), '$'),
          'size': first_text(card, '//*[@class="text-xs text-offerInkMuted"]'),
-         'photo': first_text(card, '//img/@src'), 'photo_caption': first_text(card, '//img/@alt'), 'texts': html_extract_text(card, '//*[not(*) and normalize-space()]')}::JSON) AS facts
+         'photo': first_text(card, '//img/@src'), 'photo_caption': first_text(card, '//img/@alt'),
+         'texts': html_extract_text(card, '//*[not(*) and normalize-space()]')}::JSON) AS facts
   FROM (SELECT *, first_text(card, '//a/@href') AS path FROM cards) JOIN ids USING (url, path)
 ), parsed AS (  -- step two: the columns read from it
   SELECT fetched_at, facts, facts->>'$.listing_id' AS listing_id, facts->>'$.path' AS path, facts->>'$.address' AS address, facts->>'$.place' AS place,

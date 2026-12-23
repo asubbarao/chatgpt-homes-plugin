@@ -35,7 +35,8 @@ CREATE TABLE made_up_pages (url VARCHAR, status INTEGER, headers VARCHAR, body V
 CREATE OR REPLACE MACRO sitemap_saved(p_url, p_file) AS TABLE SELECT status, headers->>'$.retry-after[0]' AS retry_after FROM made_up_pages WHERE url = p_url;
 CREATE MACRO is_challenge(body) AS coalesce(contains(body, 'Just a moment'), false);
 CREATE MACRO page_answer(p_url, p_city, p_state, p_kind) AS TABLE
-SELECT p_url AS url, p_city AS city, p_state AS state, p_kind AS kind, now() AS fetched_at, status, url AS final_url, 'text/html' AS content_type, headers, body FROM made_up_pages WHERE url = p_url;
+SELECT p_url AS url, p_city AS city, p_state AS state, p_kind AS kind, now() AS fetched_at, status, url AS final_url, 'text/html' AS content_type, headers, body
+  FROM made_up_pages WHERE url = p_url;
 .read db/routes/plugin.sql
 .read db/routes/homes.sql
 .read db/routes/places.sql
