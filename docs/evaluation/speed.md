@@ -48,12 +48,12 @@ What was changed, each measured beside the old version:
 
 | Search | Finished before | Finished after | First homes before | after |
 |---|---|---|---|---|
-| Austin, 3+ bedrooms | 43.0 s | 8.9 s | 3.1 s | 2.7 s |
-| Austin, 3+ bedrooms and 1,800 sq ft | 41.6 s | 13.9 s | 9.9 s | 3.1 s |
-| Raleigh, any home | 34.1 s | 9.4 s | 2.9 s | 2.6 s |
-| Austin, 3+ bedrooms, cheapest first, which reads every page | not measured | 25.4 s | not measured | 2.8 s |
+| Austin, 3+ bedrooms | 43.0 s | 9.1 s | 3.1 s | 2.2 s |
+| Austin, 3+ bedrooms and 1,800 sq ft | 41.6 s | 11.7 s | 9.9 s | 3.0 s |
+| Raleigh, any home | 34.1 s | 9.4 s | 2.9 s | 2.2 s |
+| Austin, 3+ bedrooms, cheapest first, which reads every page | 33.4 s | 25.4 s | 2.8 s | 2.8 s |
 
-The first two rounds of pages reach as many ZIP codes as all forty, at the same prices: seven pages of each site cover 43 to 46 of Austin's ZIP codes. What is given up: the list is the best of about 240 homes, not of 3,100, until more are asked for.
+A few pages are a fair sample, since no site orders its list by price or place: the first seven of each reach 43 to 46 ZIP codes in Austin, as many as any later seven, and the middle and the ends of the prices are the same. The first Austin search took 9.7 s of processor time instead of 70.8, and 380 MB at its peak instead of 590. What is given up: the list is the best of about 240 homes, not of 3,100, until more are asked for.
 
 Weighed and not built:
 
