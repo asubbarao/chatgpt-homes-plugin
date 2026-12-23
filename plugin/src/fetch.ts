@@ -64,6 +64,8 @@ async function detail(quack: Quack, source: string, { url }: Detail) {
   if (status !== 200) throw new Error(`the site answered ${status}`);
   const [landed] = await quack.rows<{ plans: number; placed: number }>("/fetch/land_details", { source, url, file });
   log("fetch.detail", { source, plans: landed!.plans, placed: landed!.placed });
+  // A page that says neither where the building is nor what homes it has was not read: the site changed it, or the reader has a fault.
+  if (!landed!.plans && !landed!.placed) throw new Error("its page gave neither a floor plan nor a place");
 }
 
 // The home records of one ZIP code: one small file, kept as published, then transformed.

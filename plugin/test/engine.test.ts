@@ -526,7 +526,8 @@ const ownPage = (street: string) => `<html><script type="application/ld+json">{ 
  today", "address": { "@type": "PostalAddress", "streetAddress": "${street}", "addressLocality": "Testville", "addressRegion": "TX", "postalCode": "00001" }, "geo": { "@type": "GeoCoordinates", "latitude": "30.281479", "longitude": "-97.7579998" } } ] }</script>
   ${plan(0, "Studio • 1 Bath", "$700", "400 ft<sup>2</sup>", 2)}${plan(1, "1 Bed • 1 Bath", "$1,000 - $1,100", "600 ft<sup>2</sup>", 1)}${plan(2, "2 Beds • 2 Baths", "$1,500", "900 - 950 ft<sup>2</sup>", 1)}
   ${plan(3, "2 Beds • 1 Bath", "$1,300", "1 ft<sup>2</sup>", 0)}
-  <div class="amenity-row"> Our office is open nine to five </div><div class="amenity-section"><div class="amenity-title">Pets</div><div class="flex-1 full-width-mobile amenity-row"> Dogs Ok </div><div class="amenity-row"> Other: ask for Pat </div></div>
+  <script type="application/ld+json">{ "@type": "ImageGallery", "image": [ { "embedURL": "https://images.rentable.co/1/a.jpg" }, { "embedURL": "https://images.rentable.co/1/b.jpg" } ] }</script>
+  <a class="property-tile-large-contents"><img src="https://images.rentable.co/9/neighbour.jpg"></a><div class="amenity-row"> Our office is open nine to five </div><div class="amenity-section"><div class="amenity-title">Pets</div><div class="flex-1 full-width-mobile amenity-row"> Dogs Ok </div><div class="amenity-row"> Other: ask for Pat </div></div>
   <div class="amenity-row"><span class="">Year Built:</span> 1970</div> <div class="amenity-row"><span class="">Total Unit Count:</span> 24</div></html>`;
 const ONE = "https://www.rentable.co/testville-tx/one";
 // A building as its card on the list gives it: one to two bedrooms from $1,000, and nothing else.
@@ -541,7 +542,8 @@ test("a building's own page gives each floor plan, where it is and when it was b
   expect(read!.plans).toEqual([
     { bedrooms: 0, bathrooms: 1, sqft: 400, sqft_max: 400, rent_usd: 700, rent_max_usd: 700, available: 2 }, { bedrooms: 1, bathrooms: 1, sqft: 600, sqft_max: 600, rent_usd: 1000, rent_max_usd: 1100, available: 1 },
     { bedrooms: 2, bathrooms: 2, sqft: 900, sqft_max: 950, rent_usd: 1500, rent_max_usd: 1500, available: 1 }, { bedrooms: 2, bathrooms: 1, sqft: null, sqft_max: null, rent_usd: 1300, rent_max_usd: 1300, available: 0 }]);
-  expect(read!.facts).not.toMatch(/555|Pat/); // the description's phone number is never in what is kept, nor a line of free text
+  expect(read!.facts).not.toMatch(/555|Pat/);
+  expect(JSON.parse(read!.facts as string).photos).toEqual(["https://images.rentable.co/1/a.jpg", "https://images.rentable.co/1/b.jpg"]); // its own gallery, not a neighbour's // the description's phone number is never in what is kept, nor a line of free text
   if (webbed) expect(read!.features).toEqual(["Dogs Ok"]);
   // a street the site writes with the neighborhood first is not one to file a home under
   await db.query(`COPY (SELECT now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [ownPage("Mount Lebanon 790 Shady Dr E")]);
@@ -572,6 +574,9 @@ test("the homes a search shows have their own pages read: a rental then has bath
   // its one and two bedroom plans with a home free: one or two bathrooms, 600 to 950 sq ft; the studio and the plan with none free do not count
   const [seven] = await homes.byIds(["rentable:7"]);
   expect(seven).toMatchObject({ bathrooms: 1, bathrooms_max: 2, sqft: 600, sqft_max: 950, latitude: 30.281479, longitude: -97.7579998, zip_code: "00001", address: "1515 Palma Plz", year_built: 1970, price_usd: 1000 });
+  // a page with neither a place nor a floor plan was not read, and is put down as failed, not as an empty success
+  await db.query("INSERT INTO made_up_pages VALUES ('https://www.rentable.co/testville-tx/two', 200, '{}', '<html>new markup</html>')");
+  await expect(fetchWith(instance)({ task: "detail|two", source: "rentable", area: null, detail: { url: "https://www.rentable.co/testville-tx/two" } }, async () => undefined)).rejects.toThrow("neither a floor plan nor a place");
   // read once: the same homes shown again ask for nothing
   await homes.search(RENT, {}, 10);
   expect(read).toHaveLength(1);
@@ -596,4 +601,49 @@ test("a search that requires bathrooms waits for the shown homes' own pages, and
   const other = new Homes(instance, taskRunner(instance, () => Promise.resolve()));
   expect((await other.search(RENT, { must_have: { min_bathrooms: 2 } }, 10)).homes[0]).toMatchObject({ home_id: "rentable:7", bathrooms: null, criteria: [{ result: "not_known" }] });
   expect(await db.query("SELECT state FROM fetch_tasks WHERE starts_with(task, 'detail|')")).toEqual([{ state: "failed" }]);
+});
+
+// Apartment List's city page gives a unit a rent and bedrooms; its building's own page gives every free unit by the same id.
+// Two lines of a real page's data (Logans Mill, 2026-12-23), cut down; the phone number and the manager are made up.
+const LOGANS = [`8b:T10,Some long text.49:["$","$L8a",null,{"listing":{"rental_id":"p11931","display_name":"Logans Mill","street":"1912 East William Cannon Drive","zip":"78744","city":"Austin","state":"TX","lat":30.188795,"lon":-97.765042,"rental_type":"apartment","year_built":1986,"total_units_count":256,"all_photos":[{"id":"abc123"},{"id":"def456"}],"lease_terms_text":"6-13 months","deposit_fee_text":"$$150 (1 bedroom), $250 (2 bedroom)","application_fee_text":"$$50 per applicant","phone":"+15125550100","pmc_display_name":"Example Management","unit_amenities":[{"display_name":"W/D hookup","group":"laundry"},{"display_name":"Air conditioning","group":"unit_features"}],"community_amenities":[{"display_name":"Pool","group":"community_features"},{"display_name":"Dogs allowed","group":"pets"}],"pet_policies":{"allowed_pets":["cats","dogs"],"general":{"deposit":"","rent":"$$15/month per pet","limit":"2 pets maximum","fee":"400","restrictions":"Aggressive breeds"}},"available_units":[{"id":5555825,"name":"B2C The Presidential","bed":2,"bath":2,"sqft":1122,"sqft_max":1122,"price":1512,"price_max":0,"units":[{"unit_rental_id":"p11931-lmB2Cxxx-0903","name":"0903","display_name":"0903","price":1512,"sqft":1122,"availability":"available","available_on":"2026-12-19","base_price":1512,"total_price":1701,"available_now":true},{"unit_rental_id":"p11931-lmB2Cxxx-0902","name":"0902","display_name":"0902","price":1512,"sqft":0,"availability":"available","available_on":"2027-02-11","base_price":1512,"total_price":1701,"available_now":false}]},{"id":5555852,"name":"A1A The Madison","bed":1,"bath":1,"sqft":0,"sqft_max":532,"price":883,"price_max":0,"units":[{"unit_rental_id":"p11931-lmA1Axxx-0309","name":"0309","display_name":"0309","price":883,"sqft":532,"availability":"available","available_on":"2026-11-14","base_price":883,"total_price":0,"available_now":true}]},{"id":5555844,"name":"B1A The Fairview","bed":2,"bath":1,"sqft":848,"sqft_max":848,"price":1515,"price_max":0,"units":[]}]}}]`,
+  `a2:["$","$L1",null,{"listing":{"rental_id":"p11931","year_built":1986,"available_units":"$49:props:listing:available_units"}}]`].join("\n");
+const MILL = "https://www.apartmentlist.com/tx/austin/logans-mill";
+
+test("Apartment List's page of a building gives each free unit its own bathrooms and size, by the id its list gave the unit", async ({ skip }) => {
+  if (!webbed) skip("the page's data is put together with the webbed extension, which cannot be downloaded here");
+  const db = new Homes(await database()), file = join(mkdtempSync(join(tmpdir(), "own-")), "mill.parquet");
+  await db.query(`COPY (SELECT now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [`<html><body><script>self.__next_f.push(${JSON.stringify([1, LOGANS]).replaceAll("<", "\\u003c")})</script></body></html>`]);
+  const [read] = await db.query(`SELECT * EXCLUDE (facts, read_at), facts::JSON::VARCHAR AS facts FROM page_details('apartmentlist', '${file}')`);
+  expect(read).toMatchObject({ source: "apartmentlist", address: "1912 East William Cannon Drive", zip_code: "78744", latitude: 30.188795, longitude: -97.765042, year_built: 1986 });
+  expect(read!.plans).toEqual([
+    { bedrooms: 2, bathrooms: 2, sqft: 1122, sqft_max: 1122, rent_usd: 1701, rent_max_usd: 1701, available: 2 }, { bedrooms: 1, bathrooms: 1, sqft: 532, sqft_max: 532, rent_usd: 883, rent_max_usd: 883, available: 1 },
+    { bedrooms: 2, bathrooms: 1, sqft: 848, sqft_max: 848, rent_usd: null, rent_max_usd: null, available: 0 }]);
+  // the rent with its required fees where the page gives one; a unit without a size of its own has its plan's
+  expect(read!.units).toEqual([
+    { unit_id: "p11931-lmB2Cxxx-0903", title: "Unit 0903", bedrooms: 2, bathrooms: 2, sqft: 1122, rent_usd: 1701 }, { unit_id: "p11931-lmB2Cxxx-0902", title: "Unit 0902", bedrooms: 2, bathrooms: 2, sqft: 1122, rent_usd: 1701 },
+    { unit_id: "p11931-lmA1Axxx-0309", title: "Unit 0309", bedrooms: 1, bathrooms: 1, sqft: 532, rent_usd: 883 }]);
+  expect(read!.features).toEqual(expect.arrayContaining(["Dogs allowed", "Pool", "Application Fee: $50 per applicant", "Pet Fee: $400", "Pet Limit: 2 pets maximum"]));
+  expect(read!.facts).not.toMatch(/5550100|Example Management/);
+  expect(JSON.parse(read!.facts as string).photos).toEqual(["abc123", "def456"].map((id) => `https://cdn.apartmentlist.com/image/upload/c_fill,dpr_auto,f_auto,g_center,h_415,q_auto,w_640/${id}.jpg`));
+  expect(await db.query("SELECT has_detail_page('apartmentlist', ?) AS own, has_detail_page('apartmentlist', 'https://www.apartmentlist.com/tx/austin') AS city, has_detail_page('apartmentlist', 'https://www.apartmentlist.com/tx/austin/page-2') AS later", [MILL]))
+    .toEqual([{ own: true, city: false, later: false }]);
+});
+
+test("a unit takes its own figures from its building's page, another unit of the building those of the plans of its size, and a home record no longer speaks for it", async () => {
+  const db = new Homes(await database());
+  const unit = (id: string, bedrooms: number) => db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'apartmentlist:${id}' AS home_id, 'apartmentlist' AS source, '${MILL}' AS source_url, now() AS fetched_at, 'for_rent' AS status,
+    'unit' AS listing_level, 'Logans Mill' AS building_name, 'Unit ${id}' AS unit, '1912 E William Cannon Dr' AS address, 'Austin' AS city, 'TX' AS state, '78744' AS zip_code, ${bedrooms} AS bedrooms, ${bedrooms}::DOUBLE AS bedrooms_max,
+    1701 AS price_usd, 1701 AS price_max_usd, 'rent_monthly' AS price_kind`);
+  await unit("u-0903", 2); await unit("u-gone", 2);
+  // the building's one record: all of it, 6 bathrooms and 4,386 sq ft, with as many bedrooms as the unit
+  await db.query(`INSERT INTO records BY NAME SELECT 'r1' AS record_id, now() AS fetched_at, '1912 E William Cannon Dr' AS street, 'Austin' AS city, 'TX' AS state, '78744' AS zip_code, 2 AS bedrooms, 6 AS bathrooms, 4386 AS sqft,
+    concat(street_key('1912 E William Cannon Dr'), '|78744') AS address_key`);
+  expect((await db.byIds(["apartmentlist:u-0903"]))[0]).toMatchObject({ bathrooms: 6, sqft: 4386 }); // as a live search showed 1913 Hearthstone Drive
+  await db.query(`INSERT INTO details BY NAME SELECT ? AS source_url, 'apartmentlist' AS source, now() AS read_at, 30.188795 AS latitude, -97.765042 AS longitude,
+    [{'bedrooms': 2, 'bathrooms': 2, 'sqft': 1122, 'sqft_max': 1122, 'rent_usd': 1701, 'rent_max_usd': 1701, 'available': 1}, {'bedrooms': 2, 'bathrooms': 1, 'sqft': 848, 'sqft_max': 848, 'rent_usd': NULL, 'rent_max_usd': NULL, 'available': 0},
+     {'bedrooms': 1, 'bathrooms': 1, 'sqft': 532, 'sqft_max': 532, 'rent_usd': 883, 'rent_max_usd': 883, 'available': 1}] AS plans,
+    [{'unit_id': 'u-0903', 'title': 'Unit 0903', 'bedrooms': 2, 'bathrooms': 2, 'sqft': 1122, 'rent_usd': 1701}] AS units`, [MILL]);
+  const [mine, other] = await db.byIds(["apartmentlist:u-0903", "apartmentlist:u-gone"]);
+  expect(mine).toMatchObject({ bathrooms: 2, bathrooms_max: 2, sqft: 1122, sqft_max: 1122, latitude: 30.188795 });
+  expect(other).toMatchObject({ bathrooms: 2, sqft: 1122 }); // not named on the page: the two-bedroom plan with a home free
 });
