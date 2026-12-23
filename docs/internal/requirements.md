@@ -9,7 +9,7 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 | # | Asked for | State | Where |
 |---|---|---|---|
 | 1 | A ChatGPT plugin: tools that do the work, a skill that tells ChatGPT how, a view in the chat | Done, and run in real ChatGPT on 2026-12-22 | `plugin/src/server.ts`, `plugins/homes/`, `plugin/web/` |
-| 2 | Packaged like OpenAI's figma and notion examples | Partial: `.app.json` needs an id that comes from registering the app | `plugins/homes/` |
+| 2 | Packaged like OpenAI's figma and notion examples | Done: the portable layout and the older one, kept alike by a test. No `.app.json`: a package with one cannot be submitted | `plugins/homes/` |
 | 3 | The official TypeScript MCP SDK, with DuckDB behind it | Done | `plugin/src/` |
 | 4 | Homes by any criteria: for sale first, to rent as well | Done: rent, buy and every home on record by price, size, lot, type, features (all of them or any of them), what is near, a typed address and minutes by car, bike or foot. Minutes are an estimate from the distance. A typed address has not been tried against the live Census lookup | `plugin/src/homes.ts` |
 | 5 | All 50 states | Done: 52 of 52 searches returned homes, and random real homes were found 39 of 39 and 34 of 35 times | `plugin/test/states.mts`, `random.mts` |

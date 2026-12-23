@@ -8,7 +8,8 @@ import { createServer } from "../src/server.js";
 import type { Call, Turn } from "./grade.js";
 
 const STEPS = 12; // answers of the model within one turn; a conversation that needs more is going in circles
-const skill = () => readFileSync(new URL("../../plugins/homes/skills/find-homes/SKILL.md", import.meta.url), "utf8").replace(/^---[\s\S]*?\n---\n/, "").replaceAll("homes:", "");
+// The skill with the page it refers to: this model has no way to open a file.
+const skill = () => ["SKILL.md", "references/who-is-asking.md"].map((file) => readFileSync(new URL(`../../plugins/homes/skills/find-homes/${file}`, import.meta.url), "utf8")).join("\n\n").replace(/^---[\s\S]*?\n---\n/, "").replaceAll("homes:", "");
 type Tool = { type: "function"; name: string; description?: string; parameters: object; strict: false };
 type Item = { type: string; name?: string; arguments?: string; call_id?: string; content?: { type: string; text?: string }[] };
 export type Reply = { id: string; output: Item[]; usage?: { input_tokens: number; output_tokens: number } };

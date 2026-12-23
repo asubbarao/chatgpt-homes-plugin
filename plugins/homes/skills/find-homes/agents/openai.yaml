@@ -4,3 +4,10 @@ interface:
   icon_small: "./assets/homes-small.svg"
   icon_large: "./assets/homes.svg"
   default_prompt: "Find homes that fit what I need, show the best fits, and tell me what is not known about each."
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "homes"
+      description: "Searches US homes, asks the map of the country, and draws the list, the comparison and the areas."
+      transport: "streamable_http"
+      url: "https://homes-production-4ce59832.up.railway.app/mcp"
