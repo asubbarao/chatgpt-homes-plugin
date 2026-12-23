@@ -84,6 +84,14 @@ CREATE OR REPLACE MACRO monthly_costs(h_status, h_price_kind, h_price_usd, h_pri
         AND coalesce(owning.tax_rate, owning.insurance, owning.power) IS NOT NULL
        THEN {'property_tax_usd': CASE WHEN h_price_note IS NULL THEN round(owning.tax_rate * h_price_usd / 12) END::INTEGER,
              'home_insurance_usd': round(owning.insurance / 12)::INTEGER, 'electricity_usd': round(owning.power)::INTEGER} END;
+-- What a home for sale would let for, for someone buying to let: the fair rent of its ZIP code for its bedrooms (HUD, an area
+-- figure that includes utilities), and that rent of a year as a share of the asking price, before any cost. NULL for a rental, a
+-- home without bedrooms or price, a price that may not be the asking price, land, and a multi-family home (its bedrooms are the
+-- whole building's, and it lets by the unit).
+CREATE OR REPLACE MACRO as_rental(h_status, h_price_kind, h_price_usd, h_price_note, h_bedrooms, h_type, fair) AS
+  CASE WHEN h_status = 'for_sale' AND h_price_kind = 'list' AND h_price_usd > 0 AND h_price_note IS NULL AND fair_rent(fair, h_bedrooms) > 0
+            AND coalesce(h_type, '') NOT IN ('multi-family', 'multifamily', 'land')
+       THEN {'fair_rent_usd': fair_rent(fair, h_bedrooms)::INTEGER, 'yield_percent': round(1200.0 * fair_rent(fair, h_bedrooms) / h_price_usd, 1)} END;
 -- The same for a city, for a listing whose ZIP code nobody gives. Of two towns with one name in a state, the bigger.
 CREATE OR REPLACE TABLE city_rents AS SELECT city_key, state, arg_max(living.rent, people)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town')
   AND living.rent > 0 GROUP BY city_key, state;

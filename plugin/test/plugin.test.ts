@@ -773,6 +773,17 @@ test("a home for sale says what owning it typically costs each month, names what
   expect(words.costs(by("4", sale))).toBe("");
   const rent = (await load.search({ city: "Costville", state: "TX", looking_to: "rent" }, {}, 10)).homes;
   expect(by("3", rent).monthly_costs).toBeNull();
+  // for someone buying to let: the fair rent for three bedrooms there, and a year of it against the price
+  await load.query("UPDATE zip_rents SET fair = [1000, 1200, 1500, 2000, 2400]::DOUBLE[] WHERE zip_code = '00008'");
+  await home("5", "00008", "for_sale", 300000); await home("6", "00008", "for_sale", 100000);
+  await load.query("UPDATE listings SET property_type = 'multi-family' WHERE home_id = 'cost6'"); // its bedrooms are the whole building's
+  const let_ = (await load.search({ city: "Costville", state: "TX", looking_to: "buy" }, { sort: "highest_yield" }, 10)).homes;
+  expect(by("1", let_).as_rental).toEqual({ fair_rent_usd: 2000, yield_percent: 4.8 });
+  expect(words.letting(by("1", let_))).toBe("A home this size rents for about $2,000 a month there with utilities (HUD's fair rent for the area, not this home's): 4.8% of the price a year, before costs");
+  expect(by("2", let_).as_rental).toBeNull(); // no fair rent on file for its ZIP code
+  expect(let_[0]!.home_id).toBe("cost5"); // 8% a year: the highest yield first
+  expect(by("3", rent).as_rental).toBeNull();
+  expect(by("6", let_).as_rental).toBeNull();
   // opened by id, the same figures
   expect((await load.byIds(["cost1"]))[0]!.monthly_costs).toEqual({ property_tax_usd: 500, home_insurance_usd: 150, electricity_usd: 150 });
 });

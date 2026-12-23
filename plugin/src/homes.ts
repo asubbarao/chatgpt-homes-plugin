@@ -75,7 +75,7 @@ export const wantsShape = {
   nice_to_have: z.object(unsaid(criteriaShape)).optional().describe("Preferences, with the same fields. They affect the order and are reported, but never remove a home."),
   near: nearOf(nearShape).describe("One named place the home should be close to. Straight-line distance. Use a place the person named, never their own location. In a city, homes in the ZIP codes around the place are searched, across the city line too."),
   nearby: z.array(z.object(nearbyShape)).optional().describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance. school is where a school is, not which one a home is assigned to; having no bus_stop on file is weaker evidence than having one."),
-  sort: z.enum(["best", "lowest_price", "newest_built"]).optional().describe("The order among homes that fit equally well. best (left out): the homes most is known about first, then those priced nearest to what is typical there for the size. lowest_price: 'cheapest first'. newest_built: by year built."),
+  sort: z.enum(["best", "lowest_price", "newest_built", "highest_yield"]).optional().describe("The order among homes that fit equally well. best (left out): the homes most is known about first, then those priced nearest to what is typical there for the size. lowest_price: 'cheapest first'. newest_built: by year built. highest_yield: for someone buying to let, homes for sale by a year of the area's fair rent over the asking price."),
   other_wishes: z.array(z.string()).max(10).optional().describe("Anything else they asked for that no other field covers, in their words, e.g. 'quiet street'. Reported as not_known, so nothing they asked for is lost."),
 };
 // For the tools that come after a search and take what it was asked. A word that is not on a list is still turned down, by name;
@@ -87,7 +87,7 @@ export const sameWants = {
   nice_to_have: sameRequirements.optional(),
   near: nearOf(unsaid(nearShape)),
   nearby: z.array(z.object({ ...unsaid(nearbyShape), kind: oneOf(KINDS) })).optional(),
-  sort: z.enum(["best", "lowest_price", "newest_built"]).optional(),
+  sort: z.enum(["best", "lowest_price", "newest_built", "highest_yield"]).optional(),
   other_wishes: z.array(z.string()).max(10).optional(),
 } as unknown as typeof wantsShape;
 const wants = z.object(wantsShape);
@@ -139,6 +139,8 @@ export const home = z.object({
   price_note: z.string().nullable().describe("Set when the price looks too low to be the whole home's: a rent that may be for one bedroom, or a sale price that may be an opening bid. Say it with the price, and never call the budget met."),
   monthly_costs: z.object({ property_tax_usd: z.number().nullable(), home_insurance_usd: z.number().nullable(), electricity_usd: z.number().nullable() }).nullable()
     .describe("Homes for sale only: what owning it typically costs each month beside the mortgage. Property tax is the rate owners pay in its ZIP code on this asking price; insurance and electricity are the middle bills of that ZIP code (Census Bureau). Typical for the area, not a quote for this home: say so. A part that is null is not known and is left out. Never add a mortgage payment unless the person gives a rate and a deposit."),
+  as_rental: z.object({ fair_rent_usd: z.number(), yield_percent: z.number() }).nullable()
+    .describe("Homes for sale only, for someone buying to let: the fair monthly rent of its ZIP code for a home with its bedrooms (HUD; it includes utilities), and a year of that rent as a percentage of the asking price, before tax, insurance, repairs, empty months and any mortgage. An estimate for the area, not this home's rent: say so. Null for land and multi-family homes."),
   last_sold_usd: z.number().nullable(),
   last_sold_date: z.string().nullable(),
   photo_url: z.string().nullable(),

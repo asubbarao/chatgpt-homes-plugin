@@ -73,7 +73,8 @@ streets AS (  -- the address as a key, if a street was asked for
   -- the places asked for.
   SELECT home_id, place_id, coalesce(failed, 0) AS failures, first_failed, coalesce(unknown, 0) AS unknowns,
          row_number() OVER (ORDER BY failures > 0, status = 'not_listed', price_note IS NOT NULL, unknowns, coalesce(met, 0) DESC, round(miles, 2) NULLS LAST,
-           CASE coalesce($body.sort, 'best') WHEN 'newest_built' THEN -year_built WHEN 'best' THEN -known_of_it END NULLS LAST,
+           CASE coalesce($body.sort, 'best') WHEN 'newest_built' THEN -year_built WHEN 'best' THEN -known_of_it
+             WHEN 'highest_yield' THEN -as_rental(status, price_kind, price_usd, price_note, bedrooms, property_type, fair).yield_percent END NULLS LAST,
            CASE coalesce($body.sort, 'best') WHEN 'best' THEN round(abs(ln(price_usd / typical)), 1) END NULLS LAST,
            price_usd NULLS LAST, list_sum([place.miles FOR place IN nearby]) NULLS LAST, home_id) AS turn
   FROM homes LEFT JOIN verdicts USING (home_id)
@@ -87,6 +88,7 @@ streets AS (  -- the address as a key, if a street was asked for
     LEFT JOIN criteria ON true GROUP BY home_id, miles
 ), found AS (
   SELECT h.* EXCLUDE (unit_prices, has), monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
+         as_rental(h.status, h.price_kind, h.price_usd, h.price_note, h.bedrooms, h.property_type, r.fair) AS as_rental,
          round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, coalesce(checks, []) AS checks, turn
   FROM homes_with_nearest($body.table, $body.squares) h JOIN showing USING (home_id) JOIN checked USING (home_id)
     LEFT JOIN zip_rents r ON r.zip_code = h.zip_code
@@ -109,7 +111,8 @@ CREATE OR REPLACE ROUTE homes_by_id POST '/by_id' GROUP homes
 WITH homes AS MATERIALIZED (
   SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair,
-         monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs
+         monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
+         as_rental(h.status, h.price_kind, h.price_usd, h.price_note, h.bedrooms, h.property_type, r.fair) AS as_rental
   FROM query_table($body.table) h LEFT JOIN zip_rents r USING (zip_code)
   LEFT JOIN (FROM squares_nearest($body.table, $body.asks, 'merged.no_squares', p_ids := $body.ids) WHERE len($body.asks) > 0) s
     ON s.square = map_square(h.latitude, h.longitude)

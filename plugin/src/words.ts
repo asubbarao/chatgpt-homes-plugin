@@ -50,6 +50,8 @@ export function costs(h: Home): string {
   const sum = known.reduce((total, [key]) => total + h.monthly_costs![key]!, 0);
   return `About ${usd(sum)} a month in ${list(known.map(([, word]) => word))}, as is typical there${missing.length ? ` (${list(missing.map(([, word]) => word))} not known)` : ""}, before any mortgage`;
 }
+// What a home for sale would let for, for someone buying to let.
+export const letting = (h: Home) => (h.as_rental ? `A home this size rents for about ${usd(h.as_rental.fair_rent_usd)} a month there with utilities (HUD's fair rent for the area, not this home's): ${h.as_rental.yield_percent}% of the price a year, before costs` : "");
 export const sold = (h: Home) => (h.last_sold_usd === null ? "" : `Last sold for ${usd(h.last_sold_usd)}${h.last_sold_date ? ` in ${h.last_sold_date.slice(0, 4)}` : ""}`);
 
 const room = (n: number) => (n === 0 ? "studio" : String(n));
