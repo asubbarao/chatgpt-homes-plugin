@@ -16,7 +16,7 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 | 6 | Real time, nothing nationwide stored for listings | Done | `plugin/src/plan.ts`, `fetch.ts` |
 | 7 | alok runs nothing | Standing rule | |
 | 8 | quackapi, with "the simple fundamental" routes on it | Done: every question to DuckDB goes over its routes, for the map, the homes and fetching | [architecture-quack.md](../architecture-quack.md), `db/routes/` |
-| 9 | Sitemap, webbed and netquack for reading pages | webbed reads Apartment List, FSBO.com, Coldwell Banker and Xome; sitemap and netquack were tried on 1,500 saved pages; alok doubts the result and they are being tried again | [stack.md](stack.md) |
+| 9 | Sitemap, webbed and netquack for reading pages | webbed reads Apartment List, FSBO.com, Coldwell Banker and Xome; netquack takes addresses apart; sitemap files are read with webbed, but the plan of a search does not use them yet | [stack.md](stack.md) |
 
 ## Data
 
