@@ -4,7 +4,7 @@ name: Loop
 on:
   workflow_run: { workflows: [CI, Evals], types: [completed], branches: [main] }
   schedule:
-    - cron: "0 12 * * *" # an hour after Evals
+    - cron: "0 12 * * 1" # Mondays, an hour after Evals
   workflow_dispatch:
 permissions:
   contents: read
@@ -57,13 +57,12 @@ jobs:
           npx tsx evals/health.ts ../homes.jsonl ../map.jsonl > ../health.md
           cd .. && bash .github/finding.sh "What the logs of the live server show" health.md
 
-  newer: # Mondays: has a source of the map brought out a new year?
+  newer: # has a source of the map brought out a new year?
     if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
-          [ "$(date +%u)" = 1 ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || exit 0
           bash db/static/newer.sh | tee newer.md
           bash .github/finding.sh "The map has newer data to take in" newer.md

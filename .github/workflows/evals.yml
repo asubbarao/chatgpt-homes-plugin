@@ -1,9 +1,9 @@
-# What a push cannot check. Every morning: does the live server still find homes on the real sites. By hand (Actions > Evals >
+# What a push cannot check. Every Monday: does the live server still find homes on the real sites. By hand (Actions > Evals >
 # Run workflow), after a tool's wording changed and before a release: the golden prompts through an OpenAI model, which costs
 # money and needs the secret OPENAI_API_KEY. How to read the results: docs/evaluation/README.md.
 name: Evals
 on:
-  schedule: [{ cron: "0 11 * * *" }]
+  schedule: [{ cron: "0 11 * * 1" }]
   workflow_dispatch:
     inputs:
       split: { description: "tune while changing wording, held_out before a release", type: choice, options: [tune, held_out, all], default: tune }
