@@ -159,6 +159,7 @@ test("areas are drawn on a map, each leads to its homes with everything asked, a
 
 test("in full screen an area pressed on the map is brought into sight, with the keyboard too", async ({ chat }) => {
   await chat.open("scene=areas");
+  await expect(chat.view.locator("li.area").first().locator(".acts button")).toHaveText([/^See homes for sale/, /^See homes to rent/]); // to buy comes first
   await chat.button("Open map").click();
   await expect(chat.view.locator("li.area")).toHaveCount(5);
   await chat.view.locator(".areapin").filter({ hasText: "78741" }).focus();
@@ -351,8 +352,11 @@ test("homes that are not for sale are put on the map beside the ones on the list
   await expect.poll(() => chat.onScreen()).not.toContain("1505 Garden St");
 });
 
-test("the end of the list leads to homes that are not for sale", async ({ chat }) => {
+test("the end of the list leads to homes that are not for sale; the card in the chat leaves that to its switch", async ({ chat }) => {
   await chat.open("scene=yield");
+  await expect(chat.rows()).toHaveCount(1);
+  await expect(chat.button("Show homes not for sale")).toHaveCount(0);
+  await chat.open("scene=yield&full=1");
   await chat.button("Show homes not for sale").click();
   await expect(chat.rows().first()).toContainText("1505 Garden St");
   await expect(chat.button(/^Not for sale$/)).toHaveAttribute("aria-pressed", "true");
