@@ -15,6 +15,7 @@
     "review": "tsx review/run.ts",
     "perf": "node build.mjs && tsx perf/run.ts",
     "perf:live": "tsx perf/live.ts",
+    "format": "tsx review/format_sql.ts",
     "eval:ci": "tsx evals/places.ts",
     "extensions": "cd .. && ${DUCKDB:-duckdb} -no-agent -c \".read db/extensions.sql\"",
     "start": "node build.mjs && tsx src/index.ts"

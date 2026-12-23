@@ -85,7 +85,8 @@ COPY (SELECT * EXCLUDE (blocks) FROM web_docs ORDER BY url) TO 'research/crawl/w
 
 -- One markdown file per page, each written by its own dispatched COPY.
 SELECT count(*) FILTER (WHERE r.status = 200) AS files_written, any_value(r.error) AS first_error
-FROM (SELECT dispatch(tera_render($t$COPY (SELECT concat('# ', title, chr(10), chr(10), '<', url, '>', chr(10), chr(10), markdown) FROM web_docs WHERE url = '{{ url }}')
+FROM (SELECT dispatch(tera_render(
+  $t$COPY (SELECT concat('# ', title, chr(10), chr(10), '<', url, '>', chr(10), chr(10), markdown) FROM web_docs WHERE url = '{{ url }}')
   TO 'research/crawl/{{ name }}.md' (FORMAT csv, HEADER false, QUOTE '', ESCAPE '', DELIMITER E'\x01')$t$,
   json_object('url', url, 'name', replace(trim(url_parse(url).pathname, '/'), '/', '-')), autoescape := false)) AS r FROM web_docs);
 

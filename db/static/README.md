@@ -88,7 +88,6 @@ dataset. Its `kind` says what a row is, and columns that don't apply to a kind a
 | `static_city_zips` | ZIP code of a city | `state`, `city` (as `city_key` spells it), `rank`, `zip_code`, `turn` |
 | `static_zip_shapes` | ZIP code | `zip_code`, `state`, `shape` |
 | `static_places` | city, town or CDP | `place_id`, `city`, `city_key`, `state`, `latitude`, `longitude`, `homes`, `shape` |
-| `static_transit_lines` | train or ferry route | `agency`, `name`, `short_name`, `mode`, `color`, `state`, `shape` |
 
 What `static_areas` knows. `NULL` always means not known, never none.
 
@@ -151,7 +150,7 @@ takes Overture's newest release, and the crimes are of the year in the FBI's tit
 
 ```bash
 bash db/static/1_download.sh                      # about 6 GB into data/static/raw
-duckdb -bail -c ".read db/static/2_land.sql"      # every file as Parquet, untouched, into data/static/landed
+duckdb -bail -c ".read db/static/2_land.sql"      # what step 4 reads of every file, as Parquet, into data/static/landed
 duckdb -bail -c ".read db/static/3_overture.sql"  # the US part of Overture Maps, the same way
 duckdb -bail -c ".read db/static/4_build.sql"     # the transformation: all of it into one dataset
 duckdb -bail -c ".read db/static/5_derive.sql"    # the tables ChatGPT asks

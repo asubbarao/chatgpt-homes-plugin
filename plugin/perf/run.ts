@@ -64,8 +64,10 @@ const over = rows.filter((r) => r.amount > r.limit).sort((a, b) => b.amount / Ma
 // A limit goes down to what was measured, with room for a slower machine, and goes away when the common one will do.
 const limits = (raise: boolean) => {
   for (const { budget, subject, amount, room } of rows) {
-    const { known, all } = budgets[budget]!, now = round(amount * room);
-    if (now <= all) delete known[subject]; else if (raise ? amount > (known[subject] ?? 0) : now < (known[subject] ?? 0)) known[subject] = now;
+    const { known, all, unit } = budgets[budget]!;
+    // a time just over the common limit is given twice that limit: closer, it fails by the machine and not by the query
+    const now = amount * room <= all ? 0 : Math.max(round(amount * room), unit === "ms" ? 2 * all : 0);
+    if (now <= all) delete known[subject]; else if (raise ? amount > Math.max(all, known[subject] ?? 0) : now < (known[subject] ?? 0)) known[subject] = now;
   }
   // what is no longer there needs no limit
   for (const budget of new Set(rows.map((r) => r.budget))) for (const subject of Object.keys(budgets[budget]!.known)) if (!rows.some((r) => r.budget === budget && r.subject === subject)) delete budgets[budget]!.known[subject];

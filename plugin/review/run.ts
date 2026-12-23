@@ -14,7 +14,7 @@ const GROUPS: Record<string, Record<string, Check>> = {
   correctness: { gates_weakened: correctness.gates_weakened, swallowed_errors: correctness.swallowed_errors },
   security: { secrets: security.secrets, code_from_text: security.code_from_text, sql_from_text: security.sql_from_text, commands_in_sql: security.commands_in_sql },
   plugin: { offer: plugin.offer },
-  sql: { null_in_not_in: sql.null_in_not_in, unstable_picks: sql.unstable_picks, or_in_queries: sql.or_in_queries, unreached_sql: sql.unreached_sql },
+  sql: { null_in_not_in: sql.null_in_not_in, unstable_picks: sql.unstable_picks, or_in_queries: sql.or_in_queries, words_by_pattern: sql.words_by_pattern, whole_files: sql.whole_files, unreached_sql: sql.unreached_sql },
   typescript: { casts: typescript.casts, long_files: typescript.long_files },
 };
 

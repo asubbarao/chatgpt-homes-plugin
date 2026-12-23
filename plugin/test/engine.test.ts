@@ -1,12 +1,15 @@
 // How fetching runs. The fetches here are stand-ins that end when the test says so, so what is proven is the order of
 // events, never a duration.
-import { mkdtempSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { fetchWith } from "../src/fetch.js";
 import { Refused, taskRunner, type Task } from "../src/runner.js";
-import { database, Homes, type Data } from "./database.js";
+import { fetchWith } from "../src/fetch.js";
+import { database, Homes, webbed, type Data } from "./database.js";
 
 type Running = { task: string; end: (error?: unknown) => void; ask: (tasks: Task[]) => Promise<void> };
 // Fetches that run until told to end. `started` settles once `n` have ever started.
@@ -99,6 +102,29 @@ test("a site that refuses is asked for nothing more, and other sites carry on", 
   expect(await states(instance)).toMatchObject({ "page|0": "failed", "page|8": "failed", "page|9": "failed", "page|new": "failed", "page|1": "running", "page|x": "running" });
   const [why] = await instance.query("SELECT error FROM fetch_tasks WHERE task = 'page|new'");
   expect(why!.error).toContain("not asked: the site refused (429)");
+});
+
+// Review of 2026-12-22, item 12: a site closed with HOMES_CLOSED_SOURCES went through the words of a site that failed, so every answer apologised.
+test("a site this server is set not to ask has not failed, and a site that refuses has", async () => {
+  const { homes, lists, started, end } = await city();
+  await homes.query("UPDATE fetch_sources SET closed_until = now() + INTERVAL 10 YEARS, closed_because = 'not read from this host' WHERE source = 'apartmentlist'"); // as db/carry_on.sql does
+  await lists("z:1", 1000);
+  await homes.search(RENT, {}, 10);
+  await started(1);
+  end(RENTABLE);
+  await expect.poll(async () => (await homes.query("SELECT state FROM fetch_tasks WHERE task = ?", [RENTABLE]))[0]!.state).toBe("done");
+  const found = await homes.search(RENT, {}, 10);
+  expect(found.could_not_read).toEqual([]);
+  expect(found.coverage.sites.map((s) => s.name)).toEqual(["Rentable"]);
+  expect(found.coverage.summary).toContain("Apartment List is not read from this server.");
+  expect(found.coverage.summary).not.toContain("could not be read");
+  expect(found.coverage.summary).not.toContain("refused");
+  // the same site, when it is the site that said no
+  await homes.query("UPDATE fetch_sources SET closed_because = 'not asked: the site refused (429)' WHERE source = 'apartmentlist'");
+  await homes.query("UPDATE fetch_tasks SET error = 'not asked: the site refused (429)' WHERE source = 'apartmentlist'");
+  const refused = await homes.search(RENT, {}, 10);
+  expect(refused.could_not_read).toHaveLength(1);
+  expect(refused.coverage.sites.map((s) => s.name)).toEqual(["Apartment List", "Rentable"]);
 });
 
 test("a server that stopped half way carries on when it starts again", async () => {
@@ -301,6 +327,21 @@ test("asked what is near, a search waits for a home it can place", async () => {
   expect((await answer).homes[0]).toMatchObject({ home_id: "z:0", criteria: [{ result: "not_known" }] }); // nobody could place it, and that was the last hope
 });
 
+// Review of 2026-12-22, item 19: a first answer went out with every requirement "not known" while the records that know were loading.
+test("asked for what only home records know, a search waits for them and not for the rest", async () => {
+  const { homes, lists, started, end, running } = await city();
+  await lists("z:1", 1000);
+  let answered = false;
+  const answer = homes.search(RENT, { must_have: { min_year_built: 1990 } }, 10).then((r) => { answered = true; return r; });
+  await started(3); // both sites, and the records of the ZIP code the listing is in
+  end(APARTMENTLIST); end(RENTABLE);
+  await expect.poll(async () => (await homes.query("SELECT state FROM fetch_tasks WHERE task = ?", [RENTABLE]))[0]!.state).toBe("done");
+  expect(answered).toBe(false); // every site has answered, and the only home says nothing of its year: the records will
+  expect([...running.keys()]).toEqual(["zip|00001"]);
+  end("zip|00001");
+  expect((await answer).homes[0]).toMatchObject({ home_id: "z:1", criteria: [{ result: "not_known" }] }); // the records had nothing on it either, and nothing more is coming
+});
+
 test("ZIP codes chosen from the map are fetched by themselves, each page once, and nothing of the rest of the city", async () => {
   const { homes, lists, started, ran, end, running } = await city();
   const answer = homes.search({ state: "TX", city: "Testville", zip_codes: ["00001", "00002"], looking_to: "rent" }, {}, 10);
@@ -356,7 +397,7 @@ test("addresses the Census Bureau does not answer for are not asked again by the
   answers = true;
   await next(4);
   expect(requests()).toBe(2);
-  expect(await db.query("SELECT latitude FROM listings_in('Testville', 'TX', NULL)")).toEqual([{ latitude: 30 }]);
+  expect(await db.query("SELECT latitude FROM listings_among([area('Testville', 'TX', NULL)])")).toEqual([{ latitude: 30 }]);
   expect(await db.query("SELECT placed_by FROM geocodes")).toEqual([{ placed_by: "census" }]);
 }, 30_000);
 
@@ -429,4 +470,48 @@ test("a task whose ending cannot be written is put down as failed, and nobody wa
   end("page|a");
   await landing;
   expect(await new Homes(instance).query("SELECT state, error LIKE 'its ending could not be written%' AS said, due_again <= now() AS again FROM fetch_tasks")).toEqual([{ state: "failed", said: true, again: true }]);
+});
+
+// The second trial of the sitemap extension, 2026-12-22: 744 of Rentable's ZIP code pages and 2,694 of Xome's are under another town
+// than the post office's, and the page under ours answers 404 or has no homes.
+test("a ZIP code is asked for under the town the site files it under", async () => {
+  const db = new Homes(await database());
+  const asked = async (source: string, city: string, state: string, zip_code: string, kind: string) =>
+    (await db.query<{ url: string }>("SELECT url FROM site_pages(?, ?, ?, 1, site_filters(?, NULL, NULL, NULL, NULL, NULL)) WHERE source = ?", [city, state, kind, zip_code, source]))[0]!.url.split("?")[0];
+  expect(await asked("rentable", "Bethel Park", "PA", "15228", "rent")).toBe("https://www.rentable.co/bethel-park-pa/zip-codes/15228"); // until its sitemap has been read
+  await db.query(`INSERT INTO site_towns (source, zip_code, state, town) VALUES ('rentable', '15228', 'pa', 'pittsburgh'), ('rentable', '07102', 'on', 'windsor'),
+    ('xome', '30725', 'ga', 'flintstone'), ('xome', '02119', 'ma', 'boston'), ('xome', '02119', 'ma', 'roxbury'), ('xome', '83814', 'id', 'coeur-d''alene')`);
+  expect(await asked("rentable", "Bethel Park", "PA", "15228", "rent")).toBe("https://www.rentable.co/pittsburgh-pa/zip-codes/15228");
+  expect(await asked("xome", "Chattanooga Valley", "GA", "30725", "sale")).toBe("https://www.xome.com/realestate/ga/flintstone/30725");
+  expect(await asked("xome", "Roxbury", "MA", "02119", "sale")).toBe("https://www.xome.com/realestate/ma/roxbury/02119"); // of two towns, ours when the site has it
+  expect(await asked("xome", "Coeur d'Alene", "ID", "83814", "sale")).toBe("https://www.xome.com/realestate/id/coeur-d'alene/83814"); // as the site writes it
+  expect(await asked("rentable", "Newark", "NJ", "07102", "rent")).toBe("https://www.rentable.co/newark-nj/zip-codes/07102"); // filed under Windsor, Ontario: the site's slip
+  expect(await asked("rentable", "Austin", "TX", "78704", "rent")).toBe("https://www.rentable.co/austin-tx/zip-codes/78704"); // a ZIP code the site lists nowhere is still asked for
+  // one page whichever city the person put beside the ZIP code
+  expect(await asked("rentable", "Mount Lebanon", "PA", "15228", "rent")).toBe("https://www.rentable.co/pittsburgh-pa/zip-codes/15228");
+});
+
+test("a site's sitemap is read file by file, and says which town each ZIP code is under", async ({ skip }) => {
+  if (!webbed) skip("a sitemap is read with the webbed extension, which cannot be downloaded here");
+  const instance = await database(), db = new Homes(instance), root = fileURLToPath(new URL("../..", import.meta.url));
+  const index = "https://www.xome.com/sitemap/seo.xml", homes = "https://www.xome.com/sitemap/seo/sitemap-seo-HomesForSale0.xml.gz";
+  const saved = (url: string) => `${root}data/sitemaps/xome/${createHash("md5").update(url).digest("hex")}${url.endsWith(".gz") ? ".xml.gz" : ".xml"}`;
+  mkdirSync(`${root}data/sitemaps/xome`, { recursive: true });
+  const about = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
+  writeFileSync(saved(index), `<?xml version="1.0" encoding="UTF-8"?><sitemapindex ${about}><sitemap><loc>${homes}</loc></sitemap><sitemap><loc>https://www.xome.com/sitemap/seo/sitemap-seo-LandLotsForSale0.xml.gz</loc></sitemap></sitemapindex>`);
+  writeFileSync(saved(homes), gzipSync(`<?xml version="1.0" encoding="UTF-8"?><urlset ${about}><url><loc>https://www.xome.com/realestate/ga/flintstone/30725?homes</loc><lastmod>2026-12-22T22:17:16+00:00</lastmod></url>
+    <url><loc>https://www.xome.com/realestate/ga/atlanta?homes</loc></url><url><loc>https://www.xome.com/realestate/nh//03873?homes</loc></url></urlset>`));
+  try {
+    await db.query("INSERT INTO made_up_pages VALUES (?, 200, '{}', ''), (?, 200, '{}', '')", [index, homes]);
+    const work = fetchWith(instance), led: Task[] = [];
+    await work({ task: `sitemap|${index}`, source: "xome", area: null, detail: { url: index, is_index: true } }, async (tasks) => { led.push(...tasks); });
+    expect(led.map((t) => [t.task, t.source])).toEqual([[`sitemap|${homes}`, "xome"]]); // the files of homes, not of land
+    await work(led[0]!, async () => undefined);
+    expect(await db.query("SELECT zip_code, state, town FROM site_towns")).toEqual([{ zip_code: "30725", state: "ga", town: "flintstone" }]);
+    await work(led[0]!, async () => undefined); // read again the next day: in place of what it said before
+    expect(await db.query("SELECT count(*)::INTEGER AS n FROM site_towns")).toEqual([{ n: 1 }]);
+    // a site that says no to its sitemap has refused, as with any page
+    await db.query("UPDATE made_up_pages SET status = 403 WHERE url = ?", [homes]);
+    await expect(work(led[0]!, async () => undefined)).rejects.toBeInstanceOf(Refused);
+  } finally { rmSync(saved(index), { force: true }); rmSync(saved(homes), { force: true }); }
 });
