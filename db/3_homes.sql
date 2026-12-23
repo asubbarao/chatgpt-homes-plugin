@@ -207,9 +207,7 @@ WITH asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.nam
 ), points AS MATERIALIZED (  -- by tile first and alone: the scan then skips the rest of the country, which it does not when the asks are joined in the same step
   SELECT kind, name, detail, students, latitude, longitude, x, y FROM static_points JOIN tiles USING (x, y)  WHERE kind IN (SELECT kind FROM asks)
 ), places AS MATERIALIZED (  -- the places that answer an ask
-  SELECT a.ask, t.kind, t.name, t.latitude, t.longitude, t.x, t.y FROM points t JOIN asks a USING (kind)
-  WHERE coalesce(contains(lower(t.detail), a.detail), a.detail IS NULL) AND coalesce(contains(lower(t.name), a.name), a.name IS NULL)
-    AND coalesce(t.students >= a.min_students, a.min_students IS NULL) AND coalesce(t.students BETWEEN 1 AND a.max_students, a.max_students IS NULL)
+  SELECT a.ask, t.kind, t.name, t.latitude, t.longitude, t.x, t.y FROM points t JOIN asks a ON answers_ask(t, a)
 ), seen AS MATERIALIZED (
   SELECT c.x, c.y, cell_x, cell_y, p.* EXCLUDE (x, y), miles_between(cell_lat, cell_lon, latitude, longitude) AS miles
   FROM (SELECT cells.*, cells.x + dx AS near_x, cells.y + dy AS near_y FROM cells CROSS JOIN around) c JOIN places p ON p.x = near_x AND p.y = near_y
