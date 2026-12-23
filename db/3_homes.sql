@@ -32,7 +32,14 @@ CREATE OR REPLACE MACRO listings_in(p_city, p_state, p_zip) AS TABLE FROM listin
 -- What rent is typical in a ZIP code (Census Bureau, all sizes of home together), to see a rent that cannot be for the whole home. A
 -- small table made when the database is set up, like zip_middles below: every merge asks it, and the map itself is a large file.
 DROP VIEW IF EXISTS typical_rents; DROP VIEW IF EXISTS typical_city_rents;  -- what they were called before, in a database made then
-CREATE OR REPLACE TABLE zip_rents AS SELECT zip_code, living.rent::DOUBLE AS rent, nullif(living.home_value, 0)::DOUBLE AS home_value FROM static_zips WHERE living.rent > 0 OR living.home_value > 0;
+-- fair: what the government takes as a fair rent there for a studio and for one to four bedrooms (HUD), in that order. A rent
+-- under half of it for its size is not the rent of a whole home on the open market.
+CREATE OR REPLACE TABLE zip_rents AS
+SELECT zip_code, living.rent::DOUBLE AS rent, nullif(living.home_value, 0)::DOUBLE AS home_value,
+       [market.fair_rent_studio, market.fair_rent_1_bedroom, market.fair_rent_2_bedrooms, market.fair_rent_3_bedrooms, market.fair_rent_4_bedrooms]::DOUBLE[] AS fair
+FROM static_zips WHERE living.rent > 0 OR living.home_value > 0 OR market.fair_rent_2_bedrooms > 0;
+-- The fair rent for a home of so many bedrooms: five or more count as four.
+CREATE OR REPLACE MACRO fair_rent(fair, bedrooms) AS fair[least(greatest(bedrooms, 0), 4)::INTEGER + 1];
 -- The same for a city, for a listing whose ZIP code nobody gives. Of two towns with one name in a state, the bigger.
 CREATE OR REPLACE TABLE city_rents AS SELECT city_key, state, arg_max(living.rent, people)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town') AND living.rent > 0 GROUP BY city_key, state;
 
@@ -77,21 +84,26 @@ WITH RECURSIVE l AS MATERIALIZED (FROM listings_among(p_areas) WHERE in_part(p_z
   SELECT same.other, reached.place_key FROM reached JOIN same ON same.one = reached.address_key
 ), roots AS (SELECT address_key, min(place_key) AS place_id FROM reached GROUP BY address_key),
 placed AS (SELECT l.*, place_id, concat(building_key(address), '|', zip_code) AS building FROM l JOIN roots USING (address_key)),
--- Student housing is let by the bedroom, and its card gives that rent beside "4 BR" without saying so. Two signs, neither needing the
--- site: three or more bedrooms for under three quarters of what is typical in the ZIP code (two for under half), or less than a
--- smaller home in the same building. The home stays, with its price as the site gives it and this said beside it.
+-- A rent that cannot be the whole home's. Under half the fair rent of the ZIP code for the listing's size, a building's smallest
+-- size: a room, or a home kept for people under an income limit, which is honest and is not what was asked for. And student
+-- housing is let by the bedroom, its card giving that rent beside "4 BR" without saying so: three or more bedrooms for under
+-- three quarters of what is typical in the ZIP code (two for under half), or less than a smaller home in the same building.
+-- The home stays, with its price as the site gives it and this said beside it.
 doubts AS (
   SELECT l.home_id, CASE
     -- for sale at under a tenth of what homes there are worth: an auction's opening bid, a share, a lot or a rental filed as a sale
     WHEN l.price_kind = 'list' THEN concat('may not be the asking price: $', l.price_usd, ', where $', t.home_value::INTEGER, ' is typical for a home')
-    WHEN l.price_usd < coalesce(t.rent, c.rent) * CASE WHEN l.bedrooms >= 3 THEN 0.75 ELSE 0.5 END
+    WHEN l.price_usd < fair_rent(t.fair, l.bedrooms) * 0.5
+      THEN concat('may be for a room, or for people under an income limit: $', l.price_usd, ' for ', CASE WHEN l.bedrooms < 1 THEN 'a studio' WHEN l.bedrooms < 2 THEN '1 bedroom' ELSE concat(l.bedrooms::INTEGER, ' bedrooms') END,
+                  ', where $', fair_rent(t.fair, l.bedrooms)::INTEGER, ' is a fair rent')
+    WHEN l.bedrooms >= 2 AND l.price_usd < coalesce(t.rent, c.rent) * CASE WHEN l.bedrooms >= 3 THEN 0.75 ELSE 0.5 END
       THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, where $', coalesce(t.rent, c.rent)::INTEGER, ' is typical for a home')
     WHEN smaller.price_usd IS NOT NULL
       THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, less than a smaller home in the same building ($', smaller.price_usd, ')') END AS price_note
   FROM l LEFT JOIN zip_rents t USING (zip_code) LEFT JOIN city_rents c ON c.city_key = city_key(l.city) AND c.state = l.state
   LEFT JOIN (SELECT a.home_id, max(b.price_usd) AS price_usd FROM l a JOIN l b ON b.source = a.source AND split_part(b.home_id, '#', 1) = split_part(a.home_id, '#', 1)
                AND contains(a.home_id, '#') AND b.bedrooms < a.bedrooms AND b.price_usd > a.price_usd * 1.1 GROUP BY a.home_id) smaller USING (home_id)
-  WHERE l.price_kind = 'rent_monthly' AND l.bedrooms >= 2 AND l.price_usd IS NOT NULL OR l.price_kind = 'list' AND l.price_usd < t.home_value * 0.1
+  WHERE CASE l.price_kind WHEN 'rent_monthly' THEN l.price_usd IS NOT NULL WHEN 'list' THEN l.price_usd < t.home_value * 0.1 END
 ),
 -- What a building's homes of each size cost, where its site was asked size by size ('rentable:3#2' is building 3's two-bedrooms): the
 -- building's own row then knows that its three-bedrooms are over a budget, whatever its studios cost.
