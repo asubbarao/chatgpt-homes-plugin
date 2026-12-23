@@ -85,7 +85,7 @@ SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FRO
 
 -- How many pages the site says there are, the most we read of it, and how many homes it says match. No page count means no later pages.
 CREATE OR REPLACE ROUTE fetch_page_says POST '/page_says' GROUP fetch BODY TYPE '{"source":"VARCHAR","file":"VARCHAR"}' AS
-SELECT greatest(coalesce(f.pages, 1), 1)::INTEGER AS pages, s.pages AS ceiling, f.total::INTEGER AS total FROM page_facts($body.source, $body.file) f, fetch_sources s WHERE s.source = $body.source;
+SELECT greatest(coalesce(f.pages, 1), 1)::INTEGER AS pages, s.pages AS ceiling, f.total::INTEGER AS total FROM page_facts($body.source, $body.file) f JOIN fetch_sources s ON s.source = $body.source;
 -- Kept to compare with what we read (db/5_coverage.sql).
 CREATE OR REPLACE ROUTE fetch_site_says POST '/site_says' GROUP fetch BODY TYPE '{"reading":"VARCHAR","area":"VARCHAR","source":"VARCHAR","filters":"VARCHAR","reported":"INTEGER","pages":"INTEGER"}' AS
 INSERT OR REPLACE INTO site_totals BY NAME SELECT $body.reading AS reading, $body.area AS area, $body.source AS source, $body.filters::JSON AS filters, $body.reported AS reported, $body.pages AS pages, now() AS read_at

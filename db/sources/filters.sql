@@ -10,10 +10,10 @@ CREATE OR REPLACE MACRO filters_from(p_json) AS site_filters(json_extract_string
 
 -- Whether every home that fits `narrow` was among what was asked with `broad`.
 CREATE OR REPLACE MACRO filters_cover(broad, narrow) AS
-  (broad.zip_code IS NULL OR coalesce(broad.zip_code = narrow.zip_code, false))
-  AND (broad.min_price IS NULL OR coalesce(broad.min_price <= narrow.min_price, false)) AND (broad.max_price IS NULL OR coalesce(broad.max_price >= narrow.max_price, false))
-  AND (broad.min_bedrooms IS NULL OR coalesce(broad.min_bedrooms <= narrow.min_bedrooms, false)) AND (broad.max_bedrooms IS NULL OR coalesce(broad.max_bedrooms >= narrow.max_bedrooms, false))
-  AND (broad.property_types IS NULL OR coalesce(list_has_all(broad.property_types, narrow.property_types), false));
+  coalesce(broad.zip_code = narrow.zip_code, broad.zip_code IS NULL)
+  AND coalesce(broad.min_price <= narrow.min_price, broad.min_price IS NULL) AND coalesce(broad.max_price >= narrow.max_price, broad.max_price IS NULL)
+  AND coalesce(broad.min_bedrooms <= narrow.min_bedrooms, broad.min_bedrooms IS NULL) AND coalesce(broad.max_bedrooms >= narrow.max_bedrooms, broad.max_bedrooms IS NULL)
+  AND coalesce(list_has_all(broad.property_types, narrow.property_types), broad.property_types IS NULL);
 
 -- '?a=1&b=2' from the parts that are not NULL, or nothing.
 CREATE OR REPLACE MACRO query_string(parts) AS coalesce('?' || nullif(array_to_string(list_filter(parts, lambda p: p IS NOT NULL), '&'), ''), '');

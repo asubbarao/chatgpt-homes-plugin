@@ -1,4 +1,4 @@
-# Only while this branch is open: step 2 of the map, as it is on main and as it is here, on the real files.
+# Only while this branch is open: step 2 of the map, as it is on main and as it is here, on the real files. Second run: districts.
 name: Prove step 2
 on: { push: { branches: ["claude/project-thread-076d0l"], paths: [".github/prove/**", ".github/workflows/prove_land.yml"] } }
 permissions: { contents: read }
