@@ -129,7 +129,7 @@ function problem(text: string) {
 }
 // A search that names nowhere to look is turned down in words ChatGPT can act on.
 const somewhere = <In, Ctx, Out>(answer: (input: In, ctx: Ctx) => Promise<Out>) => async (input: In, ctx: Ctx) => {
-  try { return await answer(input, ctx); } catch (error) { if (error instanceof NoPlace) return problem(error.message); throw error; }
+  try { return await answer(input, ctx); } catch (error) { if (error instanceof NoPlace) return { ...problem(error.message), _meta: { said: error.said } }; throw error; }
 };
 
 // ChatGPT gets one short line per home, with the number the person sees beside it. The homes in full go to the view alone.
@@ -261,7 +261,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     return {
       structuredContent: { view: "list" as const, homes: lines(found, extra.walks) },
       _meta: { homes: found, ...extra, needs: needsOf(asked), box: await boxOf(homes, where), if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
-      content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}. To compare some of them, call compare_homes with their ids. ${words.unpriced(found)}${missing ? ` ${words.count(missing, "id was", "ids were")} not on file: no longer listed, or not from this search.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
+      content: [{ type: "text" as const, text: found.length ? `Showing ${words.count(found.length, "home")}, the best and not every one that fits: search_homes said how many do. To compare some of them, call compare_homes with their ids. ${words.unpriced(found)}${missing ? ` ${words.count(missing, "id was", "ids were")} not on file: no longer listed, or not from this search.` : ""}` : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
     };
   }));
 
