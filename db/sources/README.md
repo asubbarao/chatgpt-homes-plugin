@@ -14,7 +14,7 @@ One site is one file here, plus one line in each union in `pages.sql`. Nothing e
    | `<site>_total(file)` | How many homes the site says match |
 
    Say in the file what each filter does and where on the site it was seen. Use one only after a plain request showed that the page then holds just matching homes. A filter that would hide homes that fit needs a `<site>_leaves_out(filters)`, as in `rentable.sql`, so that the person is told.
-3. Add its line to `site_pages`, `page_homes` and `page_facts` in `pages.sql`.
+3. Add its line to `site_pages`, `page_homes` and `page_facts` in `pages.sql`, and to `own_reader` in `db/routes/fetch.sql`.
 4. Add the site to `source_list` in `../0_control.sql` (requests at once, and the most pages of one list) and its file to `../load.sql`.
 5. In the plugin, add its photo address to `PHOTO_DOMAINS` in `src/server.ts` and its name to `SITES` in `web/widget.ts`: ChatGPT shows pictures only from addresses it is told of.
 6. Search a city it covers. The page lands untouched in `data/raw/source=<site>/day=<date>/`. Compare three homes in `listings` with it, and the total in `site_totals`.
