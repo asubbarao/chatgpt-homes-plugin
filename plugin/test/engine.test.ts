@@ -799,3 +799,12 @@ test("what two sites' pages say of one home for sale is put together, and an auc
   await read("coldwellbanker", "https://www.coldwellbanker.com/tx/testville/7-gavel-st/lid-P3", { sale_status: "auction" });
   expect((await db.byIds(["coldwellbanker:3"]))[0]!.price_note).toBe("an auction: $60000 is the minimum bid, not an asking price");
 });
+
+test("a street Coldwell Banker's list cuts short is filled in from the home's link, and never changed", async () => {
+  const db = await database();
+  // Coldwell Banker's list wrote "1742 Westland" where its own link has the rest (Boise, 2026-12-23): added to, never changed
+  expect(await db.query(`SELECT fuller_street('1742 Westland', '/id/boise/1742-n-westland-dr/lid-P1') AS added, fuller_street('12 McRae Ln', '/tx/austin/12-mcrae-ln/lid-P') AS same,
+    fuller_street('820 Carpet Grass Avenue', '/tx/austin/820-carpet-grass-dr/lid-P') AS differs, fuller_street('1704-1 Redd', '/tx/austin/17041-redd-st/lid-P') AS number,
+    fuller_street('6407 Bradsher', '/tx/austin/6407-bradsher-dr--i/lid-P') AS unit, fuller_street('Address Withheld By Seller', '/tx/a/address-withheld-by-seller/lid-P') AS hidden`))
+    .toEqual([{ added: "1742 N Westland Dr", same: "12 McRae Ln", differs: "820 Carpet Grass Avenue", number: "1704-1 Redd", unit: "6407 Bradsher Dr", hidden: "Address Withheld By Seller" }]);
+});

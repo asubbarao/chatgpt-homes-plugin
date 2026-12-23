@@ -2,21 +2,21 @@
 
 One page that answers "where are we?". **Good** means built, in `main` and shown to work by the thing named beside it. **Nearly** means it works and something named is missing. **Open** means it does not work yet.
 
-As of 2026-12-23 05:05Z, `main` at `8667ffd`.
+As of 2026-12-23 05:15Z. Live: `8667ffd`.
 
-**In one line: 5 of 12 parts are good, 7 are nearly there and none is open.** Of the 22 items the [three reviews](../reviews/2026-12-22-merged.md) asked for, 16 are in `main`, 5 are left (6, 7, 10, 17, 21) and 1 is dropped.
+**In one line: 4 of 12 parts are good, 8 are nearly there and none is open.** Of the 22 items the [three reviews](../reviews/2026-12-22-merged.md) asked for, 16 are in `main`, 5 are left (6, 7, 10, 17, 21) and 1 is dropped.
 
 ## Where each part stands
 
 | Part | State | Shown by | What is missing |
 |---|---|---|---|
-| Finding homes for sale and to rent | Good | Five listing sites and home records, live; review items 2, 3, 12, 13, 15, 16, 19. Homes for sale come first. Seen live on 2026-12-23: searches to buy in Raleigh and Austin each show 12 homes from 12 ZIP codes | Nothing before sending. Next: wishes read from a seller's own words |
+| Finding homes for sale and to rent | Nearly | Five listing sites and home records, live; review items 2, 3, 12, 13, 15, 16, 19. Homes for sale come first. Seen live on 2026-12-23: searches to buy in Raleigh and Austin each show 12 homes from 12 ZIP codes | Empty land still comes up among homes for sale. After sending: wishes read from a seller's own words |
 | Every kind of seeker, investors too | Nearly | [What each of them needs](../research/who-is-looking.md) | In main: HOA dues, property tax, garage, stories and sale status from a home's own page, and what it would bring as a rental. Left for after the release: words from the listing, days on the market from list pages |
 | Using it inside ChatGPT | Nearly | [Six runs](../evaluation/in-chatgpt.md); the fifth, homes to buy first, passed 13 of 16, and the sixth saw its fixes work | The two faults of the sixth, fixed, again on the final version; dark mode and a phone were never seen |
 | The view | Nearly | `npm run test:view`, on a computer and a phone; "More like this", "New search" and going back to earlier searches were used in ChatGPT on 12-23 | A switch between for sale, for rent and off the market is live. Nothing known is open |
 | The map of the country | Good | `check.sql`, 90 of 96 [questions](../../db/static/questions.sql); special schools and lake beaches are kinds of their own (item 11) | Town names on areas (item 17) are being built |
 | The map refreshing itself | Nearly | Steps 2 to 5 are lean and proved on the real files: step 3 gives the landed files again, step 4 builds in 6 GB and two builds with different settings give the same places ([table](../../db/static/README.md#what-the-build-takes)) | [A monthly job](../../.github/workflows/map.yml) is ready and first runs on 01-02, when GitHub's free minutes are back. Steps 1 and 2 have not run in one go with the rest |
-| Speed | Nearly | [A limit for every query](../evaluation/speed.md), checked by `npm run verify` | A new city still takes long on the free server: Dallas and Phoenix together 118 s until all is read, one run on 2026-12-23 (152 and 167 s before pull request 45; 96 s before buildings' own pages were read) (item 10) |
+| Speed | Nearly | [A limit for every query](../evaluation/speed.md), checked by `npm run verify` | First homes to buy in a new city are to come within 10 s, and took 11.9 s in Raleigh, 15.9 s in Tampa and 51 s in Columbus with a yard (`8667ffd`). A big city takes long until all is read: Dallas and Phoenix together 118 s until all is read, one run on 2026-12-23 (152 and 167 s before pull request 45; 96 s before buildings' own pages were read) (item 10) |
 | Built on the chosen stack | Good | [stack.md](stack.md), and the architecture check in every review | Nothing |
 | Code, types and SQL | Good | `npm run verify`; no SQL line over 160 characters | About 190 long lines of TypeScript (item 21) |
 | Checks and telemetry | Good | `npm run verify` before each merge; [telemetry](../evaluation/telemetry.md) | GitHub's own runs are off until its free minutes are back, about 01-01 |
@@ -27,12 +27,13 @@ Dropped: item 9, the prompts through a model by script. It needs a paid OpenAI k
 
 ## Before it is sent
 
-The submission review of 12-23 calls it close, and not ready. Its musts:
+The submission review of 12-23, after its own checks on `8667ffd`: good to send after one more deploy. What that deploy needs:
 
-1. One named commit live, left alone, on a host that lasts through the review.
-2. A real picture of a search to buy at the top of the README.
-3. The ChatGPT steps that the last changes touch, again on that same commit.
-4. alok: read `how-it-was-made.md`, settle the repository's name, give the panel access, send it.
+1. First homes to buy within 10 s in a city nobody has asked for.
+2. Empty land left out of homes.
+3. A real picture of a search to buy at the top of the README.
+
+Then alok: read `how-it-was-made.md`, settle the repository's name, give the panel access, send it.
 
 ## Next in line after that
 

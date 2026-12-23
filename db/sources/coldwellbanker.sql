@@ -1,6 +1,19 @@
 -- Coldwell Banker city page -> homes columns. One row per listing, 32 on the first page.
 -- Data: the page's own __NEXT_DATA__ object. Some coming-soon homes carry no price, on the page either.
 -- Every listing links to its own page; brokerage and agent fields are never landed.
+-- The list often writes a street without its direction and kind ('1742 Westland') where the home's link has them
+-- (/id/boise/1742-n-westland-dr/lid-...; a unit follows '--'). Only added to: every word of the address must be in the link, with the same
+-- house number, so '820 Carpet Grass Avenue' stays as written where the link says 'dr'. Words keep the list's own spelling.
+CREATE OR REPLACE MACRO fuller_street(address, path) AS CASE
+  WHEN len(string_split(split_part(split_part(path, '/', 4), '--', 1), '-')) > len(string_split(translate(lower(address), '.,#', ''),
+    ' '))
+    AND list_has_all(string_split(split_part(split_part(path, '/', 4), '--', 1), '-'),
+      string_split(translate(lower(address), '.,#', ''), ' '))
+    AND starts_with(split_part(split_part(path, '/', 4), '--', 1), concat(split_part(lower(address), ' ', 1), '-'))
+  THEN array_to_string(list_transform(string_split(split_part(split_part(path, '/', 4), '--', 1), '-'), lambda word: coalesce(
+    list_filter(string_split(address, ' '), lambda written: translate(lower(written), '.,#', '') = word)[1],
+    CASE WHEN word IN ('n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw') THEN upper(word) ELSE concat(upper(word[1]), word[2:]) END)), ' ')
+  ELSE address END;
 CREATE OR REPLACE MACRO coldwellbanker_homes(p_file) AS TABLE
 WITH pages AS (
   SELECT fetched_at, first_text(body, '//script[@id="__NEXT_DATA__"]') AS state
@@ -18,7 +31,8 @@ SELECT concat('coldwellbanker:', l->>'$.listingMasterId') AS home_id, 'coldwellb
        concat('https://www.coldwellbanker.com', l->>'$.propertyDetailsRoutePath') AS source_url, fetched_at, 'for_sale' AS status,
        'unit' AS listing_level, NULL::VARCHAR AS building_name,
        nullif(regexp_extract(a.address, '#\s*(\S+)$', 1), '') AS unit,  -- only where the site marks it with '#'
-       nullif(a.address, '') AS address, nullif(a.city, '') AS city, nullif(a.state, '') AS state, nullif(a.zip_code, '') AS zip_code,
+       nullif(fuller_street(a.address, l->>'$.propertyDetailsRoutePath'), '') AS address, nullif(a.city, '') AS city, nullif(a.state, '') AS state,
+       nullif(a.zip_code, '') AS zip_code,
        (l->>'$.gis.latitude')::DOUBLE AS latitude, (l->>'$.gis.longitude')::DOUBLE AS longitude,
        replace(lower(l->>'$.propertyTypeValue'), ' ', '-') AS property_type,  -- single-family, condo, townhouse, multi-family, ...
        (l->>'$.beds')::DOUBLE AS bedrooms, bedrooms AS bedrooms_max,
