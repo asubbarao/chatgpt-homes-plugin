@@ -1,0 +1,649 @@
+// How fetching runs. The fetches here are stand-ins that end when the test says so, so what is proven is the order of
+// events, never a duration.
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, vi } from "vitest";
+import { Refused, taskRunner, type Task } from "../src/runner.js";
+import { fetchWith } from "../src/fetch.js";
+import { database, Homes, webbed, type Data } from "./database.js";
+
+type Running = { task: string; end: (error?: unknown) => void; ask: (tasks: Task[]) => Promise<void> };
+// Fetches that run until told to end. `started` settles once `n` have ever started.
+function standIn() {
+  const running = new Map<string, Running>(), ran: string[] = [];
+  let heard: (() => void)[] = [];
+  const work = (t: { task: string }, ask: Running["ask"]) => new Promise<void>((resolve, reject) => {
+    ran.push(t.task);
+    running.set(t.task, { task: t.task, ask, end: (error) => { running.delete(t.task); if (error) reject(error); else resolve(); } });
+    for (const tell of heard) tell();
+  });
+  const started = async (n: number) => { while (ran.length < n) await new Promise<void>((tell) => { heard = [tell]; }); };
+  return { running, ran, work, started, end: (task: string, error?: unknown) => running.get(task)!.end(error) };
+}
+const file = (name: string, place = 0): Task => ({ task: name, source: "realestatedataset", area: null, label: name, detail: {}, place });
+const page = (name: string, source = "rentable"): Task => ({ task: name, source, area: "testville|TX|rent", label: source, detail: {}, place: 1 });
+const states = async (instance: Data) => Object.fromEntries((await new Homes(instance).query("SELECT task, state FROM fetch_tasks")).map((t) => [t.task, t.state]));
+
+// One city with two ZIP codes, so that a whole search can be followed.
+async function city() {
+  const instance = await database(), db = new Homes(instance), fetches = standIn();
+  await db.query("CREATE OR REPLACE VIEW static_city_zips AS SELECT 'TX' AS state, 'testville' AS city, 1 AS rank, unnest(['00001', '00002']) AS zip_code, 1 AS turn");
+  const runner = taskRunner(instance, fetches.work), homes = new Homes(instance, runner);
+  const lists = (id: string, price: number) => db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source, 'https://${id}' AS source_url, now() AS fetched_at,
+    'for_rent' AS status, 'unit' AS listing_level, '${id} Test St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 30 AS latitude, -97 AS longitude, ${price} AS price_usd, 'rent_monthly' AS price_kind`);
+  return { instance, homes, lists, ...fetches };
+}
+const RENT = { city: "Testville", state: "TX", looking_to: "rent" } as const;
+// The names db/sources/pages.sql gives to a reading.
+const reading = (source: string, filters: Record<string, unknown> = {}, kind = "rent") =>
+  `testville|TX|${kind}|${source}|${JSON.stringify({ zip_code: null, min_price: null, max_price: null, min_bedrooms: null, max_bedrooms: null, property_types: null, ...filters })}`;
+const later: Task = { ...page("page|rentable 2"), area: reading("rentable"), label: "Rentable", place: 2 };
+const RENTABLE = "page|https://www.rentable.co/testville-tx", APARTMENTLIST = "page|https://www.apartmentlist.com/tx/testville";
+
+test("everything asked for is running before any of it ends, up to each source's ceiling", async () => {
+  const instance = await database(), { work, started, ran, end, running } = standIn();
+  const runner = taskRunner(instance, work);
+  await runner.ask([...Array.from({ length: 20 }, (_, i) => file(`zip|${i}`, i)), ...Array.from({ length: 10 }, (_, i) => page(`page|${i}`)), page("page|x", "xome")]);
+  await started(29); // 20 files, 8 of the 10 pages, and the other site
+  expect(running.size).toBe(29);
+  expect(ran.filter((t) => t.startsWith("page|"))).toHaveLength(9);
+  end("page|0");
+  await started(30); // one ended, so one more starts
+  expect(running.size).toBe(29);
+});
+
+test("a search does not wait behind another one", async () => {
+  const instance = await database(), { work, started, ran, end } = standIn();
+  const runner = taskRunner(instance, work);
+  await runner.ask(Array.from({ length: 60 }, (_, i) => file(`zip|big${i}`, i))); // more than the ceiling
+  await started(32);
+  await runner.ask([file("zip|small", 0), page("page|small")]);
+  await started(33);
+  expect(ran.at(-1)).toBe("page|small"); // another source has room of its own
+  end("zip|big0");
+  await started(34);
+  expect(ran.at(-1)).toBe("zip|small"); // and here it is next, before the other search's remaining 28
+});
+
+test("what is running or fresh is not fetched again; what failed is, once it may be", async () => {
+  const instance = await database(), { work, started, ran, end } = standIn();
+  const runner = taskRunner(instance, work);
+  const landed = (task: string) => runner.next((t) => t.task === task).heard;
+  await runner.ask([file("zip|1"), file("zip|2")]);
+  await started(2);
+  await runner.ask([file("zip|1")]);
+  const both = Promise.all([landed("zip|1"), landed("zip|2")]);
+  end("zip|1"); end("zip|2", new Error("no answer"));
+  await both;
+  await runner.ask([file("zip|1"), file("zip|2")]);
+  expect(await states(instance)).toEqual({ "zip|1": "done", "zip|2": "failed" });
+  expect(ran).toHaveLength(2);
+  await instance.query("UPDATE fetch_tasks SET due_again = now()");
+  await runner.ask([file("zip|1"), file("zip|2")]);
+  await started(4);
+  expect(ran.slice(2).sort()).toEqual(["zip|1", "zip|2"]);
+});
+
+test("a site that refuses is asked for nothing more, and other sites carry on", async () => {
+  const instance = await database(), { work, started, ran, end } = standIn();
+  const runner = taskRunner(instance, work);
+  await runner.ask([...Array.from({ length: 10 }, (_, i) => page(`page|${i}`)), page("page|x", "xome")]);
+  await started(9);
+  const last = runner.next((t) => t.task === "page|9").heard;
+  end("page|0", new Refused(429, new Date(Date.now() + 36e5)));
+  await last; // it was still due, and is told no without being fetched
+  await runner.ask([page("page|new"), page("page|y", "xome")]);
+  await started(10);
+  expect(ran.at(-1)).toBe("page|y");
+  expect(await states(instance)).toMatchObject({ "page|0": "failed", "page|8": "failed", "page|9": "failed", "page|new": "failed", "page|1": "running", "page|x": "running" });
+  const [why] = await instance.query("SELECT error FROM fetch_tasks WHERE task = 'page|new'");
+  expect(why!.error).toContain("not asked: the site refused (429)");
+});
+
+// Review of 2026-12-22, item 12: a site closed with HOMES_CLOSED_SOURCES went through the words of a site that failed, so every answer apologised.
+test("a site this server is set not to ask has not failed, and a site that refuses has", async () => {
+  const { homes, lists, started, end } = await city();
+  await homes.query("UPDATE fetch_sources SET closed_until = now() + INTERVAL 10 YEARS, closed_because = 'not read from this host' WHERE source = 'apartmentlist'"); // as db/carry_on.sql does
+  await lists("z:1", 1000);
+  await homes.search(RENT, {}, 10);
+  await started(1);
+  end(RENTABLE);
+  await expect.poll(async () => (await homes.query("SELECT state FROM fetch_tasks WHERE task = ?", [RENTABLE]))[0]!.state).toBe("done");
+  const found = await homes.search(RENT, {}, 10);
+  expect(found.could_not_read).toEqual([]);
+  expect(found.coverage.sites.map((s) => s.name)).toEqual(["Rentable"]);
+  expect(found.coverage.summary).toContain("Apartment List is not read from this server.");
+  expect(found.coverage.summary).not.toContain("could not be read");
+  expect(found.coverage.summary).not.toContain("refused");
+  // the same site, when it is the site that said no
+  await homes.query("UPDATE fetch_sources SET closed_because = 'not asked: the site refused (429)' WHERE source = 'apartmentlist'");
+  await homes.query("UPDATE fetch_tasks SET error = 'not asked: the site refused (429)' WHERE source = 'apartmentlist'");
+  const refused = await homes.search(RENT, {}, 10);
+  expect(refused.could_not_read).toHaveLength(1);
+  expect(refused.coverage.sites.map((s) => s.name)).toEqual(["Apartment List", "Rentable"]);
+});
+
+test("a server that stopped half way carries on when it starts again", async () => {
+  const instance = await database(), before = standIn(), after = standIn();
+  await taskRunner(instance, before.work).ask([file("zip|1"), file("zip|2")]);
+  await before.started(2);
+  await instance.query(readFileSync("../db/0_control.sql", "utf8"));
+  taskRunner(instance, after.work).start();
+  await after.started(2);
+  expect(after.ran.sort()).toEqual(["zip|1", "zip|2"]);
+});
+
+test("a search answers at the first landing that brings homes, and says what is still loading", async () => {
+  const { homes, lists, started, end, running } = await city();
+  let answered = false;
+  const answer = homes.search(RENT, {}, 10).then((r) => { answered = true; return r; });
+  await started(2); // both sites at once, and no home records yet: there is no listing for them to add to
+  const heard: string[][] = [];
+  const watching = homes.search(RENT, {}, 10, { heard: (l) => heard.push(l.still_loading) });
+  end(APARTMENTLIST); // landed, but brings nothing to rent
+  await expect.poll(() => heard.at(-1)).toEqual(["Rentable (1 page)"]);
+  expect(answered).toBe(false);
+  await running.get(RENTABLE)!.ask([later]); // its first page says there is a second
+  await lists("z:1", 1000);
+  end(RENTABLE);
+  expect((await answer).homes.map((h) => h.home_id)).toEqual(["z:1"]);
+  await watching;
+  await started(4);
+  expect([...running.keys()].sort()).toEqual(["page|rentable 2", "zip|00001"]); // nobody waited for the rest; 00002 has no listing, so its records are never asked for
+  // Asked again, with homes there: answers at once, with nothing landing in between.
+  expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: [{ home_id: "z:1" }], still_loading: ["home records for 1 ZIP code", "Rentable (1 page)"] });
+});
+
+test("homes in new ZIP codes that land while the first answer is made do not hold it back", async () => {
+  const { instance, homes, lists, started } = await city(), rows = instance.rows.bind(instance);
+  await lists("z:1", 1000);
+  let answers = 0;
+  vi.spyOn(instance, "rows").mockImplementation(async (path, body) => {
+    if (path === "/homes/rank") { // a page of another ZIP code lands each time
+      const zip_code = `0001${++answers}`;
+      await homes.query(`INSERT INTO listings BY NAME SELECT * REPLACE ('z:' || ? AS home_id, ? AS zip_code) FROM listings WHERE home_id = 'z:1'`, [zip_code, zip_code]);
+    }
+    return rows(path, body) as never;
+  });
+  expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: [{ home_id: "z:1" }] });
+  expect(answers).toBe(1);
+  await started(4); // both sites, and the records of both ZIP codes: the late one's were asked for as well
+});
+
+test("a search that finds nothing answers when all of its tasks have ended", async () => {
+  const { homes, started, running, end } = await city();
+  const answer = homes.search(RENT, {}, 10);
+  await started(2);
+  for (const task of [...running.keys()]) end(task, task === RENTABLE ? new Error("no answer") : undefined);
+  expect(await answer).toMatchObject({ homes_in_area: 0, still_loading: [], could_not_read: ["Rentable (1 page)"] });
+});
+
+test("the list on screen is told at each landing, only what changed, until everything has landed", async () => {
+  const { homes, lists, started, end, running } = await city();
+  await lists("z:1", 1000);
+  const first = await homes.search(RENT, {}, 10);
+  const { versionOf } = await import("../src/homes.js");
+  const shown = Object.fromEntries(first.homes.map((h) => [h.home_id, versionOf(h)]));
+  await started(3); // two sites, and the records of the one ZIP code with a listing
+  const second = homes.updates(RENT, {}, 10, first.marker, shown);
+  await lists("z:2", 900);
+  end(APARTMENTLIST);
+  const update = await second;
+  expect(update.homes.map((h) => h.home_id)).toEqual(["z:2"]); // z:1 has not changed
+  expect(update.order).toEqual(["z:2", "z:1"]);
+  expect(update.done).toBe(false);
+  // A later page is found while one is read: it belongs to this search too.
+  for (const h of update.homes) shown[h.home_id] = versionOf(h);
+  await running.get(RENTABLE)!.ask([later]);
+  await started(4);
+  for (const task of [RENTABLE, "zip|00001"]) end(task);
+  let marker = update.marker, last = update;
+  while (last.still_loading.length !== 1) { last = await homes.updates(RENT, {}, 10, marker, shown); marker = last.marker; }
+  expect(last).toMatchObject({ homes: [], done: false, still_loading: ["Rentable (1 page)"] });
+  const final = homes.updates(RENT, {}, 10, marker, shown);
+  end("page|rentable 2");
+  expect(await final).toMatchObject({ homes: [], done: true, still_loading: [] });
+});
+
+test("a better listing of a home on screen says which one it replaces", async () => {
+  const { homes, lists, started, end } = await city();
+  await lists("z:1", 1000);
+  const first = await homes.search(RENT, {}, 10);
+  await started(3);
+  await homes.query("UPDATE listings SET address = '1 Same Street' WHERE home_id = 'z:1'");
+  await lists("z:2", 900);
+  await homes.query("UPDATE listings SET address = '1 Same St' WHERE home_id = 'z:2'");
+  end(APARTMENTLIST);
+  expect(await homes.updates(RENT, {}, 10, first.marker, { "z:1": "" })).toMatchObject({ order: ["z:2"], replaced: { "z:1": "z:2" } });
+});
+
+test("a list that is closed stops waiting", async () => {
+  const { homes, lists, started } = await city();
+  await lists("z:1", 1000);
+  const { marker } = await homes.search(RENT, {}, 10);
+  await started(3);
+  const closing = new AbortController();
+  const waiting = homes.updates(RENT, {}, 10, marker, {}, closing.signal);
+  closing.abort(new Error("closed"));
+  await expect(waiting).rejects.toThrow("closed");
+});
+
+// A reading as it stands in the tables once it has landed: what the site said, and what came of each page.
+async function landed(db: Homes, source: string, filters: Record<string, unknown>, { reported, pages, read = reported ?? 0, failed = 0, kind = "sale" }: { reported: number | null; pages: number; read?: number; failed?: number; kind?: string }) {
+  const name = reading(source, filters, kind);
+  const [first] = await db.query("SELECT url FROM site_pages('Testville', 'TX', ?::VARCHAR, 1, filters_from(?::JSON)) WHERE source = ?", [kind, JSON.stringify(filters), source]);
+  const address = (n: string) => `CASE WHEN ${n} = 1 THEN '${first!.url}' ELSE concat('${first!.url}#', ${n}) END`;
+  await db.query("INSERT INTO site_totals BY NAME SELECT ? AS reading, ? AS area, ? AS source, ? AS filters, ?::INTEGER AS reported, ?::INTEGER AS pages, now() AS read_at", [name, `testville|TX|${kind}`, source, name.split("|")[4]!, reported, pages]);
+  await db.query(`INSERT INTO fetch_tasks BY NAME SELECT concat('page|', ${address("n")}) AS task, ? AS source, ? AS area, ? AS label, {'kind': '${kind}', 'leaves_out': NULL}::JSON AS detail, n AS place,
+    CASE WHEN n > ${pages - failed} THEN 'failed' ELSE 'done' END AS state, now() AS asked_at, nextval('landings') AS landed, now() + INTERVAL 1 DAY AS due_again FROM range(1, ${pages} + 1) t(n)`, [source, name, source]);
+  await db.query(`INSERT INTO listings BY NAME SELECT ${address(`1 + n % ${pages - failed}`)} AS page, concat('${source}:', n) AS home_id, '${source}' AS source, concat('https://${source}/', n) AS source_url, now() AS fetched_at,
+    '${kind === "sale" ? "for_sale" : "for_rent"}' AS status, 'unit' AS listing_level, 'condo' AS property_type, concat(n, ' Test St') AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 100000 + n AS price_usd, 'list' AS price_kind, 1 + n % 5 AS bedrooms FROM range(${read}) t(n)`);
+  await db.query("INSERT OR IGNORE INTO fetch_tasks BY NAME SELECT 'zip|00001' AS task, 'realestatedataset' AS source, 'home records' AS label, '{}' AS detail, 0 AS place, 'done' AS state, now() AS asked_at, now() + INTERVAL 1 DAY AS due_again");
+}
+const BUY = { city: "Testville", state: "TX", looking_to: "buy" } as const;
+
+test("a site read whole for a broader question is asked nothing for a narrower one", async () => {
+  const { homes, ran } = await city();
+  for (const source of ["xome", "coldwellbanker"]) await landed(homes, source, {}, { reported: 60, pages: 2 });
+  await landed(homes, "fsbo", {}, { reported: 5, pages: 1 });
+  const found = await homes.search(BUY, { must_have: { min_bedrooms: 3, max_price_usd: 100020 } }, 10);
+  expect(found.still_loading).toEqual([]);
+  expect(found.homes.length).toBeGreaterThan(0);
+  expect(found.coverage).toMatchObject({ partial: false, looks_wrong: [] });
+  expect((await homes.search({ ...BUY, zip_code: "00001" }, {}, 10)).still_loading).toEqual([]);
+  expect(ran).toEqual([]);
+});
+
+test("a broader reading that is not whole, or is of something narrower, does not stand in", async () => {
+  const { homes, started, ran } = await city();
+  await landed(homes, "xome", {}, { reported: 90, pages: 2, failed: 1 }); // a page is missing
+  await landed(homes, "coldwellbanker", { max_price: 50000 }, { reported: 30, pages: 1 }); // cheaper homes only
+  await landed(homes, "fsbo", {}, { reported: 5, pages: 1 });
+  await homes.search(BUY, { must_have: { max_price_usd: 100020 }, nice_to_have: { min_bedrooms: 4 } }, 10);
+  await started(2);
+  expect(ran.sort()).toEqual([
+    "page|https://www.coldwellbanker.com/city/tx/testville?propertyType=SFR,MFR,MFD,TOWNHOUSE,CONDO,COOP,FARM&status=ACTIVE,COMING_SOON&maxPrice=100020",
+    "page|https://www.xome.com/realestate/tx/testville?homes,multifamily&status=for-sale&price_max=100020"]); // and what is only nice to have is not asked of a site
+});
+
+test("a site with no page for a town has none there; a page with neither a count nor a home is not read in full", async () => {
+  const { homes } = await city();
+  await landed(homes, "xome", {}, { reported: 0, pages: 1 }); // what a 404 records
+  await landed(homes, "fsbo", {}, { reported: null, pages: 1 }); // the page came, and nothing on it could be read
+  const sites = Object.fromEntries((await homes.query<{ source: string; complete: boolean; why_not: string | null }>("FROM site_coverage((SELECT list(reading) FROM site_totals))")).map((s) => [s.source, [s.complete, s.why_not]]));
+  expect(sites).toEqual({ xome: [true, null], fsbo: [false, "its page gave neither a count nor a home: it has none here, or its page has changed"] });
+});
+
+test("the answer says how much of what each site has was read, and why not all", async () => {
+  const { homes } = await city();
+  await landed(homes, "xome", {}, { reported: 2300, pages: 48, read: 400, failed: 8 });
+  await homes.query("DELETE FROM fetch_tasks WHERE state = 'failed'"); // never asked for: over the ceiling
+  await landed(homes, "coldwellbanker", {}, { reported: 90, pages: 3, failed: 1, read: 60 });
+  await landed(homes, "fsbo", {}, { reported: 5, pages: 1 });
+  const { coverage } = await homes.search(BUY, {}, 10);
+  expect(coverage.sites).toEqual([
+    { name: "coldwellbanker", kind: "sale", reported: 90, read: 60, complete: false, why_not: "1 of its pages could not be read", leaves_out: null },
+    { name: "fsbo", kind: "sale", reported: 5, read: 5, complete: true, why_not: null, leaves_out: null },
+    { name: "xome", kind: "sale", reported: 2300, read: 400, complete: false, why_not: "we stop at 40 pages of one list", leaves_out: null }]);
+  expect(coverage).toMatchObject({ partial: true, looks_wrong: [] });
+  expect(coverage.summary).toContain("xome says 2,300 homes for sale match and 400 were read (we stop at 40 pages of one list)");
+});
+
+test("numbers that cannot be right are called out", async () => {
+  const { homes } = await city();
+  await homes.query("CREATE OR REPLACE VIEW static_zips AS SELECT '00001' AS zip_code, 'TX' AS state, 'Test' AS county, 30.0 AS latitude, -97.0 AS longitude, {'total': 90000} AS homes, {'rent': NULL::DOUBLE, 'home_value': NULL::DOUBLE} AS living");
+  await landed(homes, "xome", {}, { reported: 60, pages: 2, read: 3 }); // every page read, and nearly nothing on them
+  const { coverage } = await homes.search(BUY, {}, 10);
+  expect(coverage.partial).toBe(true);
+  expect(coverage.looks_wrong).toEqual([]); // other sites are still loading: too early to judge
+  const { judge } = await import("../src/homes.js");
+  const site = { name: "Xome", kind: "sale" as const, reported: 60, read: 3, complete: false, why_not: "every page was read, but some of what it lists came twice or is not a home", leaves_out: null, whole_city: true };
+  const wrong = (s: object, records: { expected: number; read: number; complete: boolean } | null, done = true) => judge([{ ...site, ...s }], records, 90000, "Testville", done).looks_wrong;
+  expect(wrong({}, null)).toEqual(["Xome says 60 homes and every page was read, but only 3 were on them", "only 3 listings were found in Testville, which has about 90,000 homes"]);
+  expect(wrong({ read: 58 }, { expected: 90000, read: 1200, complete: true })).toEqual(["only 1,200 home records were found for about 90,000 homes"]);
+  expect(wrong({ read: 58 }, { expected: 90000, read: 80000, complete: true })).toEqual([]);
+  expect(wrong({ reported: 3, whole_city: false }, null)).toEqual([]); // a narrow question may well have few
+  expect(wrong({}, null, false)).toEqual([]);
+});
+
+test("asked what is near, a search waits for a home it can place", async () => {
+  const { homes, started, end, running } = await city();
+  await homes.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'z:0' AS home_id, 'rentable' AS source, 'https://z0' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '1 Lost Ln' AS address, 'Testville' AS city, 'TX' AS state`);
+  const near = { nearby: [{ kind: "school" as const, max_miles: 1 }] };
+  expect((await homes.search(RENT, {}, 10)).homes).toHaveLength(1); // nothing to place it for
+  let answered = false;
+  const answer = homes.search(RENT, near, 10).then((r) => { answered = true; return r; });
+  await started(2);
+  await running.get(RENTABLE)!.ask([{ task: "locate|1", source: "census", area: reading("rentable"), label: "where some of the homes are", detail: {}, place: 1 }]);
+  await started(3);
+  end(RENTABLE); end(APARTMENTLIST);
+  await expect.poll(async () => (await homes.query("SELECT state FROM fetch_tasks WHERE task = ?", [RENTABLE]))[0]!.state).toBe("done");
+  expect(answered).toBe(false);
+  end("locate|1");
+  expect((await answer).homes[0]).toMatchObject({ home_id: "z:0", criteria: [{ result: "not_known" }] }); // nobody could place it, and that was the last hope
+});
+
+// Review of 2026-12-22, item 19: a first answer went out with every requirement "not known" while the records that know were loading.
+test("asked for what only home records know, a search waits for them and not for the rest", async () => {
+  const { homes, lists, started, end, running } = await city();
+  await lists("z:1", 1000);
+  let answered = false;
+  const answer = homes.search(RENT, { must_have: { min_year_built: 1990 } }, 10).then((r) => { answered = true; return r; });
+  await started(3); // both sites, and the records of the ZIP code the listing is in
+  end(APARTMENTLIST); end(RENTABLE);
+  await expect.poll(async () => (await homes.query("SELECT state FROM fetch_tasks WHERE task = ?", [RENTABLE]))[0]!.state).toBe("done");
+  expect(answered).toBe(false); // every site has answered, and the only home says nothing of its year: the records will
+  expect([...running.keys()]).toEqual(["zip|00001"]);
+  end("zip|00001");
+  expect((await answer).homes[0]).toMatchObject({ home_id: "z:1", criteria: [{ result: "not_known" }] }); // the records had nothing on it either, and nothing more is coming
+});
+
+test("ZIP codes chosen from the map are fetched by themselves, each page once, and nothing of the rest of the city", async () => {
+  const { homes, lists, started, ran, end, running } = await city();
+  const answer = homes.search({ state: "TX", city: "Testville", zip_codes: ["00001", "00002"], looking_to: "rent" }, {}, 10);
+  await started(3);
+  // Rentable has a page for each ZIP code; Apartment List has only the city's, asked for once though two ZIP codes need it.
+  expect(ran.sort()).toEqual([APARTMENTLIST, `${RENTABLE}/zip-codes/00001`, `${RENTABLE}/zip-codes/00002`]);
+  await lists("z:1", 1000);
+  for (const task of [...running.keys()]) end(task);
+  expect((await answer).homes.map((h) => h.home_id)).toEqual(["z:1"]);
+});
+
+test("a big city's home records place its addresses at once, and one that could be in two ZIP codes is not guessed", async () => {
+  const instance = await database();
+  // 200,000 records and 1,300 addresses: pairing each with each took two minutes and filled the disk.
+  await instance.query(`INSERT INTO records (record_id, street, city, state, zip_code, latitude, longitude, address_key, city_key)
+    SELECT i::VARCHAR, i || ' Oak St', 'Austin', 'TX', (78700 + i % 50)::VARCHAR, 30, -97, concat(street_key(i || ' Oak St'), '|', 78700 + i % 50), city_key('Austin') FROM range(200000) t(i)
+    UNION ALL SELECT 'twice', '1 Oak St', 'Austin', 'TX', '78749', 30, -97, concat(street_key('1 Oak St'), '|78749'), city_key('Austin')`);
+  // each record lies in its ZIP code, where the map knows it: a point far from there places nothing
+  await instance.query("UPDATE records SET latitude = z.latitude, longitude = z.longitude FROM static_zips z WHERE z.zip_code = records.zip_code");
+  await instance.query(`INSERT INTO listings (page, home_id, source, source_url, fetched_at, address, city, state, zip_code)
+    SELECT 'p', i::VARCHAR, 's', 'u', now(), i || ' Oak Street', 'Austin', 'TX', CASE WHEN i % 2 = 0 THEN (78700 + i % 50)::VARCHAR END FROM range(1300) t(i)`);
+  const placed = await instance.query<{ asked: string; zip_code: string }>("SELECT asked, zip_code FROM placed_by_records");
+  expect(placed).toHaveLength(1299);
+  expect(placed).toContainEqual({ asked: "2 oak street|austin|tx|78702", zip_code: "78702" });
+  expect(placed).toContainEqual({ asked: "3 oak street|austin|tx", zip_code: "78703" });
+  expect(placed.filter((p) => p.asked.startsWith("1 oak"))).toEqual([]);
+});
+
+test("first searches that come together all answer, also when each has its own Homes on one database", async () => {
+  const instance = await database(), areas = ["Testville", "Othertown", "Thirdton"];
+  const answers = await Promise.all([1, 2].flatMap(() => { const homes = new Homes(instance); return areas.map((city) => homes.search({ city, state: "TX", looking_to: "rent" }, {}, 10)); }));
+  expect(answers.map((a) => a.total_matches)).toEqual([0, 0, 0, 0, 0, 0]);
+});
+
+// ---- The third audit (docs/reviews/2026-12-22-third.md) ----
+
+test("addresses the Census Bureau does not answer for are not asked again by the next task in line, only once some time has passed", async () => {
+  const instance = await database(), db = new Homes(instance), rows = instance.rows.bind(instance), work = fetchWith(instance);
+  let answers = false;
+  const asked = vi.spyOn(instance, "rows").mockImplementation(async (path: string, body?: unknown) => {
+    if (path !== "/fetch/locate") return rows(path, body);
+    if (!answers) throw new Error("IO Error: curl gave up");
+    return db.query("INSERT INTO geocodes SELECT asked, 30.0, -97.0, '00001', now(), 'census' FROM geocodes WHERE looked_up_at IS NULL");
+  });
+  const requests = () => asked.mock.calls.filter(([path]) => path === "/fetch/locate").length;
+  const next = (n: number) => work({ task: `locate|${n}`, source: "census", area: "r", detail: {} }, async () => {});
+  await db.query("INSERT INTO listings BY NAME SELECT 'p' AS page, 'rentable:1' AS home_id, 'rentable' AS source, 'https://1' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '1 Lost Ln' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code");
+  await expect(next(1)).rejects.toThrow("curl gave up");
+  expect(existsSync(join(instance.root, "data/addresses/1.csv"))).toBe(false); // whatever became of the request, its file goes
+  await next(2);
+  await next(3);
+  expect(requests()).toBe(1);
+  await db.query("UPDATE geocodes SET looked_up_at = now() - INTERVAL 11 MINUTES");
+  answers = true;
+  await next(4);
+  expect(requests()).toBe(2);
+  expect(await db.query("SELECT latitude FROM listings_among([area('Testville', 'TX', NULL)])")).toEqual([{ latitude: 30 }]);
+  expect(await db.query("SELECT placed_by FROM geocodes")).toEqual([{ placed_by: "census" }]);
+}, 30_000);
+
+test("lookups still in line end together once no address is left, and wait their turn while one is", async () => {
+  const instance = await database(), db = new Homes(instance), fetches = standIn(), runner = taskRunner(instance, fetches.work);
+  const locate = (n: number): Task => ({ task: `locate|${n}`, source: "census", area: "r", label: "where some of the homes are", detail: {}, place: 1 });
+  const lost = "INSERT INTO listings BY NAME SELECT 'p' AS page, 'rentable:1' AS home_id, 'rentable' AS source, 'https://1' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '1 Lost Ln' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code";
+  await db.query("UPDATE fetch_sources SET at_once = 1 WHERE source = 'census'");
+  await db.query(lost);
+  await runner.ask([1, 2, 3, 4, 5].map(locate));
+  await fetches.started(1);
+  fetches.end("locate|1");
+  await fetches.started(2); // the address is still to be looked up, so the next one runs
+  await db.query("INSERT INTO geocodes SELECT asked, 30, -97, '00001', now(), 'census' FROM lost_addresses");
+  const last = runner.next((task) => task.task === "locate|5");
+  fetches.end("locate|2");
+  await last.heard;
+  expect(fetches.ran).toEqual(["locate|1", "locate|2"]);
+  expect(Object.values(await states(instance))).toEqual(["done", "done", "done", "done", "done"]);
+}, 30_000);
+
+test("a landing that brought nothing to a list does not have it worked out again; one that did does", async () => {
+  const { homes, instance, lists } = await city(), asked = vi.spyOn(instance, "rows");
+  const ranked = () => asked.mock.calls.filter(([path]) => path === "/homes/rank").length;
+  await lists("1", 1000);
+  const first = await homes.search(RENT, {}, 10);
+  expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: first.homes, total_matches: 1 });
+  expect(ranked()).toBe(1);
+  await lists("2", 900);
+  expect((await homes.search(RENT, {}, 10)).total_matches).toBe(2);
+  expect(ranked()).toBe(2);
+}, 30_000);
+
+test("a reading of a whole city stands in for one ZIP code only when its homes say their ZIP codes", async () => {
+  const { homes } = await city();
+  await landed(homes, "rentable", {}, { reported: 5, pages: 1, kind: "rent" });
+  const covered = async () => (await homes.query("SELECT covered_by FROM first_pages('Testville', 'TX', 'rent', site_filters('00001', NULL, NULL, NULL, NULL, NULL)) WHERE source = 'rentable'"))[0]!.covered_by;
+  expect(await covered()).toBe(reading("rentable"));
+  await homes.query("UPDATE listings SET zip_code = NULL WHERE source = 'rentable'"); // as the site's cards really are
+  expect(await covered()).toBeNull(); // so its page for the ZIP code is asked for
+});
+
+test("Rentable's homes keep their city however it was typed", async () => {
+  const { homes } = await city(), folder = mkdtempSync(join(tmpdir(), "cards-"));
+  const read = async (asked: string, state: string, on_card: string) => {
+    const file = join(folder, `${asked.replaceAll(" ", "")}.parquet`);
+    const body = `<div>1 - 1 of 1 Results</div><div id="serp-item-property-id-7"><div class="property-name "> <a href="/x/one">One</a></div><div class="property-address">12 Main St ${on_card}, ${state}</div><div class="rent-range-item"> $950 </div></div>`;
+    await homes.query(`COPY (SELECT 'https://www.rentable.co/x' AS url, ?::VARCHAR AS city, ?::VARCHAR AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [asked, state, body]);
+    return (await homes.query(`SELECT address, city FROM rentable_homes('${file}')`))[0];
+  };
+  expect(await read("New York City", "NY", "New York")).toEqual({ address: "12 Main St", city: "New York City" });
+  expect(await read("Winston Salem", "NC", "Winston-Salem")).toEqual({ address: "12 Main St", city: "Winston Salem" });
+  expect(await read("Austin", "TX", "Austin")).toEqual({ address: "12 Main St", city: "Austin" });
+});
+
+test("a page for a ZIP code that does not name its city is one reading, whichever city the person put beside it", async () => {
+  const { homes } = await city();
+  const readings = async (named: string) => Object.fromEntries((await homes.query("SELECT source, url, reading FROM site_pages(?, 'TX', 'sale', 1, site_filters('78746', NULL, NULL, NULL, NULL, NULL))", [named])).map((p) => [p.source, [p.url, p.reading]]));
+  const austin = await readings("Austin"), hills = await readings("West Lake Hills");
+  for (const source of Object.keys(austin)) expect(austin[source]![0] === hills[source]![0], source).toBe(austin[source]![1] === hills[source]![1]); // the same address, the same reading; another address, another
+  expect(austin.coldwellbanker).toEqual(hills.coldwellbanker);
+});
+
+test("a task whose ending cannot be written is put down as failed, and nobody waits for it for good", async () => {
+  const instance = await database(), { work, started, end } = standIn(), runner = taskRunner(instance, work);
+  await runner.ask([page("page|a")]);
+  await started(1);
+  await instance.query("DROP SEQUENCE landings"); // what the ending is counted with
+  const landing = runner.next((t) => t.task === "page|a").heard;
+  end("page|a");
+  await landing;
+  expect(await new Homes(instance).query("SELECT state, error LIKE 'its ending could not be written%' AS said, due_again <= now() AS again FROM fetch_tasks")).toEqual([{ state: "failed", said: true, again: true }]);
+});
+
+// The second trial of the sitemap extension, 2026-12-22: 744 of Rentable's ZIP code pages and 2,694 of Xome's are under another town
+// than the post office's, and the page under ours answers 404 or has no homes.
+test("a ZIP code is asked for under the town the site files it under", async () => {
+  const db = new Homes(await database());
+  const asked = async (source: string, city: string, state: string, zip_code: string, kind: string) =>
+    (await db.query<{ url: string }>("SELECT url FROM site_pages(?, ?, ?, 1, site_filters(?, NULL, NULL, NULL, NULL, NULL)) WHERE source = ?", [city, state, kind, zip_code, source]))[0]!.url.split("?")[0];
+  expect(await asked("rentable", "Bethel Park", "PA", "15228", "rent")).toBe("https://www.rentable.co/bethel-park-pa/zip-codes/15228"); // until its sitemap has been read
+  await db.query(`INSERT INTO site_towns (source, zip_code, state, town) VALUES ('rentable', '15228', 'pa', 'pittsburgh'), ('rentable', '07102', 'on', 'windsor'),
+    ('xome', '30725', 'ga', 'flintstone'), ('xome', '02119', 'ma', 'boston'), ('xome', '02119', 'ma', 'roxbury'), ('xome', '83814', 'id', 'coeur-d''alene')`);
+  expect(await asked("rentable", "Bethel Park", "PA", "15228", "rent")).toBe("https://www.rentable.co/pittsburgh-pa/zip-codes/15228");
+  expect(await asked("xome", "Chattanooga Valley", "GA", "30725", "sale")).toBe("https://www.xome.com/realestate/ga/flintstone/30725");
+  expect(await asked("xome", "Roxbury", "MA", "02119", "sale")).toBe("https://www.xome.com/realestate/ma/roxbury/02119"); // of two towns, ours when the site has it
+  expect(await asked("xome", "Coeur d'Alene", "ID", "83814", "sale")).toBe("https://www.xome.com/realestate/id/coeur-d'alene/83814"); // as the site writes it
+  expect(await asked("rentable", "Newark", "NJ", "07102", "rent")).toBe("https://www.rentable.co/newark-nj/zip-codes/07102"); // filed under Windsor, Ontario: the site's slip
+  expect(await asked("rentable", "Austin", "TX", "78704", "rent")).toBe("https://www.rentable.co/austin-tx/zip-codes/78704"); // a ZIP code the site lists nowhere is still asked for
+  // one page whichever city the person put beside the ZIP code
+  expect(await asked("rentable", "Mount Lebanon", "PA", "15228", "rent")).toBe("https://www.rentable.co/pittsburgh-pa/zip-codes/15228");
+});
+
+test("a site's sitemap is read file by file, and says which town each ZIP code is under", async ({ skip }) => {
+  if (!webbed) skip("a sitemap is read with the webbed extension, which cannot be downloaded here");
+  const instance = await database(), db = new Homes(instance), root = fileURLToPath(new URL("../..", import.meta.url));
+  const index = "https://www.xome.com/sitemap/seo.xml", homes = "https://www.xome.com/sitemap/seo/sitemap-seo-HomesForSale0.xml.gz";
+  const saved = (url: string) => `${root}data/sitemaps/xome/${createHash("md5").update(url).digest("hex")}${url.endsWith(".gz") ? ".xml.gz" : ".xml"}`;
+  mkdirSync(`${root}data/sitemaps/xome`, { recursive: true });
+  const about = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
+  writeFileSync(saved(index), `<?xml version="1.0" encoding="UTF-8"?><sitemapindex ${about}><sitemap><loc>${homes}</loc></sitemap><sitemap><loc>https://www.xome.com/sitemap/seo/sitemap-seo-LandLotsForSale0.xml.gz</loc></sitemap></sitemapindex>`);
+  writeFileSync(saved(homes), gzipSync(`<?xml version="1.0" encoding="UTF-8"?><urlset ${about}><url><loc>https://www.xome.com/realestate/ga/flintstone/30725?homes</loc><lastmod>2026-12-22T22:17:16+00:00</lastmod></url>
+    <url><loc>https://www.xome.com/realestate/ga/atlanta?homes</loc></url><url><loc>https://www.xome.com/realestate/nh//03873?homes</loc></url></urlset>`));
+  try {
+    await db.query("INSERT INTO made_up_pages VALUES (?, 200, '{}', ''), (?, 200, '{}', '')", [index, homes]);
+    const work = fetchWith(instance), led: Task[] = [];
+    await work({ task: `sitemap|${index}`, source: "xome", area: null, detail: { url: index, is_index: true } }, async (tasks) => { led.push(...tasks); });
+    expect(led.map((t) => [t.task, t.source])).toEqual([[`sitemap|${homes}`, "xome"]]); // the files of homes, not of land
+    await work(led[0]!, async () => undefined);
+    expect(await db.query("SELECT zip_code, state, town FROM site_towns")).toEqual([{ zip_code: "30725", state: "ga", town: "flintstone" }]);
+    await work(led[0]!, async () => undefined); // read again the next day: in place of what it said before
+    expect(await db.query("SELECT count(*)::INTEGER AS n FROM site_towns")).toEqual([{ n: 1 }]);
+    // a site that says no to its sitemap has refused, as with any page
+    await db.query("UPDATE made_up_pages SET status = 403 WHERE url = ?", [homes]);
+    await expect(work(led[0]!, async () => undefined)).rejects.toBeInstanceOf(Refused);
+  } finally { rmSync(saved(index), { force: true }); rmSync(saved(homes), { force: true }); }
+});
+
+// Review of 2026-12-22, item 13: a rental from Rentable had no bathrooms, size or place on the map, because its list has none.
+// A building's own page as the site writes it (six real ones were read on 2026-12-23), cut down to what is read from it.
+const plan = (n: number, title: string, rent: string, size: string, available: number) => `<section id="floorPlansAccordionSection${n}" class="floor-plan-group-item${available ? "" : " inactive"}">
+  <div class="floor-plan-info-row floor-plan-title"> ${title} </div> <div class="floor-plan-info-row"> ${rent} </div> <div class="floor-plan-info-row floor-plan-info-small-text no-margin "> <span class="red-text"> ${size}
+  </span> <span>${available} Available </span></div></section>`;
+const ownPage = (street: string) => `<html><script type="application/ld+json">{ "@type": "ItemPage", "mainEntity": [ { "@type": "ApartmentComplex", "name": "One", "description": "Call 512-555-0100
+ today", "address": { "@type": "PostalAddress", "streetAddress": "${street}", "addressLocality": "Testville", "addressRegion": "TX", "postalCode": "00001" }, "geo": { "@type": "GeoCoordinates", "latitude": "30.281479", "longitude": "-97.7579998" } } ] }</script>
+  ${plan(0, "Studio • 1 Bath", "$700", "400 ft<sup>2</sup>", 2)}${plan(1, "1 Bed • 1 Bath", "$1,000 - $1,100", "600 ft<sup>2</sup>", 1)}${plan(2, "2 Beds • 2 Baths", "$1,500", "900 - 950 ft<sup>2</sup>", 1)}
+  ${plan(3, "2 Beds • 1 Bath", "$1,300", "1 ft<sup>2</sup>", 0)}
+  <script type="application/ld+json">{ "@type": "ImageGallery", "image": [ { "embedURL": "https://images.rentable.co/1/a.jpg" }, { "embedURL": "https://images.rentable.co/1/b.jpg" } ] }</script>
+  <a class="property-tile-large-contents"><img src="https://images.rentable.co/9/neighbour.jpg"></a><div class="amenity-row"> Our office is open nine to five </div><div class="amenity-section"><div class="amenity-title">Pets</div><div class="flex-1 full-width-mobile amenity-row"> Dogs Ok </div><div class="amenity-row"> Other: ask for Pat </div></div>
+  <div class="amenity-row"><span class="">Year Built:</span> 1970</div> <div class="amenity-row"><span class="">Total Unit Count:</span> 24</div></html>`;
+const ONE = "https://www.rentable.co/testville-tx/one";
+// A building as its card on the list gives it: one to two bedrooms from $1,000, and nothing else.
+const card = (db: Homes, url = ONE, id = "rentable:7") => db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source, '${url}' AS source_url, now() AS fetched_at, 'for_rent' AS status,
+  'building' AS listing_level, 'One' AS building_name, 'Testville' AS city, 'TX' AS state, 1 AS bedrooms, 2::DOUBLE AS bedrooms_max, 1000 AS price_usd, 1500 AS price_max_usd, 'rent_monthly' AS price_kind`);
+
+test("a building's own page gives each floor plan, where it is and when it was built, and no way to reach anyone", async () => {
+  const db = new Homes(await database()), file = join(mkdtempSync(join(tmpdir(), "own-")), "one.parquet");
+  await db.query(`COPY (SELECT now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [ownPage("1515 Palma Plz")]);
+  const [read] = await db.query(`SELECT * EXCLUDE (facts, read_at), facts::JSON::VARCHAR AS facts FROM page_details('rentable', '${file}')`);
+  expect(read).toMatchObject({ source: "rentable", address: "1515 Palma Plz", zip_code: "00001", latitude: 30.281479, longitude: -97.7579998, year_built: 1970 });
+  expect(read!.plans).toEqual([
+    { bedrooms: 0, bathrooms: 1, sqft: 400, sqft_max: 400, rent_usd: 700, rent_max_usd: 700, available: 2 }, { bedrooms: 1, bathrooms: 1, sqft: 600, sqft_max: 600, rent_usd: 1000, rent_max_usd: 1100, available: 1 },
+    { bedrooms: 2, bathrooms: 2, sqft: 900, sqft_max: 950, rent_usd: 1500, rent_max_usd: 1500, available: 1 }, { bedrooms: 2, bathrooms: 1, sqft: null, sqft_max: null, rent_usd: 1300, rent_max_usd: 1300, available: 0 }]);
+  expect(read!.facts).not.toMatch(/555|Pat/);
+  expect(JSON.parse(read!.facts as string).photos).toEqual(["https://images.rentable.co/1/a.jpg", "https://images.rentable.co/1/b.jpg"]); // its own gallery, not a neighbour's // the description's phone number is never in what is kept, nor a line of free text
+  if (webbed) expect(read!.features).toEqual(["Dogs Ok"]);
+  // a street the site writes with the neighborhood first is not one to file a home under
+  await db.query(`COPY (SELECT now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [ownPage("Mount Lebanon 790 Shady Dr E")]);
+  expect(await db.query(`SELECT address, zip_code FROM page_details('rentable', '${file}')`)).toEqual([{ address: null, zip_code: "00001" }]);
+  // a single house is a Residence there, and has its place too
+  await db.query(`COPY (SELECT now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [ownPage("12 Bower Hill Rd").replace("ApartmentComplex", "Residence")]);
+  expect(await db.query(`SELECT address, latitude FROM page_details('rentable', '${file}')`)).toEqual([{ address: "12 Bower Hill Rd", latitude: 30.281479 }]);
+  // only a building's own page is asked for, never a card's place on a list
+  expect(await db.query("SELECT has_detail_page('rentable', ?) AS own, has_detail_page('rentable', 'https://www.rentable.co/testville-tx#serp-item-property-id-7') AS card, has_detail_page('xome', ?) AS other", [ONE, ONE]))
+    .toEqual([{ own: true, card: false, other: false }]);
+});
+
+test("the homes a search shows have their own pages read: a rental then has bathrooms, a size and a place, and one that needs them waits for it", async () => {
+  const instance = await database(), db = new Homes(instance), read: string[] = [];
+  await db.query("CREATE OR REPLACE VIEW static_city_zips AS SELECT 'TX' AS state, 'testville' AS city, 1 AS rank, unnest(['00001', '00002']) AS zip_code, 1 AS turn");
+  // the sites' lists land nothing here: only the pages of single buildings are really read
+  const runner = taskRunner(instance, async (task, ask) => { if (task.task.startsWith("detail|")) { read.push(task.task); await fetchWith(instance)(task, ask); } });
+  const homes = new Homes(instance, runner);
+  await card(db);
+  await card(db, "https://www.rentable.co/testville-tx#serp-item-property-id-8", "rentable:8"); // a card with no page of its own
+  await db.query("INSERT INTO made_up_pages VALUES (?, 200, '{}', ?)", [ONE, ownPage("1515 Palma Plz")]);
+  // nothing asked that the page would tell: the answer does not wait for it, and says it is being read
+  const first = await homes.search(RENT, {}, 10);
+  expect(first.homes.find((h) => h.home_id === "rentable:7")).toMatchObject({ bathrooms: null, sqft: null, latitude: null });
+  expect(first.still_loading).toContain("the shown homes' own pages");
+  await expect.poll(async () => (await db.query("SELECT count(*)::INTEGER AS n FROM details"))[0]!.n).toBe(1);
+  expect(read).toEqual([`detail|${ONE}`]);
+  // its one and two bedroom plans with a home free: one or two bathrooms, 600 to 950 sq ft; the studio and the plan with none free do not count
+  const [seven] = await homes.byIds(["rentable:7"]);
+  expect(seven).toMatchObject({ bathrooms: 1, bathrooms_max: 2, sqft: 600, sqft_max: 950, latitude: 30.281479, longitude: -97.7579998, zip_code: "00001", address: "1515 Palma Plz", year_built: 1970, price_usd: 1000 });
+  // a page with neither a place nor a floor plan was not read, and is put down as failed, not as an empty success
+  await db.query("INSERT INTO made_up_pages VALUES ('https://www.rentable.co/testville-tx/two', 200, '{}', '<html>new markup</html>')");
+  await expect(fetchWith(instance)({ task: "detail|two", source: "rentable", area: null, detail: { url: "https://www.rentable.co/testville-tx/two" } }, async () => undefined)).rejects.toThrow("neither a floor plan nor a place");
+  // read once: the same homes shown again ask for nothing
+  await homes.search(RENT, {}, 10);
+  expect(read).toHaveLength(1);
+});
+
+test("a search that requires bathrooms waits for the shown homes' own pages, and not when their site is closed to us", async () => {
+  const instance = await database(), db = new Homes(instance);
+  await db.query("CREATE OR REPLACE VIEW static_city_zips AS SELECT 'TX' AS state, 'testville' AS city, 1 AS rank, unnest(['00001', '00002']) AS zip_code, 1 AS turn");
+  const fetches = standIn(), homes = new Homes(instance, taskRunner(instance, (task, ask) => (task.task.startsWith("detail|") ? fetches.work(task, ask) : Promise.resolve())));
+  await card(db);
+  await db.query("INSERT INTO made_up_pages VALUES (?, 200, '{}', ?)", [ONE, ownPage("1515 Palma Plz")]);
+  let answered = false;
+  const answer = homes.search(RENT, { must_have: { min_bathrooms: 2 } }, 10).then((r) => { answered = true; return r; });
+  await fetches.started(1);
+  await new Promise((r) => setTimeout(r, 300));
+  expect(answered).toBe(false); // the lists have landed and say nothing of bathrooms: the page will
+  await db.query("INSERT INTO details BY NAME SELECT ? AS source_url, 'rentable' AS source, now() AS read_at, [{'bedrooms': 2, 'bathrooms': 2, 'sqft': 900, 'sqft_max': 900, 'rent_usd': 1500, 'rent_max_usd': 1500, 'available': 1}] AS plans", [ONE]);
+  fetches.end(`detail|${ONE}`);
+  expect((await answer).homes[0]).toMatchObject({ home_id: "rentable:7", bathrooms: 2, criteria: [{ result: "met" }] });
+  // a site that has refused us: its pages fail at once, nothing will land, and the search does not wait for them
+  await db.query("DELETE FROM details; DELETE FROM fetch_tasks WHERE starts_with(task, 'detail|'); UPDATE fetch_sources SET closed_until = now() + INTERVAL 1 DAY, closed_because = 'the site refused' WHERE source = 'rentable'");
+  const other = new Homes(instance, taskRunner(instance, () => Promise.resolve()));
+  expect((await other.search(RENT, { must_have: { min_bathrooms: 2 } }, 10)).homes[0]).toMatchObject({ home_id: "rentable:7", bathrooms: null, criteria: [{ result: "not_known" }] });
+  expect(await db.query("SELECT state FROM fetch_tasks WHERE starts_with(task, 'detail|')")).toEqual([{ state: "failed" }]);
+});
+
+// Apartment List's city page gives a unit a rent and bedrooms; its building's own page gives every free unit by the same id.
+// Two lines of a real page's data (Logans Mill, 2026-12-23), cut down; the phone number and the manager are made up.
+const LOGANS = [`8b:T10,Some long text.49:["$","$L8a",null,{"listing":{"rental_id":"p11931","display_name":"Logans Mill","street":"1912 East William Cannon Drive","zip":"78744","city":"Austin","state":"TX","lat":30.188795,"lon":-97.765042,"rental_type":"apartment","year_built":1986,"total_units_count":256,"all_photos":[{"id":"abc123"},{"id":"def456"}],"lease_terms_text":"6-13 months","deposit_fee_text":"$$150 (1 bedroom), $250 (2 bedroom)","application_fee_text":"$$50 per applicant","phone":"+15125550100","pmc_display_name":"Example Management","unit_amenities":[{"display_name":"W/D hookup","group":"laundry"},{"display_name":"Air conditioning","group":"unit_features"}],"community_amenities":[{"display_name":"Pool","group":"community_features"},{"display_name":"Dogs allowed","group":"pets"}],"pet_policies":{"allowed_pets":["cats","dogs"],"general":{"deposit":"","rent":"$$15/month per pet","limit":"2 pets maximum","fee":"400","restrictions":"Aggressive breeds"}},"available_units":[{"id":5555825,"name":"B2C The Presidential","bed":2,"bath":2,"sqft":1122,"sqft_max":1122,"price":1512,"price_max":0,"units":[{"unit_rental_id":"p11931-lmB2Cxxx-0903","name":"0903","display_name":"0903","price":1512,"sqft":1122,"availability":"available","available_on":"2026-12-19","base_price":1512,"total_price":1701,"available_now":true},{"unit_rental_id":"p11931-lmB2Cxxx-0902","name":"0902","display_name":"0902","price":1512,"sqft":0,"availability":"available","available_on":"2027-02-11","base_price":1512,"total_price":1701,"available_now":false}]},{"id":5555852,"name":"A1A The Madison","bed":1,"bath":1,"sqft":0,"sqft_max":532,"price":883,"price_max":0,"units":[{"unit_rental_id":"p11931-lmA1Axxx-0309","name":"0309","display_name":"0309","price":883,"sqft":532,"availability":"available","available_on":"2026-11-14","base_price":883,"total_price":0,"available_now":true}]},{"id":5555844,"name":"B1A The Fairview","bed":2,"bath":1,"sqft":848,"sqft_max":848,"price":1515,"price_max":0,"units":[]}]}}]`,
+  `a2:["$","$L1",null,{"listing":{"rental_id":"p11931","year_built":1986,"available_units":"$49:props:listing:available_units"}}]`].join("\n");
+const MILL = "https://www.apartmentlist.com/tx/austin/logans-mill";
+
+test("Apartment List's page of a building gives each free unit its own bathrooms and size, by the id its list gave the unit", async ({ skip }) => {
+  if (!webbed) skip("the page's data is put together with the webbed extension, which cannot be downloaded here");
+  const db = new Homes(await database()), file = join(mkdtempSync(join(tmpdir(), "own-")), "mill.parquet");
+  await db.query(`COPY (SELECT now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [`<html><body><script>self.__next_f.push(${JSON.stringify([1, LOGANS]).replaceAll("<", "\\u003c")})</script></body></html>`]);
+  const [read] = await db.query(`SELECT * EXCLUDE (facts, read_at), facts::JSON::VARCHAR AS facts FROM page_details('apartmentlist', '${file}')`);
+  expect(read).toMatchObject({ source: "apartmentlist", address: "1912 East William Cannon Drive", zip_code: "78744", latitude: 30.188795, longitude: -97.765042, year_built: 1986 });
+  expect(read!.plans).toEqual([
+    { bedrooms: 2, bathrooms: 2, sqft: 1122, sqft_max: 1122, rent_usd: 1701, rent_max_usd: 1701, available: 2 }, { bedrooms: 1, bathrooms: 1, sqft: 532, sqft_max: 532, rent_usd: 883, rent_max_usd: 883, available: 1 },
+    { bedrooms: 2, bathrooms: 1, sqft: 848, sqft_max: 848, rent_usd: null, rent_max_usd: null, available: 0 }]);
+  // the rent with its required fees where the page gives one; a unit without a size of its own has its plan's
+  expect(read!.units).toEqual([
+    { unit_id: "p11931-lmB2Cxxx-0903", title: "Unit 0903", bedrooms: 2, bathrooms: 2, sqft: 1122, rent_usd: 1701 }, { unit_id: "p11931-lmB2Cxxx-0902", title: "Unit 0902", bedrooms: 2, bathrooms: 2, sqft: 1122, rent_usd: 1701 },
+    { unit_id: "p11931-lmA1Axxx-0309", title: "Unit 0309", bedrooms: 1, bathrooms: 1, sqft: 532, rent_usd: 883 }]);
+  expect(read!.features).toEqual(expect.arrayContaining(["Dogs allowed", "Pool", "Application Fee: $50 per applicant", "Pet Fee: $400", "Pet Limit: 2 pets maximum"]));
+  expect(read!.facts).not.toMatch(/5550100|Example Management/);
+  expect(JSON.parse(read!.facts as string).photos).toEqual(["abc123", "def456"].map((id) => `https://cdn.apartmentlist.com/image/upload/c_fill,dpr_auto,f_auto,g_center,h_415,q_auto,w_640/${id}.jpg`));
+  expect(await db.query("SELECT has_detail_page('apartmentlist', ?) AS own, has_detail_page('apartmentlist', 'https://www.apartmentlist.com/tx/austin') AS city, has_detail_page('apartmentlist', 'https://www.apartmentlist.com/tx/austin/page-2') AS later", [MILL]))
+    .toEqual([{ own: true, city: false, later: false }]);
+});
+
+test("a unit takes its own figures from its building's page, another unit of the building those of the plans of its size, and a home record no longer speaks for it", async () => {
+  const db = new Homes(await database());
+  const unit = (id: string, bedrooms: number) => db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'apartmentlist:${id}' AS home_id, 'apartmentlist' AS source, '${MILL}' AS source_url, now() AS fetched_at, 'for_rent' AS status,
+    'unit' AS listing_level, 'Logans Mill' AS building_name, 'Unit ${id}' AS unit, '1912 E William Cannon Dr' AS address, 'Austin' AS city, 'TX' AS state, '78744' AS zip_code, ${bedrooms} AS bedrooms, ${bedrooms}::DOUBLE AS bedrooms_max,
+    1701 AS price_usd, 1701 AS price_max_usd, 'rent_monthly' AS price_kind`);
+  await unit("u-0903", 2); await unit("u-gone", 2);
+  // the building's one record: all of it, 6 bathrooms and 4,386 sq ft, with as many bedrooms as the unit
+  await db.query(`INSERT INTO records BY NAME SELECT 'r1' AS record_id, now() AS fetched_at, '1912 E William Cannon Dr' AS street, 'Austin' AS city, 'TX' AS state, '78744' AS zip_code, 2 AS bedrooms, 6 AS bathrooms, 4386 AS sqft,
+    concat(street_key('1912 E William Cannon Dr'), '|78744') AS address_key`);
+  expect((await db.byIds(["apartmentlist:u-0903"]))[0]).toMatchObject({ bathrooms: 6, sqft: 4386 }); // as a live search showed 1913 Hearthstone Drive
+  await db.query(`INSERT INTO details BY NAME SELECT ? AS source_url, 'apartmentlist' AS source, now() AS read_at, 30.188795 AS latitude, -97.765042 AS longitude,
+    [{'bedrooms': 2, 'bathrooms': 2, 'sqft': 1122, 'sqft_max': 1122, 'rent_usd': 1701, 'rent_max_usd': 1701, 'available': 1}, {'bedrooms': 2, 'bathrooms': 1, 'sqft': 848, 'sqft_max': 848, 'rent_usd': NULL, 'rent_max_usd': NULL, 'available': 0},
+     {'bedrooms': 1, 'bathrooms': 1, 'sqft': 532, 'sqft_max': 532, 'rent_usd': 883, 'rent_max_usd': 883, 'available': 1}] AS plans,
+    [{'unit_id': 'u-0903', 'title': 'Unit 0903', 'bedrooms': 2, 'bathrooms': 2, 'sqft': 1122, 'rent_usd': 1701}] AS units`, [MILL]);
+  const [mine, other] = await db.byIds(["apartmentlist:u-0903", "apartmentlist:u-gone"]);
+  expect(mine).toMatchObject({ bathrooms: 2, bathrooms_max: 2, sqft: 1122, sqft_max: 1122, latitude: 30.188795 });
+  expect(other).toMatchObject({ bathrooms: 2, sqft: 1122 }); // not named on the page: the two-bedroom plan with a home free
+});

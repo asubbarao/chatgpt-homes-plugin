@@ -1,0 +1,97 @@
+// The data this plugin serves lives in DuckDB, and DuckDB is only ever spoken to over HTTP: Quack API (the quackapi extension)
+// turns a database into a web server whose routes are written in SQL (db/routes). This file starts such a server, one process
+// per file db/serve_*.sql, and calls its routes. What a route takes and returns is typed there, by the database.
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
+import { dirname, resolve } from "node:path";
+
+// The route answered, and said no. The status is Quack API's: 422 for a value of the wrong type or SQL that cannot run, 504 for
+// a question stopped for taking too long, 507 for an answer larger than the server sends.
+export class RouteError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+// The server ended while it was being asked. The next call starts it again.
+export class QuackEnded extends Error {}
+
+const free = () => new Promise<number>((found, failed) => {
+  const probe = createServer().once("error", failed).listen(0, "127.0.0.1", () => { const { port } = probe.address() as AddressInfo; probe.close(() => found(port)); });
+});
+type Running = { process: ChildProcess; ended: Promise<unknown>; url: string; key: string };
+
+// What a refusal says, without the wrapping: {"detail": [{"loc": …, "msg": …}]} or {"detail": "…"}.
+export function detail(body: string): string {
+  try {
+    const { detail: said } = JSON.parse(body) as { detail: string | { msg: string }[] };
+    return typeof said === "string" ? said : said.map((d) => d.msg).join("; ");
+  } catch { return body.slice(0, 300); }
+}
+
+export class Quack {
+  private running?: Promise<Running>;
+  private child?: ChildProcess;
+  // `serve` is the file that sets the server up, `root` the repo folder it runs in, `env` what that file reads with getenv,
+  // `database` the file it keeps its tables in (in memory if left out). `megabytes` is all the memory the process may ever ask the system for. DuckDB's own limit does not cover every function
+  // (len(range(100000000)) alone takes 7 GB); past this one the question fails and the server goes on. A Mac has no such limit.
+  constructor(private readonly serve: string, private readonly set: { root?: string; env?: Record<string, string>; database?: string; megabytes?: number } = {}) {}
+
+  // The folder the files it is given are named from.
+  get root() { return resolve(this.set.root ?? "."); }
+
+  // The process that answers now. What is kept in its memory goes with it: another one knows nothing of it.
+  get answering(): object | undefined { return this.child; }
+
+  start(): Promise<unknown> {
+    return this.running ??= this.begin().catch((error: unknown) => { this.running = undefined; throw error; });
+  }
+
+  private async begin(): Promise<Running> {
+    const { env = {}, database = ":memory:", megabytes } = this.set;
+    const port = await free(), key = randomUUID(), folder = this.root;
+    const limits = megabytes ? `ulimit -v ${megabytes * 1000} 2>/dev/null; echo 1000 2>/dev/null >/proc/$$/oom_score_adj; ` : "";
+    if (database !== ":memory:") mkdirSync(dirname(resolve(folder, database)), { recursive: true });
+    // DuckDB's allocator keeps memory it was given back, and the limit counts addresses, used or not: after heavy questions at once the
+    // process stood at 2,800 of 3,000 MB with 250 MB in use, and refused what a new one answers. Zero decay gives memory back the moment
+    // it is free, and retain:false its addresses too: it then stays under 650 MB.
+    const allocator: Record<string, string> = megabytes ? { DUCKDB_JE_MALLOC_CONF: "retain:false,dirty_decay_ms:0,muzzy_decay_ms:0" } : {};
+    // Its input stays open for as long as this process lives, and it ends when that closes: none is ever left behind.
+    const child = spawn("/bin/sh", ["-c", `${limits}exec "$0" -no-agent -batch -noheader -list "$1"`, process.env.DUCKDB ?? "duckdb", database],
+      { cwd: folder, stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, ...allocator, ...env, QUACK_PORT: String(port), QUACK_KEY: key, QUACK_FOLDER: folder, MALLOC_ARENA_MAX: "2" } });
+    let said = "", ended = false;
+    child.stderr!.on("data", (text: Buffer) => { said = (said + text.toString()).slice(-2000); });
+    child.stdin!.on("error", () => {}); // it ended first
+    child.once("error", (error) => { said = error.message; ended = true; });
+    const gone = new Promise((end) => child.once("exit", () => { ended = true; if (this.child === child) this.running = this.child = undefined; end(null); }));
+    this.child = child;
+    child.stdin!.write(`.read ${this.serve}\n`);
+    const running = { process: child, ended: gone, url: `http://127.0.0.1:${port}`, key };
+    for (let waited = 0; waited < 60_000; waited += 25) {
+      if (ended) throw new Error(`${this.serve} did not start: ${said.trim().split("\n").slice(-4).join(" ")}`);
+      if (await fetch(`${running.url}/health`).then((answer) => answer.ok, () => false)) return running;
+      await new Promise((go) => setTimeout(go, 25));
+    }
+    child.kill("SIGKILL");
+    throw new Error(`${this.serve} did not answer within a minute`);
+  }
+
+  // The rows of a route. With a body it is a POST.
+  async rows<Row>(path: string, body?: unknown): Promise<Row[]> {
+    await this.start();
+    const { url, key, ended, process: child } = await this.running!;
+    const ask = () => fetch(url + path, { method: body === undefined ? "GET" : "POST", headers: { "X-API-Key": key, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    let answer: Response, text: string;
+    try {
+      // A connection kept open may be closed by the server in the same moment it is used again: then once more, on a new one.
+      answer = await ask().catch((error: unknown) => { if (this.child !== child) throw error; return ask(); });
+      text = await answer.text();
+    } catch {
+      await Promise.race([ended, new Promise((go) => setTimeout(go, 1000))]); // so that the next call finds it gone
+      throw new QuackEnded(`${this.serve} ended while answering ${path}`);
+    }
+    if (!answer.ok) throw new RouteError(answer.status, detail(text));
+    return JSON.parse(text) as Row[];
+  }
+
+  close() { this.child?.kill("SIGKILL"); }
+}

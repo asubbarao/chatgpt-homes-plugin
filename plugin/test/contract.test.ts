@@ -1,0 +1,94 @@
+// What ChatGPT relies on: the tools, the page they draw and the package that names them. Asks the server in this folder, or
+// with MCP_URL a running one, which is how CI checks a deploy: the page it serves must be the one built from this commit.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { Places } from "../src/query.js";
+import { createServer } from "../src/server.js";
+import { database, Homes } from "./database.js";
+import { connect } from "./follow.mjs";
+
+const PLUGIN = "../plugins/homes";
+type Tool = Awaited<ReturnType<Client["listTools"]>>["tools"][number];
+const ui = (tool: Tool) => tool._meta?.ui as { resourceUri?: string; visibility?: string[] } | undefined;
+
+let client: Client, tools: Tool[];
+beforeAll(async () => {
+  if (process.env.MCP_URL) client = await connect();
+  else {
+    const [near, far] = InMemoryTransport.createLinkedPair();
+    await createServer(new Homes(await database(true)), undefined, await Places.open("..")).connect(far);
+    client = new Client({ name: "contract", version: "0" });
+    await client.connect(near);
+  }
+  ({ tools } = await client.listTools());
+}, 120_000); // a deployed server may be asleep
+afterAll(() => client.close());
+
+test("every tool says what it is, takes and gives described objects, and declares all three hints", () => {
+  expect(tools.length).toBeGreaterThan(0);
+  for (const tool of tools) {
+    expect(tool, tool.name).toMatchObject({
+      name: expect.stringMatching(/^[a-z][a-z_]{2,63}$/), title: expect.stringMatching(/\S/), description: expect.stringMatching(/^Use/),
+      inputSchema: { type: "object" }, outputSchema: { type: "object" },
+      annotations: { readOnlyHint: expect.any(Boolean), destructiveHint: expect.any(Boolean), openWorldHint: expect.any(Boolean) },
+    });
+    for (const visible of ui(tool)?.visibility ?? []) expect(["model", "app"], tool.name).toContain(visible);
+  }
+});
+
+test("what ChatGPT reads about the tools before anybody asks anything stays short", () => {
+  const read = tools.filter((tool) => !ui(tool)?.visibility || ui(tool)!.visibility!.includes("model")).map((tool) => tool.description!.length + JSON.stringify(tool.inputSchema).length);
+  expect(read.reduce((a, b) => a + b)).toBeLessThan(35_000);
+});
+
+test("a tool that takes the search again turns down a word search_homes does not know, and names the ones it does", async () => {
+  const answer = await client.callTool({ name: "compare_homes", arguments: { home_ids: ["a:1", "a:2"], must_have: { features: ["swimming_pol"] } } });
+  expect([answer.isError, JSON.stringify(answer.content)]).toEqual([true, expect.stringContaining("in_unit_laundry")]);
+});
+
+test("every page a tool draws is served, is one self-contained file, and loads only from named https sites", async () => {
+  const pages = new Set(tools.flatMap((tool) => ui(tool)?.resourceUri ?? []));
+  const { resources } = await client.listResources();
+  expect(resources.map((r) => r.uri).sort()).toEqual([...pages].sort());
+  for (const uri of pages) {
+    const page = (await client.readResource({ uri })).contents[0] as { mimeType?: string; text: string; _meta?: { ui?: { csp?: Record<string, string[]> } } };
+    expect(page.mimeType).toBe("text/html;profile=mcp-app");
+    expect(page.text === readFileSync("dist/widget.html", "utf8"), "the page served is the page this commit builds").toBe(true);
+    expect(page.text).not.toMatch(/<script[^>]+src=|<link[^>]+href=/);
+    for (const site of Object.values(page._meta?.ui?.csp ?? {}).flat()) expect(site).toMatch(/^https:\/\/[a-z0-9.-]+$/);
+  }
+});
+
+test("a question about places is answered from the map of the country", async () => {
+  const answer = await client.callTool({ name: "find_areas", arguments: { state: "RI", places: [{ kind: "train_station", max_miles: 1 }] } });
+  expect(answer.isError, JSON.stringify(answer.content)).toBeFalsy();
+  expect((answer.structuredContent as { areas: unknown[] }).areas.length).toBeGreaterThan(0);
+});
+
+// The limits are those of developers.openai.com/plugins/deploy/submission.
+test("the package fits the directory's limits, and everything it names exists", () => {
+  const { name, version, description, skills, mcpServers, interface: listing } = JSON.parse(readFileSync(`${PLUGIN}/.codex-plugin/plugin.json`, "utf8"));
+  expect(name).toMatch(/^[a-zA-Z0-9][\w-]{0,63}$/);
+  expect(version).toMatch(/^\d+\.\d+\.\d+/);
+  expect(description).toMatch(/\S/);
+  for (const [field, most] of Object.entries({ displayName: 30, shortDescription: 30, developerName: 80, longDescription: 4000 })) {
+    expect(listing[field], field).toMatch(/\S/);
+    expect(listing[field].length, `${field} is at most ${most} characters`).toBeLessThanOrEqual(most);
+  }
+  expect(new Set(listing.defaultPrompt).size).toBe(listing.defaultPrompt.length);
+  expect(listing.defaultPrompt.length).toBeLessThanOrEqual(3);
+  for (const prompt of listing.defaultPrompt) expect(prompt).toMatch(/^[^@]{1,128}$/);
+  expect(listing.brandColor).toMatch(/^#[0-9A-Fa-f]{6}$/);
+  for (const path of [skills, mcpServers, listing.composerIcon, listing.logo, listing.logoDark]) expect(existsSync(`${PLUGIN}/${path}`), path).toBe(true);
+  expect(Object.keys(JSON.parse(readFileSync(`${PLUGIN}/${mcpServers}`, "utf8")).mcpServers)).toContain(name);
+});
+
+test("each skill has a name and a description, and names only tools ChatGPT can call", () => {
+  const callable = tools.filter((tool) => ui(tool)?.visibility?.includes("model") ?? true).map((tool) => tool.name);
+  for (const folder of readdirSync(`${PLUGIN}/skills`)) {
+    const skill = readFileSync(`${PLUGIN}/skills/${folder}/SKILL.md`, "utf8");
+    expect(skill).toMatch(new RegExp(`^---\\nname: ${folder}\\ndescription: .{1,1024}\\n`));
+    for (const [, named] of skill.matchAll(/`homes:(\w+)`/g)) expect(callable).toContain(named);
+  }
+});

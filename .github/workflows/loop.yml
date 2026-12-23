@@ -1,0 +1,54 @@
+# Turns what goes wrong into work: every finding becomes one open issue with the label "loop", closed again once it checks out.
+# What happens to an issue then: docs/internal/improvement-loop.md.
+name: Loop
+on:
+  workflow_run: { workflows: [CI, Evals], types: [completed], branches: [main] }
+  schedule:
+    - cron: "0 12 * * 1" # Mondays, an hour after Evals
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  failed: # a red run on main, which otherwise nobody is told about. One started by hand has somebody watching it
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event != 'workflow_dispatch' && contains(fromJSON('["success", "failure", "timed_out"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { actions: read, contents: read, issues: write }
+    env:
+      RUN: ${{ github.event.workflow_run.id }}
+      NAME: ${{ github.event.workflow_run.name }}
+      CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          touch seen.md
+          if [ "$CONCLUSION" != success ]; then
+            { echo "$URL"; echo; gh run view "$RUN" --json jobs --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "- \(.name): " + ([.steps[] | select(.conclusion == "failure") | .name] | join(", "))'; } > seen.md
+          fi
+          bash .github/finding.sh "$NAME fails on main" seen.md
+
+  health: # is the live server up? Its logs are read by hand: docs/improvement-loop.md
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          curl -sSf --retry 5 --retry-all-errors --max-time 120 https://homes-production-4ce59832.up.railway.app/health > /dev/null 2> down.md || echo "The live server does not answer." >> down.md
+          bash .github/finding.sh "The live server is down" down.md
+
+  newer: # has a source of the map brought out a new year?
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          bash db/static/newer.sh | tee newer.md
+          bash .github/finding.sh "The map has newer data to take in" newer.md

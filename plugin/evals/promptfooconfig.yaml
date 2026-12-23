@@ -1,0 +1,11 @@
+# The golden prompts, held as conversations with a model that has the plugin's tools. How to run it: docs/evaluation/README.md.
+description: Homes plugin, golden prompts
+prompts: ["{{id}}"]
+providers:
+  - id: file://provider.ts
+    config: { model: gpt-6.2-sol }
+tests: file://promptfoo.ts:cases
+defaultTest:
+  options:
+    # Not the model being tested, so that it does not mark its own work.
+    provider: openai:responses:gpt-6.1-terra

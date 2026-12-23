@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "homes": {
+      "type": "http",
+      "url": "https://aloksubbarao--homes-web.us-east.modal.run/mcp"
+    }
+  }
+}

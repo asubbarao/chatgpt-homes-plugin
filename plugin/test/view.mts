@@ -1,0 +1,62 @@
+// The view in a stand-in for ChatGPT, for looking at it and for test/view.check.ts. Made-up homes in Austin land in three
+// steps; the map's places are the real ones. npx tsx test/view.mts, then http://127.0.0.1:3200/?scene=list
+import { build } from "esbuild";
+import { createMcpExpressApp } from "@modelcontextprotocol/express";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import { versionOf, type Coverage } from "../src/homes.js";
+import { Places } from "../src/query.js";
+import { createServer } from "../src/server.js";
+import { database, Homes } from "./database.js";
+
+const ROWS = `
+  ('x:1', 'Larkspur Flats', '78 Navasota St', 30.2652, -97.7290, 2, 2, 1.0, 860, 2250, 2250, 'multi-family', 2016, true, ['Pet Friendly', 'Washer and dryer in unit', 'Fitness center'], 1),
+  ('x:2', NULL, '1912 Holly St', 30.2528, -97.7245, 2, 2, 1.0, 780, 2195, 2195, 'multi-family', 1948, true, ['In-unit laundry', 'Yard'], 1),
+  ('x:3', NULL, '1407 Cherrywood Rd', 30.2878, -97.7152, 2, 2, 1.0, 815, 2050, 2050, 'single-family', 1952, false, ['Hardwood floors'], 1),
+  ('x:4', 'Medina House', '78 Medina St', 30.2572, -97.7325, 2, 2, 2.0, 960, 2395, 2395, 'apartment', 2021, true, ['Pets allowed', 'In-unit laundry', 'Garage'], 2),
+  ('x:5', '**Rosewood Court', '2300 Rosewood Ave', 30.2712, -97.7155, 1, 2, 1.0, 640, 1890, 2610, 'apartment', 1988, true, ['Pet Friendly'], 2),
+  ('x:6', 'Comal Yard', '1103 Comal St', 30.2694, -97.7262, 2, 2, 1.5, 1040, 2380, 2380, 'townhouse', 2009, true, ['Pets allowed', 'Garage'], 3),
+  ('x:7', 'Red River Lofts', '610 Red River St', 30.2674, -97.7362, 2, 2, 1.0, 720, 2400, 2400, 'apartment', 2014, true, ['Pet Friendly', 'Elevator'], 3),
+  ('x:8', '<img src=x onerror=alert(1)>', '2110 E 14th St', 30.2782, -97.7190, 2, 2, 1.0, 760, 790, 790, 'single-family', 1955, true, ['In-unit laundry'], 3)`;
+const NAMES = ["Apartment List", "Rentable"];
+
+// Lands the rows of one step at each call for updates. `fail` makes a site not answer, as when one is down.
+class Landing extends Homes {
+  constructor(instance: ConstructorParameters<typeof Homes>[0], private readonly mode: string) { super(instance); }
+  private coverage(step: number): Coverage {
+    const partial = step >= 3;
+    return { sites: NAMES.map((name, i) => ({ name, kind: "rent", reported: 40, read: step > i && !(this.mode === "partial" && i === 1) && this.mode !== "nothing" ? 12 * step : 0, complete: false, why_not: null, leaves_out: null })), records: null, looks_wrong: [], partial, summary: partial ? "Apartment List says 40 homes to rent match and 36 were read (we stop at 40 pages of one list)." : "" };
+  }
+  override updates: Homes["updates"] = async (where, asked, limit, marker, shown) => {
+    const step = Math.min(3, marker + 1);
+    await new Promise((resume) => setTimeout(resume, this.mode === "slow" ? 600_000 : 500));
+    if (this.mode === "broken") throw new Error("cut off");
+    const all = await this.search(where, asked, 25), ids = await this.query<{ home_id: string }>(`SELECT home_id FROM listings WHERE page::INTEGER <= ${step}`);
+    const now = all.homes.filter((h) => this.mode !== "none" && ids.some((i) => i.home_id === h.home_id) && !(this.mode === "swap" && step >= 2 && h.home_id === "x:3")).slice(0, limit), done = step === 3;
+    const replaced: Record<string, string> = this.mode === "swap" && step >= 2 ? { "x:3": "x:4" } : {}; // a better listing of the third home
+    return { replaced, homes: now.filter((h) => shown[h.home_id] !== versionOf(h)), order: now.map((h) => h.home_id).reverse(), total_matches: now.length, known_matches: now.filter((h) => h.criteria.every((c) => !c.must_have || c.result === "met")).length, marker: step, done,
+      still_loading: done ? [] : this.mode === "partial" && step === 2 ? [`${NAMES[0]} (2 pages)`] : [`${NAMES[1]} (3 pages)`, ...(step < 2 ? [`${NAMES[0]} (2 pages)`] : [])], could_not_read: step >= 2 && ["partial", "nothing"].includes(this.mode) ? ["Rentable (1 page)"] : [], coverage: this.coverage(step) };
+  };
+}
+
+export async function serve(port = 3200) {
+  const instance = await database(true), places = await Places.open("..");
+  await new Homes(instance).query(`INSERT INTO listings BY NAME SELECT home_id, building_name, address, latitude, longitude, bedrooms, bedrooms_max, bathrooms, sqft, price_usd, price_max_usd, property_type, year_built, features,
+      CASE WHEN has_photo THEN concat('https://cdn.apartmentlist.com/', split_part(home_id, ':', 2), '.png') END AS photo_url, step::VARCHAR AS page, 'apartmentlist' AS source, 'https://www.apartmentlist.com/' || home_id AS source_url,
+      'for_rent' AS status, CASE WHEN price_max_usd > price_usd THEN 'building' ELSE 'unit' END AS listing_level, 'Austin' AS city, 'TX' AS state, '78702' AS zip_code, 'rent_monthly' AS price_kind, now() AS fetched_at,
+      {'listing': {'all_photos': [{'id': split_part(home_id, ':', 2)}, {'id': 'kitchen'}, {'id': 'garden'}, {'id': '../no'}]}}::JSON::VARIANT AS facts
+    FROM (VALUES ${ROWS}) t(home_id, building_name, address, latitude, longitude, bedrooms, bedrooms_max, bathrooms, sqft, price_usd, price_max_usd, property_type, year_built, has_photo, features, step)`);
+  await new Homes(instance).query("CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE SELECT 30.2672 AS latitude, -97.7431 AS longitude, p_address AS matched"); // the Census Bureau is not asked
+  const page = (await build({ entryPoints: ["test/view.host.ts"], bundle: true, format: "esm", target: "es2022", write: false })).outputFiles[0]!.text;
+  const app = createMcpExpressApp({ host: "127.0.0.1" });
+  app.post("/mcp/:mode", async (req, res) => {
+    const server = createServer(new Landing(instance, req.params.mode!), undefined, places), transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on("close", () => { void transport.close(); void server.close(); });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  });
+  app.all("/mcp/:mode", (_req, res) => { res.status(405).end(); });
+  app.get("/host.js", (_req, res) => { res.type("js").send(page); });
+  app.get("/", (_req, res) => { res.type("html").send(`<!doctype html><meta name="viewport" content="width=device-width"><title>Stand-in</title><style>body{margin:0;font:16px system-ui}body.dark{background:#212121}#chat{max-width:720px;margin:0 auto;padding:16px}iframe{width:100%;border:1px solid #8884;border-radius:16px;display:block}body.full #chat{max-width:none;padding:0}body.full iframe{height:100vh!important;border:0;border-radius:0}</style><div id="chat"></div><script type="module" src="/host.js"></script>`); });
+  return new Promise<{ close: () => void }>((ready) => { const http = app.listen(port, "127.0.0.1", () => ready({ close: () => { http.closeAllConnections(); http.close(); } })); });
+}
+if (process.argv[1]?.endsWith("view.mts")) { await serve(); console.log("http://127.0.0.1:3200/?scene=list"); }
