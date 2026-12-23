@@ -216,6 +216,8 @@ sized AS (SELECT split_part(home_id, '#', 1) AS home_id, list({'bedrooms': bedro
   AND bedrooms IS NOT NULL AND price_usd IS NOT NULL GROUP BY 1),
 places AS (  -- the union of what every site says about a place
   SELECT place_id, avg(latitude) AS latitude, avg(longitude) AS longitude,
+         -- one site writes '1742 Westland' where another writes '1742 N Westland Dr': the fullest spelling of the place is shown
+         first(address ORDER BY len(address) DESC, address) FILTER (address IS NOT NULL) AS address,
          min(building_name) AS building_name, min(property_type) AS property_type, first(photo_url ORDER BY home_id)
          FILTER (photo_url IS NOT NULL) AS photo_url, min(year_built) AS year_built,
          min(bathrooms) AS bathrooms, max(coalesce(bathrooms_max, bathrooms)) AS bathrooms_max, min(sqft) AS sqft, max(coalesce(sqft_max, sqft)) AS sqft_max,
@@ -259,7 +261,7 @@ places AS (  -- the union of what every site says about a place
 -- with what is true of the building. An apartment building often has one record at its street address, with the whole
 -- building's size and no bedroom count: size and bathrooms are taken only from a record that counts the same bedrooms.
 SELECT l.home_id, l.source, l.source_url, l.fetched_at, l.status, l.listing_level, coalesce(l.building_name, p.building_name) AS building_name,
-       l.unit, l.address, l.city, l.state, l.zip_code,
+       l.unit, coalesce(p.address, l.address) AS address, l.city, l.state, l.zip_code,
        coalesce(l.latitude, p.latitude, r.latitude, b.latitude) AS latitude, coalesce(l.longitude, p.longitude, r.longitude, b.longitude) AS longitude,
        coalesce(l.property_type, p.property_type, r.property_type, b.property_type) AS property_type,
        CASE WHEN l.listing_level = 'unit' THEN coalesce(l.bedrooms, r.bedrooms) ELSE l.bedrooms END AS bedrooms, l.bedrooms_max,

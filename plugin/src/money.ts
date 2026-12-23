@@ -24,6 +24,9 @@ const RULES: Record<LoanKind, { least: number; usual: number; fee: (down: number
   usda: { least: 0, usual: 0, fee: () => 0.01, insurance: () => 0.0035 },
 };
 
+// The rate a sum is worked out at when none is given, so that the tool answers and says what it took instead of failing.
+// Freddie Mac's weekly survey of 30-year fixed loans: 7.15% in the middle of December 2026. Out of date by the week; the answer says so.
+export const TYPICAL_RATE = { percent: 7.15, as_of: "December 2026" };
 export const moneyShape = {
   home_ids: z.array(z.string()).min(1).max(12).optional().describe("Homes for sale from search_homes, each at its own price."),
   search: z.object(sameArea).optional().describe("The search the homes came from, as you passed it."),
@@ -32,7 +35,7 @@ export const moneyShape = {
   price_usd: z.number().positive().max(1e9).optional().describe("Without home_ids. Leave out to get the highest price that monthly_budget_usd and cash_usd allow."),
   monthly_budget_usd: z.number().positive().max(1e6).optional().describe("Most they will pay a month, tax, insurance and dues included."),
   cash_usd: z.number().positive().max(1e9).optional().describe("All they have for the down payment and buying costs."),
-  rate_percent: z.number().min(0).max(25).describe("Yearly loan rate. None given: look up this week's 30-year average and say so."),
+  rate_percent: z.number().min(0).max(25).optional().describe(`Yearly loan rate. None given: look up this week's 30-year average and say so. Left out: ${TYPICAL_RATE.percent}, the average of ${TYPICAL_RATE.as_of}, is used and said.`),
   down_percent: z.number().min(0).max(100).optional().describe("Left out: what cash_usd leaves, else 20, 25 for a home to let, or the least an FHA (3.5), VA or USDA (0) loan takes."),
   loan: z.enum(LOANS).default("conventional"), years: z.number().int().min(5).max(40).default(30),
   hoa_usd_month: z.number().min(0).max(20_000).optional(),
@@ -69,7 +72,7 @@ function terms(price: number, ask: MoneyAsk, local: Local, units = false) {
   if (ask.let_out && ask.loan !== "conventional") throw new NoSum(`${ask.loan.toUpperCase()} loans are for a home the buyer lives in. For one that is let out use conventional; for living in one unit and letting the others leave let_out out and give rent_in_usd_month.`);
   if (ask.down_percent !== undefined && ask.down_percent < least * 100) throw new NoSum(`Such a loan takes at least ${percent(least)}% down${ask.let_out ? " for a home that is let out" : ""}. Tell the person, and ask again with that or more.`);
   const down = ask.down_percent !== undefined ? ask.down_percent / 100 : ask.cash_usd !== undefined ? Math.min(1, Math.max(least, ask.cash_usd / price - BUYING)) : ask.let_out ? LET_LEAST.several : rule.usual;
-  const base = price * (1 - down), loan = base * (1 + rule.fee(down)), rate = ask.rate_percent / 100;
+  const base = price * (1 - down), loan = base * (1 + rule.fee(down)), rate = (ask.rate_percent ?? TYPICAL_RATE.percent) / 100;
   const parts = {
     loan: monthlyOf(loan, rate, ask.years), tax: local.tax_rate === null ? null : local.tax_rate * price / 12, insurance: local.insurance === null ? null : local.insurance / 12,
     mortgageInsurance: base * rule.insurance(down, base) / 12, hoa: ask.hoa_usd_month ?? null,
@@ -142,7 +145,7 @@ function sum({ home, price, bedrooms, units, dues, local }: Subject, ask: MoneyA
 function assumed(ask: MoneyAsk, sums: Sum[]): string[] {
   const taxed = sums.some((s) => s.monthly.property_tax_usd !== null || s.monthly.home_insurance_usd !== null), letting = sums.find((s) => s.let_out)?.let_out, years = sums.some((s) => s.buying_ahead_from_year), insured = sums.some((s) => s.monthly.mortgage_insurance_usd > 0);
   return [
-    `A ${ask.years}-year fixed loan at ${ask.rate_percent}%${ask.let_out ? "; loans for homes to let usually cost more" : ""}.`,
+    `A ${ask.years}-year fixed loan at ${ask.rate_percent ?? TYPICAL_RATE.percent}%${ask.rate_percent === undefined ? `: no rate was given, so this is Freddie Mac's 30-year average of ${TYPICAL_RATE.as_of}, not this week's and not a lender's offer` : ""}${ask.let_out ? "; loans for homes to let usually cost more" : ""}.`,
     taxed && "Property tax and insurance are what owners who live there typically pay in the ZIP code, not a quote for this home. A new owner's tax bill can be higher than the seller's, and higher again for a home that is let out.",
     `Costs of buying are taken as ${BUYING * 100}% of the price; they differ by state and lender.`,
     ask.loan === "conventional" ? insured && "Mortgage insurance is taken as 1% of the loan a year with under 20% down; with good credit it is often less."
