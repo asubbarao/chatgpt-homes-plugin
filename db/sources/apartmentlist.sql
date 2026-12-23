@@ -88,11 +88,12 @@ CREATE OR REPLACE MACRO apartmentlist_url(p_city, p_state, p_kind, p_page, f) AS
 -- map, and bathrooms for every plan; two of six a year built. A unit has the unit_rental_id of the city page, and the rent there is its
 -- total_price, or its price where there is none. Free now or from a date the page gives: both count as available.
 -- The page's data holds the building twice; the second time its lists are only references ("$49:props:..."), so the line is chosen by a real list.
+-- It need not start its line: after a long text the site starts the next piece of data with no line break, as on 18 of 68 pages read.
 CREATE OR REPLACE MACRO apartmentlist_has_details(p_url) AS regexp_matches(p_url, '^https://www\.apartmentlist\.com/[a-z]{2}/[a-z0-9-]+/[^/?#]+$')
   AND NOT regexp_matches(p_url, '/page-\d+$');
 CREATE OR REPLACE MACRO apartmentlist_details(p_file) AS TABLE
 WITH pages AS (
-  SELECT fetched_at, TRY_CAST(nullif(regexp_extract(next_stream(body), '(?m)^[0-9a-f]+:(\[[^\n]*"available_units":\[[^\n]*)$', 1),
+  SELECT fetched_at, TRY_CAST(nullif(regexp_extract(next_stream(body), '(?m)(\["\$",[^\n]*"available_units":\[[^\n]*)$', 1),
     '') AS JSON)->'$[3].listing' AS b
   FROM read_parquet(p_file)
 ), landed AS (  -- step one: the facts of the building by name, never the manager, a phone number or the long description
@@ -105,6 +106,9 @@ WITH pages AS (
              'units': list_transform(from_json(plan->'$.units', '["JSON"]'), lambda u: {
                'unit_rental_id': u->>'$.unit_rental_id', 'display_name': u->>'$.display_name', 'sqft': u->>'$.sqft', 'price': u->>'$.price',
                'total_price': u->>'$.total_price', 'availability': u->>'$.availability', 'available_on': u->>'$.available_on'})}),
+           -- its own gallery, in the page's order, at the address and size the page itself uses for them
+           'photos': list_transform(coalesce(from_json(b->'$.all_photos[*].id', '["VARCHAR"]'), []), lambda id:
+             concat('https://cdn.apartmentlist.com/image/upload/c_fill,dpr_auto,f_auto,g_center,h_415,q_auto,w_640/', id, '.jpg')),
            'amenities': list_sort(list_distinct(list_concat(coalesce(from_json(b->'$.unit_amenities[*].display_name', '["VARCHAR"]'), []),
              coalesce(from_json(b->'$.community_amenities[*].display_name', '["VARCHAR"]'), [])))),
            -- the site writes "$$50 per applicant" for "$50 per applicant", and some managers only "300.00"
