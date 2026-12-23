@@ -31,6 +31,11 @@ CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line,
   CASE WHEN regexp_matches(line, '\bev\b|electric (vehicle|car)', 'i') THEN 'ev_charging' END,
   CASE WHEN regexp_matches(line, '\byard|backyard', 'i') THEN 'yard' END,
   CASE WHEN regexp_matches(line, 'basement', 'i') THEN 'basement' END,
+  -- as the readers of homes for sale word them (db/sources): 'Price Reduced: from $320,000', 'Condition: New construction', 'Sale: Foreclosure'
+  CASE WHEN regexp_matches(line, '^price reduced:', 'i') THEN 'price_reduced' END,
+  CASE WHEN regexp_matches(line, 'new construction', 'i') THEN 'new_construction' END,
+  CASE WHEN regexp_matches(line, '^(sale|auction): .*(foreclos|short sale)|^auction:', 'i') THEN 'distressed_sale' END,
+  CASE WHEN regexp_matches(line, '\bfenc(e|ed|ing)\b', 'i') THEN 'fenced_yard' END,
   -- "pet friendly" does not say which animal: only a line that names it does
   CASE WHEN regexp_matches(line, 'dogs?[- ]?friendly|dogs? (allowed|welcome|ok)|(dog|bark) parks?|dog (run|wash|spa|fee|rent|deposit)', 'i') THEN 'dogs_allowed'
     END,
@@ -83,6 +88,10 @@ CREATE OR REPLACE MACRO home_meets(h, c) AS CASE c.what
   WHEN 'max_year_built' THEN h.year_built <= c.most
   WHEN 'min_lot_sqft' THEN h.lot_sqft >= c.least
   WHEN 'max_lot_sqft' THEN h.lot_sqft <= c.most
+  -- from the home's own page; a page that does not say is not known, never "no fee"
+  WHEN 'max_hoa' THEN h.sale.hoa_usd_month <= c.most
+  WHEN 'min_garage_spaces' THEN h.sale.garage_spaces >= c.least
+  WHEN 'max_stories' THEN h.sale.stories <= c.most
   WHEN 'street' THEN on_street(h.own_street, c.street)
   -- a listing of a whole building, with homes of several sizes, is not a house or a townhouse even when no site names its kind
   WHEN 'property_type' THEN CASE WHEN h.property_type IS NOT NULL THEN list_contains(c.words, h.property_type)
