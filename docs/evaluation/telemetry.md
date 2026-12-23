@@ -93,7 +93,7 @@ OpenAI's [security guide](https://developers.openai.com/plugins/guides/security-
 
 ## Getting the lines into DuckDB
 
-On Modal, `modal app logs homes --since 24h > logs/today.jsonl` saves them ([options](https://modal.com/docs/reference/cli/app)). Modal's Starter plan [keeps logs for one day](https://modal.com/pricing), so the Loop workflow reads them every day (`plugin/evals/health.ts` holds the limits below) and opens an issue for what it finds.
+On Railway, `railway logs --deployment --since 24h --lines 5000 --json > logs/today.jsonl` saves them, where Railway's command line is signed in. Without `--json` they are not JSON, and without `--lines` they stop at 500. They cover only the version now running, so save them before a deploy. `plugin/evals/health.ts` holds the limits below and prints what it finds ([how to run it](../internal/improvement-loop.md)).
 
 Run this once per session. Naming the columns means a field nobody has logged yet is empty rather than an error, and lines that are not JSON are skipped.
 
