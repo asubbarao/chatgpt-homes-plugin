@@ -113,6 +113,9 @@ WITH landed AS (  -- step one: everything the page says of the building, with ea
              ['low', 'high']),
              'size': regexp_extract(plan, '(?s)([\d,]+)(?:\s*-\s*([\d,]+))?\s*ft<sup>2', ['low', 'high']),
              'available': regexp_extract(plan, '(\d+)\s+Available\s*<', 1)}),
+           -- its own gallery, in the page's order: the page also shows the neighbouring listings' photos, but not in this block
+           'photos': regexp_extract_all(regexp_extract(body, '(?s)"@type":\s*"ImageGallery".*?</script>'),
+             '"embedURL":\s*"(https://images\.rentable\.co/[^"\s]+)"', 1),
            -- amenities, pets, parking, lease and fees: one plain line each, and only from under those headings, as the description, the
            -- manager, the office hours and the questions and answers are rows of the same kind. "Other" and "More Info" are free text and are left out.
            'lines': list_filter(list_transform(html_extract_text(body, concat(
