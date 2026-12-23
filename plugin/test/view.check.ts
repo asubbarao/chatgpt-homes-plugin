@@ -97,7 +97,7 @@ test("each home says how long the way to work is, and the open one is joined to 
 test("anything asked can be given up with a tap, and put back", async ({ chat }) => {
   await chat.open("scene=list");
   await chat.landed();
-  await chat.view.getByText("What you asked for").click();
+  await chat.button(/^\d+ filters?$/).click();
   await chat.button(/^Pets allowed: give it up/).click();
   await expect(chat.view.getByText("Searched without: pets allowed.")).toBeVisible();
   await expect.poll(() => chat.onScreen()).toContain("the person gave up: pets allowed.");
@@ -333,6 +333,7 @@ test("homes that are not for sale are put on the map beside the ones on the list
   await chat.open("scene=list&full=1");
   await chat.landed();
   const rows = await chat.rows().count();
+  await chat.view.getByText("Show on map").click();
   await chat.button(/^Homes not for sale$/).click();
   const hollow = chat.view.locator(".pin.hollow");
   await expect(hollow).toHaveCount(1);
@@ -344,6 +345,7 @@ test("homes that are not for sale are put on the map beside the ones on the list
   await expect(chat.view.locator(".detail")).toContainText("Not on the market");
   await expect(chat.view.locator(".detail")).toContainText("Last sold");
   await chat.button("All homes").click();
+  await chat.view.getByText("Show on map").click(); // the press on the home had put it away
   await chat.button(/^Homes not for sale$/).click();
   await expect(hollow).toHaveCount(0);
   await expect.poll(() => chat.onScreen()).not.toContain("1505 Garden St");
@@ -551,6 +553,53 @@ test("a site that could not be read is named", async ({ chat }) => {
   await expect(chat.view.getByText("Could not read Rentable. Homes found only there are missing.")).toBeVisible();
 });
 
+// What a list as long as a real one looks like: one line for the sites, one for the controls, and a map on which numbers can be read.
+test("a long list keeps its head short, and no two numbers on the map cover each other", async ({ chat }) => {
+  await chat.open("scene=crowd&full=1");
+  await chat.landed();
+  const tops = await chat.view.locator(".controls > *").evaluateAll((all) => all.map((node) => Math.round(node.getBoundingClientRect().top + node.getBoundingClientRect().height / 2)));
+  expect(tops).toHaveLength(3);
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1); // sorting, filters and a new search on one line
+  const sites = chat.view.locator(".sites");
+  await expect(sites.locator("summary")).toHaveText("939 listings read on 3 sites");
+  await expect(sites.getByText("Xome, 636 read")).toBeHidden();
+  await sites.locator("summary").click();
+  await expect(sites.getByText("Xome, 636 read")).toBeVisible();
+  const whole = chat.view.locator(".pin:not(.tiny)"), tiny = chat.view.locator(".pin.tiny");
+  await expect(tiny).not.toHaveCount(0);
+  const spots = await whole.evaluateAll((all) => all.map((pin) => { const { x, y, width, height } = pin.getBoundingClientRect(); return [x + width / 2, y + height / 2] as const; }));
+  expect(spots.filter(([x, y], i) => spots.some(([x2, y2], j) => j > i && Math.abs(x - x2) < 23 && Math.abs(y - y2) < 23))).toEqual([]);
+  const id = /Home (\d+)/.exec((await tiny.first().textContent())!)![1]!; // its row brings its number back
+  await chat.rows().filter({ has: chat.view.locator(".num", { hasText: new RegExp(`^Home ${id}$`) }) }).hover();
+  await expect(chat.view.locator(".pin.tiny.lit .num")).toHaveCSS("height", "28px");
+});
+
+test("what the map shows is chosen from one button, which a press on the map puts away", async ({ chat }) => {
+  await chat.open("scene=crowd&full=1");
+  await chat.landed();
+  const parks = chat.button("Parks");
+  await expect(parks).toBeHidden();
+  await chat.view.getByText("Show on map").click();
+  await expect(chat.button("Public elementary schools")).toHaveAttribute("aria-pressed", "true");
+  await expect(chat.view.locator(".spot.park").first()).toBeAttached();
+  await parks.click();
+  await expect(parks).toHaveAttribute("aria-pressed", "false");
+  await expect(chat.view.locator(".spot.park")).toHaveCount(0);
+  await chat.view.locator(".map").click({ position: { x: 8, y: 200 } });
+  await expect(parks).toBeHidden();
+});
+
+// Seen in ChatGPT on 2026-12-23: the map moved and was drawn again under a resting pointer, so its pin never told that the pointer left.
+test("the look at a home goes away with the pointer, also when the list was drawn again meanwhile", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  await chat.view.locator(".pin").filter({ hasText: "1912 Holly St" }).hover();
+  await expect(chat.view.locator(".peek")).toBeVisible();
+  await chat.button("Zoom in").evaluate((zoom) => { (zoom as HTMLElement).click(); (zoom as HTMLElement).click(); document.querySelector<HTMLElement>("[data-key='save x:1']")!.click(); }); // the map moves and the list is drawn again, at once
+  await chat.rows().first().hover();
+  await expect(chat.view.locator(".peek")).toHaveCount(0);
+});
+
 test("of a big city a part is read, and the person can have more looked through", async ({ chat }) => {
   await chat.open("scene=further");
   const further = chat.button("Look through more homes");
@@ -617,10 +666,10 @@ test("everything can be reached with the keyboard", async ({ chat }) => {
   await expect(chat.button("Save Larkspur Flats")).toBeVisible();
 });
 
-for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1", "list&new", "areas", "compare", "none"])
+for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1", "crowd&full=1", "list&new", "areas", "compare", "none"])
   test(`no accessibility fault and nothing cut off: ${scene}, ${theme}`, async ({ chat }) => {
     await chat.open(`scene=${scene}&theme=${theme}`);
-    if (scene.startsWith("list")) await chat.landed();
+    if (/^(list|crowd)/.test(scene)) await chat.landed();
     else await expect(chat.view.getByRole("heading").first()).toBeVisible();
     if (scene.endsWith("new")) await chat.button("New search").click();
     // The view is see-through and lies on the chat's own colour, which axe takes for white. A pin sits where its home is, and
