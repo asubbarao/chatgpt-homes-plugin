@@ -48,3 +48,9 @@ UPDATE records SET address_key = concat(street_key(concat_ws(' # ', street, unit
 WHERE street IS NOT NULL AND zip_code IS NOT NULL AND key_unit(address_key) = '';
 -- And before a hyphen in a city's name became a space ('winston salem').
 UPDATE records SET city_key = city_key(city) WHERE city_key IS DISTINCT FROM city_key(city);
+
+-- Which ZIP codes' records are here, a row for each city in one: what every page that lands asks, without reading the records for it.
+-- The land_records route (db/routes/fetch.sql) keeps it in step.
+CREATE OR REPLACE MACRO zips_recorded(p_zip) AS TABLE
+SELECT zip_code, state, city_key, count(address_key) AS homes, max(fetched_at) AS fetched_at FROM records WHERE zip_code = p_zip GROUP BY ALL;
+CREATE OR REPLACE TABLE record_zips AS SELECT zip_code, state, city_key, count(address_key) AS homes, max(fetched_at) AS fetched_at FROM records GROUP BY ALL;

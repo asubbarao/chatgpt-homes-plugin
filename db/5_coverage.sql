@@ -59,9 +59,9 @@ SELECT r.source, first(name) AS name, kind, sum(reported)::INTEGER AS reported, 
        coalesce(first(s.closed_because) = 'not read from this host', false) AS closed_here
 FROM readings_as(p_readings) r JOIN fetch_sources s USING (source) GROUP BY r.source, kind) ORDER BY kind, source;
 
--- The homes the Census Bureau counts in some ZIP codes (static_zips.homes, as expected_homes gives for one), and the home
+-- The homes the Census Bureau counts in some ZIP codes (zip_middles, as expected_homes gives for one), and the home
 -- records read for them. expected NULL: ZIP codes it has no count for.
 CREATE OR REPLACE MACRO record_coverage(p_zips) AS TABLE
-SELECT (SELECT nullif(sum(homes.total), 0) FROM static_zips WHERE list_contains(p_zips, zip_code))::INTEGER AS expected,
-       (SELECT count(*) FROM records WHERE list_contains(p_zips, zip_code))::INTEGER AS read,
+SELECT (SELECT nullif(sum(homes), 0) FROM zip_middles WHERE list_contains(p_zips, zip_code))::INTEGER AS expected,
+       (SELECT coalesce(sum(homes), 0) FROM record_zips WHERE list_contains(p_zips, zip_code))::INTEGER AS read,
        (SELECT count(*) FROM fetch_tasks WHERE task IN (SELECT concat('zip|', unnest(p_zips))) AND state <> 'done') = 0 AS complete;
