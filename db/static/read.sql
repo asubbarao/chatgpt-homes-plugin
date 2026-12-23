@@ -1,6 +1,8 @@
 -- The static layer as the plugin reads it. Everything is one dataset, static_us, made by db/static/4_build.sql; the other
 -- views are the parts of it that a question asks for. Run from the repo folder,
 -- after db/addresses.sql. Needs no extension and no network.
+-- What each file's header says is kept: read again for all 52 files, it is most of the time of a question about one ZIP code.
+SET GLOBAL parquet_metadata_cache = true;
 CREATE OR REPLACE VIEW static_us AS SELECT * REPLACE (latitude::DOUBLE AS latitude, longitude::DOUBLE AS longitude) FROM read_parquet('db/static/data/us/*/*.parquet', hive_partitioning = true, hive_types = {'state': 'VARCHAR'});
 
 -- Things to be near. Schools also have level, low_grade, high_grade, students, students_per_teacher and run_by (the district

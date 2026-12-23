@@ -84,8 +84,11 @@ SELECT (SELECT count(DISTINCT place_id) FROM candidates)::INTEGER AS homes_in_ar
 CREATE OR REPLACE ROUTE homes_by_id POST '/by_id' GROUP homes
   BODY TYPE '{"table":"VARCHAR","ids":["VARCHAR"],"asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER","max_students":"INTEGER"}],"near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE","most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}]}' AS
 WITH homes AS MATERIALIZED (
-  SELECT h.*, miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair
-  FROM homes_near_from($body.table, $body.asks, $body.ids) h LEFT JOIN zip_rents r USING (zip_code)
+  SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
+         miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair
+  FROM query_table($body.table) h LEFT JOIN zip_rents r USING (zip_code)
+  LEFT JOIN (FROM squares_nearest($body.table, $body.asks, 'merged.no_squares', p_ids := $body.ids) WHERE len($body.asks) > 0) s ON s.square = map_square(h.latitude, h.longitude)
+  WHERE list_contains($body.ids, home_id)
 ), checked AS (SELECT home_id, list(home_meets(h, c) ORDER BY n) AS checks FROM homes h CROSS JOIN criteria_read($body.criteria) GROUP BY home_id)
 SELECT homes.* EXCLUDE (miles, own_street, unit_prices, has, fair), round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, coalesce(checks, []) AS checks
 FROM homes LEFT JOIN checked USING (home_id);

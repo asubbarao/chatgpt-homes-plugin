@@ -156,8 +156,6 @@ LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.b
 WHERE l.status <> 'for_sale' OR coalesce(l.property_type, p.property_type, r.property_type, b.property_type) IS NOT NULL
    OR coalesce(l.bedrooms, p.bathrooms, p.sqft) IS NOT NULL;
 
-CREATE OR REPLACE MACRO listed_in(p_city, p_state, p_zip) AS TABLE FROM listed_among([area(p_city, p_state, p_zip)]);
-
 -- Every home we know of in the areas. A home on record that no site lists is here too, as 'not_listed', with no price,
 -- unless p_listed says that only homes on the market are wanted: then the records are not read for it at all.
 CREATE OR REPLACE MACRO homes_among(p_areas, p_listed, p_zips := NULL::VARCHAR[]) AS TABLE
@@ -169,68 +167,45 @@ SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, f
        features, last_sold_usd, last_sold_date, address_key AS place_id, [] AS listed_on
 FROM records WHERE NOT p_listed AND in_part(p_zips, zip_code) AND ((state, zip_code) IN (SELECT (state, zip_code) FROM asked WHERE zip_code IS NOT NULL) OR (state, city_key) IN (SELECT (state, city_key) FROM asked WHERE zip_code IS NULL))
   AND address_key NOT IN (SELECT address_key FROM listed) AND address_key NOT IN (SELECT record_key FROM listed WHERE record_key IS NOT NULL);
-CREATE OR REPLACE MACRO homes_in(p_city, p_state, p_zip) AS TABLE FROM homes_among([area(p_city, p_state, p_zip)], false);
-
--- The same with the nearest place for each of p_asks, within five miles, measured against the static layer. An ask is a kind
--- and, or NULL, words the place's detail and name must contain and a school's fewest and most students, as in db/6_areas.sql; `ask` in the answer is its number.
--- map_known false: the home has no location, so nothing is claimed about what is near it. p_ids: only these homes, or
--- NULL for all. Joined by tile and never by state: the nearest school may be across the state line.
-CREATE OR REPLACE MACRO homes_near_among(p_areas, p_asks, p_ids, p_listed) AS TABLE
-WITH area AS MATERIALIZED (
-  SELECT *, map_square(latitude, longitude) AS square FROM homes_among(p_areas, p_listed) WHERE p_ids IS NULL OR list_contains(p_ids, home_id)
-), asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS ask)
-), squares AS (  -- homes within about 100 metres of each other share the search for the nearest place
-  SELECT square, avg(latitude) AS lat, avg(longitude) AS lon FROM area
-  WHERE len(p_asks) > 0 AND latitude IS NOT NULL GROUP BY square
-), nearest AS (
-  SELECT square, a.ask, t.kind, arg_min({'name': t.name, 'lat': t.latitude, 'lon': t.longitude}, miles_between(lat, lon, t.latitude, t.longitude)) AS spot, min(miles_between(lat, lon, t.latitude, t.longitude)) AS miles
-  FROM (SELECT square, lat, lon, tile_x(lon) + dx AS x, tile_y(lat) + dy AS y FROM squares, around) s JOIN static_points t USING (x, y) JOIN asks a ON a.kind = t.kind
-  WHERE (a.detail IS NULL OR contains(lower(t.detail), a.detail)) AND (a.name IS NULL OR contains(lower(t.name), a.name))
-    AND (a.min_students IS NULL OR t.students >= a.min_students) AND (a.max_students IS NULL OR t.students BETWEEN 1 AND a.max_students) GROUP BY square, a.ask, t.kind HAVING miles <= 5
-), nearby AS (SELECT square, list({'ask': ask, 'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind, ask) AS spots FROM nearest GROUP BY square)
-SELECT area.* EXCLUDE (square),  -- the distance is each home's own, not its square's: "within half a mile" is held to
-       coalesce(list_transform(spots, lambda s: {'ask': s.ask, 'kind': s.kind, 'name': s.name, 'miles': round(miles_between(latitude, longitude, s.lat, s.lon), 2)}), []) AS nearby,
-       squares.square IS NOT NULL AS map_known
-FROM area LEFT JOIN squares USING (square) LEFT JOIN nearby USING (square);
--- The same over homes that were merged before and kept in a table (plugin/src/homes.ts keeps one for each search's areas, so
--- that people looking at the same city do not each merge it again). Keep the two alike.
-CREATE OR REPLACE MACRO homes_near_from(p_table, p_asks, p_ids) AS TABLE
-WITH area AS MATERIALIZED (
-  SELECT *, map_square(latitude, longitude) AS square FROM query_table(p_table) WHERE p_ids IS NULL OR list_contains(p_ids, home_id)
-), asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS ask)
-), squares AS (  -- homes within about 100 metres of each other share the search for the nearest place
-  SELECT square, avg(latitude) AS lat, avg(longitude) AS lon FROM area
-  WHERE len(p_asks) > 0 AND latitude IS NOT NULL GROUP BY square
-), nearest AS (
-  SELECT square, a.ask, t.kind, arg_min({'name': t.name, 'lat': t.latitude, 'lon': t.longitude}, miles_between(lat, lon, t.latitude, t.longitude)) AS spot, min(miles_between(lat, lon, t.latitude, t.longitude)) AS miles
-  FROM (SELECT square, lat, lon, tile_x(lon) + dx AS x, tile_y(lat) + dy AS y FROM squares, around) s JOIN static_points t USING (x, y) JOIN asks a ON a.kind = t.kind
-  WHERE (a.detail IS NULL OR contains(lower(t.detail), a.detail)) AND (a.name IS NULL OR contains(lower(t.name), a.name))
-    AND (a.min_students IS NULL OR t.students >= a.min_students) AND (a.max_students IS NULL OR t.students BETWEEN 1 AND a.max_students) GROUP BY square, a.ask, t.kind HAVING miles <= 5
-), nearby AS (SELECT square, list({'ask': ask, 'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind, ask) AS spots FROM nearest GROUP BY square)
-SELECT area.* EXCLUDE (square),  -- the distance is each home's own, not its square's: "within half a mile" is held to
-       coalesce(list_transform(spots, lambda s: {'ask': s.ask, 'kind': s.kind, 'name': s.name, 'miles': round(miles_between(latitude, longitude, s.lat, s.lon), 2)}), []) AS nearby,
-       squares.square IS NOT NULL AS map_known
-FROM area LEFT JOIN squares USING (square) LEFT JOIN nearby USING (square);
--- The same in two steps, for a list that is made again at every landing: the nearest places of each square of the map are
--- worked out once and kept (p_done holds the squares already known), and each new merge only adds the squares it brings.
-CREATE OR REPLACE MACRO squares_nearest(p_table, p_asks, p_done) AS TABLE
+-- The nearest place for each of p_asks around the homes of a table, within five miles, measured against the static layer. An ask is
+-- a kind and, or NULL, words the place's detail and name must contain and a school's fewest and most students, as in db/6_areas.sql;
+-- `ask` in the answer is its number. One row for each square of about 100 metres that p_done does not hold yet: the squares are worked
+-- out once and kept, and a landing only adds those it brings. p_ids: only the squares of these homes, or NULL for all.
+CREATE OR REPLACE MACRO squares_nearest(p_table, p_asks, p_done, p_ids := NULL::VARCHAR[]) AS TABLE
 WITH asks AS MATERIALIZED (SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS ask)
 ), squares AS MATERIALIZED (
-  SELECT map_square(latitude, longitude) AS square, avg(latitude) AS lat, avg(longitude) AS lon FROM query_table(p_table)
-  WHERE latitude IS NOT NULL GROUP BY 1 HAVING square NOT IN (SELECT square FROM query_table(p_done))
-), nearest AS (
-  SELECT square, a.ask, t.kind, arg_min({'name': t.name, 'lat': t.latitude, 'lon': t.longitude}, miles_between(lat, lon, t.latitude, t.longitude)) AS spot, min(miles_between(lat, lon, t.latitude, t.longitude)) AS miles
-  FROM (SELECT square, lat, lon, tile_x(lon) + dx AS x, tile_y(lat) + dy AS y FROM squares, around) s JOIN static_points t USING (x, y) JOIN asks a ON a.kind = t.kind
-  WHERE (a.detail IS NULL OR contains(lower(t.detail), a.detail)) AND (a.name IS NULL OR contains(lower(t.name), a.name))
-    AND (a.min_students IS NULL OR t.students >= a.min_students) AND (a.max_students IS NULL OR t.students BETWEEN 1 AND a.max_students) GROUP BY square, a.ask, t.kind HAVING miles <= 5
+  SELECT square, lat, lon, tile_x(lon) AS x, tile_y(lat) AS y, floor(lon / 0.0125)::INTEGER AS cell_x, floor(lat / 0.0125)::INTEGER AS cell_y
+  FROM (SELECT map_square(latitude, longitude) AS square, avg(latitude) AS lat, avg(longitude) AS lon FROM query_table(p_table)
+        WHERE latitude IS NOT NULL AND coalesce(list_contains(p_ids, home_id), true) GROUP BY 1) ANTI JOIN query_table(p_done) USING (square)
+), cells AS MATERIALIZED (  -- squares within a mile or two of each other look at the same places. By tile and never by state: the nearest school may be across the state line
+  SELECT x, y, cell_x, cell_y, avg(lat) AS cell_lat, avg(lon) AS cell_lon FROM squares GROUP BY ALL
+), spread AS (  -- how far a cell's squares lie from its middle
+  SELECT x, y, cell_x, cell_y, max(miles_between(cell_lat, cell_lon, lat, lon)) AS spread FROM squares JOIN cells USING (x, y, cell_x, cell_y) GROUP BY ALL
+), tiles AS MATERIALIZED (SELECT DISTINCT cells.x + dx AS x, cells.y + dy AS y FROM cells CROSS JOIN around
+), points AS MATERIALIZED (  -- by tile first and alone: the scan then skips the rest of the country, which it does not when the asks are joined in the same step
+  SELECT kind, name, detail, students, latitude, longitude, x, y FROM static_points JOIN tiles USING (x, y)  WHERE kind IN (SELECT kind FROM asks)
+), places AS MATERIALIZED (  -- the places that answer an ask
+  SELECT a.ask, t.kind, t.name, t.latitude, t.longitude, t.x, t.y FROM points t JOIN asks a USING (kind)
+  WHERE coalesce(contains(lower(t.detail), a.detail), a.detail IS NULL) AND coalesce(contains(lower(t.name), a.name), a.name IS NULL)
+    AND coalesce(t.students >= a.min_students, a.min_students IS NULL) AND coalesce(t.students BETWEEN 1 AND a.max_students, a.max_students IS NULL)
+), seen AS MATERIALIZED (
+  SELECT c.x, c.y, cell_x, cell_y, p.* EXCLUDE (x, y), miles_between(cell_lat, cell_lon, latitude, longitude) AS miles
+  FROM (SELECT cells.*, cells.x + dx AS near_x, cells.y + dy AS near_y FROM cells CROSS JOIN around) c JOIN places p ON p.x = near_x AND p.y = near_y
+), reach AS (  -- a place farther from a cell's middle than the nearest one by twice the spread is nearest to none of its squares
+  SELECT x, y, cell_x, cell_y, ask, min(miles) + 2 * max(spread) + 0.001 AS reach FROM seen JOIN spread USING (x, y, cell_x, cell_y) GROUP BY x, y, cell_x, cell_y, ask
+), worth_measuring AS (SELECT seen.* EXCLUDE (miles) FROM seen JOIN reach USING (x, y, cell_x, cell_y, ask) WHERE miles <= reach
+), nearest AS (  -- of two at one distance, the same one every time
+  SELECT square, ask, kind, arg_min({'name': name, 'lat': latitude, 'lon': longitude}, {'miles': miles, 'lat': latitude, 'lon': longitude, 'name': name}) AS spot
+  FROM (SELECT square, p.*, miles_between(lat, lon, latitude, longitude) AS miles FROM squares JOIN worth_measuring p USING (x, y, cell_x, cell_y)) WHERE miles <= 5 GROUP BY square, ask, kind
 ), nearby AS (SELECT square, list({'ask': ask, 'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind, ask) AS spots FROM nearest GROUP BY square)
 SELECT square, coalesce(spots, []) AS spots FROM squares LEFT JOIN nearby USING (square);
+-- Homes with the nearest places of their squares. The distance is each home's own, not its square's: "within half a mile" is held to.
+-- map_known false: the home has no location, so nothing is claimed about what is near it.
+CREATE OR REPLACE MACRO miles_to_spots(spots, lat, lon) AS
+  coalesce([{'ask': s.ask, 'kind': s.kind, 'name': s.name, 'miles': round(miles_between(lat, lon, s.lat, s.lon), 2)} FOR s IN spots], []);
 CREATE OR REPLACE MACRO homes_with_nearest(p_table, p_squares) AS TABLE
-SELECT area.*, coalesce(list_transform(s.spots, lambda s: {'ask': s.ask, 'kind': s.kind, 'name': s.name, 'miles': round(miles_between(latitude, longitude, s.lat, s.lon), 2)}), []) AS nearby,
-       s.square IS NOT NULL AS map_known
+SELECT area.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known
 FROM query_table(p_table) area LEFT JOIN query_table(p_squares) s ON s.square = map_square(area.latitude, area.longitude);
-
-CREATE OR REPLACE MACRO homes_near(p_city, p_state, p_zip, p_asks, p_ids) AS TABLE FROM homes_near_among([area(p_city, p_state, p_zip)], p_asks, p_ids, false);
 
 -- Where to look for homes named by id: their ZIP code, or their city if the site gives no ZIP code.
 CREATE OR REPLACE MACRO areas_of(p_ids) AS TABLE
