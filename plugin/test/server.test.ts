@@ -5,18 +5,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 
-const PORT = 3177, started: ChildProcess[] = [];
-function start(env: Record<string, string> = {}) {
-  const child = spawn("node_modules/.bin/tsx", ["src/index.ts"], { env: { ...process.env, PORT: String(PORT), READ_SITES: "no", SERVICE_VERSION: "abc1234", HOMES_DB: join(mkdtempSync(join(tmpdir(), "homes-")), "h.duckdb"), ...env }, stdio: ["ignore", "pipe", "pipe"] });
-  started.push(child);
-  const ended = new Promise<number | null>((resolve) => child.once("exit", resolve));
-  return { child, ended };
+const PORT = 3177, started: ReturnType<typeof start>[] = [];
+function start(env: Record<string, string> = {}): { child: ChildProcess; ended: Promise<number | null> } {
+  const child = spawn("node", ["--import", "tsx", "src/index.ts"], { env: { ...process.env, PORT: String(PORT), READ_SITES: "no", SERVICE_VERSION: "abc1234", HOMES_DB: join(mkdtempSync(join(tmpdir(), "homes-")), "h.duckdb"), ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const one = { child, ended: new Promise<number | null>((resolve) => child.once("exit", resolve)) };
+  started.push(one);
+  return one;
 }
 const health = () => fetch(`http://127.0.0.1:${PORT}/health`).then((r) => r.json(), () => null);
 const childrenOf = (pid: number): string[] => readdirSync("/proc").filter((p) => /^\d+$/.test(p)).filter((p) => { try { return readFileSync(`/proc/${p}/stat`, "utf8").split(") ").at(-1)!.split(" ")[1] === String(pid); } catch { return false; } }).flatMap((p) => [p, ...childrenOf(Number(p))]);
 // One that has ended but was never collected, as in a container without an init, still has an entry.
 const alive = (pid: string) => { try { return !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return false; } };
-afterEach(() => { for (const child of started.splice(0)) child.kill("SIGKILL"); });
+// Asked to stop, not killed: a killed server cannot end its databases, and what is left holds the port for the next run.
+afterEach(async () => { for (const { child, ended } of started.splice(0)) { child.kill("SIGTERM"); await ended; } }, 30_000);
 
 test("health asks the databases and names the version; a taken port ends the second server; a stop leaves no process behind", async () => {
   const first = start();
