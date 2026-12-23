@@ -40,8 +40,8 @@ A city nobody has asked for yet is read from the listing sites while you wait, s
 You need Node 22 and DuckDB 2.0.1, which serves the data over HTTP with [Quack API](https://github.com/asubbarao/quackapi).
 
 ```sh
-git clone --depth 1 https://github.com/asubbarao/greybeam-founding-takehome   # 760 MB; without --depth 1 it is 2.7 GB, and works too
-cd greybeam-founding-takehome
+git clone --depth 1 https://github.com/asubbarao/chatgpt-homes-plugin   # 760 MB; without --depth 1 it is 2.7 GB, and works too
+cd chatgpt-homes-plugin
 sudo sh deploy/install_duckdb.sh   # or put duckdb 2.0.1 on your PATH yourself
 cd plugin
 npm ci
