@@ -48,7 +48,7 @@ if modal.is_local():  # what to copy is only known on the machine that deploys
         .add_local_dir(f"{LOCAL}/db", f"{REPO}/db", copy=True)
         .add_local_file(f"{LOCAL}/deploy/install_duckdb.sh", f"{REPO}/deploy/install_duckdb.sh", copy=True)
         .run_commands(f"sh {REPO}/deploy/install_duckdb.sh")
-        .add_local_dir(f"{LOCAL}/plugin", f"{REPO}/plugin", copy=True, ignore=["node_modules", "dist", "test", "evals"])
+        .add_local_dir(f"{LOCAL}/plugin", f"{REPO}/plugin", copy=True, ignore=["node_modules", "dist", "test", "evals", "perf"])
         # DuckDB's extensions are downloaded into the image, so that a cold start waits for none of them.
         .run_commands(f"cd {REPO}/plugin && node build.mjs && npm run --silent extensions")
         .env(ENV)

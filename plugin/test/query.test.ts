@@ -1,6 +1,6 @@
 // ChatGPT's own questions to the map: what it may ask, and what it may not. Uses a made-up map in a folder of its own.
 import { execFileSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -118,8 +118,11 @@ test("after bursts of heavy questions the map has its room back, and answers as 
   const heavy = ["SELECT len(list(name)) FROM places", "SELECT count(DISTINCT concat(name, latitude, longitude)) FROM places", "SELECT a.zip_code, list(p.name) AS x FROM areas a JOIN places p USING (zip_code) GROUP BY ALL ORDER BY len(x) DESC LIMIT 5",
     "SELECT * FROM areas ORDER BY zip_code DESC LIMIT 5", "SELECT len(range(60000000))", "SELECT len(string_agg(name, ',')) FROM places", "SELECT len(list(a)) FROM areas a"];
   expect((await real.ask(large)).rows).toEqual([{ n: 150000000 }]);
+  const room = () => Number(/VmSize:\s+(\d+)/.exec(readFileSync(`/proc/${((real as unknown as { quack: Quack }).quack.answering as ChildProcess).pid}/status`, "utf8"))![1]) / 1000; // MB of addresses
+  const before = process.platform === "linux" ? room() : 0;
   for (let burst = 0; burst < 3; burst++) await Promise.allSettled(Array.from({ length: 16 }, (_, i) => real.ask(heavy[i % heavy.length]!)));
   expect((await real.ask("SELECT 1 AS answer")).rows).toEqual([{ answer: 1 }]);
+  if (before) expect(room() - before).toBeLessThan(200);
   await vi.waitFor(async () => expect((await real.ask(large)).rows).toEqual([{ n: 150000000 }]), { timeout: 15_000, interval: 1000 });
   real.close();
 }, 90_000);
