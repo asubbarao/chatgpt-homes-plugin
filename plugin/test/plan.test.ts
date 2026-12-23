@@ -74,7 +74,8 @@ built("S8 people who look at the same areas share one merge, and a landing makes
   await ask();
   expect(await merges()).toBe(1);
   await list(load, [{ home_id: "rentable:late", address: "9 Late Street", zip_code: ZIPS[0]!, latitude: 30.27, longitude: -97.74 }]);
-  expect([(await ask()).total_matches, await merges()]).toEqual([one.total_matches + 1, 2]); // the one it replaces goes a minute later
+  expect((await ask()).total_matches).toBe(one.total_matches + 1);
+  await expect.poll(merges).toBe(1); // the one it replaces is gone
   // the new merge added its one new square to the nearest places that were already worked out
   expect(await nearest()).toBe(1);
   const late = (await load.byIds(["rentable:late"], PARK))[0]!, ranked = (await load.search({ state: "TX", zip_codes: ZIPS, looking_to: "rent" }, PARK, 2000)).homes.find((h) => h.home_id === "rentable:late")!;
