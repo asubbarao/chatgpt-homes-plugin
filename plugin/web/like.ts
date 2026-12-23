@@ -1,8 +1,9 @@
 // "More like this": what is searched for when the person points at one home. What they asked for before still holds.
 import type { Home, Wants } from "../src/homes.js";
+import type { LookingTo } from "../src/plan.js";
 import * as words from "../src/words.js";
 
-export type Search = { city?: string; state?: string; zip_code?: string; zip_codes?: string[]; looking_to?: "rent" | "buy" | "any"; marker?: number };
+export type Search = { city?: string; state?: string; zip_code?: string; zip_codes?: string[]; looking_to?: LookingTo; marker?: number };
 type Must = NonNullable<Wants["must_have"]>;
 
 // Same kind and number of bedrooms, a price within a fifth, three miles around. What the home does not say, or says doubtfully, is left out.

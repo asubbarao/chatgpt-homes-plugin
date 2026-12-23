@@ -1,6 +1,6 @@
 ---
 name: find-homes
-description: Find, show and compare US homes that fit a person's criteria; use when someone wants a place to rent or buy, asks what homes are in an area, or changes what they are looking for.
+description: Find, show and compare US homes that fit a person's criteria; use when someone wants a place to rent or buy, asks about homes that are not for sale or what homes are in an area, or changes what they are looking for.
 metadata:
   short-description: Find and compare US homes by any criteria
 ---
@@ -15,7 +15,7 @@ Each part does what it is good at. You work out what the person means. A map of 
 So narrow the place first and fetch homes last. A question such as "near a public high school with parks around, somewhere in Travis County" is answered by `homes:find_areas` without fetching a single home; it returns a handful of ZIP codes and why each one fits. Only those ZIP codes are then read from the listing sites, and exact distances are measured on the homes that come back. Asking for every home in a state and filtering afterwards is slow and never complete.
 
 ## Quick start
-1) Work out whether they want to rent, buy, or see every home there, and where. Ask at most one question before the first search; a missing budget is not a reason to wait.
+1) Work out whether they want to rent, buy, see homes that are not for sale, or every home there, and where. Ask at most one question before the first search; a missing budget is not a reason to wait.
    - A city or a ZIP code and nothing about its surroundings: go to step 2 with `city` and `state`, or `zip_code`.
    - A named neighborhood ("Capitol Hill, Seattle"): go to step 2 with its name as `city` and its `state`. The answer says which ZIP codes were searched; tell the person, because they reach a little beyond the neighborhood.
    - Where described by what is there (kinds of school, parks, groceries, stations, hospitals, distance from a named place), by what it is like (cheap, walkable, short commute, low flood risk, mild winters), by a school district, or a whole state: call `homes:find_areas` first. Put each thing that must be close by in `places`, with `detail` for the sort of place ("high", "charter", "elementary", "children"), `min_count` for "several", and `min_students` and `max_students` for a school's size. Put what must be true of the ZIP code as a whole in `facts`, and a district's name in `school_district`. When they give a word and not a number ("low crime", "walkable"), choose a limit and say which one you used. Then go to step 2 with the returned `zip_codes`, and repeat the places in `nearby`, with the same school sizes, so each home's own distance is measured. `nearby` takes no facts or district: those are settled by the ZIP codes.
@@ -44,7 +44,8 @@ People say what they are doing, not which filter they want. Unless they speak of
 ## Tool-call guardrails
 - The server keeps nothing between calls. Pass the `search` the homes came from whenever a tool takes it: after a quiet spell the server finds them again with it. When the person changes anything, search again with the full set of requirements, not only the change.
 - A home that fails a must-have is left out. A home with no data on one is kept and marked `not_known`. Say what is not known; never present it as met.
-- `looking_to: any` returns every home on record, including ones not on the market, which have no price. Use it when they ask what is in an area rather than what is available.
+- `looking_to: off_market` returns only homes on record that no listing site shows: use it for "not for sale" or "off market". They have no price; some have a last sale. `any` returns those and the listed ones together: use it when they ask what is in an area rather than what is available.
+- The list has a switch between homes for sale, for rent and off the market. When the person uses it, the search on screen takes the place of yours.
 - Results arrive as sources answer. If `still_loading` is not empty, show what there is and say what is still coming; the list on screen fills in by itself.
 - The person can ask the list on screen for homes like one of them, open a home, and tick homes to compare. What is on screen now, with its numbers, comes back to you as context: use those ids.
 - A price range means a whole building: say the price depends on the unit.

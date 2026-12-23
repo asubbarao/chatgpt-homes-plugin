@@ -307,6 +307,37 @@ test("a new search is made in the view, and the one before is a tap away, as it 
   await expect.poll(() => chat.onScreen()).not.toContain("takes the place of yours");
 });
 
+test("a switch leads from homes for rent to those for sale and off the market, with the same wishes, and back to the list as it was", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await expect(chat.button("For rent")).toHaveAttribute("aria-pressed", "true");
+  await chat.button("Save Larkspur Flats").click();
+  await chat.button("For sale").click();
+  await expect(chat.rows()).toHaveCount(1);
+  await expect(chat.rows().first()).toContainText("$589,000");
+  await expect(chat.button("For sale")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => chat.onScreen()).toMatch(/takes the place of yours.*"looking_to":"buy"/);
+  await expect.poll(() => chat.onScreen()).not.toContain("max_price_usd"); // $2,400 was a rent
+  await expect.poll(() => chat.onScreen()).toContain("pets_allowed");
+  await chat.button("Off market").click();
+  await expect(chat.rows().first()).toContainText("Not on the market");
+  await expect(chat.rows().first()).toContainText("1505 Garden St");
+  await expect(chat.button(/^Back to the search before/)).toHaveCount(0); // the switch is the way back
+  await chat.button("For rent").click();
+  await expect(chat.button("Save Larkspur Flats")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => chat.onScreen()).not.toContain("takes the place of yours");
+});
+
+test("a new search can be for homes off the market, which have no price to ask for", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  await chat.button("New search").click();
+  await chat.button("Off market").click();
+  await expect(chat.view.getByLabel("Up to, in dollars")).toBeHidden();
+  await chat.button("Search").click();
+  await expect(chat.rows().first()).toContainText("1505 Garden St");
+});
+
 test("a new chat offers the searches made before, and they can be cleared", async ({ chat }) => {
   await chat.open("scene=list");
   await chat.landed();
@@ -344,7 +375,7 @@ test("words of one's own in a new search go to ChatGPT with the rest of it", asy
   await chat.open("scene=list");
   await chat.landed();
   await chat.button("New search").click();
-  await chat.button("Buy").click();
+  await chat.button("For sale").click();
   await chat.view.getByLabel("City and state, or ZIP code").fill("boise idaho");
   await chat.view.getByLabel("Up to, in dollars").fill("450,000");
   await chat.view.getByRole("checkbox").check();
