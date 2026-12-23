@@ -19,7 +19,7 @@ SELECT p.area AS reading, p.source, first(p.label) AS name, first(p.kind) AS kin
        first(p.reported) AS reported, first(p.page_count) AS pages, coalesce(first(h.read), 0) AS read,
        coalesce(first(h.zip_codes_known), true) AS zip_codes_known,
        count(*) FILTER (state = 'done')::INTEGER AS pages_read, count(*) FILTER (state = 'failed')::INTEGER AS pages_failed,
-       count(*) FILTER (state IN ('due', 'running'))::INTEGER AS pages_loading, coalesce(bool_or(contains(p.error, 'refused')), false) AS refused,
+       count(*)::INTEGER AS pages_asked, count(*) FILTER (state IN ('due', 'running'))::INTEGER AS pages_loading, coalesce(bool_or(contains(p.error, 'refused')), false) AS refused,
        -- a page that gave neither a count nor a home is a town with none, or a site that changed its page: nobody can tell which
        pages_read > 0 AND first(p.reported) IS NULL AND coalesce(first(h.read), 0) = 0 AS said_nothing,
        pages_read >= first(p.page_count) AND NOT said_nothing AS complete, bool_and(p.due_again > now()) AS fresh
@@ -49,11 +49,13 @@ CREATE OR REPLACE MACRO site_coverage(p_readings) AS TABLE
 SELECT * EXCLUDE (every_page) RENAME (whole AS complete) FROM (
 SELECT r.source, first(name) AS name, kind, sum(reported)::INTEGER AS reported, sum(read)::INTEGER AS read, bool_and(r.complete) AS every_page, every_page
   AND coalesce(sum(r.read) >= 0.9 * sum(r.reported) - 3, true) AS whole,
+       sum(greatest(least(r.pages, s.pages) - pages_asked, 0))::INTEGER AS unread,  -- pages there are that we could still read
        CASE WHEN whole THEN NULL WHEN every_page THEN 'every page was read, but some of what it lists came twice or is not a home' WHEN sum(pages_loading) > 0
          THEN 'still loading' WHEN bool_or(refused) THEN 'the site refused'
             WHEN bool_or(r.said_nothing) THEN 'its page gave neither a count nor a home: it has none here, or its page has changed'
             WHEN sum(pages_failed) > 0 THEN concat(sum(pages_failed), ' of its pages could not be read')
-              ELSE concat('we stop at ', first(s.pages), ' pages of one list') END AS why_not,
+            WHEN unread = 0 THEN concat('we stop at ', first(s.pages), ' pages of one list')
+              ELSE concat(sum(pages_read), ' of its ', sum(r.pages), ' pages were read') END AS why_not,
        max(leaves_out) AS leaves_out, bool_and(filters = no_filters()::JSON) AS whole_city,
        -- set so in db/carry_on.sql: we do not ask it, and it has not failed
        coalesce(first(s.closed_because) = 'not read from this host', false) AS closed_here

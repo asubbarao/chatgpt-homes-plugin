@@ -38,6 +38,7 @@ const from = z.object(sameArea).optional().describe("The area and looking_to of 
 const NOT_ON_FILE = "If the ids came from search_homes, they are no longer listed, or this call was made without its search: pass search and the same requirements, or search again.";
 
 const loadingShape = {
+  next_round: z.number().nullable().describe("The sites have more pages than were read. To look through more homes for the same question, search again with round set to this. Null: there is no more."),
   marker: z.number().describe("How far this answer has read. Pass it on in search."),
   still_loading: z.array(z.string()).describe("What is still on its way. The list drawn by show_homes adds it by itself."),
   could_not_read: z.array(z.string()).describe("Sources that failed. Their homes or facts are missing from this answer."),
@@ -157,7 +158,10 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   server.registerTool("search_homes", {
     title: "Search homes",
     description: "Use this when someone wants to find US homes, to rent, to buy or just to know what is there, or changes what they are looking for. Returns homes with each requirement marked met, missed or not_known. Shows nothing on screen: follow with show_homes.",
-    inputSchema: z.object({ ...areaShape, ...wantsShape, limit: z.number().int().min(1).max(25).default(12) }),
+    inputSchema: z.object({
+      ...areaShape, ...wantsShape, limit: z.number().int().min(1).max(25).default(12),
+      round: z.number().int().min(1).max(9).default(1).describe("Of a big city a fair sample is read first, and more by itself when little fits. Pass next_round of the last answer only when they want more homes looked through."),
+    }),
     outputSchema: z.object({
       homes: z.array(homeKnown).describe("A field that is left out is not known."), total_matches: z.number(), known_matches: z.number().describe("Of these, how many are known to meet every must-have. The listings of the others do not say."), homes_in_area: z.number(),
       if_you_drop: z.array(z.object({ ask: z.string(), homes: z.number() })),
@@ -165,7 +169,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     }),
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { "openai/toolInvocation/invoking": "Searching homes…", "openai/toolInvocation/invoked": "Homes searched" },
-  }, somewhere(async ({ city, state, zip_code, zip_codes, looking_to, limit, ...wants }, ctx) => {
+  }, somewhere(async ({ city, state, zip_code, zip_codes, looking_to, limit, round, ...wants }, ctx) => {
     const asked = await homes.settle(wants); // where an address is, once, for everything below
     if (!city && !zip_code && !zip_codes?.length) return problem("Say where: a city, a zip_code, or the zip_codes from find_areas.");
     // Says what is still on its way each time something lands, to hosts that asked to be told.
@@ -175,7 +179,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       const message = still_loading.length ? `Still loading ${still_loading.join(", ")}` : "Everything has been read";
       ctx.mcpReq.notify({ method: "notifications/progress", params: { progressToken, progress: ++progress, message } }).catch(() => undefined);
     };
-    const result = await homes.search({ city, state, zip_code, zip_codes, looking_to }, asked, limit, { signal: ctx.mcpReq.signal, heard });
+    const result = await homes.search({ city, state, zip_code, zip_codes, looking_to }, asked, limit, { signal: ctx.mcpReq.signal, heard, round });
     const place = zip_codes?.length ? `ZIP code${zip_codes.length === 1 ? "" : "s"} ${zip_codes.join(", ")}` : `${city ? `${city}, ` : ""}${state}${zip_code ? ` ${zip_code}` : ""}`;
     const asked_for = looking_to === "any" ? "on record" : `to ${looking_to}`;
     // A name the map has no city for is most often a neighborhood: saying "no homes" there would be wrong.
@@ -341,13 +345,13 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     description: "Used by the list on screen to add homes as they load.",
     inputSchema: z.object({
       ...sameWants, search: z.object({ ...sameArea, marker: z.number() }),
-      shown: z.record(z.string(), z.string()).describe("home_id to version, for every home on screen."), limit: z.number().int().min(1).max(25).default(12),
+      shown: z.record(z.string(), z.string()).describe("home_id to version, for every home on screen."), limit: z.number().int().min(1).max(25).default(12), round: z.number().int().min(1).max(9).default(1),
     }),
     outputSchema: z.object({ homes: z.array(home), order: z.array(z.string()), replaced: z.record(z.string(), z.string()), total_matches: z.number(), known_matches: z.number(), done: z.boolean(), ...loadingShape }),
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
-  }, somewhere(async ({ search: { marker, ...where }, shown, limit, ...asked }, ctx) => {
-    const update = await homes.updates(where, asked, limit, marker, shown, ctx.mcpReq.signal);
+  }, somewhere(async ({ search: { marker, ...where }, shown, limit, round, ...asked }, ctx) => {
+    const update = await homes.updates(where, asked, limit, marker, shown, { signal: ctx.mcpReq.signal, round });
     return { structuredContent: update, _meta: await beside(door, update.homes), content: [{ type: "text", text: `${update.homes.length} homes are new or changed.` }] };
   }));
 

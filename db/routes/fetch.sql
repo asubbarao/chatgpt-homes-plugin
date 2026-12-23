@@ -59,12 +59,23 @@ CREATE OR REPLACE ROUTE fetch_later_pages POST '/later_pages' GROUP fetch
 SELECT p.* REPLACE (p.filters::JSON::VARCHAR AS filters), page FROM (SELECT unnest($body.pages) AS page),
   LATERAL (FROM site_pages($body.city, $body.state, $body.kind, page, filters_from($body.filters::JSON))) p WHERE p.source = $body.source ORDER BY page;
 
--- Pages of the same readings that failed or went stale since, and lookups of where homes are that failed, a first page's too: the
--- first page alone would not bring them back.
+-- The pages of some readings that nobody has asked for yet, or that failed or went stale since, up to page `upto` of each list, the most
+-- we read of one (fetch_sources.pages) and the last there is. `first` is the task of its first page, which says what its list is of.
+CREATE OR REPLACE ROUTE fetch_unread POST '/unread' GROUP fetch BODY TYPE '{"readings":["VARCHAR"],"upto":"INTEGER"}' AS
+WITH known AS MATERIALIZED (
+  SELECT area, source, detail, place, state IN ('done', 'failed') AND due_again <= now() AS over FROM fetch_tasks
+  WHERE list_contains($body.readings, area) AND starts_with(task, 'page|')
+), wanted AS (
+  SELECT k.area, k.source, k.detail, unnest(range(2, least(s.pages, f.pages, $body.upto) + 1))::INTEGER AS page
+  FROM known k JOIN site_totals s ON s.reading = k.area JOIN fetch_sources f ON f.source = k.source WHERE k.place = 1
+)
+SELECT w.source, w.detail::VARCHAR AS first, list(w.page ORDER BY w.page) AS pages
+FROM wanted w ANTI JOIN (FROM known WHERE NOT over) k ON k.area = w.area AND k.place = w.page GROUP BY w.area, w.source, w.detail ORDER BY w.area;
+
+-- Lookups of where homes are that failed, a first page's too: the first page alone would not bring them back.
 CREATE OR REPLACE ROUTE fetch_again POST '/again' GROUP fetch BODY TYPE '{"readings":["VARCHAR"]}' AS
 SELECT task, t.source, t.area, label, detail, place FROM fetch_tasks t LEFT JOIN site_totals s ON s.reading = t.area
-WHERE list_contains($body.readings, t.area) AND state IN ('done', 'failed') AND due_again <= now() AND place <= coalesce(s.pages, 1)
-  AND CASE WHEN starts_with(task, 'page|') THEN place >= 2 ELSE state = 'failed' END;
+WHERE list_contains($body.readings, t.area) AND state = 'failed' AND due_again <= now() AND place <= coalesce(s.pages, 1) AND NOT starts_with(task, 'page|');
 
 -- How a question's tasks stand: first_round says that a site's first page is among them.
 CREATE OR REPLACE ROUTE fetch_state POST '/state' GROUP fetch BODY TYPE '{"readings":["VARCHAR"],"tasks":["VARCHAR"]}' AS
@@ -102,10 +113,9 @@ SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FRO
   ') QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY price_usd, source_url) = 1; COMMIT; SELECT count(*) AS homes FROM listings WHERE page = ',
   quoted($body.url)))), '[{"homes":"INTEGER"}]'), recursive := true);
 
--- How many pages the site says there are, the most we read of it, and how many homes it says match. No page count means no later pages.
+-- How many pages the site says there are, and how many homes it says match. No page count means no later pages.
 CREATE OR REPLACE ROUTE fetch_page_says POST '/page_says' GROUP fetch BODY TYPE '{"source":"VARCHAR","file":"VARCHAR"}' AS
-SELECT greatest(coalesce(f.pages, 1), 1)::INTEGER AS pages, s.pages AS ceiling, f.total::INTEGER AS total FROM page_facts($body.source, $body.file) f
-  JOIN fetch_sources s ON s.source = $body.source;
+SELECT greatest(coalesce(pages, 1), 1)::INTEGER AS pages, total::INTEGER AS total FROM page_facts($body.source, $body.file);
 -- Kept to compare with what we read (db/5_coverage.sql).
 CREATE OR REPLACE ROUTE fetch_site_says POST '/site_says' GROUP fetch
   BODY TYPE '{"reading":"VARCHAR","area":"VARCHAR","source":"VARCHAR","filters":"VARCHAR","reported":"INTEGER","pages":"INTEGER"}' AS

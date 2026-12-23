@@ -242,7 +242,7 @@ test("a list that is closed stops waiting", async () => {
   const { marker } = await homes.search(RENT, {}, 10);
   await started(3);
   const closing = new AbortController();
-  const waiting = homes.updates(RENT, {}, 10, marker, {}, closing.signal);
+  const waiting = homes.updates(RENT, {}, 10, marker, {}, { signal: closing.signal });
   closing.abort(new Error("closed"));
   await expect(waiting).rejects.toThrow("closed");
 });

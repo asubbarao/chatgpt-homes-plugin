@@ -5,7 +5,7 @@ import { z } from "zod";
 import { detailTasks, liveRunner } from "./fetch.js";
 import { log, reason } from "./log.js";
 import type { Local } from "./money.js";
-import { planAll, zipTasks, type Area, type Filters, type Plan, type Where } from "./plan.js";
+import { planAll, zipTasks, type Area, type Filters, unread, type Plan, type Where } from "./plan.js";
 import { Quack } from "./quack.js";
 import type { Runner } from "./runner.js";
 import * as words from "./words.js";
@@ -351,31 +351,38 @@ export const coverageShape = z.object({
   summary: z.string(),
 });
 export type Coverage = z.infer<typeof coverageShape>;
-type Site = Coverage["sites"][number] & { whole_city: boolean; closed_here?: boolean };
+type Site = Coverage["sites"][number] & { whole_city: boolean; closed_here?: boolean; unread?: number };
+
+// How much of a site's list is read. The sites put their lists in no order that says which home is better, so a few pages of each are a
+// fair sample of a whole city (Austin: seven of forty reach the same ZIP codes at the same prices), and the forty cost ten times as
+// much. A question reads FIRST_PAGES later pages, shared between its lists, and DEEPER times as many with each round after that:
+// by itself while fewer than PLENTY homes fit, else when the person asks for more. An order by price needs every page there is.
+const FIRST_PAGES = 8, DEEPER = 3, PLENTY = 48, LAST_ROUND = 9;
+const upto = (round: number, lists: number) => 1 + (round === 1 ? Math.floor(FIRST_PAGES / lists) : Math.ceil((FIRST_PAGES * DEEPER ** (round - 1)) / lists));
 
 const count = (n: number) => n.toLocaleString("en-US");
 // Judged only once nothing more is coming: until then every number is low.
 export function judge(every: Site[], records: Coverage["records"], addresses: number, city: string, done: boolean): Coverage {
   // A site this server is set not to ask (it refuses this host) has not failed: it is said once, and is no reason to call the answer partial.
   const sites = every.filter((s) => !s.closed_here), closed = every.filter((s) => s.closed_here).map((s) => s.name);
-  const looks_wrong: string[] = [], read = sites.reduce((sum, s) => sum + s.read, 0);
+  const looks_wrong: string[] = [], there = sites.reduce((sum, s) => sum + Math.max(s.read, s.reported ?? 0), 0);
   if (done) {
     for (const s of sites) if (s.why_not?.startsWith("every page") && s.reported! >= 10 && s.read < s.reported! / 2) looks_wrong.push(`${s.name} says ${count(s.reported!)} homes and every page was read, but only ${count(s.read)} were on them`);
     if (records?.complete && records.expected !== null && records.expected >= 200 && records.read < records.expected / 4) looks_wrong.push(`only ${count(records.read)} home records were found for about ${count(records.expected)} homes`);
-    if (sites.length && sites.every((s) => s.whole_city) && addresses >= 20_000 && read < addresses / 10_000) looks_wrong.push(`only ${count(read)} listings were found in ${city}, which has about ${count(addresses)} homes`);
+    if (sites.length && sites.every((s) => s.whole_city) && addresses >= 20_000 && there < addresses / 10_000) looks_wrong.push(`only ${count(there)} listings were found in ${city}, which has about ${count(addresses)} homes`);
   }
   const short = sites.filter((s) => !s.complete);
   const say = (s: Site) => `${s.name} ${s.reported === null ? "did not say how many homes match" : `says ${count(s.reported)} homes ${s.kind === "rent" ? "to rent" : "for sale"} match`} and ${count(s.read)} ${s.read === 1 ? "was" : "were"} read (${s.why_not})`;
   const parts = [...short.map(say), ...(records && !records.complete ? [done ? "home records of some ZIP codes could not be read" : "home records are still loading"] : []),
     ...sites.filter((s) => s.leaves_out).map((s) => `${s.name} was not asked for ${s.leaves_out}`), ...looks_wrong.map((why) => `something looks wrong: ${why}`)];
   return {
-    sites: sites.map(({ whole_city: _, closed_here: __, ...s }) => s), records, looks_wrong, partial: parts.length > 0,
+    sites: sites.map(({ whole_city: _, closed_here: __, unread: ___, ...s }) => s), records, looks_wrong, partial: parts.length > 0,
     summary: [parts.length ? `${parts.join("; ")}.` : "Everything the sites list for this was read.", closed.length ? `${closed.join(" and ")} ${closed.length === 1 ? "is" : "are"} not read from this server.` : ""].filter(Boolean).join(" "),
   };
 }
 
 const OWN_PAGES = "the shown homes' own pages"; // the label of their tasks (detailTasks in fetch.ts)
-export type Loading = { marker: number; still_loading: string[]; could_not_read: string[]; coverage: Coverage; done: boolean; first_round: boolean; lists_landing: boolean };
+export type Loading = { next_round: number | null; marker: number; still_loading: string[]; could_not_read: string[]; coverage: Coverage; done: boolean; first_round: boolean; lists_landing: boolean };
 export type SearchResult = Omit<Loading, "done" | "first_round" | "lists_landing"> & {
   homes: Home[];
   total_matches: number;  // nothing known is against them
@@ -400,6 +407,9 @@ type AreaRows = ReturnType<typeof areaRows>;
 type Store = { kept: Map<string, { areas: AreaRows; listed: boolean; whole: number; stamps: Map<string, string>; table: Promise<string> }>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; ranked: Map<string, Promise<Ranked>>; tables: number };
 type Ranked = { homes_in_area: number; total_matches: number; known_matches: number; one_away: { criterion: number; homes: number }[]; found: Row[]; replaced: { was: string; now: string }[] };
 const STORES = new WeakMap<object, Store>();
+const AGAIN = Symbol("again"); // more was asked for: look again before answering
+type Reach = Plan & { round: number; reached: number; read: Set<string>; asking: Promise<boolean> }; // the round wanted, the last one asked for in full, the later pages asked for
+type Help = { areas: Area[]; more: (homes: Home[]) => Promise<number>; deeper: () => Promise<boolean> };
 const NO_SQUARES = "merged.no_squares";
 
 export class Homes {
@@ -614,7 +624,7 @@ export class Homes {
   }
 
   // How the question's tasks stand, and how much of what there is they have brought.
-  private async look(place: string, { readings, zips, named }: Plan, addresses: number): Promise<Loading> {
+  private async look(place: string, { readings, zips, named, round }: Reach, addresses: number): Promise<Loading> {
     const mine = await this.quack.rows<{ label: string; source: string; state: string; n: number; landed: number | null; first_round: boolean }>("/fetch/state", { readings, tasks: [...named] });
     const [sites, [records]] = await Promise.all([
       this.quack.rows<Site>("/fetch/coverage", { readings }),
@@ -624,14 +634,14 @@ export class Homes {
       t.source === "realestatedataset" ? `home records for ${t.n} ZIP code${t.n === 1 ? "" : "s"}` : t.source === "census" ? t.label : `${t.label} (${t.n} page${t.n === 1 ? "" : "s"})`);
     const loading = mine.filter((t) => t.state === "loading"), done = !loading.length;
     return {
-      marker: Math.max(0, ...mine.map((t) => t.landed ?? 0)), still_loading: say("loading"), could_not_read: say("failed"), done,
+      next_round: round < LAST_ROUND && sites.some((s) => s.unread) ? round + 1 : null, marker: Math.max(0, ...mine.map((t) => t.landed ?? 0)), still_loading: say("loading"), could_not_read: say("failed"), done,
       first_round: !loading.some((t) => t.first_round), lists_landing: loading.some((t) => t.label !== OWN_PAGES && t.source !== "census" && t.source !== "realestatedataset"), coverage: judge(sites, records ?? null, addresses, place, done),
     };
   }
 
   // What a question needs read, worked out once: a list on screen asks again at every landing, and so does everybody who
   // asks the same. Kept for ten minutes at most, as a merge is, since what is fresh enough not to be read again changes.
-  private readonly plans = new Map<string, Promise<{ areas: Area[]; place: string; planned: Plan; addresses: number }>>();
+  private readonly plans = new Map<string, Promise<{ areas: Area[]; place: string; planned: Reach; addresses: number }>>();
   private planned(where: Where, asked: Wants) {
     const filters = filtersFor(where, asked), near = spot(asked);
     const key = JSON.stringify([where.city, where.state, where.zip_code, where.zip_codes, where.looking_to, filters, near && [near.latitude, near.longitude, near.max_miles], (asked.also_near ?? []).map((n) => [n.latitude, n.longitude, spotFrom(n).max_miles]), Math.floor(Date.now() / 600_000)]);
@@ -639,7 +649,7 @@ export class Homes {
     if (held) return held;
     const made = (async () => {
       const areas = await this.areas(where, asked), place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
-      const planning = performance.now(), planned = await planAll(this.quack, areas, filters);
+      const planning = performance.now(), planned = { ...await planAll(this.quack, areas, filters), round: 1, reached: 0, read: new Set<string>(), asking: Promise.resolve(false) };
       log("search.plan", { areas: areas.length, plan_ms: Math.round(performance.now() - planning), readings: planned.readings.length });
       const { addresses } = await this.extent(where.zip_codes?.length ? where.zip_codes : null, areas[0]!.city, where.state);
       return { areas, place, planned, addresses };
@@ -661,12 +671,13 @@ export class Homes {
 
   // Asks for everything the question needs, then reads again each time some of it lands, until `enough` says so.
   // `more` asks for the own pages of some homes, where their site has such pages and they are not read yet, and says how many it asked for.
-  private async follow<T>(where: Where, asked: Wants, enough: (loading: Loading, areas: Area[], more: (homes: Home[]) => Promise<number>) => Promise<T | undefined>, signal?: AbortSignal): Promise<T> {
+  // `deeper` asks for the next round of the sites' lists, and says whether there was anything left to ask for.
+  private async follow<T>(where: Where, asked: Wants, enough: (loading: Loading, help: Help) => Promise<T | typeof AGAIN | undefined>, { signal, round = 1 }: { signal?: AbortSignal; round?: number } = {}): Promise<T> {
     if (!this.runner) {
       const areas = await this.areas(where, asked);
       this.admit(areas);
       const place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
-      return (await enough({ marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, lists_landing: false, coverage: judge([], null, 0, place, true) }, areas, async () => 0))!;
+      return (await enough({ next_round: null, marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, lists_landing: false, coverage: judge([], null, 0, place, true) }, { areas, more: async () => 0, deeper: async () => false })) as T;
     }
     const { ask } = this.runner, { areas, place, planned, addresses } = await this.planned(where, asked);
     this.admit(areas);
@@ -679,13 +690,32 @@ export class Homes {
       const state = await this.quack.rows<{ state: string; n: number }>("/fetch/state", { readings: [], tasks: tasks.map(({ task }) => task) });
       return state.filter((t) => t.state === "loading").reduce((sum, t) => sum + t.n, 0);
     };
+    // The later pages of the lists whose first page is in, as far as this round goes. Whoever follows the same question asks for the same ones.
+    const reach = () => planned.asking = planned.asking.catch(() => false).then(async () => {
+      const tasks = (await unread(this.quack, planned.readings, upto(planned.round, planned.readings.length))).filter(({ task }) => !planned.read.has(task));
+      for (const { task } of tasks) planned.read.add(task);
+      await ask(tasks);
+      return tasks.length > 0;
+    });
+    const deeper = async (from: number) => {
+      if (planned.round > from) return true; // somebody else who follows this has just gone deeper
+      while (planned.round < LAST_ROUND) { planned.reached = ++planned.round; if (await reach()) return true; }
+      return false;
+    };
+    planned.round = Math.max(planned.round, (asked.sort ?? "best") === "best" ? Math.min(round, LAST_ROUND) : LAST_ROUND);
     await ask(planned.tasks);
     for (;;) {
       const landing = this.runner.next(planned.mine, signal); // listens before looking, so nothing lands unheard in between
       try {
         const records = async () => (where.looking_to === "any" ? 0 : this.askRecords(areas, planned));
         await records();
-        const loading = await this.look(place, planned, addresses), answer = await enough(loading, areas, more);
+        const { round } = planned;
+        if (planned.reached < round) await reach();
+        const loading = await this.look(place, planned, addresses);
+        // The last first page may have landed since: its list's later pages are asked for before anything is said to be done.
+        if (planned.reached < round && loading.first_round) { await reach(); planned.reached = Math.max(planned.reached, round); continue; }
+        const answer = await enough(loading, { areas, more, deeper: () => deeper(round) });
+        if (answer === AGAIN) continue;
         // A listing that landed since the records were asked for is in the answer: its ZIP code's records are asked for before
         // it leaves. An answer that says something is loading leaves as it is: made again each time, it would wait until a whole
         // city had landed. Only one that says all is here is made again, to say that records are loading.
@@ -707,16 +737,17 @@ export class Homes {
 
   // Answers as soon as there is a home that fits, and one we can place if they asked what is near it; or when every site
   // has answered once and none has one; or when nothing more is coming.
-  async search(where: Where, wants: Wants, limit: number, { signal, heard }: { signal?: AbortSignal; heard?: (loading: Loading) => void } = {}): Promise<SearchResult> {
+  async search(where: Where, wants: Wants, limit: number, { signal, heard, round }: { signal?: AbortSignal; heard?: (loading: Loading) => void; round?: number } = {}): Promise<SearchResult> {
     const asked = await this.settle(wants);
     const placed = asked.near !== undefined || (asked.also_near ?? []).length > 0 || (asked.nearby ?? []).length > 0, h0 = criteriaFor(asked);
     // What a home's own page tells and its list may not: asked for of the homes about to be shown, and waited for only when one of
     // these is required, and then for the pages of at most three lists, so that a requirement few homes meet does not read a city.
     const fromPage = h0.some((c) => c.must_have && (/bathrooms|sqft|max_hoa|garage_spaces|max_stories|year_built/.test(c.what) || (c.what === "any_feature" && where.looking_to !== "rent")));
     let lists = 0;
-    return this.follow(where, asked, async (loading, areas, more) => {
+    return this.follow(where, asked, async (loading, { areas, more, deeper }) => {
       heard?.(loading);
       const { done, first_round, lists_landing: _lists, ...rest } = loading, { replaced: _, ...found } = await this.rank(areas, asked, limit);
+      if (done && found.total_matches < PLENTY && await deeper()) return AGAIN;
       const begun = await more(found.homes), reading = begun > 0 || rest.still_loading.some((what) => what.startsWith(OWN_PAGES));
       if (begun > 0) lists++;
       if (fromPage && reading && lists <= 3) return undefined;
@@ -728,20 +759,21 @@ export class Homes {
       const told = (h: Home) => !waiting || !given || musts.some((i) => h.criteria[i]!.result !== "not_known");
       const enough = found.homes.some((h) => (!placed || h.latitude !== null) && told(h)) || (first_round && found.homes_in_area > 0 && (found.homes.length === 0 || found.homes.some(told))) || done;
       return enough ? { ...found, ...rest } : undefined;
-    }, signal);
+    }, { signal, round });
   }
 
   // What a list on screen is missing: answers at the next landing after `marker`. `shown` maps each home on screen to its version.
-  async updates(where: Where, wants: Wants, limit: number, marker: number, shown: Record<string, string>, signal?: AbortSignal): Promise<Update> {
+  async updates(where: Where, wants: Wants, limit: number, marker: number, shown: Record<string, string>, { signal, round }: { signal?: AbortSignal; round?: number } = {}): Promise<Update> {
     const asked = await this.settle(wants);
-    return this.follow(where, asked, async ({ first_round: _, lists_landing, ...loading }, areas, more) => {
+    return this.follow(where, asked, async ({ first_round: _, lists_landing, ...loading }, { areas, more, deeper }) => {
       if (loading.marker <= marker && !loading.done) return undefined;
       const { homes, total_matches, known_matches, replaced } = await this.rank(areas, asked, limit, Object.keys(shown));
+      if (loading.done && total_matches < PLENTY && await deeper()) return AGAIN;
       // The best homes have their own pages read too, once the sites' lists are in: until then they would hold up the lists, and each that
       // lands has the whole list made again. Not every home on screen: one that better homes have overtaken stays there. The list hears of each.
       if (!lists_landing && await more(homes.slice(0, limit)) > 0) Object.assign(loading, { done: false, still_loading: [...loading.still_loading, OWN_PAGES] });
       return { ...loading, total_matches, known_matches, replaced, order: homes.map((h) => h.home_id), homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
-    }, signal);
+    }, { signal, round });
   }
 
   // Homes a chat still names, as byIds. The server forgets what it read when it sleeps, so if fewer than `least` are on file the
@@ -750,7 +782,11 @@ export class Homes {
     const asked = await this.settle(wants), held = await this.byIds(ids, asked);
     if (!where || held.length >= least) return held;
     await this.search(where, asked, 1, { signal });
-    return this.follow(where, asked, async ({ done }) => { const found = await this.byIds(ids, asked); return found.length === ids.length || done ? found : undefined; }, signal);
+    return this.follow(where, asked, async ({ done }, { deeper }) => {
+      const found = await this.byIds(ids, asked);
+      if (found.length === ids.length) return found;
+      return done ? (await deeper() ? AGAIN : found) : undefined;
+    }, { signal });
   }
 
   // Which ZIP codes answer a question about places, from the static layer alone: no home is fetched for it.
