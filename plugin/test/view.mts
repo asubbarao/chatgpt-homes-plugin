@@ -28,14 +28,14 @@ class Landing extends Homes {
   }
   // Off the market takes longer than anything on its way for the list before, as it does live.
   override search: Homes["search"] = async (where, ...rest) => { if (where.looking_to === "off_market") await new Promise((resume) => setTimeout(resume, 1200)); return Homes.prototype.search.call(this, where, ...rest); };
-  override updates: Homes["updates"] = async (where, asked, limit, marker, shown) => {
-    const step = Math.min(3, marker + 1);
+  override updates: Homes["updates"] = async (where, asked, limit, marker, shown, { round = 1 } = {}) => {
+    const step = Math.min(3, marker + 1), further = this.mode === "further" && round === 1;
     await new Promise((resume) => setTimeout(resume, this.mode === "slow" ? 600_000 : 500));
     if (this.mode === "broken") throw new Error("cut off");
-    const all = await this.search(where, asked, 25), ids = await this.query<{ home_id: string }>(`SELECT home_id FROM listings WHERE page::INTEGER <= ${step}`);
+    const all = await this.search(where, asked, 25), ids = await this.query<{ home_id: string }>(`SELECT home_id FROM listings WHERE page::INTEGER <= ${further ? Math.min(step, 2) : step}`);
     const now = all.homes.filter((h) => h.status === "not_listed" || this.mode !== "none" && ids.some((i) => i.home_id === h.home_id) && !(this.mode === "swap" && step >= 2 && h.home_id === "x:3")).slice(0, limit), done = step === 3;
     const replaced: Record<string, string> = this.mode === "swap" && step >= 2 ? { "x:3": "x:4" } : {}; // a better listing of the third home
-    return { replaced, homes: now.filter((h) => shown[h.home_id] !== versionOf(h)), order: now.map((h) => h.home_id).reverse(), total_matches: now.length, known_matches: now.filter((h) => h.criteria.every((c) => !c.must_have || c.result === "met")).length, marker: step, done,
+    return { replaced, homes: now.filter((h) => shown[h.home_id] !== versionOf(h)), order: now.map((h) => h.home_id).reverse(), total_matches: now.length, known_matches: now.filter((h) => h.criteria.every((c) => !c.must_have || c.result === "met")).length, marker: step, done, next_round: further ? 2 : null,
       still_loading: done ? [] : this.mode === "partial" && step === 2 ? [`${NAMES[0]} (2 pages)`] : [`${NAMES[1]} (3 pages)`, ...(step < 2 ? [`${NAMES[0]} (2 pages)`] : [])], could_not_read: step >= 2 && ["partial", "nothing"].includes(this.mode) ? ["Rentable (1 page)"] : [], coverage: this.coverage(step) };
   };
 }

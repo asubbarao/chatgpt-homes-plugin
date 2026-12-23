@@ -91,7 +91,8 @@ Before these changes DuckDB was a library loaded into the Node process (`@duckdb
 
 1. Node asks which ZIP codes the place is, and which pages answer the question. Both are SELECTs over the map and the list of sites.
 2. `/fetch/ask` writes those pages down as tasks and leaves out what is running or still fresh. `/fetch/claim` hands them out up to what each site may have open.
-3. Each task is one request to `/fetch/page`, which reads the page with `curl` and lands its homes. Forty pages are forty requests under way, each on a worker of the database. Node waits for all of them and holds none of what they read.
+3. Each task is one request to `/fetch/page`, which reads the page with `curl` and lands its homes. Requests under way at the same time are each on a worker of the database. Node waits for them and holds none of what they read.
+   Of a big city only a part is read at first: `/fetch/unread` gives the first few pages of each list. A site puts its list in no order that says which home is better, so these are a fair sample. The next round, three times as deep, is read when fewer than 48 homes fit, when somebody asks for more (`round`), or at once for an order by price or age. No round is started by a clock. The answer says how many pages of how many were read.
 4. Homes without a point on the map are looked up at the Census Bureau, up to 300 addresses in one request. Every page asks, one lookup takes the addresses of all of them, and those still in line end when none is left.
 5. `/homes/merge` makes one table of the homes in those ZIP codes, shared by everybody who looks there, and `/homes/rank` answers the question from it. At a landing `/homes/stamps` says which ZIP codes changed; only those are merged again and the rest is taken from the table before. A list whose homes did not change is not ranked again.
 

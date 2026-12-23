@@ -492,6 +492,17 @@ test("a site that could not be read is named", async ({ chat }) => {
   await expect(chat.view.getByText("Could not read Rentable. Homes found only there are missing.")).toBeVisible();
 });
 
+test("of a big city a part is read, and the person can have more looked through", async ({ chat }) => {
+  await chat.open("scene=further");
+  const further = chat.button("Look through more homes");
+  await expect(further).toBeVisible();
+  await chat.button(/^Show \d+ more$/).click();
+  await expect(chat.view.getByText("Comal Yard").first()).toBeHidden(); // it is on a page that was not read
+  await further.click();
+  await expect(chat.view.getByText("Comal Yard").first()).toBeVisible();
+  await expect(further).toBeHidden(); // nothing is left to read
+});
+
 test("a chat app that hides the view-only part of an answer still gets the homes", async ({ chat }) => {
   await chat.open("scene=bare");
   await expect(chat.rows().first()).toContainText("Larkspur Flats");

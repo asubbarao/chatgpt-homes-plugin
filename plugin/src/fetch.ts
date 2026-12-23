@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { laterPages, type Page } from "./plan.js";
+import type { Page } from "./plan.js";
 import { log, reason } from "./log.js";
 import type { Quack } from "./quack.js";
 import { message, Refused, taskRunner, type Runner, type Task, type Work } from "./runner.js";
@@ -18,7 +18,7 @@ export function refusedUntil(retryAfter: string | null, now = new Date()): Date 
   return new Date(Math.min(Math.max(asked, now.getTime()), now.getTime() + 30 * day)); // a header that says a century is not believed past a month
 }
 
-// One page of one site: saved as it came, then read. Leads to its later pages, and to the places of homes the site does not locate.
+// One page of one site: saved as it came, then read. Leads to the places of homes the site does not locate.
 async function page(quack: Quack, source: string, reading: string, p: Page, ask: (tasks: Task[]) => Promise<void>) {
   const [answer] = await quack.rows<{ file: string; status: number; retry_after: string | null; challenge: boolean }>("/fetch/page", { source, url: p.url, city: p.city, state: p.state, kind: p.kind });
   const { file, status, retry_after, challenge } = answer!;
@@ -37,18 +37,16 @@ async function firstPageSays(quack: Quack, source: string, reading: string, p: P
 export async function readPage(quack: Quack, source: string, reading: string, p: Page, file: string, ask: (tasks: Task[]) => Promise<void>) {
   const [landed] = await quack.rows<{ homes: number }>("/fetch/land", { source, url: p.url, file });
   log("fetch.page", { source, page: p.page, homes: landed!.homes });
-  // No page count means no later pages.
-  const [site] = await quack.rows<{ pages: number; ceiling: number; total: number | null }>("/fetch/page_says", { source, file });
+  // How many of its later pages are read is for the question to say (deeper in homes.ts).
+  const [site] = await quack.rows<{ pages: number; total: number | null }>("/fetch/page_says", { source, file });
   await firstPageSays(quack, source, reading, p, site!.total, site!.pages);
-  const later: number[] = []; // all of them from the first page, so that they start together
-  if (p.page === 1) for (let n = 2; n <= Math.min(site!.pages, site!.ceiling); n++) later.push(n);
   // Where its homes are: a home record places most of them at once. For the rest one task is asked, which looks up every
   // address still unplaced when it runs, this page's and any other's, so that many pages landing together make few requests.
   // If that fails the page has still been read: its homes are there, and the task below asks for the places.
   await placeByRecords(quack).catch((error: unknown) => log("fetch.place", { source, outcome: "error", "error.type": reason(error) }, "WARN"));
   const lost = await quack.rows<{ asked: string }>("/fetch/lost", { url: p.url });
   const locate: Task[] = lost.length ? [{ task: `locate|${createHash("md5").update(JSON.stringify(lost)).digest("hex")}`, source: "census", area: reading, label: "where some of the homes are", detail: {}, place: p.page }] : [];
-  await ask([...later.length ? await laterPages(quack, source, p, later) : [], ...locate]);
+  await ask(locate);
 }
 
 // A home's own page, for a site whose lists leave out what the page says (bathrooms, size, where it is): saved as it came, then

@@ -47,6 +47,7 @@ People say what they are doing, not which filter they want. Unless they speak of
 - `looking_to: off_market` returns only homes on record that no listing site shows: use it for "not for sale" or "off market". They have no price; some have a last sale. `any` returns those and the listed ones together: use it when they ask what is in an area rather than what is available.
 - The list has a switch between homes for sale, for rent and off the market. When the person uses it, the search on screen takes the place of yours.
 - Results arrive as sources answer. If `still_loading` is not empty, show what there is and say what is still coming; the list on screen fills in by itself.
+- Of a big city a fair sample is read first. If they want more homes looked through and `next_round` is not null, search again with `round` set to it. For "the cheapest", pass `sort`: then every page is read.
 - The person can ask the list on screen for homes like one of them, open a home, and tick homes to compare. What is on screen now, with its numbers, comes back to you as context: use those ids.
 - A price range means a whole building: say the price depends on the unit.
 - A price that "may be the rent for one bedroom" is a guess from how low it is: say it with the price, and never call the budget met.

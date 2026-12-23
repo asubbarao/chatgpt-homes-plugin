@@ -16,7 +16,7 @@ type Asked = Partial<Wants>;
 type Input = Asked & { home_ids?: string[]; search?: Search; areas?: string[]; tags?: string[]; looking_to?: "rent" | "buy" };
 // One list of homes and how far along it is. `like` names the home that the list was made to resemble. Each list keeps its own
 // copy of a home, because the marks on it answer what that list was searched for.
-type Listing = { ids: string[]; total: number | null; known: number; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; broken: boolean; best: string[]; first: Set<string>; like?: string; homes: Map<string, Home>; versions: Map<string, string> };
+type Listing = { ids: string[]; total: number | null; known: number; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; next: number | null; further?: () => void; broken: boolean; best: string[]; first: Set<string>; like?: string; homes: Map<string, Home>; versions: Map<string, string> };
 type Drop = { ask: string; homes: number; wants?: Asked }; // wants: the search again without that ask
 type Need = { ask: string; must_have: boolean; wants?: Asked };
 type Extra = { told?: Record<string, Told>; near?: { latitude?: number; longitude?: number } | null; needs?: Need[]; homes?: Home[]; versions?: Record<string, string>; box?: Box | null; if_you_drop?: Drop[]; walks?: Record<string, Step[]>; areas?: Area[]; tags?: string[] };
@@ -24,7 +24,7 @@ type Extra = { told?: Record<string, Told>; near?: { latitude?: number; longitud
 const LIMIT = 12, TRIES = 3;
 const LAYERS: Record<string, string> = { train_station: "Trains", park: "Parks", grocery: "Groceries", school: "Schools" };
 const NEARBY_FIRST = ["train_station", "park", "grocery", "school", "pharmacy", "library", "hospital", "bus_stop"];
-const listing = (more: Partial<Listing> = {}): Listing => ({ ids: [], total: null, known: 0, loading: [], sites: [], failed: [], short: null, done: true, broken: false, best: [], first: new Set(), homes: new Map(), versions: new Map(), ...more });
+const listing = (more: Partial<Listing> = {}): Listing => ({ ids: [], total: null, known: 0, loading: [], sites: [], failed: [], short: null, done: true, next: null, broken: false, best: [], first: new Set(), homes: new Map(), versions: new Map(), ...more });
 
 const app = new App({ name: "homes", version: "0.2.0" }, { availableDisplayModes: ["inline", "fullscreen"] });
 const view = document.getElementById("view")!, live = document.getElementById("live")!;
@@ -117,8 +117,8 @@ function swap(to: Listing, replaced: Record<string, string>) {
     if (comparison?.ids.includes(was)) comparison = { ...comparison, ids: comparison.ids.map((id) => (id === was ? now : id)) };
   }
 }
-function progress(to: Listing, from: Pick<Update, "total_matches" | "known_matches" | "still_loading" | "could_not_read" | "coverage">, done: boolean) {
-  Object.assign(to, { total: from.total_matches, known: from.known_matches, loading: from.still_loading, failed: from.could_not_read, sites: from.coverage.sites, short: from.coverage.partial ? from.coverage.summary : null, done });
+function progress(to: Listing, from: Pick<Update, "total_matches" | "known_matches" | "still_loading" | "could_not_read" | "coverage" | "next_round">, done: boolean) {
+  Object.assign(to, { total: from.total_matches, known: from.known_matches, loading: from.still_loading, failed: from.could_not_read, sites: from.coverage.sites, short: from.coverage.partial ? from.coverage.summary : null, next: from.next_round, done });
 }
 class Refused extends Error {} // the server answered, and why it found nothing to do, in words for the person where it has them
 async function call<T>(name: string, args: Record<string, unknown>): Promise<{ data: T; extra: Extra }> {
@@ -137,12 +137,12 @@ const pause = (ms: number) => new Promise((resume) => setTimeout(resume, ms));
 
 // Each call is answered when something new has landed, so calling again at once is not polling. A call that is cut off on the
 // way (a phone that slept, a proxy that gave up waiting) is made again; the marker makes sure nothing is missed.
-async function fillIn(to: Listing, search: Search, wants: Asked) {
+async function fillIn(to: Listing, search: Search, wants: Asked, round = 1) {
   let marker = search.marker ?? 0;
-  to.done = false;
+  Object.assign(to, { done: false, broken: false });
   for (let failures = 0, heard = false; alive && !to.done && (to === main || to === like);) {
     try {
-      const { data, extra } = await call<Update>("homes_updates", { ...wants, limit: Math.min(25, Math.max(LIMIT, to.ids.length)), search: { ...search, marker }, shown: Object.fromEntries(to.ids.map((id) => [id, to.versions.get(id) ?? ""])) });
+      const { data, extra } = await call<Update>("homes_updates", { ...wants, limit: Math.min(25, Math.max(LIMIT, to.ids.length)), round, search: { ...search, marker }, shown: Object.fromEntries(to.ids.map((id) => [id, to.versions.get(id) ?? ""])) });
       if (!alive || (to !== main && to !== like)) return; // left while this was on its way: its homes would take numbers from the list now on screen
       failures = 0; heard = true;
       marker = data.marker;
@@ -159,7 +159,12 @@ async function fillIn(to: Listing, search: Search, wants: Asked) {
       await pause(1000 * 3 ** failures);
     }
   }
-  if (alive) { live.textContent = headline(to); void tell(); }
+  offer(to, { ...search, marker }, wants);
+  if (alive) { draw(); live.textContent = headline(to); void tell(); }
+}
+// The sites have more pages than were read: the person may ask for the next ones, and the list goes on as before.
+function offer(to: Listing, search: Search, wants: Asked) {
+  to.further = () => { if (to.next !== null && to.done) { void fillIn(to, search, wants, to.next); draw(); } };
 }
 
 // What ChatGPT should know is on screen, so that "the second one" means the same home to both. Each call replaces the last.
@@ -237,7 +242,7 @@ async function searchAgain(search: Search, wants: Asked): Promise<string | undef
     draw();
     if (mine.ids.length) note({ search, wants });
     if (data.still_loading.length) await fillIn(mine, { ...search, marker: data.marker }, wants);
-    else { live.textContent = headline(mine); void tell(); }
+    else { offer(mine, { ...search, marker: data.marker }, wants); draw(); live.textContent = headline(mine); void tell(); }
   } catch (error) {
     if (main !== mine) return undefined;
     Object.assign(mine, { done: true, broken: true });
@@ -405,7 +410,7 @@ async function moreLike(h: Home) {
     draw();
     if (mine.ids.length) note({ search, wants }, `Like ${words.name(h)}`);
     if (data.still_loading.length) await fillIn(mine, { ...search, marker: data.marker }, wants);
-    else void tell();
+    else { offer(mine, { ...search, marker: data.marker }, wants); draw(); void tell(); }
   } catch { if (like === mine) { Object.assign(mine, { done: true, broken: true }); draw(); } }
 }
 
@@ -657,6 +662,7 @@ function footnotes(l: Listing, unsaid: string[]): Child[] {
   return [
     l.done && failed.length > 0 && el("p", "warn", icon("warn"), el("span", "", `Could not read ${words.list(failed)}. Homes found only there are missing.`)),
     unpriced && el("p", "s", unpriced),
+    l.done && l.next !== null && l.further && el("div", "acts", keyed("further", button("sec", l.further, "Look through more homes"))),
     el("div", "more s", checked && (l !== main || !needs.length) && folded("What was checked", `${words.capital(checked)}.`), l.done && l.short && folded("This is not every home there is", words.capital(l.short))),
   ];
 }
