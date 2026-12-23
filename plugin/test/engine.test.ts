@@ -1,6 +1,6 @@
 // How fetching runs. The fetches here are stand-ins that end when the test says so, so what is proven is the order of
 // events, never a duration.
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -349,6 +349,7 @@ test("addresses the Census Bureau does not answer for are not asked again by the
   const next = (n: number) => work({ task: `locate|${n}`, source: "census", area: "r", detail: {} }, async () => {});
   await db.query("INSERT INTO listings BY NAME SELECT 'p' AS page, 'rentable:1' AS home_id, 'rentable' AS source, 'https://1' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '1 Lost Ln' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code");
   await expect(next(1)).rejects.toThrow("curl gave up");
+  expect(existsSync(join(instance.root, "data/addresses/1.csv"))).toBe(false); // whatever became of the request, its file goes
   await next(2);
   await next(3);
   expect(requests()).toBe(1);
