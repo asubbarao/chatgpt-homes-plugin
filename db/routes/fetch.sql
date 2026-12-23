@@ -128,10 +128,13 @@ RETURNING reading;
 -- Which of these listings have a page of their own that says more (db/sources/pages.sql). plugin/src/fetch.ts reads each as a task.
 CREATE OR REPLACE ROUTE fetch_details_due POST '/details_due' GROUP fetch BODY TYPE '{"urls":["VARCHAR"]}' AS
 SELECT DISTINCT source, source_url AS url FROM listings WHERE list_contains($body.urls, source_url) AND has_detail_page(source, source_url) ORDER BY url;
+-- By the site's own macro, as own_reader above: page_details has DuckDB prepare all five.
+CREATE OR REPLACE MACRO own_details(p_source) AS MAP {'apartmentlist': 'apartmentlist_details', 'rentable': 'rentable_details', 'xome': 'xome_details',
+  'coldwellbanker': 'coldwellbanker_details', 'fsbo': 'fsbo_details'}[p_source];
 -- What a saved page says, in place of what was read from that address before. Both steps or neither.
 CREATE OR REPLACE ROUTE fetch_land_details POST '/land_details' GROUP fetch BODY TYPE '{"source":"VARCHAR","url":"VARCHAR","file":"VARCHAR"}' AS
 SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM details WHERE source_url = ', quoted($body.url),
-  '; INSERT INTO details BY NAME SELECT *, ', quoted($body.url), ' AS source_url FROM page_details(', quoted($body.source), ', ', quoted($body.file),
+  '; INSERT INTO details BY NAME SELECT *, ', quoted($body.url), ' AS source_url FROM ', own_details($body.source), '(', quoted($body.file),
   '); COMMIT; SELECT coalesce(sum(len(plans)), 0)::INTEGER AS plans, count(coalesce(latitude::VARCHAR, address))::INTEGER AS placed FROM details',
   ' WHERE source_url = ', quoted($body.url)))), '[{"plans":"INTEGER","placed":"INTEGER"}]'), recursive := true);
 

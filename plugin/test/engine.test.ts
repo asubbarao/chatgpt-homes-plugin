@@ -167,10 +167,13 @@ test("a search answers at the first landing that brings homes, and says what is 
   end(RENTABLE);
   expect((await answer).homes.map((h) => h.home_id)).toEqual(["z:1"]);
   await watching;
-  await started(4);
-  expect([...running.keys()].sort()).toEqual(["page|rentable 2", "zip|00001"]); // nobody waited for the rest; 00002 has no listing, so its records are never asked for
+  await started(3);
+  expect([...running.keys()]).toEqual(["page|rentable 2"]); // nobody waited for the rest, and home records are not asked for while a list still lands
   // Asked again, with homes there: answers at once, with nothing landing in between.
-  expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: [{ home_id: "z:1" }], still_loading: ["home records for 1 ZIP code", "Rentable (1 page)"] });
+  expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: [{ home_id: "z:1" }], still_loading: ["Rentable (1 page)"] });
+  // With the lists in, the records are read of the ZIP code that has a home on the list, and of no other.
+  end("page|rentable 2");
+  await expect.poll(async () => { await homes.search(RENT, {}, 10); return [...running.keys()]; }).toEqual(["zip|00001"]);
 });
 
 test("homes in new ZIP codes that land while the first answer is made do not hold it back", async () => {
@@ -184,7 +187,8 @@ test("homes in new ZIP codes that land while the first answer is made do not hol
     }
     return rows(path, body) as never;
   });
-  expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: [{ home_id: "z:1" }] });
+  // a year built is what home records tell, so those of every ZIP code are read
+  expect(await homes.search(RENT, { nice_to_have: { min_year_built: 2000 } }, 10)).toMatchObject({ homes: [{ home_id: "z:1" }] });
   expect(answers).toBe(1);
   await started(4); // both sites, and the records of both ZIP codes: the late one's were asked for as well
 });
@@ -203,7 +207,7 @@ test("the list on screen is told at each landing, only what changed, until every
   const first = await homes.search(RENT, {}, 10);
   const { versionOf } = await import("../src/homes.js");
   const shown = Object.fromEntries(first.homes.map((h) => [h.home_id, versionOf(h)]));
-  await started(3); // two sites, and the records of the one ZIP code with a listing
+  await started(2);
   const second = homes.updates(RENT, {}, 10, first.marker, shown);
   await lists("z:2", 900);
   end(APARTMENTLIST);
@@ -214,21 +218,56 @@ test("the list on screen is told at each landing, only what changed, until every
   // A later page is found while one is read: it belongs to this search too.
   for (const h of update.homes) shown[h.home_id] = versionOf(h);
   await running.get(RENTABLE)!.ask([later]);
-  await started(4);
-  for (const task of [RENTABLE, "zip|00001"]) end(task);
-  let marker = update.marker, last = update;
-  while (last.still_loading.length !== 1) { last = await homes.updates(RENT, {}, 10, marker, shown); marker = last.marker; }
+  await started(3);
+  end(RENTABLE);
+  let last = await homes.updates(RENT, {}, 10, update.marker, shown);
   expect(last).toMatchObject({ homes: [], done: false, still_loading: ["Rentable (1 page)"] });
-  const final = homes.updates(RENT, {}, 10, marker, shown);
+  // With the lists in, the records of the homes on the list are asked for, and the list stays open for them.
+  const lists_in = homes.updates(RENT, {}, 10, last.marker, shown);
   end("page|rentable 2");
+  last = await lists_in;
+  expect(last).toMatchObject({ done: false, still_loading: ["home records"] });
+  await started(4);
+  const final = homes.updates(RENT, {}, 10, last.marker, shown);
+  end("zip|00001");
   expect(await final).toMatchObject({ homes: [], done: true, still_loading: [] });
 });
+
+// Rentable says it has 30 pages. Two lists share a round, so each is read to page 5, then 13, then 37 or its last.
+test("a big city is read in part, deeper when little fits or when asked", async () => {
+  const { homes, lists, started, end, ran, running } = await city();
+  const pages = () => ran.filter((t) => t.startsWith(RENTABLE)).length, land = () => { for (const task of [...running.keys()]) end(task); };
+  await lists("z:1", 1000);
+  await homes.search(RENT, {}, 10);
+  await started(2);
+  await homes.query("INSERT INTO site_totals BY NAME SELECT ? AS reading, 'testville|TX|rent' AS area, 'rentable' AS source, '{}'::JSON AS filters, 900 AS reported, 30 AS pages, now() AS read_at", [reading("rentable")]);
+  land(); // nobody asks again, and the round is read all the same
+  await started(6);
+  expect(pages()).toBe(5);
+  // one home is little: the next round is asked for without anybody saying so
+  land();
+  await expect.poll(async () => { await homes.search(RENT, {}, 10); return pages(); }).toBe(13);
+  // with plenty it stops there, says that there is more, and reads that when asked
+  await homes.query("INSERT INTO listings BY NAME SELECT listings.* REPLACE (concat('z:', i) AS home_id, concat(i, ' Test St') AS address, concat('https://', i) AS source_url) FROM listings, range(100, 160) t(i) WHERE home_id = 'z:1'");
+  const all = async (round: number) => {
+    const landing = setInterval(land, 50);
+    let last = await homes.updates(RENT, {}, 10, 0, {}, { round });
+    while (!last.done) last = await homes.updates(RENT, {}, 10, last.marker, {}, { round });
+    clearInterval(landing);
+    return last;
+  };
+  const enough = await all(1);
+  expect([pages(), enough.next_round]).toEqual([13, 3]);
+  expect(enough.coverage.summary).toContain("13 of its 30 pages were read");
+  expect((await all(3)).next_round).toBeNull();
+  expect(pages()).toBe(30);
+}, 60_000);
 
 test("a better listing of a home on screen says which one it replaces", async () => {
   const { homes, lists, started, end } = await city();
   await lists("z:1", 1000);
   const first = await homes.search(RENT, {}, 10);
-  await started(3);
+  await started(2);
   await homes.query("UPDATE listings SET address = '1 Same Street' WHERE home_id = 'z:1'");
   await lists("z:2", 900);
   await homes.query("UPDATE listings SET address = '1 Same St' WHERE home_id = 'z:2'");
@@ -240,7 +279,7 @@ test("a list that is closed stops waiting", async () => {
   const { homes, lists, started } = await city();
   await lists("z:1", 1000);
   const { marker } = await homes.search(RENT, {}, 10);
-  await started(3);
+  await started(2);
   const closing = new AbortController();
   const waiting = homes.updates(RENT, {}, 10, marker, {}, { signal: closing.signal });
   closing.abort(new Error("closed"));

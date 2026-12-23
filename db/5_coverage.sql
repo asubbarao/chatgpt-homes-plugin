@@ -19,7 +19,8 @@ SELECT p.area AS reading, p.source, first(p.label) AS name, first(p.kind) AS kin
        first(p.reported) AS reported, first(p.page_count) AS pages, coalesce(first(h.read), 0) AS read,
        coalesce(first(h.zip_codes_known), true) AS zip_codes_known,
        count(*) FILTER (state = 'done')::INTEGER AS pages_read, count(*) FILTER (state = 'failed')::INTEGER AS pages_failed,
-       count(*)::INTEGER AS pages_asked, count(*) FILTER (state IN ('due', 'running'))::INTEGER AS pages_loading, coalesce(bool_or(contains(p.error, 'refused')), false) AS refused,
+       count(*)::INTEGER AS pages_asked, count(*) FILTER (state IN ('due', 'running'))::INTEGER AS pages_loading,
+       coalesce(bool_or(contains(p.error, 'refused')), false) AS refused,
        -- a page that gave neither a count nor a home is a town with none, or a site that changed its page: nobody can tell which
        pages_read > 0 AND first(p.reported) IS NULL AND coalesce(first(h.read), 0) = 0 AS said_nothing,
        pages_read >= first(p.page_count) AND NOT said_nothing AS complete, bool_and(p.due_again > now()) AS fresh

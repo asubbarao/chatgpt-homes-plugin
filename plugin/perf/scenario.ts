@@ -106,7 +106,7 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
     // what only happens when something goes wrong, or for whoever looks after the server
     const until = "2030-01-01T00:00:00Z", readings = ["austin|TX|rent|rentable|{}"], filters = "{}";
     const rest: [string, unknown?][] = [
-      ["/fetch/again", { readings }], ["/fetch/later_pages", { ...AUSTIN, kind: "rent", filters, source: "rentable", pages: Array.from({ length: 39 }, (_, i) => i + 2) }], ["/fetch/site_says", { reading: "perf", area: "perf", source: "rentable", filters, reported: 1, pages: 1 }],
+      ["/fetch/again", { readings }], ["/fetch/unread", { readings, upto: 9 }], ["/fetch/later_pages", { ...AUSTIN, kind: "rent", filters, source: "rentable", pages: Array.from({ length: 39 }, (_, i) => i + 2) }], ["/fetch/site_says", { reading: "perf", area: "perf", source: "rentable", filters, reported: 1, pages: 1 }],
       ["/fetch/give_up", { task: "zip|78704", error: "none" }], ["/fetch/close", { source: "fsbo", until, why: "none" }], ["/fetch/refuse", { source: "fsbo", until, why: "none" }],
       ["/fetch/no_answer", { asked: ["nowhere"] }], ["/fetch/none_lost", {}],
       ["/fetch/times"], ["/fetch/errors"], ["/homes/settings"], ["/homes/areas_of", { ids: ids.slice(0, 3) }], ["/homes/drop", { table: "merged.homes_1" }],
