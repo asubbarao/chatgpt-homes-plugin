@@ -35,7 +35,7 @@
       "db/routes/fetch.sql: materialized": 1,
       "db/routes/homes.sql: join of everything": 1,
       "db/routes/homes.sql: materialized": 1,
-      "db/routes/homes.sql: regex": 2,
+      "db/routes/homes.sql: regex": 4,
       "db/routes/homes.sql: subquery in SELECT": 3,
       "db/routes/map.sql: regex": 2,
       "db/routes/places.sql: count(*)": 2,

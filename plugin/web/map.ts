@@ -7,7 +7,7 @@ import type { Streets } from "./streets.js";
 import { button, dot, el, hidden, icon, iconOf, label } from "./dom.js";
 
 const library = () => (globalThis as { streets?: Streets }).streets;
-export type Pin = { id: string; number: string; name: string; latitude: number; longitude: number };
+export type Pin = { id: string; number: string; price: string; name: string; latitude: number; longitude: number };
 // An area as the circles of its pieces, run together. Not its outline, which the map does not have. Without a label it is only ground.
 export type Ground = Spot & { id: string; label: string | null; name: string; parts: Part[] };
 type Spot = { latitude: number; longitude: number };
@@ -43,7 +43,7 @@ export class HomesMap {
   private waits = false; // for its size
   private theme: "light" | "dark" = "light";
 
-  constructor(private readonly on: { pick: (id: string) => void; moved: (box: Box) => void; link: (url: string) => void }) {
+  constructor(private readonly on: { pick: (id: string) => void; over: (id: string | null) => void; moved: (box: Box) => void; link: (url: string) => void }) {
     label(this.element, "Map of the homes").setAttribute("role", "group");
     this.shapes.setAttribute("class", "shapes");
     this.shapes.setAttribute("aria-hidden", "true");
@@ -177,7 +177,13 @@ export class HomesMap {
     if (walk) for (const s of walk.steps.toReversed()) keep(`place step ${s.kind} ${s.latitude} ${s.longitude}`, s, () => el("div", "spot step", dot(s.kind), el("span", "", s.name)));
     if (this.spot) { const { label: text } = this.spot; keep(`near ${text}`, this.spot, () => el("div", "target", el("span", "", text))); }
     for (const [i, p] of this.pins.entries()) {
-      const node = keep(`pin ${p.id}`, p, () => button("pin", () => this.on.pick(p.id), el("span", "num", p.number), hidden(` Home ${p.number}, ${p.name}`)));
+      const node = keep(`pin ${p.id}`, p, () => {
+        const made = button("pin", () => this.on.pick(p.id), el("span", "num", p.number, el("b", "")), hidden(` Home ${p.number}, ${p.name}`));
+        made.addEventListener("pointerenter", () => this.on.over(p.id));
+        made.addEventListener("pointerleave", () => this.on.over(null));
+        return made;
+      });
+      node.querySelector("b")!.textContent = p.price;
       node.classList.toggle("on", p.id === this.chosen);
       node.style.zIndex = String(p.id === this.chosen ? this.pins.length + 3 : this.pins.length + 2 - i); // where two meet, the one higher in the list is on top
     }
@@ -191,6 +197,8 @@ export class HomesMap {
     this.drawn = now;
     this.place();
   }
+  // The home whose row is under the pointer.
+  light(id: string | null) { for (const p of this.pins) this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("lit", p.id === id); }
   // Puts every mark where its spot is on the map now.
   private place() {
     if (!this.sized()) return;
@@ -210,6 +218,14 @@ export class HomesMap {
     }
     // Homes always show. A place's name shows only where it covers nothing: the homes come first, then the places in turn.
     const taken: [number, number, number, number][] = [], free = (l: number, t: number, r: number, b: number, inside = true) => (!inside || (l > 0 && r < w)) && taken.every(([l2, t2, r2, b2]) => r < l2 || l > r2 || b < t2 || t > b2);
+    // A home's number always shows, and its price beside it where that covers no other home's: the best fit is asked first.
+    const pins = this.pins.map((p) => ({ x: at(p).x, y: at(p).y, id: p.id, half: 12 + (p.number.length + p.price.length) * 4.2, price: p.price })).filter((p) => p.x > -20 && p.y > -20 && p.x < w + 20 && p.y < h + 20);
+    for (const p of pins) taken.push([p.x - 14, p.y - 14, p.x + 14, p.y + 14]);
+    for (const p of pins) {
+      const others = taken.filter(([l, t]) => l !== p.x - 14 || t !== p.y - 14), wide = p.price !== "" && others.every(([l, t, r, b]) => p.x + p.half < l || p.x - p.half > r || p.y + 14 < t || p.y - 14 > b);
+      this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("wide", wide);
+      if (wide) taken.push([p.x - p.half, p.y - 14, p.x + p.half, p.y + 14]);
+    }
     for (const [key, { node, at: spot }] of [...this.drawn].reverse()) {
       const { x, y } = at(spot), out = x < -20 || y < -20 || x > w + 20 || y > h + 20, name = key.startsWith("place") && node.querySelector("span"), place = key.startsWith("place");
       node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
@@ -229,8 +245,7 @@ export class HomesMap {
         name.hidden = !fits;
         if (fits) taken.push([x - 9, y - 9, right, y + 9]);
       } else if (key.startsWith("near")) taken.push([x - 36, y - 28, x + 36, y + 6]);
-      if (!place) taken.push([x - 14, y - 14, x + 14, y + 14]);
-      else taken.push([x - 9, y - 9, x + 9, y + 9]);
+      if (place) taken.push([x - 9, y - 9, x + 9, y + 9]);
     }
   }
 }

@@ -99,12 +99,14 @@ function placeByRecords(quack: Quack): Promise<unknown> {
 async function locate(quack: Quack, checksum: string) {
   const file = `data/addresses/${checksum.replace(/[^0-9a-f]/g, "")}.csv`; // only this name goes on a command line
   const taken = (await inTurn(quack, () => quack.rows<{ asked: string }>("/fetch/take", { file, most: ADDRESSES_AT_ONCE }))).map((address) => address.asked);
-  if (!taken.length) return rm(join(quack.root, file), { force: true }); // another task has them all
+  const tidy = () => rm(join(quack.root, file), { force: true }); // curl's own line removes it too, unless it was stopped half way
+  if (!taken.length) return tidy(); // another task has them all
   const began = performance.now();
   let outcome = "ok";
   try { await quack.rows("/fetch/locate", { file }); } catch (error) { outcome = "error"; throw error; } finally {
     // for whoever looks after the server: how long the Census Bureau takes for how many addresses
     log("fetch.place", { source: "census", outcome, addresses: taken.length, ms: Math.round(performance.now() - began) });
+    await tidy();
     await quack.rows(outcome === "ok" ? "/fetch/give_back" : "/fetch/no_answer", { asked: taken });
   }
 }

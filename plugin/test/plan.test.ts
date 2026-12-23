@@ -9,7 +9,7 @@ import { z } from "zod";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { MadeUpHomes } from "../evals/homes.js";
 import { readPage } from "../src/fetch.js";
-import { wantsShape, type Home, type Wants } from "../src/homes.js";
+import { NEW_CITIES, wantsShape, type Home, type Wants } from "../src/homes.js";
 import { planAll, type Page } from "../src/plan.js";
 import { type Task } from "../src/runner.js";
 import { createServer } from "../src/server.js";
@@ -162,7 +162,7 @@ todo("S4 planning a search asks the database as many questions for twelve ZIP co
   expect(await questions(ZIPS)).toBe(await questions(ZIPS.slice(0, 1)));
 });
 
-todo("S5 ChatGPT gets twelve homes in under 2,500 tokens", async () => {
+built("S5 ChatGPT gets twelve homes in under 2,500 tokens", async () => {
   const load = new Homes(await database(true)), on = await connect(load);
   await list(load, crowd(40));
   const { structuredContent } = await call("search_homes", { city: "Austin", state: "TX", looking_to: "rent", must_have: { min_bedrooms: 1, max_price_usd: 3000 }, limit: 12 }, on);
@@ -171,15 +171,30 @@ todo("S5 ChatGPT gets twelve homes in under 2,500 tokens", async () => {
   await on.close();
 });
 
-todo("S6 a chat from before the server slept can still show its homes", async () => {
+built("S6 a chat from before the server slept can still show, open and compare its homes", async () => {
   const where = { city: "Boise", state: "ID", looking_to: "rent" as const }, wants = { must_have: { min_bedrooms: 2 } };
   const before = (await (await MadeUpHomes.create()).search(where, wants, 3)).homes.map((h) => h.home_id);
-  const on = await connect(await MadeUpHomes.create());
-  const { structuredContent, isError, said } = await call("show_homes", { ...wants, home_ids: before, search: { ...where, marker: 57 } }, on);
-  expect(isError, said).toBeFalsy();
-  expect((structuredContent as { homes: { home_id: string }[] }).homes.map((h) => h.home_id)).toEqual(before);
+  const calls = [["show_homes", { ...wants, home_ids: before, search: { ...where, marker: 57 } }], ["compare_homes", { ...wants, home_ids: before, search: where }]] as const;
+  for (const [name, args] of calls) {
+    const on = await connect(await MadeUpHomes.create());
+    const { structuredContent, isError, said } = await call(name, args, on);
+    expect(isError, said).toBeFalsy();
+    expect((structuredContent as { homes: { home_id: string }[] }).homes.map((h) => h.home_id)).toEqual(before);
+    await on.close();
+  }
+  const on = await connect(await MadeUpHomes.create()), forgotten = await call("get_home", { home_id: before[0]! }, on);
+  expect([forgotten.isError, forgotten.said]).toEqual([true, expect.stringContaining("pass search")]);
   await on.close();
-});
+}, 90_000);
+
+built("a stranger cannot have the listing sites read for every city there is, and a city already read still answers", async () => {
+  const load = new Homes(await database(true)), names = await load.query<{ city: string }>("SELECT DISTINCT place AS city FROM static_zips WHERE state = 'TX' AND place IS NOT NULL ORDER BY homes.total DESC NULLS LAST LIMIT 300");
+  const kinds = await Promise.all(names.map(async ({ city }) => ((await load.placeNamed(city, "TX"))?.kind === "city" ? [city] : []))), cities = kinds.flat().slice(0, NEW_CITIES + 1);
+  const ask = (city: string) => load.search({ city, state: "TX", looking_to: "rent" }, {}, 1);
+  for (const city of cities.slice(0, NEW_CITIES)) await ask(city);
+  await expect(ask(cities[NEW_CITIES]!)).rejects.toThrow("again in a minute");
+  await ask(cities[0]!);
+}, 90_000);
 
 // ---- Right answers ----
 

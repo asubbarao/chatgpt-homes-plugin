@@ -118,7 +118,7 @@ Read as a staff engineer would before putting a name on it. **Keep:** the map na
 | 4 | Each person's search repeats the same merge. 10 people: 44.7 s to first homes, 21.2 with fixes 1 and 2 | Merge at landing, share the result | S8 |
 | 5 | "The best are here" can be false while pages still land | Say "better matches arrived" and offer to sort again | U5 |
 | 6 | The list fills through tools only the view may call. Others report ChatGPT does not pass those on | Test in ChatGPT first; if so, let `search_homes` continue a search | U3 |
-| 7 | ChatGPT is sent too much: about 4,500 tokens for a 12-home search and 11,400 of tool descriptions | Shorter lines, shorter descriptions | S5 |
+| 7 | ChatGPT was sent too much: about 4,500 tokens for a 12-home search and 11,400 of tool descriptions | Done: half as much for a list, a quarter less for the tools | S5 |
 | 8 | The map ships twice (172 and 176 MB) and `find_areas` uses the slower copy | Move `find_areas` to the prepared tables, then drop one | S9 |
 | 9 | After 15 idle minutes, old chats break | Small volume, or let `show_homes` take the search | S6 |
 | 10 | The 40-page limit hides homes in big cities | Split by ZIP code | S7 |

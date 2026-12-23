@@ -119,6 +119,23 @@ SELECT homes.* EXCLUDE (miles, own_street, unit_prices, has, fair), round(miles,
   coalesce(checks, []) AS checks
 FROM homes LEFT JOIN checked USING (home_id);
 
+-- What a listing says that is only shown once its home is opened, by the listing's address: its other photos (Apartment List names them
+-- by id, at the same address as the first), how many photos its own page has, days on the market, and a tour.
+CREATE OR REPLACE ROUTE homes_told POST '/told' GROUP homes BODY TYPE '{"urls":["VARCHAR"]}' AS
+WITH newest AS MATERIALIZED (
+  SELECT source, source_url, photo_url, facts FROM listings SEMI JOIN (SELECT unnest($body.urls) AS source_url) USING (source_url)
+  QUALIFY row_number() OVER (PARTITION BY source_url ORDER BY fetched_at DESC, home_id, page) = 1
+), said AS (SELECT * EXCLUDE (facts), facts::JSON AS facts FROM newest)
+SELECT source_url AS url,
+  CASE WHEN source = 'apartmentlist' AND photo_url IS NOT NULL
+    THEN list_transform(list_filter(facts->>'$.listing.all_photos[*].id', lambda id: regexp_full_match(id, '\w+'))[:24],
+      lambda id: regexp_replace(photo_url, '[^/]+(\.\w+)$', concat(id, '\1'))) END AS photos,
+  CASE WHEN source = 'rentable' AND photo_url IS NOT NULL THEN TRY_CAST(facts->>'$.texts[0]' AS INTEGER) END AS photos_there,
+  CASE WHEN source = 'coldwellbanker' THEN TRY_CAST(facts->>'$.daysOnMarket' AS INTEGER) END AS days_listed,
+  CASE WHEN source = 'coldwellbanker'
+    THEN list_filter([facts->>'$.threeDTour', facts->>'$.virtualTour'], lambda link: starts_with(link, 'https://'))[1] END AS tour
+FROM said;
+
 -- The ZIP codes where a listing of these areas has landed: the ones whose home records are worth reading.
 CREATE OR REPLACE ROUTE homes_landed_zips POST '/landed_zips' GROUP homes
   BODY TYPE '{"areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}],"status":"VARCHAR","known":["VARCHAR"]}' AS

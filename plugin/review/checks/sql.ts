@@ -51,8 +51,9 @@ export function unreached(scope: Scope, server: string): Lead[] {
   return [
     ...definitions.filter((d) => !used.has(d.name) && d.file !== "db/static/ask.sql").map((d) => lead(d.file, d.line, d.name, "The server never gets here. Does it belong with whatever does use it, or nowhere?")),
     ...[...setup.matchAll(/^INSTALL (\w+)[^\n]*-- (.+)$/gm)].filter(([, , says]) => !(says!.replace(/\([^)]*\)/g, "").match(/\w+/g) ?? []).some((word) => used.has(word)))
-      .map((m) => lead("db/setup.sql", lineOf(setup, m.index), m[1]!, "The server loads this extension and seems to call nothing in it. If docs/stack.md names it, put it to its job; if not, what breaks without it?")),
+      .map((m) => lead("db/setup.sql", lineOf(setup, m.index), m[1]!, "The server loads this extension and seems to call nothing in it. If docs/internal/stack.md names it, put it to its job; if not, what breaks without it?")),
   ];
 }
-const SERVER = ["fetch", "homes", "places", "plan", "runner"].map((name) => `plugin/src/${name}.ts`);
-export const unreached_sql: Check = (scope) => unreached(scope, SERVER.map(scope.read).join("\n"));
+// What the server asks is in the routes, and in the files that start each database.
+const SERVES = /^db\/(routes\/\w+|serve_\w+|carry_on)\.sql$|^plugin\/src\/\w+\.ts$/;
+export const unreached_sql: Check = (scope) => unreached(scope, scope.paths.filter((path) => SERVES.test(path)).map((path) => scope.read(path).replace(/^\s*(--|\/\/).*$/gm, "")).join("\n"));

@@ -1,5 +1,5 @@
 # Turns what goes wrong into work: every finding becomes one open issue with the label "loop", closed again once it checks out.
-# What happens to an issue then: docs/improvement-loop.md.
+# What happens to an issue then: docs/internal/improvement-loop.md.
 name: Loop
 on:
   workflow_run: { workflows: [CI, Evals], types: [completed], branches: [main] }
