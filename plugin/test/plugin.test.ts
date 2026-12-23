@@ -857,3 +857,15 @@ test("a rental whose ZIP code is not known yet is held against its city's fair r
   expect(found.map((h) => [h.home_id, h.price_note, h.criteria[0]!.result])).toEqual([["fair2", null, "met"],
     ["fair1", "may be for a room, or for people under an income limit: $950 for 4 bedrooms, where $2300 is a fair rent", "not_known"]]);
 });
+
+// Live, 2026-12-23: Little Rock's 72204 has ten homes on Coldwell Banker whose address is "Address Withheld By Seller", and they came out as one.
+test("homes whose seller hides the address stay apart, and have no address rather than the site's words for that", async () => {
+  const load = new Homes(await database());
+  const home = (id: string, source: string, address: string, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${source}:hid${id}' AS home_id, '${source}' AS source, 'https://o/hid${id}' AS source_url,
+    now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, '${address}' AS address, 'Hideville' AS city, 'TX' AS state, '00021' AS zip_code, ${price} AS price_usd, 'list' AS price_kind, 3 AS bedrooms`);
+  await home("1", "coldwellbanker", "Address Withheld By Seller", 200000); await home("2", "coldwellbanker", "Address Withheld By Seller", 210000);
+  await home("3", "xome", "Address not provided", 220000); await home("4", "xome", "Address Not Available", 230000);
+  const found = await load.search({ city: "Hideville", state: "TX", looking_to: "buy" }, { sort: "lowest_price" }, 10);
+  expect(found.homes.map((h) => [h.price_usd, h.address])).toEqual([[200000, null], [210000, null], [220000, null], [230000, null]]);
+  expect(found.total_matches).toBe(4);
+});

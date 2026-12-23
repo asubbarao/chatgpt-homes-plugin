@@ -94,7 +94,7 @@ CREATE OR REPLACE MACRO on_street(address_key, asked_key) AS key_name(address_ke
 
 -- What a listing calls a room in somebody's home, or a share or some weeks of one: neither has the price of a home.
 CREATE OR REPLACE MACRO is_room(title) AS coalesce(regexp_matches(title,
-  '(?i)\b(rooms? for rent|roommates? wanted|seeking (a )?roommates?|private (bed)?room (in|for|and|&))( |$)')
+  '(?i)\b(rooms? for rent|roommates? wanted|seeking (an? )?(\w+ )?roommates?|private (bed)?room (in|for|and|&))( |$)')
   OR regexp_matches(title, '(?i)\bco-?living\b') AND NOT regexp_matches(title, '(?i)\b[2-9] ?(br|bd|bed)'), false);
 CREATE OR REPLACE MACRO is_share(words) AS coalesce(regexp_matches(words,
   '(?i)\b(fractional|time-?shares?|(quarter|\d+th)[ -]share|interval ownership|w(ee)?ks? #?\d+)\b|/w\d+\b'), false);
