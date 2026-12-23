@@ -22,8 +22,8 @@ SELECT i, c.city, c.state, z.zip_code, i % 2 = 0 AS apartment, CASE WHEN apartme
          one_of(['Street', 'Ave', 'Dr', 'Lane', 'Rd', 'Blvd', 'Ct'], house, 'kind')) AS street,
        CASE WHEN apartment THEN (101 + (i // 2) % 12)::VARCHAR END AS unit,
        z.latitude + (dice(house, 'lat', 4000) - 2000) / 100000 AS latitude, z.longitude + (dice(house, 'lon', 4000) - 2000) / 100000 AS longitude, 1 + dice(i, 'beds', 5) AS bedrooms
-FROM (SELECT *, unnest(range(records)) AS nth, sum(records) OVER (ORDER BY city) - records AS before FROM perf_cities) c
-CROSS JOIN LATERAL (SELECT (before + nth)::BIGINT AS i) JOIN perf_zips z ON z.city = c.city AND z.turn = dice(CASE WHEN i % 2 = 0 THEN i // 24 ELSE i END, 'zip', z.zips);
+FROM (SELECT * EXCLUDE (before), unnest(range(before, before + records)) AS i FROM (SELECT *, (sum(records) OVER (ORDER BY city) - records)::BIGINT AS before FROM perf_cities)) c
+JOIN perf_zips z ON z.city = c.city AND z.turn = dice(CASE WHEN i % 2 = 0 THEN i // 24 ELSE i END, 'zip', z.zips);
 
 INSERT INTO records BY NAME
 SELECT concat('r', i) AS record_id, now() AS fetched_at, street, unit, city, state, zip_code, latitude, longitude, CASE WHEN apartment THEN 'apartment' ELSE one_of(['single-family', 'single-family', 'townhouse', 'condo'], i, 'type') END AS property_type,
@@ -54,12 +54,12 @@ SELECT asked, 30.0 + dice(asked, 'lat', 1000) / 1000 AS latitude, -97.0 AS longi
 
 -- What was fetched for them, page by page, and what each site said of itself.
 CREATE TABLE perf_readings AS
-SELECT city, state, kind, p.* FROM perf_cities, (SELECT unnest(['rent', 'sale']) AS kind), LATERAL (FROM site_pages(city, state, kind, 1, no_filters())) p;
+SELECT city, state, kind, p.* FROM (SELECT *, unnest(['rent', 'sale']) AS kind FROM perf_cities) c JOIN LATERAL (FROM site_pages(c.city, c.state, c.kind, 1, no_filters())) p ON p.area = concat_ws('|', city_key(c.city), c.state, c.kind);
 INSERT INTO site_totals BY NAME SELECT reading, area, source, filters::JSON AS filters, 1000 AS reported, 40 AS pages, now() AS read_at FROM perf_readings;
 INSERT INTO fetch_tasks BY NAME
 SELECT concat('page|https://', source, '.example/', city_key(city), '/', page) AS task, source, reading AS area, name AS label, json_object('kind', kind, 'page', page) AS detail, page AS place, 'done' AS state,
        now() - INTERVAL 1 HOUR AS asked_at, now() - INTERVAL 1 HOUR AS started_at, now() - INTERVAL 59 MINUTES AS finished_at, nextval('landings') AS landed, now() + INTERVAL 1 DAY AS due_again
-FROM perf_readings, (SELECT unnest(range(1, 41)) AS page) ON CONFLICT DO NOTHING;
+FROM (SELECT *, unnest(range(1, 41)) AS page FROM perf_readings) ON CONFLICT DO NOTHING;
 INSERT INTO fetch_tasks BY NAME
 SELECT DISTINCT concat('zip|', zip_code) AS task, 'realestatedataset' AS source, 'home records' AS label, '{}' AS detail, 1 AS place, 'done' AS state, now() - INTERVAL 1 HOUR AS asked_at, now() - INTERVAL 1 HOUR AS started_at, now() - INTERVAL 1 HOUR AS finished_at, 1 AS landed, now() + INTERVAL 30 DAYS AS due_again
 FROM perf_zips;

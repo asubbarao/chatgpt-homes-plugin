@@ -16,7 +16,7 @@ export function profileMap(root: string, step: string): Step[] {
   symlinkSync(resolve(root, "db/static/data/us"), `${folder}/db/static/data/us`);
   const steps: Step[] = [];
   // DuckDB's shell runs dot commands and statements in order. Only what makes a table or a file is worth a profile.
-  const lines = [".bail on", ".output /dev/null", "SET memory_limit = '12GB';", ...[...sql.matchAll(/^\.read .*$/gm)].map(([read]) => read),
+  const lines = [".bail on", ".output /dev/null", "SET memory_limit = '12GB';", "INSTALL spatial;", ...[...sql.matchAll(/^\.read .*$/gm)].map(([read]) => read),
     // what an earlier step landed, taken back from the map it went into
     "COPY (SELECT from_zip_code AS origin, to_zip_code AS destination, minutes FROM read_parquet(" + quoted(resolve(root, "db/static/data/ask/drive_times.parquet")) + ")) TO 'data/static/landed/drive_times.parquet';"];
   for (const { sql: statement } of statements(sql)) {
