@@ -1,6 +1,6 @@
 # Architecture: finding a US home in ChatGPT
 
-As built on 2026-12-22. This says what the pieces are, how they fit and why. What a person can do with it, with worked examples, is in [What home search can and can't do](https://claude.ai/artifact/Vv55PRPyN7oiRKpJCpzdC7); every request and where it stands is in [requirements.md](requirements.md).
+As built on 2026-12-22. This says what the pieces are, how they fit and why. What a person can do with it, with worked examples, is in [What home search can and can't do](https://claude.ai/artifact/Vv55PRPyN7oiRKpJCpzdC7).
 
 ## 1. In one minute
 
@@ -17,7 +17,7 @@ flowchart LR
   C -->|"about places"| M
   C -->|"about homes"| H
   C -->|"show it"| V[Areas, list, map, comparison<br/>drawn in the chat]
-  subgraph S["One server: TypeScript with DuckDB inside"]
+  subgraph S["One server: TypeScript in front, DuckDB behind it over HTTP"]
     M[("The map<br/>a process of its own")]
     H["Search"] --> D[("Homes<br/>merged when asked")]
     H -->|"nearest school, park, station"| M
@@ -220,7 +220,7 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 
 - **Every push:** types, lint, tests without the network (the SQL, the search, every tool through a real MCP client, golden places and address pairs), then the real server over HTTP and the map's 55 questions.
 - **Every morning, once the workflow is on `main`:** a few live searches, and MCPJam's checks of the live server as an MCP server and in ChatGPT.
-- **On demand:** 64 golden conversations through an OpenAI model. Not run yet: it needs a key.
+- **On demand:** 74 golden conversations through an OpenAI model. Not run yet: it needs a key.
 - **Code review:** `npm run review` prints leads, and the `code-reviewer` agent proves or drops them.
 - **Deploy:** one container on Modal with a permanent address. The map and DuckDB's extensions are in its image. One machine on purpose, so that a list always asks the server that is reading for it.
 - **Logs:** read with DuckDB, like everything else ([telemetry.md](evaluation/telemetry.md)).
@@ -234,7 +234,7 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 | Aggregate ahead of time, at every level | ChatGPT asks simple questions of flat tables, and gets them right more often than long ones |
 | Tags as a list on each area | "All of", "any of" and "none of" are each one function, with no OR |
 | Let ChatGPT write SQL over the map | No form can hold every question about a place |
-| DuckDB inside the server, with no database service | **Not alok's decision, and being replaced** by a Quack API data server: see [stack.md](stack.md) |
+| DuckDB as a server, asked over HTTP | A bad question or a full memory ends one process and not the plugin, many callers share one merge of a city, and every request is checked by the types of the database ([architecture-quack.md](architecture-quack.md)) |
 | One adapter per site, joined by `UNION ALL` | A site that changes breaks one file, and a new one adds one |
 | Official TypeScript MCP SDK 2 and MCP Apps 2 | The standards ChatGPT implements; other MCP clients work too |
 
@@ -242,4 +242,4 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 
 - Distances are straight lines, not travel times.
 - Large listing sites that refuse automated reading are not read, and most of the five we do read forbid it in their terms. That is a choice for this demo; a public release would swap them for licensed feeds, which changes one adapter each.
-- It has not yet been run inside ChatGPT itself.
+- One server on a small machine: many people asking for new cities at once wait for each other, and at most 60 new cities are read a minute.

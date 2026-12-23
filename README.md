@@ -30,13 +30,16 @@ Good first messages:
 - Where in Denver should I live, near a train and a park, with rent under $2,000?
 - Show homes in 78704 with 3+ bedrooms built after 2000, near a school
 
-The server sleeps when nobody uses it, so the first question can take some seconds longer.
+OpenAI's [help page](https://help.openai.com/articles/12584461) names Business, Enterprise and Edu for this, and Pro for servers that only read, as this one does. A Free account could add it in our own tests, on the web.
+
+A city nobody has asked for yet is read from the listing sites while you wait, so its first homes take some seconds. The same city again is quick.
 
 ## Run it yourself
 
 You need Node 22 and DuckDB 2.0.1, which serves the data over HTTP with [Quack API](https://github.com/asubbarao/quackapi).
 
 ```sh
+git clone --depth 1 https://github.com/asubbarao/greybeam-founding-takehome && cd greybeam-founding-takehome
 sudo sh deploy/install_duckdb.sh   # or put duckdb 2.0.1 on your PATH yourself
 cd plugin
 npm ci
@@ -55,7 +58,7 @@ npm run test:view  # the view in a real browser, on a computer and a phone
 
 ## How it is built
 
-One TypeScript server with DuckDB inside, on the official [MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk) and [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview). It runs no language model: ChatGPT does the understanding, the server supplies facts and a view to look at them.
+Two parts, each doing what it is good at. A small TypeScript server speaks to ChatGPT, on the official [MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk) and [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview). All the data work is SQL in DuckDB, which runs as a server of its own: it reads the pages, merges the homes, measures the distances and answers over HTTP ([how](docs/architecture-quack.md)). There is no language model in it: ChatGPT does the understanding, the server supplies facts and a view to look at them.
 
 A search narrows the place on the map first and reads the listing sites last, only for the ZIP codes that can fit. The list appears with the first homes and fills in while more arrive.
 
@@ -69,9 +72,13 @@ A search narrows the place on the map first and reads the listing sites last, on
 | [`evals`](evals), [`docs/evaluation`](docs/evaluation) | golden sets, and how every part is measured |
 | [`deploy`](deploy) | hosting on Modal |
 
-Read next: [architecture](docs/design.md), [requirements and where each stands](docs/requirements.md), [the plan](docs/plan.md).
+Read next: [architecture](docs/design.md), [how it did in real ChatGPT, step by step](docs/evaluation/in-chatgpt.md), [how it was made](docs/how-it-was-made.md), [the plan](docs/plan.md). Working notes are in [docs/internal](docs/internal).
 
-Every push runs types, lint, tests, the view in a browser and the tools against a running server. A push to `main` or a `v*` tag also deploys.
+Every push runs types, lint, tests, the view in a browser and the tools against a running server. A push to `main` also deploys once the repository holds a token for Modal; until then it is deployed by hand.
+
+## Where the homes come from
+
+Listings are read from Apartment List, Rentable, Xome, Coldwell Banker and FSBO.com, and home records from RealEstateDataset.com. Most of the listing sites forbid automated reading in their terms. Reading a few pages of them when somebody asks is a choice for this demo. A product would use a licensed feed: each site is one file in [`db/sources`](db/sources), so a feed replaces a file and nothing else changes. The home records are licensed for non-commercial use.
 
 ## Good to know
 

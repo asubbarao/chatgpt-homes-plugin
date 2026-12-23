@@ -6,19 +6,19 @@ Something is looked at, what is wrong becomes an issue, an issue becomes a faili
 |---|---|---|---|
 | CI | Types, lint, tests, golden sets, the view in a browser | Every push | A red check |
 | Evals | Five live searches, and whether the live server is a correct MCP server | Every morning | A red run |
-| [Loop](../.github/workflows/loop.yml), after those two | Did either fail on `main`? | At once | An issue "CI fails on main" |
-| Loop | Is the server up? What does its last day of logs say? ([limits](evaluation/telemetry.md)) | Every day | An issue with what was seen and what to do first |
+| [Loop](../../.github/workflows/loop.yml), after those two | Did either fail on `main`? | At once | An issue "CI fails on main" |
+| Loop | Is the server up? What does its last day of logs say? ([limits](../evaluation/telemetry.md)) | Every day | An issue with what was seen and what to do first |
 | Loop | Has a source of the map brought out a new year? | Mondays | An issue with the new addresses |
-| [refresh_map.py](../deploy/refresh_map.py) | Every source of the map again; kept only if every check and question passes | Mondays | A new map, or a failed step in the logs |
+| [refresh_map.py](../../deploy/refresh_map.py) | Every source of the map again; kept only if every check and question passes | Mondays | A new map, or a failed step in the logs |
 | Prompts through a model (Evals, by hand) | Does ChatGPT choose and use the tools well? | After a tool's wording changes, before a release | A report; needs `OPENAI_API_KEY` |
-| [In ChatGPT](evaluation/in-chatgpt.md) | The real thing, step by step | After each deploy | A row in its table |
-| Review ([review-branch](../.claude/skills/review-branch/SKILL.md)) | The change, by a fresh reviewer | Before a merge | A numbered file in `docs/reviews/` |
+| [In ChatGPT](../evaluation/in-chatgpt.md) | The real thing, step by step | After each deploy | A row in its table |
+| Review ([review-branch](../../.claude/skills/review-branch/SKILL.md)) | The change, by a fresh reviewer | Before a merge | A numbered file in `docs/reviews/` |
 
 An issue has the label `loop`. The same finding never opens a second one, and the issue closes itself once the check passes.
 
 ## From finding to fix
 
-1. Take the oldest open issue, then the first open line of the newest [review](reviews/), then the next item of [the plan](plan.md).
+1. Take the oldest open issue, then the first open line of the newest [review](../reviews/), then the next item of [the plan](../plan.md).
 2. Make it happen, and write the test that shows it. A wrong answer from ChatGPT becomes a line in `evals/golden/prompts.jsonl`; two homes taken for one, a line in `same_home.jsonl`; a wrong place, one in `places.jsonl`.
 3. Fix it, have it reviewed, and update its line in [requirements.md](requirements.md) in the same pull request.
 
