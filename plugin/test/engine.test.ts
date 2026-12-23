@@ -397,7 +397,7 @@ test("addresses the Census Bureau does not answer for are not asked again by the
   answers = true;
   await next(4);
   expect(requests()).toBe(2);
-  expect(await db.query("SELECT latitude FROM listings_in('Testville', 'TX', NULL)")).toEqual([{ latitude: 30 }]);
+  expect(await db.query("SELECT latitude FROM listings_among([area('Testville', 'TX', NULL)])")).toEqual([{ latitude: 30 }]);
   expect(await db.query("SELECT placed_by FROM geocodes")).toEqual([{ placed_by: "census" }]);
 }, 30_000);
 
