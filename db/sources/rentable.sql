@@ -36,7 +36,7 @@ WITH pages AS (
   SELECT * EXCLUDE (n), n.path, plain_text(n.name) AS name, words[-city_words:] AS city_part, words[:-city_words - 1] AS street_part,
          city_key(array_to_string(city_part, ' ')) = city_key(asked_city) AS in_asked_city, in_asked_city AND len(words) = city_words AS no_street,
          no_street AND regexp_matches(name, '^\d+(-\d+)?[A-Za-z]?\s+\S') AS name_is_street,
-         rent_per_room OR is_room(concat_ws(' ', name, replace(n.path, '-', ' '))) AS per_room
+         greatest(rent_per_room, is_room(concat_ws(' ', name, replace(n.path, '-', ' ')))) AS per_room
   FROM (SELECT *, regexp_extract(full_address, ', ([A-Z]{2})$', 1) AS st, string_split(regexp_replace(full_address, ', [A-Z]{2}$', ''), ' ') AS words,
                -- as many last words as make the city, however it is spelled: asked for 'New York City' the card says 'New York', for 'Winston Salem'
                -- 'Winston-Salem'
@@ -84,8 +84,8 @@ CREATE OR REPLACE MACRO rentable_asks(f) AS CASE
 -- Only where the lists by bedrooms are what is asked for: a ZIP code's page, or the whole city's, has every size.
 CREATE OR REPLACE MACRO rentable_leaves_out(f) AS CASE WHEN f.zip_code IS NULL AND f.min_bedrooms BETWEEN 2 AND 4 AND coalesce(f.max_bedrooms, 5) > 4
   THEN 'homes with 5 or more bedrooms' END;
-CREATE OR REPLACE MACRO rentable_url(p_city, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'rent' THEN
-  concat('https://www.rentable.co/', site_town('rentable', f.zip_code, p_state, city_slug(p_city)), '-', state_slug(p_state),
+CREATE OR REPLACE MACRO rentable_url(p_town, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'rent' THEN
+  concat('https://www.rentable.co/', site_town('rentable', f.zip_code, p_state, p_town), '-', p_state,
     CASE WHEN f.zip_code IS NOT NULL THEN concat('/zip-codes/', f.zip_code) WHEN f.min_bedrooms IS NOT NULL
       THEN concat('/', f.min_bedrooms, '-bedroom-apartments-for-rent') ELSE '' END,
     CASE WHEN p_page > 1 THEN concat('?page=', p_page) ELSE '' END) END;

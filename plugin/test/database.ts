@@ -18,6 +18,9 @@ export class Data extends Quack {
     const [ran] = await this.rows<{ rows: string }>("/test/run", { sql: whole });
     // The land_records route keeps record_zips in step with the records; a test that writes them itself has it done here.
     if (/\b(INTO|FROM|UPDATE) records\b/i.test(whole) && !/^\s*(SELECT|FROM|WITH)\b/i.test(whole)) await this.rows("/test/run", { sql: "TRUNCATE record_zips; INSERT INTO record_zips BY NAME SELECT zip_code, state, city_key, count(address_key) AS homes, max(fetched_at) AS fetched_at FROM records GROUP BY ALL" });
+    // Two small tables are made from the map when a database is set up (db/4_map.sql): a test that puts its own map in place has them made again.
+    if (/VIEW static_points\b/i.test(whole)) await this.rows("/test/run", { sql: "CREATE OR REPLACE TABLE tile_states AS FROM tile_states_of_map" });
+    if (/VIEW static_zips\b/i.test(whole)) await this.rows("/test/run", { sql: "CREATE OR REPLACE TABLE zip_middles AS FROM zip_middles_of_map" });
     return JSON.parse(ran!.rows) as Row[];
   };
 }

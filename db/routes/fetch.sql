@@ -80,7 +80,7 @@ WHERE list_contains($body.readings, t.area) AND state = 'failed' AND due_again <
 -- How a question's tasks stand: first_round says that a site's first page is among them.
 CREATE OR REPLACE ROUTE fetch_state POST '/state' GROUP fetch BODY TYPE '{"readings":["VARCHAR"],"tasks":["VARCHAR"]}' AS
 SELECT label, source, CASE WHEN error = 'not read from this host' THEN 'closed' WHEN state IN ('due', 'running') THEN 'loading' ELSE state END AS state,
-  count(*)::INTEGER AS n, max(landed) AS landed, bool_or(area IS NOT NULL AND place <= 1) AS first_round
+  count(task)::INTEGER AS n, max(landed) AS landed, bool_or(area IS NOT NULL AND place <= 1) AS first_round
 FROM fetch_tasks WHERE CASE WHEN list_contains($body.readings, area) THEN true ELSE list_contains($body.tasks, task) END GROUP BY ALL ORDER BY min(place),
   label;
 CREATE OR REPLACE ROUTE fetch_coverage POST '/coverage' GROUP fetch BODY TYPE '{"readings":["VARCHAR"]}' AS SELECT * EXCLUDE (source)
@@ -110,7 +110,7 @@ CREATE OR REPLACE MACRO own_reader(p_source) AS MAP {'apartmentlist': 'apartment
 CREATE OR REPLACE ROUTE fetch_land POST '/land' GROUP fetch BODY TYPE '{"source":"VARCHAR","url":"VARCHAR","file":"VARCHAR"}' AS
 SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM listings WHERE page = ', quoted($body.url),
   '; INSERT INTO listings BY NAME SELECT *, ', quoted($body.url), ' AS page FROM ', own_reader($body.source), '(', quoted($body.file),
-  ') QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY price_usd, source_url) = 1; COMMIT; SELECT count(*) AS homes FROM listings WHERE page = ',
+  ') QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY price_usd, source_url) = 1; COMMIT; SELECT count(home_id) AS homes FROM listings WHERE page = ',
   quoted($body.url)))), '[{"homes":"INTEGER"}]'), recursive := true);
 
 -- How many pages the site says there are, and how many homes it says match. No page count means no later pages.
@@ -181,10 +181,10 @@ SELECT answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM records WHERE z
 ---- for whoever looks after it (plugin/test/speed.mts): how long each source took, and what went wrong most
 
 CREATE OR REPLACE ROUTE fetch_times GET '/times' GROUP fetch AS
-SELECT source, split_part(task, '|', 1) AS kind, count(*)::INTEGER AS tasks, count(*) FILTER (state = 'failed')::INTEGER AS failed,
+SELECT source, split_part(task, '|', 1) AS kind, count(task)::INTEGER AS tasks, count(task) FILTER (state = 'failed')::INTEGER AS failed,
   median(date_diff('millisecond', asked_at, started_at))::INTEGER AS wait_ms, median(date_diff('millisecond', started_at, finished_at))::INTEGER AS usual_ms,
   max(date_diff('millisecond', started_at, finished_at))::INTEGER AS longest_ms,
   max(date_diff('millisecond', (SELECT min(asked_at) FROM fetch_tasks), finished_at))::INTEGER AS last_landed_ms FROM fetch_tasks GROUP BY ALL ORDER BY source,
   kind;
 CREATE OR REPLACE ROUTE fetch_errors GET '/errors' GROUP fetch AS
-SELECT source, left(error, 90) AS error, count(*)::INTEGER AS n FROM fetch_tasks WHERE state = 'failed' GROUP BY ALL ORDER BY n DESC LIMIT 5;
+SELECT source, left(error, 90) AS error, count(task)::INTEGER AS n FROM fetch_tasks WHERE state = 'failed' GROUP BY ALL ORDER BY n DESC LIMIT 5;

@@ -70,9 +70,9 @@ WITH seen AS (
     AND list_bool_and(list_transform(string_split_regex(trim(lower($body.words)), '\s+'), lambda word: contains(lower(name), word)))
 )
 SELECT kind, name, latitude, longitude FROM seen
-QUALIFY row_number() OVER (PARTITION BY lower(name), round(latitude, 2), round(longitude, 2) ORDER BY kind) = 1
+QUALIFY row_number() OVER (PARTITION BY lower(name), round(latitude, 2), round(longitude, 2) ORDER BY kind, latitude, longitude) = 1
 ORDER BY lower(name) <> lower($body.words),
-  static_miles(latitude, longitude, ($body.south + $body.north) / 2, ($body.west + $body.east) / 2), kind LIMIT 6;
+  static_miles(latitude, longitude, ($body.south + $body.north) / 2, ($body.west + $body.east) / 2), kind, name LIMIT 6;
 
 -- What is outside each door: the nearest place of each kind within a mile, nearest first. door in the answer counts from 0.
 CREATE OR REPLACE ROUTE map_walks POST '/walks' GROUP map BODY TYPE '{"doors":[{"latitude":"DOUBLE","longitude":"DOUBLE"}],"kinds":["VARCHAR"]}' AS

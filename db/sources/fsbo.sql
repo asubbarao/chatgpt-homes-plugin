@@ -53,8 +53,8 @@ CREATE OR REPLACE MACRO fsbo_pages(p_file) AS (SELECT 1);  -- no later pages see
 -- Asked for nothing but the city. It has pages per type, but the whole city is one page, so they would save nothing and say no
 -- total. It has no ZIP code page, and ignores a price in the address.
 CREATE OR REPLACE MACRO fsbo_asks(f) AS [no_filters()];
-CREATE OR REPLACE MACRO fsbo_url(p_city, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'sale' THEN
-  concat('https://fsbo.com/search/list/', city_slug(p_city), '-', state_slug(p_state)) END;
+CREATE OR REPLACE MACRO fsbo_url(p_town, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'sale' THEN
+  concat('https://fsbo.com/search/list/', p_town, '-', p_state) END;
 
 -- A home's own page. robots.txt allows it and the photos (/api/fsbo/photos); the rest of /api/ is disallowed, such as the general
 -- picture /api/fsbo/og/ a page has when it has no photo of the home. The facts are in JSON-LD. The page's words by the seller are not kept.
