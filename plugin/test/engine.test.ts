@@ -524,8 +524,8 @@ const plan = (n: number, title: string, rent: string, size: string, available: n
 const ownPage = (street: string) => `<html><script type="application/ld+json">{ "@type": "ItemPage", "mainEntity": [ { "@type": "ApartmentComplex", "name": "One", "description": "Call 512-555-0100
  today", "address": { "@type": "PostalAddress", "streetAddress": "${street}", "addressLocality": "Testville", "addressRegion": "TX", "postalCode": "00001" }, "geo": { "@type": "GeoCoordinates", "latitude": "30.281479", "longitude": "-97.7579998" } } ] }</script>
   ${plan(0, "Studio • 1 Bath", "$700", "400 ft<sup>2</sup>", 2)}${plan(1, "1 Bed • 1 Bath", "$1,000 - $1,100", "600 ft<sup>2</sup>", 1)}${plan(2, "2 Beds • 2 Baths", "$1,500", "900 - 950 ft<sup>2</sup>", 1)}
-  ${plan(3, "2 Beds • 1 Bath", "$1,300", "Size: N/A", 0)}
-  <div class="amenity-section"><div class="amenity-title">Pets</div><div class="flex-1 full-width-mobile amenity-row"> Dogs Ok </div><div class="amenity-row"> Other: ask for Pat </div></div>
+  ${plan(3, "2 Beds • 1 Bath", "$1,300", "1 ft<sup>2</sup>", 0)}
+  <div class="amenity-row"> Our office is open nine to five </div><div class="amenity-section"><div class="amenity-title">Pets</div><div class="flex-1 full-width-mobile amenity-row"> Dogs Ok </div><div class="amenity-row"> Other: ask for Pat </div></div>
   <div class="amenity-row"><span class="">Year Built:</span> 1970</div> <div class="amenity-row"><span class="">Total Unit Count:</span> 24</div></html>`;
 const ONE = "https://www.rentable.co/testville-tx/one";
 // A building as its card on the list gives it: one to two bedrooms from $1,000, and nothing else.
@@ -545,6 +545,9 @@ test("a building's own page gives each floor plan, where it is and when it was b
   // a street the site writes with the neighborhood first is not one to file a home under
   await db.query(`COPY (SELECT now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [ownPage("Mount Lebanon 790 Shady Dr E")]);
   expect(await db.query(`SELECT address, zip_code FROM page_details('rentable', '${file}')`)).toEqual([{ address: null, zip_code: "00001" }]);
+  // a single house is a Residence there, and has its place too
+  await db.query(`COPY (SELECT now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [ownPage("12 Bower Hill Rd").replace("ApartmentComplex", "Residence")]);
+  expect(await db.query(`SELECT address, latitude FROM page_details('rentable', '${file}')`)).toEqual([{ address: "12 Bower Hill Rd", latitude: 30.281479 }]);
   // only a building's own page is asked for, never a card's place on a list
   expect(await db.query("SELECT has_detail_page('rentable', ?) AS own, has_detail_page('rentable', 'https://www.rentable.co/testville-tx#serp-item-property-id-7') AS card, has_detail_page('xome', ?) AS other", [ONE, ONE]))
     .toEqual([{ own: true, card: false, other: false }]);

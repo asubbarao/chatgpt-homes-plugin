@@ -32,8 +32,9 @@ CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line,
   CASE WHEN regexp_matches(line, '\byard|backyard', 'i') THEN 'yard' END,
   CASE WHEN regexp_matches(line, 'basement', 'i') THEN 'basement' END,
   -- "pet friendly" does not say which animal: only a line that names it does
-  CASE WHEN regexp_matches(line, 'dogs?[- ]?friendly|dogs? (allowed|welcome|ok)|(dog|bark) parks?|dog (run|wash|spa)', 'i') THEN 'dogs_allowed' END,
-  CASE WHEN regexp_matches(line, 'cats?[- ]?friendly|cats? (allowed|welcome|ok)', 'i') THEN 'cats_allowed' END,
+  CASE WHEN regexp_matches(line, 'dogs?[- ]?friendly|dogs? (allowed|welcome|ok)|(dog|bark) parks?|dog (run|wash|spa|fee|rent|deposit)', 'i') THEN 'dogs_allowed'
+    END,
+  CASE WHEN regexp_matches(line, 'cats?[- ]?friendly|cats? (allowed|welcome|ok)|cat (fee|rent|deposit)', 'i') THEN 'cats_allowed' END,
   CASE WHEN regexp_matches(line, '(water|lake|ocean|beach|river|bay)[- ]?front', 'i') THEN 'waterfront' END], lambda name: name IS NOT NULL) END;
 
 -- The homes of some areas as a search keeps them: with `has`, the features above. A line many homes share is read once: names is

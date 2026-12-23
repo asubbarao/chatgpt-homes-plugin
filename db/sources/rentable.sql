@@ -101,7 +101,8 @@ CREATE OR REPLACE MACRO rentable_details(p_file) AS TABLE
 WITH landed AS (  -- step one: everything the page says of the building, with each of its plain lines; never the manager, a phone number or the long description
   SELECT fetched_at, without_contacts({
            -- the page's own summary for search engines; it is not valid JSON where a description holds a line break, so it is read by its field names
-           'place': regexp_extract(regexp_extract(body, '(?s)"mainEntity":\s*\[\s*\{\s*"@type": "ApartmentComplex".*?"geo":\s*\{.*?\}'),
+           -- (a building is an ApartmentComplex there, a single house a Residence)
+           'place': regexp_extract(regexp_extract(body, '(?s)"mainEntity":\s*\[\s*\{\s*"@type": "(?:ApartmentComplex|Residence)".*?"geo":\s*\{.*?\}'),
              '(?s)"streetAddress":\s*"([^"]*)".*?"postalCode":\s*"(\d{5}).*?"latitude":\s*"([-\d.]+)".*?"longitude":\s*"([-\d.]+)"',
              ['street', 'zip_code', 'latitude', 'longitude']),
            'year_built': regexp_extract(body, '(?s)Year Built:\s*</span>\s*(\d{4})', 1),
@@ -112,9 +113,12 @@ WITH landed AS (  -- step one: everything the page says of the building, with ea
              ['low', 'high']),
              'size': regexp_extract(plan, '(?s)([\d,]+)(?:\s*-\s*([\d,]+))?\s*ft<sup>2', ['low', 'high']),
              'available': regexp_extract(plan, '(\d+)\s+Available\s*<', 1)}),
-           -- amenities, pets, parking, lease and fees: one plain line each. A line under "Other" or "More Info" is free text and is left out.
-           'lines': list_filter(list_transform(html_extract_text(body,
-           '//div[contains(@class,"amenity-section")]//div[contains(@class,"amenity-row")][not(span)]'),
+           -- amenities, pets, parking, lease and fees: one plain line each, and only from under those headings, as the description, the
+           -- manager, the office hours and the questions and answers are rows of the same kind. "Other" and "More Info" are free text and are left out.
+           'lines': list_filter(list_transform(html_extract_text(body, concat(
+             '//section[header[@data-vars-event-label="Amenities"]]//div[contains(@class,"amenity-row")]',
+             ' | //div[contains(@class,"amenity-section")][div[contains(@class,"amenity-title")][normalize-space()="Pets" or normalize-space()="Parking"',
+             ' or normalize-space()="Lease & Fees"]]//div[contains(@class,"amenity-row")]')),
              lambda line: trim(regexp_replace(line, '\s+', ' ', 'g'))), lambda line: line <> ''
              AND NOT regexp_matches(line, '^(Other|More Info):'))}::JSON) AS facts
   FROM read_parquet(p_file)
@@ -129,8 +133,10 @@ SELECT 'rentable' AS source, fetched_at AS read_at,
          lambda plan: {
          'bedrooms': CASE WHEN starts_with(lower(plan.title), 'studio') THEN 0 ELSE TRY_CAST(regexp_extract(plan.title, '([\d.]+)\s*Bed', 1) AS DOUBLE) END,
          'bathrooms': TRY_CAST(regexp_extract(plan.title, '([\d.]+)\s*Bath', 1) AS DOUBLE),
-         'sqft': TRY_CAST(replace(plan.size.low, ',', '') AS INTEGER),
-         'sqft_max': coalesce(TRY_CAST(replace(plan.size.high, ',', '') AS INTEGER), TRY_CAST(replace(plan.size.low, ',', '') AS INTEGER)),
+         -- "1 ft2" is a manager's way of not giving a size: no home is under 100
+         'sqft': CASE WHEN TRY_CAST(replace(plan.size.low, ',', '') AS INTEGER) >= 100 THEN TRY_CAST(replace(plan.size.low, ',', '') AS INTEGER) END,
+         'sqft_max': CASE WHEN coalesce(TRY_CAST(replace(plan.size.high, ',', '') AS INTEGER), TRY_CAST(replace(plan.size.low, ',', '') AS INTEGER)) >= 100
+           THEN coalesce(TRY_CAST(replace(plan.size.high, ',', '') AS INTEGER), TRY_CAST(replace(plan.size.low, ',', '') AS INTEGER)) END,
          'rent_usd': TRY_CAST(replace(plan.rent.low, ',', '') AS INTEGER),
          'rent_max_usd': coalesce(TRY_CAST(replace(plan.rent.high, ',', '') AS INTEGER), TRY_CAST(replace(plan.rent.low, ',', '') AS INTEGER)),
          'available': coalesce(TRY_CAST(plan.available AS INTEGER), 0)}) AS plans,
