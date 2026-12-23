@@ -71,7 +71,7 @@ SELECT must('neighborhoods are found by name, in the right ZIP code', count(*) =
 FROM (VALUES ('Capitol Hill', 'WA', 'Seattle', '98102'), ('Hyde Park', 'IL', 'Chicago', '60615'), ('Astoria', 'NY', 'Queens', '11102'),
   ('SoHo', 'NY', 'New York', '10012'), ('Hyde Park', 'TX', 'Austin', '78751'), ('Wicker Park', 'IL', 'Chicago', '60622'),
   ('Capitol Hill', 'DC', 'Washington', '20003'), ('Midtown', 'GA', 'Atlanta', '30308')) t(n, s, c, z)
-WHERE EXISTS (FROM static_named_neighborhoods h WHERE h.state = s AND name_key = city_key(n) AND (city = c OR list_contains(parts, c))
+WHERE EXISTS (FROM static_named_neighborhoods h WHERE h.state = s AND name_key = city_key(n) AND list_contains(list_append(parts, city), c)
   AND list_contains(h.zip_codes, z));
 SELECT must('there are neighborhoods by name, once for each city, and all with a ZIP code', count(*) BETWEEN 50000 AND 65000
   AND count(*) = count(DISTINCT (state, city, name_key)) AND bool_and(len(zip_codes) > 0) AND bool_and(shape IS NOT NULL)) FROM static_named_neighborhoods;
@@ -102,7 +102,8 @@ SELECT must('Texas, Florida and seven more take no income tax, and Oregon no sal
   AND bool_and(income_tax_per_person < 150) FILTER (state IN ('TX', 'FL', 'NV', 'SD', 'WY', 'AK', 'TN')) AND bool_and(sales_tax_per_person = 0)
   FILTER (state = 'OR')) FROM static_areas WHERE kind = 'state';
 SELECT must('two of three public schools have test results, and the best high school in Virginia is near the top', count(test_rank)
-  FILTER (public) > 0.66 * count(*) FILTER (public) AND bool_or(test_rank >= 98) FILTER (name ILIKE '%thomas jefferson%sci%' AND state = 'VA'))
+  FILTER (public) > 0.66 * count(*) FILTER (public) AND bool_or(test_rank >= 98)
+    FILTER (contains(lower(name), 'thomas jefferson') AND contains(lower(name), 'sci') AND state = 'VA'))
   FROM static_schools;
 SELECT must('nearly every neighborhood with people knows its schools, air, prices and disasters', bool_and(share > 0.9))
 FROM (SELECT unnest([count(school_rank), count(fine_particles), count(disasters), count(clear_sky_percent), count(power_price)]) / count(*) AS share

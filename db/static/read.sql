@@ -97,7 +97,8 @@ WHERE kind = p_kind AND NOT outline AND latitude BETWEEN p_lat - p_miles / 68.7 
 -- row. True to about 100 metres and only where there are buildings; FEMA's own map decides for a home near the line.
 CREATE OR REPLACE MACRO flood_zone_at(p_lat, p_lon) AS TABLE
 SELECT detail AS zone FROM static_points WHERE kind = 'flood_zone' AND latitude BETWEEN p_lat - 0.00051 AND p_lat + 0.00051
-  AND longitude BETWEEN p_lon - 0.00051 AND p_lon + 0.00051 LIMIT 1;
+  AND longitude BETWEEN p_lon - 0.00051 AND p_lon + 0.00051
+ORDER BY static_miles(p_lat, p_lon, latitude, longitude), detail LIMIT 1;
 
 -- WHAT CAN BE SEARCHED. Every number in static_areas that somebody may ask a home's surroundings to be above or below, and what
 -- it means. A new column needs one more line here and nothing in the plugin, which reads this list when it starts. Household
@@ -253,5 +254,5 @@ FROM (UNPIVOT (SELECT zip_code, (COLUMNS(* EXCLUDE (zip_code)))::DOUBLE
       ON COLUMNS(* EXCLUDE (zip_code)) INTO NAME fact VALUE value);
 CREATE OR REPLACE VIEW static_facts AS
 SELECT name, description, unit, lowest, highest, usually_wanted, zip_codes
-FROM static_fact_names JOIN (SELECT fact, min(value) AS lowest, max(value) AS highest, count(*) AS zip_codes FROM static_fact_values GROUP BY fact)
+FROM static_fact_names JOIN (SELECT fact, min(value) AS lowest, max(value) AS highest, count(zip_code) AS zip_codes FROM static_fact_values GROUP BY fact)
   ON fact = name;

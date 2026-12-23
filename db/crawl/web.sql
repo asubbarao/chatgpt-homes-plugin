@@ -30,6 +30,7 @@ CREATE OR REPLACE MACRO plain_pre(doc) AS
 CREATE OR REPLACE MACRO absolute_blocks(blocks, base) AS
   list_transform(blocks, lambda b: struct_update(b, attributes := map_from_entries(list_transform(map_entries(b.attributes),
     lambda e: struct_pack(k := e.key, v := CASE WHEN e.key IN ('href', 'src')
-      THEN coalesce(url_resolve(base, regexp_replace(e.value, '^http://example\.com/(#?)', CASE WHEN e.value LIKE 'http://example.com/#%' THEN '#' ELSE '/'
+      THEN coalesce(url_resolve(base, regexp_replace(e.value, '^http://example\.com/(#?)', CASE WHEN starts_with(e.value, 'http://example.com/#') THEN '#'
+        ELSE '/'
         END)), e.value)
       ELSE e.value END)))));

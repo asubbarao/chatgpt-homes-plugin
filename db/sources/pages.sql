@@ -6,24 +6,32 @@
 -- One site asked one thing about one city is a reading, and `reading` is its name whatever the page. leaves_out: homes that
 -- could fit but that these addresses do not show.
 CREATE OR REPLACE MACRO site_pages(p_city, p_state, p_kind, p_page, p_filters) AS TABLE
+-- The filters are worked out once, in a step of their own: handed on as an expression, they were spelled out again at each of the forty
+-- places a site's macro names them, and reading that took DuckDB longer than anything a search then did with it.
+WITH asked AS (SELECT p_filters AS wanted
+), sites AS (
+  SELECT 'apartmentlist' AS source, 'Apartment List' AS name, unnest(apartmentlist_asks(wanted)) AS filters, NULL::VARCHAR AS leaves_out FROM asked
+  UNION ALL SELECT 'rentable', 'Rentable', unnest(rentable_asks(wanted)), rentable_leaves_out(wanted) FROM asked
+  UNION ALL SELECT 'xome', 'Xome', unnest(xome_asks(wanted)), NULL FROM asked
+  UNION ALL SELECT 'coldwellbanker', 'Coldwell Banker', unnest(coldwellbanker_asks(wanted)), NULL FROM asked
+  UNION ALL SELECT 'fsbo', 'FSBO.com', unnest(fsbo_asks(wanted)), NULL FROM asked
+), towns AS (  -- the city asked for, and a made-up one: where both give one address, the site's address does not name the city
+  SELECT *, unnest([city_slug(p_city), 'zz']) AS town, state_slug(p_state) AS in_state, unnest([true, false]) AS real FROM sites
+), addresses AS (
+  SELECT source, name, filters, leaves_out, real, CASE source
+      WHEN 'apartmentlist' THEN apartmentlist_url(town, in_state, p_kind, p_page, filters)
+        WHEN 'rentable' THEN rentable_url(town, in_state, p_kind, p_page, filters)
+      WHEN 'xome' THEN xome_url(town, in_state, p_kind, p_page, filters) WHEN 'coldwellbanker' THEN coldwellbanker_url(town, in_state, p_kind, p_page, filters)
+      WHEN 'fsbo' THEN fsbo_url(town, in_state, p_kind, p_page, filters) END AS url
+  FROM towns
+), pages AS (
+  SELECT source, name, filters, leaves_out, max(url) FILTER (real) AS url, min(url) = max(url) AS any_city FROM addresses GROUP BY ALL
+)
 -- A page is asked for once, whatever city the person put beside its ZIP code: where a site's address for a ZIP code does not
 -- name the city (any_city), the ZIP code stands in the area's name in place of the city.
-SELECT * EXCLUDE (any_city), concat_ws('|', CASE WHEN any_city AND filters.zip_code IS NOT NULL THEN filters.zip_code ELSE city_key(p_city) END, upper(p_state),
-  p_kind) AS area, concat_ws('|', area, source, filters::JSON) AS reading FROM (
-  SELECT 'apartmentlist' AS source, 'Apartment List' AS name, f AS filters, apartmentlist_url(p_city, p_state, p_kind, p_page, f) AS url,
-    apartmentlist_url('zz', p_state, p_kind, p_page, f) = apartmentlist_url(p_city, p_state, p_kind, p_page, f) AS any_city, NULL::VARCHAR AS leaves_out
-    FROM (SELECT unnest(apartmentlist_asks(p_filters)) AS f)
-  UNION ALL SELECT 'rentable', 'Rentable', f, rentable_url(p_city, p_state, p_kind, p_page, f),
-    rentable_url('zz', p_state, p_kind, p_page, f) = rentable_url(p_city, p_state, p_kind, p_page, f), rentable_leaves_out(p_filters)
-    FROM (SELECT unnest(rentable_asks(p_filters)) AS f)
-  UNION ALL SELECT 'xome', 'Xome', f, xome_url(p_city, p_state, p_kind, p_page, f),
-    xome_url('zz', p_state, p_kind, p_page, f) = xome_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(xome_asks(p_filters)) AS f)
-  UNION ALL SELECT 'coldwellbanker', 'Coldwell Banker', f, coldwellbanker_url(p_city, p_state, p_kind, p_page, f),
-    coldwellbanker_url('zz', p_state, p_kind, p_page, f) = coldwellbanker_url(p_city, p_state, p_kind, p_page, f), NULL
-    FROM (SELECT unnest(coldwellbanker_asks(p_filters)) AS f)
-  UNION ALL SELECT 'fsbo', 'FSBO.com', f, fsbo_url(p_city, p_state, p_kind, p_page, f),
-    fsbo_url('zz', p_state, p_kind, p_page, f) = fsbo_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(fsbo_asks(p_filters)) AS f)
-) WHERE url IS NOT NULL;
+SELECT source, name, filters, url, leaves_out, concat_ws('|', CASE WHEN any_city AND filters.zip_code IS NOT NULL THEN filters.zip_code
+  ELSE city_key(p_city) END, upper(p_state), p_kind) AS area, concat_ws('|', area, source, filters::JSON) AS reading
+FROM pages WHERE url IS NOT NULL ORDER BY source, url;
 
 -- The homes on one saved page.
 CREATE OR REPLACE MACRO page_homes(p_source, p_file) AS TABLE

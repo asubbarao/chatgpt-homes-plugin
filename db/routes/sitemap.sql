@@ -20,4 +20,4 @@ CREATE OR REPLACE ROUTE fetch_land_towns POST '/land_towns' GROUP fetch BODY TYP
 SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM site_towns WHERE listed_in = ', quoted($body.url),
   '; INSERT INTO site_towns BY NAME SELECT *, ', quoted($body.url),
   ' AS listed_in, now() AS read_at FROM towns_listed(', quoted($body.source), ', ', quoted($body.file),
-  '); COMMIT; SELECT count(*) AS towns FROM site_towns WHERE listed_in = ', quoted($body.url)))), '[{"towns":"INTEGER"}]'), recursive := true);
+  '); COMMIT; SELECT count(zip_code) AS towns FROM site_towns WHERE listed_in = ', quoted($body.url)))), '[{"towns":"INTEGER"}]'), recursive := true);

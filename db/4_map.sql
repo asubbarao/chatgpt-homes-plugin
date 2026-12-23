@@ -6,6 +6,10 @@
 CREATE OR REPLACE MACRO tile_x(lon) AS floor(lon / 0.15)::INTEGER;
 CREATE OR REPLACE MACRO tile_y(lat) AS floor(lat / 0.075)::INTEGER;
 CREATE OR REPLACE MACRO map_square(lat, lon) AS (round(lat * 1000)::BIGINT * 1000000 + round(lon * 1000)::BIGINT);
+-- Which states' files hold a tile's places: one, or more on a state line. A question about a few tiles joins this first, by which the scan
+-- opens those files and not all 52. A small table made when the database is set up, in a fifth of a second.
+CREATE OR REPLACE VIEW tile_states_of_map AS SELECT DISTINCT state, x, y FROM static_points;
+CREATE OR REPLACE TABLE tile_states AS FROM tile_states_of_map;
 CREATE OR REPLACE VIEW around AS SELECT dx, dy FROM (SELECT unnest([-1, 0, 1]) AS dx) CROSS JOIN (SELECT unnest([-1, 0, 1]) AS dy);
 
 CREATE OR REPLACE MACRO same_street(p_matched,
@@ -38,9 +42,17 @@ FROM (SELECT result->'$.addressMatches[0]' AS found
         columns = {'result': 'JSON'}, format = 'unstructured'))
 WHERE found IS NOT NULL;
 
+-- Where each ZIP code's middle is, how far it reaches from there, as a circle of its size would, how many homes the Census Bureau counts, and
+-- what it is a part of. A small table made when the database is set up, since every page that lands and most searches ask it, and the map
+-- itself is a large file: a question to that took ten times as long.
+CREATE OR REPLACE VIEW zip_middles_of_map AS SELECT zip_code, latitude, longitude, sqrt(coalesce(land_sq_miles, 0) / pi()) AS reach, homes.total AS homes,
+  coalesce(post_city, place) AS city, county, state
+FROM static_zips;
+CREATE OR REPLACE TABLE zip_middles AS FROM zip_middles_of_map;
+
 -- The ZIP codes whose homes can lie within a distance of a spot, nearest first: a search near a spot is a search of these,
 -- whichever city each is in. A ZIP code reaches about as far from its middle as a circle of its size would.
 CREATE OR REPLACE MACRO zips_around(p_lat, p_lon, p_miles) AS TABLE
-SELECT zip_code FROM static_zips
-WHERE static_miles(p_lat, p_lon, latitude, longitude) <= p_miles + sqrt(coalesce(land_sq_miles, 0) / pi()) AND homes.total IS DISTINCT FROM 0
+SELECT zip_code FROM zip_middles
+WHERE static_miles(p_lat, p_lon, latitude, longitude) <= p_miles + reach AND homes IS DISTINCT FROM 0
 ORDER BY static_miles(p_lat, p_lon, latitude, longitude), zip_code;

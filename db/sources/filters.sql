@@ -29,5 +29,4 @@ CREATE TABLE IF NOT EXISTS site_towns (source VARCHAR, zip_code VARCHAR, state V
 -- lists it, when the site lists the ZIP code nowhere, and before its sitemap has been read. Of several other towns, the first by
 -- name: Xome has 4,536 ZIP codes under more than one, with nothing to choose by. A row in another state is the site's slip.
 CREATE OR REPLACE MACRO site_town(p_source, p_zip, p_state, ours) AS coalesce((
-  SELECT coalesce(min(town) FILTER (town = ours), min(town)) FROM site_towns WHERE source = p_source AND zip_code = p_zip AND state = state_slug(p_state)),
-    ours);
+  SELECT min({'other': town <> ours, 'town': town}).town FROM site_towns WHERE source = p_source AND zip_code = p_zip AND state = p_state), ours);
