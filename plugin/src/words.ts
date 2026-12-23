@@ -52,6 +52,9 @@ export function costs(h: Home): string {
   const sum = known.reduce((total, [key]) => total + h.monthly_costs![key]!, 0);
   return `About ${usd(sum)} a month in ${list(known.map(([, word]) => word))}, as is typical there${missing.length ? ` (${list(missing.map(([, word]) => word))} not known)` : ""}, before any mortgage`;
 }
+// The same as one figure, only when no part of it is missing: a sum that leaves the tax out would look cheap.
+export const monthly = (h: Home) => { const parts = COSTS.map(([key]) => h.monthly_costs?.[key]); return parts.every((n) => typeof n === "number") ? parts.reduce((a, b) => a + b, 0) : null; };
+export const land = (sqft: number) => (sqft >= 21_780 ? `${Math.round((sqft / 43_560) * 10) / 10} acres` : `${number(sqft)} sq ft`);
 export const sold = (h: Home) => (h.last_sold_usd === null ? "" : `Last sold for ${usd(h.last_sold_usd)}${h.last_sold_date ? ` in ${h.last_sold_date.slice(0, 4)}` : ""}`);
 
 const room = (n: number) => (n === 0 ? "studio" : String(n));

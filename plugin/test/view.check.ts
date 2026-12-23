@@ -382,6 +382,24 @@ test("two homes side by side, when ChatGPT compares them", async ({ chat }) => {
   await expect(chat.view.locator("thead .num")).toHaveText(["Home A", "Home B"]); // a number belongs to the list
 });
 
+test("two homes for sale side by side also show what a buyer weighs, and a bill that is partly unknown has no sum", async ({ chat }) => {
+  await chat.open("scene=compare&sale");
+  await expect(chat.view.getByRole("row", { name: /^Price per sq ft/ })).toHaveText(/\$465Lowest\$479/);
+  await expect(chat.view.getByRole("row", { name: /^Land/ })).toHaveText(/9,583 sq ft0\.7 acresLargest/);
+  await expect(chat.view.getByRole("row", { name: /^Tax, insurance, power/ })).toHaveText(/About \$790 a monthNot known/);
+});
+
+// The card is as tall as what is in it, so the chat scrolls: a new page in it must not start out of sight.
+test("the search form opens at its top when the list was scrolled, and nothing moves up when the sites are done", async ({ chat, page }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await expect(chat.view.locator(".sites")).toContainText("Apartment List");
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 420 });
+  await chat.rows().nth(1).scrollIntoViewIfNeeded();
+  await chat.button("New search").evaluate((node) => (node as HTMLElement).click()); // without the scrolling a test's own click does
+  await expect(chat.heading("New search")).toBeInViewport();
+});
+
 // ChatGPT on the web opens the view in its side panel at once, which it calls full screen (seen 2026-12-22).
 test("a comparison that opens in ChatGPT's side panel is still side by side, and leads to the map and back to the chat", async ({ chat }) => {
   await chat.open("scene=compare&full=1");

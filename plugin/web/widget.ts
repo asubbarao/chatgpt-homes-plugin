@@ -269,6 +269,7 @@ async function enter(q: Question): Promise<string | undefined> {
     for (const id of v.picked) picked.add(id);
   };
   like = null; comparison = null; chosen = null; open = false; reopen = null; area = null; form = null; trouble = ""; last = null; listScroll = 0;
+  drawn = "another"; // the list of another search is another page
   const cameBefore = came, been = visits.get(nameOf(q));
   came = left;
   if (been) {
@@ -610,8 +611,9 @@ function headline(l: Listing) {
   return words.fitting(l.known, l.total, l.done);
 }
 function sitesLine(l: Listing) {
-  if (l.done) return null;
+  if (l.done && !l.sites.length) return null;
   const rows: Child[] = l.sites.filter((s) => !l.loading.some((text) => text.startsWith(s.name))).map((s) => (words.silent(s, l.failed) ? el("span", "site", icon("warn", 16), `${s.name}, could not be read`) : el("span", "site", icon("met", 16), `${s.name}, ${words.number(s.read)} read`)));
+  if (l.done) return el("div", "sites s", ...rows); // stays, so that nothing below it jumps from under a finger
   const doing = (text: string) => (text.startsWith("where ") ? `Finding ${text}` : text.startsWith("the ") ? `Reading ${text}` : text);
   rows.push(...[...new Set(l.loading.map((text) => doing(text.replace(/ \(\d+ pages?\)$/, ""))))].map((text) => el("span", "site", icon("spin", 16, "spin"), text, hidden(" still loading"))));
   if (!rows.length) rows.push(el("span", "site", icon("spin", 16, "spin"), "Reading the listing sites"));
@@ -750,9 +752,20 @@ function compare(list: Home[]): Child[] {
   // Only like with like: a building's range, a doubtful rent or a sale price beside a rent has no lowest.
   const plain = list.every((h) => h.price_usd !== null && !h.price_note && (h.price_max_usd ?? h.price_usd) === h.price_usd && h.price_kind === list[0]!.price_kind);
   type Row = { best?: Best; label: string; cells: { text: string; result?: words.Check["result"] }[] };
+  // What a buyer weighs beside the asking price. A line that none of them can fill is left out.
+  const figure = (label: string, of: (h: Home) => number | null, say: (n: number) => string, called = "", sign = 1): Row[] => {
+    const found = list.map(of);
+    return found.some((n) => n !== null) ? [{ label, cells: found.map((n) => ({ text: n === null ? "Not known" : say(n) })), ...(called ? { best: [called, found.map((n) => (n === null ? null : n * sign))] as Best } : {}) }] : [];
+  };
+  const sale = list.every((h) => h.status === "for_sale") ? [
+    ...figure("Price per sq ft", (h) => (plain && h.price_usd && h.sqft ? Math.round(h.price_usd / h.sqft) : null), words.usd, "Lowest"),
+    ...figure("Land", (h) => h.lot_sqft, words.land, "Largest", -1),
+    ...figure("Tax, insurance, power", words.monthly, (n) => `About ${words.usd(n)} a month`, "Lowest"),
+  ] : [];
   const rows: Row[] = [
     { label: "Price", cells: list.map((h) => ({ text: [words.price(h), words.doubtShort(h) || words.smallest(h)].filter(Boolean).join(". ") })), best: ["Lowest", list.map((h) => (plain ? h.price_usd : null))] }, { label: "Bedrooms", cells: list.map((h) => ({ text: text(words.beds(h)) })) }, { label: "Bathrooms", cells: list.map((h) => ({ text: text(words.baths(h)) })) },
     { label: "Size", cells: list.map((h) => ({ text: text(words.size(h)) })), best: ["Largest", list.map((h) => (h.sqft === null || (h.sqft_max ?? h.sqft) !== h.sqft ? null : -h.sqft))] }, { label: "Built", cells: list.map((h) => ({ text: text(h.year_built === null ? null : String(h.year_built)) })) }, { label: "Kind", cells: list.map((h) => ({ text: text(words.type(h)) })) },
+    ...sale,
     ...(list[0]?.criteria ?? []).map((c, i) => ({ label: words.asked(c.ask), cells: list.map((h) => { const own = h.criteria[i]!; return { result: own.result, text: words.compared(own, h) }; }), best: ["Closest", list.map((h) => (h.criteria[i]!.result === "not_known" ? null : miles(words.compared(h.criteria[i]!, h))))] as Best })),
   ];
   const same = (r: Row) => r.cells.every((c) => c.text === r.cells[0]!.text && c.result === r.cells[0]!.result);
@@ -783,6 +796,16 @@ function asks({ must_have: must, near, also_near, nearby }: Asked): string[] {
     })].filter(Boolean);
 }
 
+// Another page in the chat's card starts at its top. The card is as tall as what is in it, so it is the chat that scrolls, and only
+// when that top is out of sight: the observer tells what of the card is seen, across the frame it is in.
+let drawn = "";
+function toTop() {
+  const seen = new IntersectionObserver(([at]) => {
+    seen.disconnect();
+    if (at && !full && (!at.isIntersecting || at.intersectionRect.top - at.boundingClientRect.top > 1)) view.scrollIntoView({ block: "start" });
+  });
+  seen.observe(view);
+}
 let panel: HTMLElement | null = null; // kept, so the list stays scrolled where it was when more homes land
 function draw() {
   if (form?.isConnected && form.dataset.full === String(full)) return; // what is being typed is left alone
@@ -804,7 +827,9 @@ function draw() {
       : shown === "areas" ? areasCard() : shown === "compare" ? compare(get(main.ids)) : main.done && !main.ids.length ? nothing() : card();
     view.className = "card";
     view.replaceChildren(...children.filter((c): c is Node => c instanceof Node));
+    if (drawn && drawn !== page) toTop();
   }
+  drawn = full ? "" : page;
   // Whoever works with the keyboard goes on from where they were: the same button, else the way back, else the home they came from.
   const by = (key: string | null | undefined) => (key ? view.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) : null);
   if (inside) (by(focus) ?? by("back") ?? by("areas") ?? by(last && `name ${last}`))?.focus({ preventScroll: true });
