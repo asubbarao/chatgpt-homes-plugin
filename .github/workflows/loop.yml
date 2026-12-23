@@ -1,10 +1,10 @@
 # Turns what goes wrong into work: every finding becomes one open issue with the label "loop", closed again once it checks out.
-# What happens to an issue then: docs/improvement-loop.md.
+# What happens to an issue then: docs/internal/improvement-loop.md.
 name: Loop
 on:
   workflow_run: { workflows: [CI, Evals], types: [completed], branches: [main] }
   schedule:
-    - cron: "0 12 * * *" # an hour after Evals
+    - cron: "0 12 * * 1" # Mondays, an hour after Evals
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,37 +33,22 @@ jobs:
           fi
           bash .github/finding.sh "$NAME fails on main" seen.md
 
-  health: # is the live server up, and what does its last day of logs say?
+  health: # is the live server up? Its logs are read by hand: docs/improvement-loop.md
     if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
-      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
       - run: |
-          curl -sSf --retry 5 --retry-all-errors --max-time 120 https://aloksubbarao--homes-web.us-east.modal.run/health > /dev/null 2> down.md || echo "The live server does not answer." >> down.md
+          curl -sSf --retry 5 --retry-all-errors --max-time 120 https://homes-production-4ce59832.up.railway.app/health > /dev/null 2> down.md || echo "The live server does not answer." >> down.md
           bash .github/finding.sh "The live server is down" down.md
-      - name: Read the last day of logs
-        run: |
-          if [ -z "$MODAL_TOKEN_ID" ]; then echo "::warning::Add the secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET, or nobody reads the logs"; exit 0; fi
-          pip install --quiet -r deploy/requirements.txt
-          modal app logs homes --since 24h > homes.jsonl
-          modal app logs homes-map --since 24h > map.jsonl || true # not there before its first deploy
-          cd plugin && npm ci --no-audit --no-fund
-          npx tsx evals/health.ts ../homes.jsonl ../map.jsonl > ../health.md
-          cd .. && bash .github/finding.sh "What the logs of the live server show" health.md
 
-  newer: # Mondays: has a source of the map brought out a new year?
+  newer: # has a source of the map brought out a new year?
     if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
-          [ "$(date +%u)" = 1 ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || exit 0
           bash db/static/newer.sh | tee newer.md
           bash .github/finding.sh "The map has newer data to take in" newer.md

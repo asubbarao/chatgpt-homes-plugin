@@ -118,7 +118,7 @@ Read as a staff engineer would before putting a name on it. **Keep:** the map na
 | 4 | Each person's search repeats the same merge. 10 people: 44.7 s to first homes, 21.2 with fixes 1 and 2 | Merge at landing, share the result | S8 |
 | 5 | "The best are here" can be false while pages still land | Say "better matches arrived" and offer to sort again | U5 |
 | 6 | The list fills through tools only the view may call. Others report ChatGPT does not pass those on | Test in ChatGPT first; if so, let `search_homes` continue a search | U3 |
-| 7 | ChatGPT is sent too much: about 4,500 tokens for a 12-home search and 11,400 of tool descriptions | Shorter lines, shorter descriptions | S5 |
+| 7 | ChatGPT was sent too much: about 4,500 tokens for a 12-home search and 11,400 of tool descriptions | Done: half as much for a list, a quarter less for the tools | S5 |
 | 8 | The map ships twice (172 and 176 MB) and `find_areas` uses the slower copy | Move `find_areas` to the prepared tables, then drop one | S9 |
 | 9 | After 15 idle minutes, old chats break | Small volume, or let `show_homes` take the search | S6 |
 | 10 | The 40-page limit hides homes in big cities | Split by ZIP code | S7 |
@@ -210,7 +210,7 @@ S7 (past 40 pages), S8 (shared merging), S9 (one map), U9 (built: the list is dr
 
 The plan tests are marked as expected to fail, so the build stays green. When an item is built its test starts passing, the build goes red, and whoever built it changes `todo` to `test` on that line. An item can't be finished without its test being switched on.
 
-## Decisions for alok
+## Decisions still open
 
 1. **When is the first list good enough to show?** I recommend once every site's first page has answered. Waiting longer is slower; showing the first site alone means the best homes move in later.
 2. **May the last day of homes be kept while the server sleeps?** I recommend yes, on a small volume, and nothing nationwide.

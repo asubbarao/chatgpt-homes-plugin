@@ -13,8 +13,8 @@ const lowest = (all: Area[], of: (a: Area) => number | null) => { const known = 
 
 export function areaRow(a: Area, { all, asked, leaveOut, on, door, mark, keyed, open, homes, ask }: Row) {
   const name = words.areaName(a), place = words.areaPlace(a), low = { rent: lowest(all, (o) => o.rent) === a, home: lowest(all, (o) => o.home_value) === a };
-  const nice = words.nice(a, asked).filter((t) => !leaveOut.includes(t)).slice(0, 5), know = words.know(a).filter((t) => !leaveOut.includes(t)).slice(0, 3), checks = words.areaChecks(a, asked);
-  const go = (to: "rent" | "buy", first: boolean) => keyed(`homes ${to} ${a.id}`, button(first ? "pri" : "sec", () => homes(to), to === "rent" ? "See homes to rent" : "See homes for sale", hidden(` in ${name}`)));
+  const nice = words.nice(a, asked).filter((t) => !leaveOut.includes(t)).slice(0, 5), know = words.know(a, asked).filter((t) => !leaveOut.includes(t)).slice(0, 3), checks = words.areaChecks(a, asked);
+  const go = (to: "rent" | "buy") => keyed(`homes ${to} ${a.id}`, button("sec", () => homes(to), to === "rent" ? "See homes to rent" : "See homes for sale", hidden(` in ${name}`)));
   const searchable = a.zip_code !== null || a.kind === "city", ways = asked.looking_to ? [asked.looking_to] : ["rent", "buy"] as const;
   const row = el("li", `area${on ? " on" : ""}`,
     keyed(`area ${a.id}`, button("name", open, name, place && el("span", "s", ` ${place}`))),
@@ -23,7 +23,7 @@ export function areaRow(a: Area, { all, asked, leaveOut, on, door, mark, keyed, 
     nice.length > 0 && el("p", "tags", `${nice.map((t, i) => (i ? words.tag(t).replace(/^[A-Z](?=[a-z])/, (l) => l.toLowerCase()) : words.tag(t))).join(", ")}.`),
     know.length > 0 && el("p", "s", `Worth knowing: ${words.list(know.map((t) => words.tag(t).toLowerCase()))}.`),
     door,
-    el("div", "acts", ...(searchable ? ways.map((to, i) => go(to, i === 0)) : [keyed(`ask ${a.id}`, button("sec", ask, "Ask for ZIP codes here", hidden(` in ${name}`)))])));
+    el("div", "acts", ...(searchable ? ways.map(go) : [keyed(`ask ${a.id}`, button("sec", ask, "Ask for ZIP codes here", hidden(` in ${name}`)))])));
   row.dataset.area = a.id;
   return row;
 }

@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { forget, past, placeIn, remember } from "../web/searches.js";
 import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { z } from "zod";
@@ -101,7 +102,7 @@ test("features match the wording sites use, and one nobody mentions is not_known
 
 test("near measures distance, drops homes too far away and keeps those with no location", async () => {
   const found = await search({ near: { label: "Test Park", latitude: 30, longitude: -97, max_miles: 1 } });
-  expect(found.homes.map((h) => [h.home_id, h.miles_away])).toEqual([["a:1", 0], ["a:2", 0.69], ["a:4", null]]); // of two listings of one home, the one more is known about
+  expect(found.homes.map((h) => [h.home_id, h.miles_away])).toEqual([["a:1", 0], ["a:2", 0.69], ["a:4", undefined]]); // left out: not known; of two listings of one home, the one more is known about
 });
 
 test("a home whose listing does not say is counted as one that may fit, not as one that fits", async () => {
@@ -115,9 +116,16 @@ test("a home whose listing does not say is counted as one that may fit, not as o
   expect([words.fitting(3, 3), words.fitting(1, 1), words.fitting(0, 1026), words.fitting(112, 1026)]).toEqual(["3 homes fit", "1 home fits", "1,026 homes may fit", "112 homes fit, 914 more may"]);
 });
 
+test("no bedrooms is a studio, a place without a name is called by its kind, and crime is told to those who ask", () => {
+  expect([0, 1, 2].map((n) => needsOf({ must_have: { max_bedrooms: n } })[0]!.ask)).toEqual(["studio", "up to 1 bedroom", "up to 2 bedrooms"]);
+  expect([words.place({ kind: "playground", name: null }), words.place({ kind: "airport", name: null }), words.place({ kind: "park", name: "Zilker" })]).toEqual(["a playground", "an airport", "Zilker (park)"]);
+  const town = { tags: ["high_crime_town", "flood_prone"] } as Parameters<typeof words.know>[0];
+  expect([words.know(town), words.know(town, { tags: ["low_crime_town"] })]).toEqual([["flood_prone"], ["flood_prone", "high_crime_town"]]);
+});
+
 test("a wish no data covers is reported, not dropped", async () => {
   const found = await search({ other_wishes: ["quiet street"] });
-  expect(found.homes[0]!.criteria).toEqual([{ ask: "quiet street", result: "not_known", must_have: false, detail: null }]);
+  expect(found.homes[0]!.criteria).toEqual([{ ask: "quiet street", result: "not_known", must_have: false }]);
 });
 
 test("no matches says which requirement to loosen", async () => {
@@ -206,7 +214,7 @@ test("every tool declares all three hints, and only show and compare draw the wi
   expect(forModel.filter((t) => ui(t)?.resourceUri).map((t) => t.name).sort()).toEqual(["compare_homes", "show_homes"]);
   expect(ui(tools.find((t) => t.name === "homes_updates")!)?.visibility).toEqual(["app"]);
   // Every tool that can end in a request to a listing site says so.
-  expect(tools.filter((t) => t.annotations?.openWorldHint).map((t) => t.name).sort()).toEqual(["homes_updates", "search_homes", "show_homes"]);
+  expect(tools.filter((t) => t.annotations?.openWorldHint).map((t) => t.name).sort()).toEqual(["compare_homes", "get_home", "home_details", "homes_updates", "search_homes", "show_homes"]);
   expect(tools.filter((t) => !forModel.includes(t)).map((t) => t.name).sort()).toEqual(["home_details", "homes_updates", "map_places"]);
   const uri = ui(tools.find((t) => t.name === "show_homes")!)!.resourceUri!, { contents } = await client.readResource({ uri });
   expect(contents[0]!.mimeType).toBe("text/html;profile=mcp-app");
@@ -288,6 +296,10 @@ test("records land whole, whatever fields a file has, and merge with the listing
     { record_id: "r1", year_built: 1975, features: ["Garage"], last_sold_usd: null },
     { record_id: "r2", year_built: 2019, features: ["Pool"], last_sold_usd: 410000 },
     { record_id: "r3", year_built: 1950, features: [], last_sold_usd: null },
+  ]);
+  // The small table every landing asks says the same as the records themselves, a ZIP code of two cities and the one read twice included.
+  expect(await load.query("SELECT zip_code, city_key, homes::INTEGER AS homes FROM record_zips ORDER BY ALL")).toEqual([
+    { zip_code: "00001", city_key: "testville", homes: 1 }, { zip_code: "00003", city_key: "elsewhere", homes: 1 }, { zip_code: "00003", city_key: "testville", homes: 1 },
   ]);
   expect(await load.query(`SELECT brand_new_field AS kept FROM '${folder}/saved/zip=00001.parquet'`)).toEqual([{ kept: "gas" }]);
 
@@ -586,6 +598,13 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
   const has = async (feature: string, line: string) => (await load.query("SELECT list_contains(features_named(?), ?) AS met", [line, feature]))[0]!.met;
   expect(await Promise.all([has("pool", "Pool Table"), has("pool", "Swimming pool"), has("in_unit_laundry", "Washer and dryer in building"), has("in_unit_laundry", "Washer and dryer in unit"),
     has("garage", "Garage: None"), has("garage", "2-car garage"), has("pets_allowed", "Dogs allowed: no"), has("pets_allowed", "Dogs allowed")])).toEqual([false, true, false, true, false, true, false, true]);
+  // a home record's own words for a basement and for water at the door, and lines that only sound like them
+  expect(await Promise.all([has("basement", "Basement"), has("basement", "Finished walk-out basement"), has("basement", "Basement: None"), has("waterfront", "Waterfront"), has("waterfront", "Lakefront lot"),
+    has("waterfront", "Waterfront: No"), has("waterfront", "Storefront below"), has("waterfront", "Water included")])).toEqual([true, true, false, true, true, false, false, false]);
+  // which animal: a line that names it says so, "pet friendly" does not, and neither does a refusal
+  expect(await Promise.all([has("dogs_allowed", "Dogs allowed"), has("dogs_allowed", "Dog park"), has("dogs_allowed", "Pet friendly"), has("dogs_allowed", "No dogs allowed"), has("cats_allowed", "Cat friendly"),
+    has("cats_allowed", "Cats Allowed: No"), has("cats_allowed", "Dogs allowed"), has("pets_allowed", "Cats allowed"), has("dogs_allowed", "Dog Rent: $30 a month"), has("dogs_allowed", "Dog Fee: N/A")]))
+    .toEqual([true, true, false, false, true, false, false, true, true, false]);
   expect(wantsShape.must_have.safeParse({ min_bedrooms: 2, max_bedrooms: 100000 }).success).toBe(false);
   // Rentable's lists stop at four bedrooms: never more than three of them are asked for, and "3 or more" says what is left out
   expect(await load.query(`SELECT len(rentable_asks(site_filters(NULL, NULL, NULL, 2, 100000, NULL)))::INTEGER AS lists,
@@ -724,4 +743,57 @@ test("each thing asked comes with the search that is left without it, wishes too
   expect(left["must garage"]).toEqual({ ...asked, must_have: { min_bedrooms: 2, features: ["pets_allowed"] } });
   expect(left["nice garage"]).toEqual({ ...asked, nice_to_have: {} });
   expect(left["nice quiet"]).toEqual({ ...asked, other_wishes: [] });
+});
+
+test("an open home gets what only its own listing says: photos, days on the market, a tour", async () => {
+  const load = new Homes(await database());
+  await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, concat(source, ':', url) AS home_id, source, concat('https://', url) AS source_url, now() AS fetched_at, photo_url, facts::JSON::VARIANT AS facts FROM (VALUES
+    ('apartmentlist', 'a', 'https://cdn.example/web/1f.jpg', '{"listing":{"all_photos":[{"id":"1f"},{"id":"2e"},{"id":"../x"}]}}'),
+    ('rentable', 'r', 'https://img.example/r.webp', '{"texts":["22","Deal"]}'), ('rentable', 'r0', NULL, '{"texts":["$3,000"]}'),
+    ('coldwellbanker', 'c', NULL, '{"daysOnMarket":71,"virtualTour":"https://tour.example/1","threeDTour":"javascript:alert(1)"}'), ('rentable', 'own', 'https://img.example/card.webp', '{"texts":["3"]}')) t(source, url, photo_url, facts)`);
+  await load.query(`INSERT INTO details BY NAME SELECT 'https://own' AS source_url, 'rentable' AS source, now() AS read_at, '{"photos":["https://img.example/1.jpg","https://img.example/2.jpg","http://img.example/3.jpg"]}'::JSON::VARIANT AS facts`);
+  const none = { photos: null, photos_there: null, days_listed: null, tour: null }, homes = ["a", "r", "r0", "c", "own", "unknown"].map((url) => ({ listed_on: [{ url: `https://${url}` }] })) as Parameters<Homes["told"]>[0];
+  expect(await load.told(homes)).toEqual({
+    "https://a": { ...none, photos: ["https://cdn.example/web/1f.jpg", "https://cdn.example/web/2e.jpg"] },
+    "https://r": { ...none, photos_there: 22 }, "https://r0": none, "https://c": { ...none, days_listed: 71, tour: "https://tour.example/1" },
+    "https://own": { ...none, photos: ["https://img.example/1.jpg", "https://img.example/2.jpg"], photos_there: 3 },
+  });
+});
+
+// Review of 2026-12-22, item 15: the map knows what owners pay in tax, insurance and power in most ZIP codes, and none of it reached a home.
+test("a home for sale says what owning it typically costs each month, names what is not known, and a rental says nothing", async () => {
+  const load = new Homes(await database());
+  // 00008: tax of $4,800 a year on a $400,000 home (1.2 percent), insurance $1,800 a year, power $150 a month. 00009: the tax bill is past what is counted, and no power bill.
+  await load.query("INSERT INTO zip_rents BY NAME SELECT '00008' AS zip_code, 1600 AS rent, 400000 AS home_value, {'tax_rate': 0.012, 'insurance': 1800, 'power': 150} AS owning");
+  await load.query("INSERT INTO zip_rents BY NAME SELECT '00009' AS zip_code, 1600 AS rent, 400000 AS home_value, {'tax_rate': NULL, 'insurance': 2400, 'power': NULL} AS owning");
+  const home = (id: string, zip_code: string, status: "for_rent" | "for_sale", price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'cost${id}' AS home_id, '${status === "for_rent" ? "rentable" : "xome"}' AS source,
+    'https://o/cost${id}' AS source_url, now() AS fetched_at, '${status}' AS status, 'unit' AS listing_level, '${id} Cost St' AS address, 'Costville' AS city, 'TX' AS state, '${zip_code}' AS zip_code, ${price} AS price_usd,
+    '${status === "for_rent" ? "rent_monthly" : "list"}' AS price_kind, 3 AS bedrooms`);
+  await home("1", "00008", "for_sale", 500000); await home("2", "00009", "for_sale", 500000); await home("3", "00008", "for_rent", 2000); await home("4", "00010", "for_sale", 500000);
+  const sale = (await load.search({ city: "Costville", state: "TX", looking_to: "buy" }, {}, 10)).homes, by = (id: string, homes: Home[]) => homes.find((h) => h.home_id === `cost${id}`)!;
+  // 1.2 percent of $500,000 is $6,000 a year: $500 a month, with $150 of insurance and $150 of power
+  expect(by("1", sale).monthly_costs).toEqual({ property_tax_usd: 500, home_insurance_usd: 150, electricity_usd: 150 });
+  expect(words.costs(by("1", sale))).toBe("About $800 a month in property tax, insurance and electricity, as is typical there, before any mortgage");
+  expect(by("2", sale).monthly_costs).toEqual({ property_tax_usd: null, home_insurance_usd: 200, electricity_usd: null });
+  expect(words.costs(by("2", sale))).toBe("About $200 a month in insurance, as is typical there (property tax and electricity not known), before any mortgage");
+  expect(by("4", sale).monthly_costs).toBeNull(); // a ZIP code the map has no figures for
+  expect(words.costs(by("4", sale))).toBe("");
+  const rent = (await load.search({ city: "Costville", state: "TX", looking_to: "rent" }, {}, 10)).homes;
+  expect(by("3", rent).monthly_costs).toBeNull();
+  // opened by id, the same figures
+  expect((await load.byIds(["cost1"]))[0]!.monthly_costs).toEqual({ property_tax_usd: 500, home_insurance_usd: 150, electricity_usd: 150 });
+});
+
+test("a place is read the way people write it", () => {
+  expect(["Boise, ID", "boise idaho", "Kansas City, MO", "New York, New York", "Charleston West Virginia", "83702", "Boise, ID 83702-1234"].map((t) => placeIn(t))).toEqual([
+    { city: "Boise", state: "ID" }, { city: "boise", state: "ID" }, { city: "Kansas City", state: "MO" }, { city: "New York", state: "NY" }, { city: "Charleston", state: "WV" }, { zip_code: "83702", state: "US" }, { zip_code: "83702", state: "US" }]);
+  expect([placeIn("Round Rock", "TX"), placeIn("Round Rock"), placeIn("12 Main", "TX"), placeIn("")]).toEqual([{ city: "Round Rock", state: "TX" }, null, null, null]);
+});
+
+test("the last eight searches are remembered, each once, whatever order it was asked in", () => {
+  forget();
+  const ask = (n: number) => ({ search: { city: "Austin", state: "TX" }, wants: { must_have: { min_bedrooms: n, max_price_usd: 2000 } }, title: "t", about: "", at: n });
+  for (let n = 1; n <= 10; n++) remember(ask(n));
+  remember({ ...ask(5), wants: { must_have: { max_price_usd: 2000, min_bedrooms: 5 } } });
+  expect(past().map((p) => p.at)).toEqual([5, 10, 9, 8, 7, 6, 4, 3]);
 });

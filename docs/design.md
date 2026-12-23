@@ -1,6 +1,6 @@
 # Architecture: finding a US home in ChatGPT
 
-As built on 2026-12-22. This says what the pieces are, how they fit and why. What a person can do with it, with worked examples, is in [What home search can and can't do](https://claude.ai/artifact/Vv55PRPyN7oiRKpJCpzdC7); every request and where it stands is in [requirements.md](requirements.md).
+As built on 2026-12-22. This says what the pieces are, how they fit and why. What a person can do with it, with worked examples, is in [What home search can and can't do](https://claude.ai/artifact/Vv55PRPyN7oiRKpJCpzdC7).
 
 ## 1. In one minute
 
@@ -147,7 +147,7 @@ flowchart TB
 
 **Why merge.** One site gives a price and a spot, another says there is a garage, the public record knows the year and the size. Together they answer "garage, built after 2000, near a train", which none of them could alone.
 
-**How two listings are known to be one home.** An address becomes a key in five parts: house number, street name, kind of street, direction, unit. Two keys must agree on number, kind and unit; the name may be off by a letter if both stand at the same spot. 94 labelled pairs check this on every push. Price always stays with the site that gave it.
+**How two listings are known to be one home.** An address becomes a key in five parts: house number, street name, kind of street, direction, unit. Two keys must agree on number, kind and unit; the name may be off by a letter if both stand at the same spot. 94 labelled pairs check this in `npm run verify`. Price always stays with the site that gave it.
 
 **Sources.** To rent: Apartment List, Rentable. To buy: Xome, Coldwell Banker, FSBO.com. Home records: RealEstateDataset.com. Locations: the Census geocoder. A new site is one file in `db/sources/` ([how](../db/sources/README.md)).
 
@@ -194,6 +194,8 @@ One page (`plugin/web/`), plain TypeScript with MapLibre, in ChatGPT's own fonts
 - **Nothing fits:** which requirement rules out the most homes, and a button to search without it.
 - **The chat knows what is on screen,** so "tell me about the third one" works after the list has changed.
 
+In the view, "More like this" looks for homes like one, "New search" starts over with a place, a price and bedrooms (or hands the person's own words to ChatGPT), and the last eight searches can be gone back to. What was asked is kept in the browser only (`plugin/web/searches.ts`), never the homes: the server reads each listing page once a day, so asking again costs no fetching.
+
 The design is [here](https://claude.ai/artifact/LuWtZci5KaPRX9RAvUPHMz). Next for the view: show the answers of `query_places` as areas on the map, each with its tags and a button to see the homes there.
 
 ## 9. Why the answers can be trusted
@@ -218,9 +220,9 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 
 ## 11. Checks, deploy, logs
 
-- **Every push:** types, lint, tests without the network (the SQL, the search, every tool through a real MCP client, golden places and address pairs), then the real server over HTTP and the map's 55 questions.
+- **Before every merge (`npm run verify`), and on GitHub when a draft is marked ready:** types, lint, tests without the network (the SQL, the search, every tool through a real MCP client, golden places and address pairs), then the real server over HTTP and the map's 55 questions.
 - **Every morning, once the workflow is on `main`:** a few live searches, and MCPJam's checks of the live server as an MCP server and in ChatGPT.
-- **On demand:** 64 golden conversations through an OpenAI model. Not run yet: it needs a key.
+- **On demand:** 74 golden conversations through an OpenAI model. Not run yet: it needs a key.
 - **Code review:** `npm run review` prints leads, and the `code-reviewer` agent proves or drops them.
 - **Deploy:** one container on Modal with a permanent address. The map and DuckDB's extensions are in its image. One machine on purpose, so that a list always asks the server that is reading for it.
 - **Logs:** read with DuckDB, like everything else ([telemetry.md](evaluation/telemetry.md)).
@@ -242,4 +244,5 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 
 - Distances are straight lines, not travel times.
 - Large listing sites that refuse automated reading are not read, and most of the five we do read forbid it in their terms. That is a choice for this demo; a public release would swap them for licensed feeds, which changes one adapter each.
+- One server on a small machine: many people asking for new cities at once wait for each other, and at most 60 new cities are read a minute.
 - It has been run inside ChatGPT on a Free account in Chrome only: not on a phone, nor in dark mode ([the runs](evaluation/in-chatgpt.md)).

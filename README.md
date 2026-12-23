@@ -2,7 +2,7 @@
 
 A ChatGPT plugin that finds US homes by whatever matters to you, and tells you what is outside each door.
 
-> "A 2-bedroom under $2,400 that takes dogs, walkable, by a train, near a lake."
+> "A 3-bedroom house under $450,000, near a public elementary school and a park."
 
 ![A list of homes in ChatGPT, with a map and, under each home, what is within a mile of its door](docs/images/homes-in-the-chat.png)
 
@@ -14,7 +14,7 @@ A ChatGPT plugin that finds US homes by whatever matters to you, and tells you w
 - **Knows the country.** A map of 2.7 million places and 33,748 ZIP codes ships with the server: schools, trains, parks, groceries, rent, taxes, commute, walkability, flood and climate. ChatGPT can question it directly, so "like 78704, but cheaper" has an answer.
 - **Says how each home did.** Every wish is met, missed or not known. Not known is never shown as met.
 - **Shows what living there is like.** Each home has a line with the nearest coffee, park, train and grocery by distance. Open one and they appear on the map around it.
-- **Stays in the conversation.** Compare homes, ask for more like one, or give up a wish inside the view, and ChatGPT knows what is on screen.
+- **Stays in the conversation.** Compare homes, ask for more like one, give up a wish or start a new search inside the view, and ChatGPT knows what is on screen. Recent searches are kept in your browser, so going back to one is quick.
 
 More examples, and what each one does, are in [docs/design.md](docs/design.md).
 
@@ -26,11 +26,13 @@ More examples, and what each one does, are in [docs/design.md](docs/design.md).
 
 Good first messages:
 
-- Find a 2 bedroom rental in Austin under $2,500 that allows pets
+- Find a 3 bedroom house in Austin under $450,000 near a public elementary school and a park
 - Where in Denver should I live, near a train and a park, with rent under $2,000?
-- Show homes in 78704 with 3+ bedrooms built after 2000, near a school
+- Find a 2 bedroom rental in Austin under $2,500 that allows pets
 
-The server sleeps when nobody uses it, so the first question can take some seconds longer.
+OpenAI's [help page](https://help.openai.com/articles/12584461) names Business, Enterprise and Edu for this, and Pro for servers that only read, as this one does. A Free account could add it in our own tests, on the web.
+
+A city nobody has asked for yet is read from the listing sites while you wait, so its first homes take some seconds. The same city again is quick.
 
 ## Run it yourself
 
@@ -71,9 +73,13 @@ A search narrows the place on the map first and reads the listing sites last, on
 | [`evals`](evals), [`docs/evaluation`](docs/evaluation) | golden sets, and how every part is measured |
 | [`deploy`](deploy) | hosting on Modal |
 
-Read next: [architecture](docs/design.md), [requirements and where each stands](docs/requirements.md), [the plan](docs/plan.md).
+Read next: [architecture](docs/design.md), [how it did in real ChatGPT, step by step](docs/evaluation/in-chatgpt.md), [how it was made](docs/how-it-was-made.md), [the plan](docs/plan.md). Working notes are in [docs/internal](docs/internal).
 
-Every push runs types, lint, tests, the view in a browser and the tools against a running server. A push to `main` or a `v*` tag also deploys.
+`npm run verify` in `plugin/` runs every check: types, lint, tests, the view in a browser and the map's questions. Run it before merging. To save GitHub's free minutes a push runs nothing there; marking a draft pull request ready, a `v*` tag, or Actions > CI > Run workflow does.
+
+## Where the homes come from
+
+Listings are read from Apartment List, Rentable, Xome, Coldwell Banker and FSBO.com, and home records from RealEstateDataset.com. Most of the listing sites forbid automated reading in their terms. Reading a few pages of them when somebody asks is a choice for this demo. A product would use a licensed feed: each site is one file in [`db/sources`](db/sources), so a feed replaces a file and nothing else changes. The home records are licensed for non-commercial use.
 
 ## Good to know
 

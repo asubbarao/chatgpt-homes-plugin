@@ -21,6 +21,17 @@ ALTER TABLE listings ADD COLUMN IF NOT EXISTS facts VARIANT;  -- a database made
 ALTER TABLE listings ADD COLUMN IF NOT EXISTS from_nearby BOOLEAN;
 DELETE FROM listings WHERE source NOT IN (SELECT source FROM fetch_sources);  -- of a site that is no longer read
 
+-- What a home's own page adds to its listing, for the homes a search has shown: one row per page. plans: the sizes of home it
+-- offers, each with how many are free now. db/3_homes.sql fills a listing's gaps from it; the listing's own word always stands.
+CREATE TABLE IF NOT EXISTS details (
+  source_url VARCHAR PRIMARY KEY, source VARCHAR NOT NULL, read_at TIMESTAMPTZ NOT NULL, address VARCHAR, zip_code VARCHAR, latitude DOUBLE, longitude DOUBLE,
+  year_built INTEGER,
+  plans STRUCT(bedrooms DOUBLE, bathrooms DOUBLE, sqft INTEGER, sqft_max INTEGER, rent_usd INTEGER, rent_max_usd INTEGER, available INTEGER)[],
+  features VARCHAR[], facts VARIANT);
+-- units: the single homes free in it, where the page names them, each by the id its site's list gives the same home.
+ALTER TABLE details ADD COLUMN IF NOT EXISTS units STRUCT(unit_id VARCHAR, title VARCHAR, bedrooms DOUBLE, bathrooms DOUBLE, sqft INTEGER, rent_usd INTEGER)[];
+DELETE FROM details WHERE source NOT IN (SELECT source FROM fetch_sources);
+
 -- Home records, listed or not, one row per address. Filled from db/sources/records.sql, one ZIP code at a time.
 CREATE TABLE IF NOT EXISTS records (
   record_id VARCHAR, fetched_at TIMESTAMPTZ, street VARCHAR, unit VARCHAR, city VARCHAR, state VARCHAR, zip_code VARCHAR,

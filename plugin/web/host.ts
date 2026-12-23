@@ -10,12 +10,12 @@ export function covered(rects: unknown, height: number): number {
 }
 
 // What the person did, so that a view drawn again shows it again: the numbers on the homes, ticks, map layers, the open home,
-// and the search as it stands after giving something up. The homes themselves are not kept; the search brings them.
+// and the search on screen when it is no longer the one ChatGPT made. The homes themselves are not kept; the search brings them.
 export type Kept = { v: 1; numbers: string[]; picked: string[]; layers: string[]; all: boolean; open: string | null; gaveUp: string[]; asked: Record<string, unknown> | null };
 const texts = (list: unknown) => (Array.isArray(list) ? list.filter((s) => typeof s === "string") : []);
 export function kept(state: unknown): Kept | null {
   const s = state as Partial<Kept> | null | undefined;
   if (s?.v !== 1) return null;
   const gaveUp = texts(s.gaveUp), asked = s.asked && typeof s.asked === "object" ? s.asked : null;
-  return { v: 1, numbers: texts(s.numbers), picked: texts(s.picked), layers: texts(s.layers), all: s.all === true, open: typeof s.open === "string" ? s.open : null, gaveUp: asked ? gaveUp : [], asked: gaveUp.length ? asked : null };
+  return { v: 1, numbers: texts(s.numbers), picked: texts(s.picked), layers: texts(s.layers), all: s.all === true, open: typeof s.open === "string" ? s.open : null, gaveUp: asked ? gaveUp : [], asked };
 }

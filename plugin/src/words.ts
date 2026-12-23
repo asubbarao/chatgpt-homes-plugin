@@ -11,6 +11,8 @@ export const KIND: Record<string, string> = {
   restaurant: "Restaurant", coffee_shop: "Coffee shop", farmers_market: "Farmers market", museum: "Museum", movie_theater: "Cinema", live_venue: "Live music",
   bar: "Bar", gym: "Gym", beach: "Beach", lake: "Lake", daycare: "Daycare", urgent_care: "Urgent care", emergency_room: "Emergency room", veterinarian: "Vet", golf_course: "Golf course", hiking_trail: "Hiking trail", swimming_pool: "Swimming pool", community_center: "Community center",
 };
+// A place as a sentence names it. Many have no name on the map: most playgrounds, for one.
+export const place = ({ kind, name }: { kind: string; name: string | null }) => { const what = (KIND[kind] ?? kind.replaceAll("_", " ")).toLowerCase(); return name ? `${name} (${what})` : `${/^[aeiou]/.test(what) ? "an" : "a"} ${what}`; };
 export const TYPE: Record<string, string> = { "single-family": "House", condo: "Condo", townhouse: "Townhouse", "multi-family": "Multi-family home", apartment: "Apartment" };
 
 export const number = (n: number) => n.toLocaleString("en-US");
@@ -32,12 +34,22 @@ export const letter = (i: number) => String.fromCharCode(65 + i);
 export const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", ") || [h.city, h.state].filter(Boolean).join(", ") || "Address not given";
 export const name = (h: Home) => h.building_name?.replaceAll("*", "").trim() || street(h); // some owners write **like this**
 export const amount = (h: Home) => (h.status === "not_listed" ? "Not on the market" : h.price_usd === null ? "Price not given" : range(h.price_usd, h.price_max_usd, usd));
+// A price in the few letters there is room for on a map.
+export const pinPrice = (h: Home) => { const low = h.status === "not_listed" ? null : h.price_usd; return low === null ? "" : `${low >= 1e6 ? `$${(low / 1e6).toFixed(low >= 1e7 ? 0 : 2).replace(/\.?0+$/, "")}M` : low >= 1e5 ? `$${Math.round(low / 1000)}k` : usd(low)}${(h.price_max_usd ?? low) > low ? "+" : ""}`; };
 // A rent its site says leaves out fees is said to: nobody should take it for what they will pay.
 export const per = (h: Home) => (h.status !== "not_listed" && h.price_usd !== null && h.price_kind === "rent_monthly" ? ` a month${h.price_includes_fees === false ? " before fees" : ""}` : "");
 export const price = (h: Home) => amount(h) + per(h);
 // A rent too low to be for the whole home. In full with its reason, and the few words that fit on a row.
 export const doubt = (h: Home) => capital((h.price_note ?? "").replace(/\$(\d+)/g, (_, n: string) => usd(Number(n))));
 export const doubtShort = (h: Home) => doubt(h).split(":")[0]!;
+// What owning a home for sale costs each month beside the mortgage, as is typical where it stands, with what is left out named.
+const COSTS = [["property_tax_usd", "property tax"], ["home_insurance_usd", "insurance"], ["electricity_usd", "electricity"]] as const;
+export function costs(h: Home): string {
+  const known = COSTS.filter(([key]) => typeof h.monthly_costs?.[key] === "number"), missing = COSTS.filter(([key]) => typeof h.monthly_costs?.[key] !== "number");
+  if (!h.monthly_costs || known.length === 0) return "";
+  const sum = known.reduce((total, [key]) => total + h.monthly_costs![key]!, 0);
+  return `About ${usd(sum)} a month in ${list(known.map(([, word]) => word))}, as is typical there${missing.length ? ` (${list(missing.map(([, word]) => word))} not known)` : ""}, before any mortgage`;
+}
 export const sold = (h: Home) => (h.last_sold_usd === null ? "" : `Last sold for ${usd(h.last_sold_usd)}${h.last_sold_date ? ` in ${h.last_sold_date.slice(0, 4)}` : ""}`);
 
 const room = (n: number) => (n === 0 ? "studio" : String(n));
@@ -94,8 +106,7 @@ export function unpriced(homes: Home[]): string {
 export const checkedFor = (homes: Home[], leaveOut: string[] = []) => list((homes[0]?.criteria ?? []).filter((c) => !leaveOut.includes(c.ask)).map((c) => tidy(c.ask)));
 const ORDER = { missed: 0, not_known: 1, met: 2 } as const;
 // How many homes fit. One whose listing leaves out something that was required may fit, and is not counted as fitting.
-export const fitting = (known: number, all: number) => known === all ? count(all, "home fits", "homes fit")
-  : known === 0 ? `${count(all, "home")} may fit` : `${count(known, "home fits", "homes fit")}, ${number(all - known)} more may`;
+export const fitting = (known: number, all: number, done = true) => `${known === 0 && all > 0 ? `${count(all, "home")} may fit` : count(known, "home fits", "homes fit")}${done ? "" : " so far"}${known > 0 && known < all ? `, ${number(all - known)} more may` : ""}`;
 
 // What a row says: how many asks fit, then what is missed, then what is not known, then how far things are. A plain yes is only counted.
 export function fit(h: Home, leaveOut: string[] = []) {
@@ -152,7 +163,8 @@ export function areaChecks(a: Area, asked: AreaAsk): AreaCheck[] {
   return [...(asked.tags ?? []).map((t): AreaCheck => (a.tags.includes(t) ? { result: "met", text: tag(t) } : { result: "not_known", text: `Not marked “${tag(t).toLowerCase()}”` })), ...near];
 }
 export const nice = (a: Area, asked: AreaAsk = {}) => labels(a, NICE).filter((t) => !asked.tags?.some((o) => o === t || WEAKER[o] === t));
-export const know = (a: Area) => labels(a, KNOW);
+// Crime is one figure for a whole police force, so it is told to those who asked about it and not held against every other area.
+export const know = (a: Area, asked: AreaAsk = {}) => labels(a, KNOW).filter((t) => t !== "high_crime_town" || asked.tags?.includes("low_crime_town"));
 export const areaName = (a: Area) => (a.kind === "neighborhood" ? a.name.split(",")[0]!.replace("Tract", "tract") : a.name);
 export const areaPlace = (a: Area) => (a.kind === "zip" || a.kind === "neighborhood" ? [a.kind === "neighborhood" && a.zip_code, a.city ?? a.county, a.state].filter(Boolean).join(", ") : a.name.endsWith(a.state) ? "" : a.state);
 export const areaRent = (a: Area) => (a.rent === null ? "" : a.rent > 3500 ? "over $3,500" : usd(a.rent));

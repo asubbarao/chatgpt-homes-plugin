@@ -92,11 +92,13 @@ saved AS MATERIALIZED (
 )
 SELECT unnest(from_json(rows, '[{"file":"VARCHAR","status":"INTEGER","retry_after":"VARCHAR","challenge":"BOOLEAN"}]'), recursive := true) FROM saved;
 
+-- The site's own macro by name, and not page_homes, which has DuckDB prepare the SQL of all five sites to run one. No other name gets in.
+CREATE OR REPLACE MACRO own_reader(p_source) AS MAP {'apartmentlist': 'apartmentlist_homes', 'rentable': 'rentable_homes', 'xome': 'xome_homes',
+  'coldwellbanker': 'coldwellbanker_homes', 'fsbo': 'fsbo_homes'}[p_source];
 -- The listings of a saved page in place of what was read from that address before. Both steps or neither.
 CREATE OR REPLACE ROUTE fetch_land POST '/land' GROUP fetch BODY TYPE '{"source":"VARCHAR","url":"VARCHAR","file":"VARCHAR"}' AS
 SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM listings WHERE page = ', quoted($body.url),
-  '; INSERT INTO listings BY NAME SELECT *, ', quoted($body.url), ' AS page FROM page_homes(',
-  quoted($body.source), ', ', quoted($body.file),
+  '; INSERT INTO listings BY NAME SELECT *, ', quoted($body.url), ' AS page FROM ', own_reader($body.source), '(', quoted($body.file),
   ') QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY price_usd, source_url) = 1; COMMIT; SELECT count(*) AS homes FROM listings WHERE page = ',
   quoted($body.url)))), '[{"homes":"INTEGER"}]'), recursive := true);
 
@@ -110,6 +112,18 @@ CREATE OR REPLACE ROUTE fetch_site_says POST '/site_says' GROUP fetch
 INSERT OR REPLACE INTO site_totals BY NAME SELECT $body.reading AS reading, $body.area AS area, $body.source AS source, $body.filters::JSON AS filters,
   $body.reported AS reported, $body.pages AS pages, now() AS read_at
 RETURNING reading;
+
+---- a home's own page, for the few homes a search shows
+
+-- Which of these listings have a page of their own that says more (db/sources/pages.sql). plugin/src/fetch.ts reads each as a task.
+CREATE OR REPLACE ROUTE fetch_details_due POST '/details_due' GROUP fetch BODY TYPE '{"urls":["VARCHAR"]}' AS
+SELECT DISTINCT source, source_url AS url FROM listings WHERE list_contains($body.urls, source_url) AND has_detail_page(source, source_url) ORDER BY url;
+-- What a saved page says, in place of what was read from that address before. Both steps or neither.
+CREATE OR REPLACE ROUTE fetch_land_details POST '/land_details' GROUP fetch BODY TYPE '{"source":"VARCHAR","url":"VARCHAR","file":"VARCHAR"}' AS
+SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM details WHERE source_url = ', quoted($body.url),
+  '; INSERT INTO details BY NAME SELECT *, ', quoted($body.url), ' AS source_url FROM page_details(', quoted($body.source), ', ', quoted($body.file),
+  '); COMMIT; SELECT coalesce(sum(len(plans)), 0)::INTEGER AS plans, count(latitude)::INTEGER AS placed FROM details WHERE source_url = ',
+  quoted($body.url)))), '[{"plans":"INTEGER","placed":"INTEGER"}]'), recursive := true);
 
 ---- where homes are, for a site that does not say
 
@@ -148,7 +162,8 @@ SELECT answered(quackapi_selfdispatch(concat('COPY (FROM read_parquet(', quoted(
   ' (FORMAT parquet, USE_TMP_FILE true)'))) AS saved;
 CREATE OR REPLACE ROUTE fetch_land_records POST '/land_records' GROUP fetch BODY TYPE '{"zip_code":"VARCHAR","file":"VARCHAR"}' AS
 SELECT answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM records WHERE zip_code = ', quoted($body.zip_code),
-  '; INSERT INTO records BY NAME FROM record_rows(', quoted($body.file), '); COMMIT; SELECT 1 AS landed'))) AS landed;
+  '; INSERT INTO records BY NAME FROM record_rows(', quoted($body.file), '); DELETE FROM record_zips WHERE zip_code = ', quoted($body.zip_code),
+  '; INSERT INTO record_zips BY NAME FROM zips_recorded(', quoted($body.zip_code), '); COMMIT; SELECT 1 AS landed'))) AS landed;
 
 ---- for whoever looks after it (plugin/test/speed.mts): how long each source took, and what went wrong most
 
