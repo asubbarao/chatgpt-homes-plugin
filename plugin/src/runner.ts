@@ -63,8 +63,13 @@ export function taskRunner(quack: Quack, work: Work) {
     log("fetch.task", { source, kind: task.split("|")[0], state, waited_ms, duration_ms, refused: error instanceof Refused, ...(error === undefined ? {} : { error: reason(error) }) }, error === undefined ? "INFO" : "WARN");
   };
 
-  // One statement both picks and claims, so nothing is ever started twice.
+  // One statement both picks and claims, so nothing is ever started twice. One still in line will see all that was asked for or ended
+  // before its turn, so nobody needs to line up another behind it.
+  let inLine = false;
   const start = () => {
+    if (inLine) return;
+    inLine = true;
+    void turn.then(() => { inLine = false; });
     void write<{ task: string; source: string; area: string | null; detail: string }>("/claim").then((claimed) => {
       for (const { detail, ...task } of claimed) {
         void work({ ...task, detail: JSON.parse(detail) }, ask).then(() => end(task.task, task.source), (error) => end(task.task, task.source, error ?? "failed"))

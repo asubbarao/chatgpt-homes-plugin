@@ -59,6 +59,19 @@ FROM inside
 -- the Census Bureau's point before a home record's, which is sometimes half a mile off
 QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY fetched_at DESC, lost, by_record, page) = 1;
 
+-- Only the ZIP codes of those listings, of one status. It is asked twice each time a list is made, so it reads nothing else of a listing.
+CREATE OR REPLACE MACRO zips_listed(p_areas, p_status) AS TABLE
+WITH asked AS MATERIALIZED (FROM areas_asked(p_areas)),
+read_lately AS MATERIALIZED (
+  SELECT DISTINCT l.state, l.city, coalesce(l.zip_code, d.zip_code, g.zip_code) AS zip_code
+  FROM listings l SEMI JOIN asked USING (state) LEFT JOIN details d USING (source_url) LEFT JOIN geocodes g ON g.asked = CASE WHEN l.zip_code IS NULL
+    AND l.address IS NOT NULL THEN geocode_key(l.address, l.city, l.state, l.zip_code) END
+  WHERE l.status = p_status AND l.fetched_at > now() - INTERVAL 2 DAYS
+)
+SELECT zip_code FROM read_lately SEMI JOIN asked USING (state, zip_code)
+UNION
+SELECT zip_code FROM (SELECT state, zip_code, city_key(city) AS city_key FROM read_lately) SEMI JOIN asked USING (state, city_key);
+
 -- What rent is typical in a ZIP code (Census Bureau, all sizes of home together), to see a rent that cannot be for the whole home. A
 -- small table made when the database is set up, like zip_middles below: every merge asks it, and the map itself is a large file.
 DROP VIEW IF EXISTS typical_rents; DROP VIEW IF EXISTS typical_city_rents;  -- what they were called before, in a database made then

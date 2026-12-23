@@ -56,6 +56,20 @@ test("everything asked for is running before any of it ends, up to each source's
   expect(running.size).toBe(29);
 });
 
+test("tasks that end together share one look for what comes next, and nothing is left unstarted", async () => {
+  const instance = await database(), { work, started, ran, end, running } = standIn(), asked: string[] = [], rows = instance.rows.bind(instance);
+  instance.rows = ((path: string, body?: unknown) => { asked.push(path); return rows(path, body); }) as typeof instance.rows;
+  const runner = taskRunner(instance, work);
+  await runner.ask(Array.from({ length: 60 }, (_, i) => file(`zip|${i}`, i)));
+  await started(32);
+  asked.length = 0;
+  for (const task of [...running.keys()].slice(0, 28)) end(task);
+  await started(60);
+  expect(new Set(ran).size).toBe(60);
+  expect(asked.filter((path) => path === "/fetch/end")).toHaveLength(28);
+  expect(asked.filter((path) => path === "/fetch/claim").length).toBeLessThan(28);
+});
+
 test("a search does not wait behind another one", async () => {
   const instance = await database(), { work, started, ran, end } = standIn();
   const runner = taskRunner(instance, work);
@@ -353,6 +367,20 @@ test("ZIP codes chosen from the map are fetched by themselves, each page once, a
   expect((await answer).homes.map((h) => h.home_id)).toEqual(["z:1"]);
 });
 
+test("the ZIP codes homes are listed in are those of the listings themselves, wherever each was learned from", async () => {
+  const db = new Homes(await database());
+  await db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, id AS home_id, 'rentable' AS source, 'https://' || id AS source_url, now() - age * INTERVAL 1 DAY AS fetched_at, status,
+    'unit' AS listing_level, address, city, 'TX' AS state, zip_code FROM (VALUES ('own', '1 Oak St', 'Austin', '78701', 'for_rent', 0), ('page', '2 Oak St', 'Austin', NULL, 'for_rent', 0),
+    ('census', '3 Oak St', 'Austin', NULL, 'for_rent', 0), ('nowhere', '4 Oak St', 'Austin', NULL, 'for_rent', 0), ('sale', '5 Oak St', 'Austin', '78705', 'for_sale', 0),
+    ('old', '6 Oak St', 'Austin', '78706', 'for_rent', 3), ('else', '7 Oak St', 'Dallas', '75201', 'for_rent', 0), ('next', '8 Oak St', 'Westlake', '78701', 'for_rent', 0)) t(id, address, city, zip_code, status, age)`);
+  await db.query("INSERT INTO details (source_url, source, read_at, zip_code) VALUES ('https://page', 'rentable', now(), '78702')");
+  await db.query("INSERT INTO geocodes (asked, latitude, longitude, zip_code, looked_up_at) SELECT geocode_key('3 Oak St', 'Austin', 'TX', NULL), 30, -97, '78703', now()");
+  for (const [areas, expected] of [["[area('Austin', 'TX', NULL)]", ["78701", "78702", "78703", null]], ["[area('Austin', 'TX', '78703'), area('Dallas', 'TX', '75201')]", ["75201", "78703"]]] as const) {
+    expect((await db.query(`SELECT zip_code FROM zips_listed(${areas}, 'for_rent') ORDER BY zip_code`)).map((z) => z.zip_code)).toEqual(expected);
+    expect((await db.query(`SELECT DISTINCT zip_code FROM listings_among(${areas}) WHERE status = 'for_rent' ORDER BY zip_code`)).map((z) => z.zip_code)).toEqual(expected);
+  }
+});
+
 test("a big city's home records place its addresses at once, and one that could be in two ZIP codes is not guessed", async () => {
   const instance = await database();
   // 200,000 records and 1,300 addresses: pairing each with each took two minutes and filled the disk.
@@ -580,6 +608,26 @@ test("the homes a search shows have their own pages read: a rental then has bath
   // read once: the same homes shown again ask for nothing
   await homes.search(RENT, {}, 10);
   expect(read).toHaveLength(1);
+});
+
+test("a home that joins the list has its own page read once the sites' lists are in, and only if it is one of the best", async () => {
+  const { homes, instance, started, ran, end } = await city(), db = new Homes(instance), at = (name: string) => `https://www.rentable.co/testville-tx/${name}`;
+  const lands = async (name: string, rent: number) => { await card(db, at(name), name); await db.query("UPDATE listings SET price_usd = ?, price_max_usd = ? WHERE home_id = ?", [rent, rent, name]); };
+  const pages = () => ran.filter((task) => task.startsWith("detail|")).map((task) => task.split("/").at(-1));
+  await lands("first", 1200);
+  const answer = await homes.search(RENT, { sort: "lowest_price" }, 1);
+  await started(3); // two sites and the page of the one home shown
+  expect(pages()).toEqual(["first"]);
+  for (const [name, rent] of [["best", 1000], ["other", 1100]] as const) await lands(name, rent);
+  end(APARTMENTLIST);
+  const update = await homes.updates(RENT, { sort: "lowest_price" }, 1, answer.marker, { first: "", other: "" });
+  expect(update.order).toEqual(["best", "other", "first"]);
+  expect(pages()).toEqual(["first"]); // Rentable's list is still landing
+  end(RENTABLE);
+  const settled = await homes.updates(RENT, { sort: "lowest_price" }, 1, update.marker, { first: "", other: "", best: "" });
+  expect(settled).toMatchObject({ done: false, still_loading: expect.arrayContaining(["the shown homes' own pages"]) });
+  await started(4);
+  expect(pages()).toEqual(["first", "best"]);
 });
 
 test("a search that requires bathrooms waits for the shown homes' own pages, and not when their site is closed to us", async () => {
