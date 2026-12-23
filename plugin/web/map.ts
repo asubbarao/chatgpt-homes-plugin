@@ -42,6 +42,7 @@ export class HomesMap {
   private drawn = new Map<string, { node: HTMLElement; at: Spot }>();
   private touched = false;
   private glance: { id: string; node: HTMLElement } | null = null; // what is said of the home under the pointer
+  private pointer: { x: number; y: number } | null = null; // where it is, while it is on a home
   private waits = false; // for its size
   private theme: "light" | "dark" = "light";
 
@@ -56,8 +57,10 @@ export class HomesMap {
     this.element.append(this.ground, this.shapes, over, this.marks, this.note);
     this.note.hidden = true;
     new ResizeObserver(() => this.sized() && this.again()).observe(this.element);
-    // A pin that moved from under the pointer while the page was drawn again never tells that the pointer left it.
-    document.addEventListener("pointermove", (event) => { if (this.glance && !(event.target as Element).closest?.(".pin")) this.on.over(null); });
+    // A pin that moved from under the pointer while the page was drawn again never tells that the pointer left it, nor does one from
+    // which the pointer went straight out of the view into the chat.
+    document.addEventListener("pointermove", (event) => { if (this.glance && !(event.target as Element).closest?.(".pin")) this.over(null); });
+    document.documentElement.addEventListener("pointerleave", () => { if (this.pointer) this.over(null); });
     // Links in the map's credits leave through ChatGPT like every other link.
     this.element.addEventListener("click", (event) => {
       const link = (event.target as Element).closest?.("a");
@@ -65,6 +68,7 @@ export class HomesMap {
     });
   }
 
+  private over(id: string | null, pointer: { x: number; y: number } | null = null) { this.pointer = pointer; this.on.over(id); }
   start(theme: "light" | "dark") {
     this.theme = theme;
     if (this.streets) return void this.streets.setStyle(STYLES[theme]);
@@ -141,11 +145,12 @@ export class HomesMap {
     if (!this.sized()) return;
     // What ChatGPT lays over the view, its message box in the full window, covers the foot of a map that is beside the list.
     const covered = innerWidth < 720 ? 0 : Math.min(this.element.clientHeight / 3, parseFloat(document.documentElement.style.getPropertyValue("--covered")) || 0);
-    // Room for the credits below and for the buttons over the map: "Open map" below in the chat, the kinds of place above in full screen. Areas are
+    // Room for the credits below and for the buttons over the map: "Open map" below in the chat, the kinds of place above and the zoom at the right
+    // in full screen. Areas are
     // large, so in the chat they may run under the button: drawn smaller, they would hardly be seen.
     const { south, west, north, east } = this.view, still = this.element.classList.contains("still");
     this.streets?.resize();
-    this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? (this.areas.length ? 12 : 32) : 72, bottom: still ? (this.areas.length ? 12 : 60) : 56 + covered, left: 48, right: 48 }, animate: false, maxZoom: 15 });
+    this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? (this.areas.length ? 12 : 32) : 72, bottom: still ? (this.areas.length ? 12 : 60) : 56 + covered, left: 48, right: still ? 48 : 84 }, animate: false, maxZoom: 15 });
   }
   // To one spot, near enough to see the others given around it.
   goTo(spot: Spot, others: Spot[] = []) {
@@ -184,14 +189,18 @@ export class HomesMap {
     if (this.spot) { const { label: text } = this.spot; keep(`near ${text}`, this.spot, () => el("div", "target", el("span", "", text))); }
     for (const [i, p] of this.pins.entries()) {
       const node = keep(`pin ${p.id}`, p, () => {
-        const made = button("pin", () => this.on.pick(p.id), el("span", "num", p.number, el("b", "")), hidden(` Home ${p.number}, ${p.name}`));
+        const made = button("pin", () => this.on.pick(p.id));
         // A finger opens the home at once, so only a mouse or the keyboard asks for a look at it.
-        made.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") this.on.over(p.id); });
-        made.addEventListener("pointerleave", () => this.on.over(null));
-        made.addEventListener("focus", () => { if (made.matches(":focus-visible")) this.on.over(p.id); });
-        made.addEventListener("blur", () => this.on.over(null));
+        made.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") this.over(p.id, { x: e.clientX, y: e.clientY }); });
+        made.addEventListener("pointerleave", () => this.over(null));
+        made.addEventListener("focus", () => { if (made.matches(":focus-visible")) this.over(p.id); });
+        made.addEventListener("blur", () => this.over(null));
         return made;
       });
+      if (node.dataset.number !== p.number) { // none for a home that is not on the list, and it can come onto one
+        node.dataset.number = p.number;
+        node.replaceChildren(el("span", "num", p.number || icon("home", 14), el("b", "")), hidden(p.number ? ` Home ${p.number}, ${p.name}` : ` Not for sale, ${p.name}`));
+      }
       node.querySelector("b")!.textContent = p.price;
       node.classList.toggle("on", p.id === this.chosen); node.classList.toggle("saved", p.saved === true); node.classList.toggle("hollow", p.hollow === true);
       node.style.zIndex = String(p.id === this.chosen ? this.pins.length + 3 : this.pins.length + 2 - i); // where two meet, the one higher in the list is on top
@@ -218,7 +227,10 @@ export class HomesMap {
   private placeGlance(at: (s: Spot) => { x: number; y: number }, w: number) {
     const g = this.glance, pin = g && this.pins.find((p) => p.id === g.id);
     if (!g || !pin || !this.drawn.has(`pin ${g.id}`)) { g?.node.remove(); this.glance = null; return; }
-    const { x, y } = at(pin), { offsetWidth: wide, offsetHeight: tall } = g.node, above = y - tall - 22;
+    const { x, y } = at(pin), rest = this.pointer && this.element.getBoundingClientRect();
+    // The map moved under a resting pointer: it is no longer on this home.
+    if (rest && Math.hypot(this.pointer!.x - rest.left - x, this.pointer!.y - rest.top - y) > 60) return this.over(null);
+    const { offsetWidth: wide, offsetHeight: tall } = g.node, above = y - tall - 22;
     g.node.style.transform = `translate(${Math.round(Math.max(8, Math.min(w - wide - 8, x - wide / 2)))}px, ${Math.round(above > 8 ? above : y + 22)}px)`;
   }
   // The home whose row is under the pointer.

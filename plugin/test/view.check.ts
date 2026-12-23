@@ -337,7 +337,7 @@ test("homes that are not for sale are put on the map beside the ones on the list
   await chat.button(/^Homes not for sale$/).click();
   const hollow = chat.view.locator(".pin.hollow");
   await expect(hollow).toHaveCount(1);
-  await expect(hollow).toContainText("1505 Garden St");
+  await expect(hollow).toHaveText(/^ ?Not for sale, 1505 Garden St$/); // no number: it has no row on the list
   await expect(chat.rows()).toHaveCount(rows); // the list stays what it was
   await expect(chat.view.locator(".beside-says")).toBeVisible();
   await expect.poll(() => chat.onScreen()).toMatch(/not for sale or for rent.*\n.*1505 Garden St/);
@@ -597,6 +597,20 @@ test("the look at a home goes away with the pointer, also when the list was draw
   await expect(chat.view.locator(".peek")).toBeVisible();
   await chat.button("Zoom in").evaluate((zoom) => { (zoom as HTMLElement).click(); (zoom as HTMLElement).click(); document.querySelector<HTMLElement>("[data-key='save x:1']")!.click(); }); // the map moves and the list is drawn again, at once
   await chat.rows().first().hover();
+  await expect(chat.view.locator(".peek")).toHaveCount(0);
+});
+
+test("the look at a home goes when the pointer leaves the view, and when the map moves away under it", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.page.addStyleTag({ content: "body.full #chat { padding-left: 200px }" }); // the chat beside the view
+  await chat.landed();
+  await chat.view.locator(".pin").filter({ hasText: "1912 Holly St" }).hover();
+  await expect(chat.view.locator(".peek")).toBeVisible();
+  await chat.page.mouse.move(60, 200);
+  await expect(chat.view.locator(".peek")).toHaveCount(0);
+  await chat.view.locator(".pin").filter({ hasText: "1912 Holly St" }).hover();
+  await expect(chat.view.locator(".peek")).toBeVisible();
+  for (let i = 0; i < 3; i++) await chat.button("Zoom in").evaluate((zoom) => (zoom as HTMLElement).click());
   await expect(chat.view.locator(".peek")).toHaveCount(0);
 });
 

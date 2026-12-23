@@ -55,14 +55,30 @@ This installs the server alone, without the `find-homes` skill of `plugins/homes
 | 2026-12-23, 02:30Z to 03:50Z | 8c81c14 for the first tries of 1 to 5, then 4a8bca0, each read from `/health` | Free, web, Chrome, light | Homes to buy first: 13 of 16 passed, 9 and 10 in part, 15 was not run |
 | 2026-12-23, 04:45Z to 05:10Z | efee6d4, then 8667ffd, as their deploys reported | Free, web, Chrome, light | Only the purchase in Austin, the switch, an open home and comparing: all worked, with two faults found |
 | 2026-12-23, 05:57Z to 06:03Z | 1d43a2c, as its deploy reported | Free, web, Chrome, light | Only a purchase in Houston: 14 s to the whole answer, and "Look through more homes" went from 197 to 558 homes that fit in about 20 s. **Off market** for the whole city failed: no answer within a minute. The view now looks around the homes on the list instead |
+| 2026-12-23, 07:51Z to 07:54Z | 5d5f5a5, as its deploy reported | Free, web, Chrome, light | The same purchase in Houston, homes not for sale, the large map and one home's page: all worked, with three small faults of the map, since fixed |
+
+### Eighth run, 5d5f5a5: homes not for sale, the map and one home
+
+Asked: a 3-bedroom house with a garage to buy in Houston under $350,000.
+
+| What | Result | What was seen |
+|---|---|---|
+| The search | Pass | The whole answer after 16 s; 65 homes fit at first and 194 when all of the first part was read, less than a minute after asking |
+| **Homes not for sale**, under "Show on map" | Pass, with a fault | 25 joined the map after about 20 s, of 26,732 on record in the ZIP codes of the first three homes. Their numbers repeated the list's own |
+| **List them**, then **For sale** again | Pass | At once both ways; the list says which ZIP codes, and counts from 1 |
+| Pointing at a home on the map | Pass, with two faults | Its photo, price and size. The photo stayed when the pointer went straight into the chat, and when the map moved under a resting pointer |
+| One home's page | Pass | Price per sq ft against the list, year, land; $1,871 a month with loan, tax and insurance; the arrows lead to the next home |
+| The large map in the full window | Pass, with a fault | 46 homes, none under the message box or the credits. In the side panel one lay half under the zoom buttons |
+
+The faults are fixed, with tests for the photo and the numbers: homes not for sale now carry a small house, because they have no row on the list.
 
 ### A look at the calmer view, 8de5186
 
 2026-12-23, 07:30Z, one search: a 3-bedroom house to buy in Austin under $450,000 near a public elementary school and a park. Homes and map were there when it was looked at after 30 seconds. Not a run of the script.
 
 - **Worked:** the card with real streets; in the side panel sorting, filters and "New search" on one line; the line of sites opens to the three of them; "Show on map" opens, and a press on the map closes it; no number covers another; two homes saved and compared, in the panel and in the full window.
-- **Faults:** the look at a home stayed on the map after the pointer had left, and two homes lay half under the map's credits. Both are fixed, the first with a test, and neither fix was seen in ChatGPT yet.
-- **Not looked at**, because the computer went offline: the large map in the full window, a tap on "Not for sale", homes not for sale beside the list, one home's page.
+- **Faults:** the look at a home stayed on the map after the pointer had left, and two homes lay half under the map's credits. Both are fixed, the first with a test.
+- **Not looked at**, because the computer went offline: the large map in the full window, homes not for sale and one home's page. The eighth run did.
 
 ### Sixth run, 8667ffd: what the fifth had found, and the switch
 
