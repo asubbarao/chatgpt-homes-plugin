@@ -722,8 +722,8 @@ function detail(h: Home): Child[] {
     gallery(h) ?? el("p", "s", unloaded.has(h.home_id) ? "The photo could not be loaded." : h.listed_on.length ? "The listing has no photo." : ""),
     el("div", "bigline", el("p", "big", words.amount(h), words.per(h) && el("span", "per", words.per(h))), heart(h)), h.price_note && el("p", "s", `${words.doubt(h)}. Ask before you count on it.`), words.smallest(h) && el("p", "s", `${words.smallest(h)}.`),
     el("h2", "", `${tag(h.home_id)}. ${words.name(h)}`), el("p", "s", [h.building_name && words.street(h), h.city, h.state, h.zip_code].filter(Boolean).join(", ")),
-    el("p", "s", [words.facts(h), words.type(h), h.year_built && `built ${h.year_built}`].filter(Boolean).join(", ")), words.sold(h) && el("p", "s", words.sold(h)), words.costs(h) && el("p", "s", `${words.costs(h)}.`),
-    days && el("p", "s", days.days_listed ? `On the market for ${words.count(days.days_listed, "day")}.` : "New on the market today."),
+    el("p", "s", [words.facts(h), words.type(h), h.year_built && `built ${h.year_built}`].filter(Boolean).join(", ")), words.sold(h) && el("p", "s", words.sold(h)), words.sale(h) && el("p", "s", `${words.capital(words.sale(h))}.`), words.costs(h) && el("p", "s", `${words.costs(h)}.`), words.letting(h) && el("p", "s", `${words.letting(h)}.`),
+    days && (h.sale?.days_on_market ?? null) === null && el("p", "s", days.days_listed ? `On the market for ${words.count(days.days_listed, "day")}.` : "New on the market today."),
     new Set(prices.map((l) => `${l.price_usd} ${l.price_max_usd}`)).size > 1 && el("p", "s", words.list(prices.map((l) => `${words.SITES[l.source] ?? l.source} says ${words.range(l.price_usd!, l.price_max_usd, words.usd)}`))),
     el("div", "acts", links[0] && go(links[0], "pri", album && album.site === (words.SITES[links[0].source] ?? links[0].source) ? `See all ${album.photos_there} photos on ${album.site}` : undefined), tour && go(tour, "sec", "Take the virtual tour"), h.listed_on.length > 0 && button("sec", () => void say(`Write a message asking about ${words.name(h)}${unknown.length ? `, covering what the listing leaves out: ${words.list(unknown)}` : ""}`), "Write a message"),
       button("sec", () => void moreLike(h), "More like this"), ...links.slice(1).map((l) => go(l, "sec"))),
@@ -761,6 +761,8 @@ function compare(list: Home[]): Child[] {
     ...figure("Price per sq ft", (h) => (plain && h.price_usd && h.sqft ? Math.round(h.price_usd / h.sqft) : null), words.usd, "Lowest"),
     ...figure("Land", (h) => h.lot_sqft, words.land, "Largest", -1),
     ...figure("Tax, insurance, power", words.monthly, (n) => `About ${words.usd(n)} a month`, "Lowest"),
+    ...figure("HOA fee", (h) => h.sale?.hoa_usd_month ?? null, (n) => `${words.usd(n)} a month`, "Lowest"),
+    ...figure("If you let it", (h) => (plain ? h.as_rental?.yield_percent ?? null : null), (n) => `${n}% of the price a year, before costs`, "Highest", -1),
   ] : [];
   const rows: Row[] = [
     { label: "Price", cells: list.map((h) => ({ text: [words.price(h), words.doubtShort(h) || words.smallest(h)].filter(Boolean).join(". ") })), best: ["Lowest", list.map((h) => (plain ? h.price_usd : null))] }, { label: "Bedrooms", cells: list.map((h) => ({ text: text(words.beds(h)) })) }, { label: "Bathrooms", cells: list.map((h) => ({ text: text(words.baths(h)) })) },

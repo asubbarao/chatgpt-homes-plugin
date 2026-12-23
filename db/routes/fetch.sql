@@ -122,8 +122,8 @@ SELECT DISTINCT source, source_url AS url FROM listings WHERE list_contains($bod
 CREATE OR REPLACE ROUTE fetch_land_details POST '/land_details' GROUP fetch BODY TYPE '{"source":"VARCHAR","url":"VARCHAR","file":"VARCHAR"}' AS
 SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM details WHERE source_url = ', quoted($body.url),
   '; INSERT INTO details BY NAME SELECT *, ', quoted($body.url), ' AS source_url FROM page_details(', quoted($body.source), ', ', quoted($body.file),
-  '); COMMIT; SELECT coalesce(sum(len(plans)), 0)::INTEGER AS plans, count(latitude)::INTEGER AS placed FROM details WHERE source_url = ',
-  quoted($body.url)))), '[{"plans":"INTEGER","placed":"INTEGER"}]'), recursive := true);
+  '); COMMIT; SELECT coalesce(sum(len(plans)), 0)::INTEGER AS plans, count(coalesce(latitude::VARCHAR, address))::INTEGER AS placed FROM details',
+  ' WHERE source_url = ', quoted($body.url)))), '[{"plans":"INTEGER","placed":"INTEGER"}]'), recursive := true);
 
 ---- where homes are, for a site that does not say
 

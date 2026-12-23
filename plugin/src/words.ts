@@ -55,6 +55,17 @@ export function costs(h: Home): string {
 // The same as one figure, only when no part of it is missing: a sum that leaves the tax out would look cheap.
 export const monthly = (h: Home) => { const parts = COSTS.map(([key]) => h.monthly_costs?.[key]); return parts.every((n) => typeof n === "number") ? parts.reduce((a, b) => a + b, 0) : null; };
 export const land = (sqft: number) => (sqft >= 21_780 ? `${Math.round((sqft / 43_560) * 10) / 10} acres` : `${number(sqft)} sq ft`);
+// What a home for sale would let for, for someone buying to let.
+export const letting = (h: Home) => (h.as_rental ? `A home this size rents for about ${usd(h.as_rental.fair_rent_usd)} a month there with utilities (HUD's fair rent for the area, not this home's): ${h.as_rental.yield_percent}% of the price a year, before costs` : "");
+// What the home's own page says of a home for sale: its own fee and tax, not the area's.
+export const sale = (h: Home) => (!h.sale ? "" : [
+  h.sale.sale_status && h.sale.sale_status !== "active" ? capital(h.sale.sale_status) : null,
+  h.sale.hoa_usd_month !== null ? `HOA fee ${usd(h.sale.hoa_usd_month)} a month` : null,
+  h.sale.tax_usd_year !== null ? `property tax ${usd(h.sale.tax_usd_year)} a year` : null,
+  h.sale.garage_spaces !== null ? `garage for ${h.sale.garage_spaces}` : null,
+  h.sale.stories !== null ? (h.sale.stories === 1 ? "single story" : `${h.sale.stories} stories`) : null,
+  h.sale.days_on_market !== null ? `${h.sale.days_on_market} days on the market` : null,
+].filter((part) => part !== null).join(", "));
 export const sold = (h: Home) => (h.last_sold_usd === null ? "" : `Last sold for ${usd(h.last_sold_usd)}${h.last_sold_date ? ` in ${h.last_sold_date.slice(0, 4)}` : ""}`);
 
 const room = (n: number) => (n === 0 ? "studio" : String(n));

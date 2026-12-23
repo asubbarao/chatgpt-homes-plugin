@@ -55,3 +55,44 @@ CREATE OR REPLACE MACRO fsbo_pages(p_file) AS (SELECT 1);  -- no later pages see
 CREATE OR REPLACE MACRO fsbo_asks(f) AS [no_filters()];
 CREATE OR REPLACE MACRO fsbo_url(p_city, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'sale' THEN
   concat('https://fsbo.com/search/list/', city_slug(p_city), '-', state_slug(p_state)) END;
+
+-- A home's own page. robots.txt allows it and the photos (/api/fsbo/photos); the rest of /api/ is disallowed, such as the general
+-- picture /api/fsbo/og/ a page has when it has no photo of the home. The facts are in JSON-LD. The page's words by the seller are not kept.
+CREATE OR REPLACE MACRO fsbo_has_details(p_url) AS regexp_matches(p_url, '^https://fsbo\.com/search/([a-z0-9-]+-\d+|c[a-z0-9]{24})$');
+CREATE OR REPLACE MACRO fsbo_details(p_file) AS TABLE
+WITH pages AS (  -- one script of the page has a list: the listing, and the same as a product, which names the kind of home
+  SELECT fetched_at, from_json(list_filter(html_extract_text(body, '//script[@type="application/ld+json"]'),
+    lambda script: contains(script, '"RealEstateListing"'))[1], '["JSON"]') AS things
+  FROM read_parquet(p_file)
+), records AS (
+  SELECT fetched_at, list_filter(things, lambda t: t->>'$."@type"' = 'RealEstateListing')[1] AS l,
+    list_filter(things, lambda t: t->>'$."@type"' = 'Product')[1] AS product
+  FROM pages
+), landed AS (  -- step one: the facts of the home by name, never the seller or the description
+  SELECT fetched_at, without_contacts({
+           'listing_id': product->>'$.sku', 'type': product->>'$.category',
+           'place': {'street': l->>'$.about.address.streetAddress', 'zip_code': l->>'$.about.address.postalCode', 'latitude': l->>'$.about.geo.latitude',
+             'longitude': l->>'$.about.geo.longitude'},
+           'year_built': l->>'$.about.yearBuilt', 'bedrooms': l->>'$.about.numberOfBedrooms.value', 'full_baths': l->>'$.about.numberOfFullBathrooms',
+           'sqft': l->>'$.about.floorSize.value', 'price_usd': l->>'$.offers.price', 'availability': l->>'$.offers.availability',
+           'photos': list_filter(coalesce(from_json(l->'$.about.image', '["VARCHAR"]'), []),
+             lambda photo: starts_with(photo, 'https://fsbo.com/api/fsbo/photos?'))}::JSON) AS facts
+  FROM records
+)
+-- step two: the columns read from it
+SELECT 'fsbo' AS source, fetched_at AS read_at, numbered_street(facts->>'$.place.street') AS address,
+       zip5(facts->>'$.place.zip_code') AS zip_code, nullif(TRY_CAST(facts->>'$.place.latitude' AS DOUBLE), 0) AS latitude,
+       nullif(TRY_CAST(facts->>'$.place.longitude' AS DOUBLE), 0) AS longitude, nullif(TRY_CAST(facts->>'$.year_built' AS INTEGER), 0) AS year_built,
+       NULL::VARCHAR[] AS features,  -- the page names none outside the seller's own words
+       {'bedrooms': TRY_CAST(facts->>'$.bedrooms' AS DOUBLE), 'bathrooms': nullif(TRY_CAST(facts->>'$.full_baths' AS DOUBLE), 0),
+        'sqft': nullif(TRY_CAST(facts->>'$.sqft' AS DOUBLE), 0)::INTEGER, 'lot_sqft': NULL::INTEGER,
+        'property_type': CASE WHEN facts->>'$.type' = 'Single Family Home' THEN 'single-family' WHEN starts_with(facts->>'$.type', 'Condo') THEN 'condo'
+          WHEN starts_with(facts->>'$.type', 'Town') THEN 'townhouse' WHEN starts_with(facts->>'$.type', 'Multi') THEN 'multi-family'
+          WHEN split_part(facts->>'$.type', ' ', 1) IN ('Manufactured', 'Mobile') THEN 'manufactured' WHEN split_part(facts->>'$.type', ' ', 1)
+            IN ('Land', 'Lot', 'Lots', 'Vacant')
+            THEN 'land' END::VARCHAR,
+        'stories': NULL::INTEGER, 'garage_spaces': NULL::INTEGER, 'hoa_usd_month': NULL::INTEGER, 'tax_usd_year': NULL::INTEGER,
+        'days_on_market': NULL::INTEGER,
+        'listed_on': NULL::DATE, 'sale_status': CASE WHEN ends_with(facts->>'$.availability', '/InStock') THEN 'active' END::VARCHAR} AS home,
+       facts::VARIANT AS facts
+FROM landed;

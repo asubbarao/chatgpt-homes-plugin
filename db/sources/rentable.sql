@@ -128,7 +128,7 @@ WITH landed AS (  -- step one: everything the page says of the building, with ea
 )  -- step two: the columns read from it
 SELECT 'rentable' AS source, fetched_at AS read_at,
        -- "Mount Lebanon 790 Shady Dr E": a street that does not begin with its number is not one to file a home under
-       CASE WHEN regexp_matches(facts->>'$.place.street', '^\d') THEN plain_text(facts->>'$.place.street') END AS address,
+       CASE WHEN left(facts->>'$.place.street', 1) BETWEEN '0' AND '9' THEN plain_text(facts->>'$.place.street') END AS address,
        nullif(facts->>'$.place.zip_code', '') AS zip_code, TRY_CAST(facts->>'$.place.latitude' AS DOUBLE) AS latitude,
        TRY_CAST(facts->>'$.place.longitude' AS DOUBLE) AS longitude, TRY_CAST(facts->>'$.year_built' AS INTEGER) AS year_built,
        list_transform(from_json(facts->'$.plans',

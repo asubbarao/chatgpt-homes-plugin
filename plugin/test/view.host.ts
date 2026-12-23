@@ -50,7 +50,8 @@ bridge.oninitialized = async () => {
   Object.assign(window, { result });
   if (scene === "bare") delete result._meta;
   if (query.has("sale")) for (const [i, h] of (result._meta as { homes: Record<string, unknown>[] }).homes.entries()) { // ?sale: the same homes, for sale
-    Object.assign(h, { status: "for_sale", price_usd: 400_000 + i * 60_000, price_max_usd: null, price_kind: "asking", lot_sqft: 9583 + i * 20_000, monthly_costs: { property_tax_usd: 500, home_insurance_usd: 150, electricity_usd: i ? null : 140 } });
+    Object.assign(h, { status: "for_sale", price_usd: 400_000 + i * 60_000, price_max_usd: null, price_kind: "asking", lot_sqft: 9583 + i * 20_000, monthly_costs: { property_tax_usd: 500, home_insurance_usd: 150, electricity_usd: i ? null : 140 },
+      as_rental: { fair_rent_usd: 1840, yield_percent: 5.5 - i }, sale: { stories: 1, garage_spaces: 2, hoa_usd_month: 40, tax_usd_year: null, days_on_market: 12, listed_on: null, sale_status: "active" } });
   }
   await bridge.sendToolResult(result);
 };

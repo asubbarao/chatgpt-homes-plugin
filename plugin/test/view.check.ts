@@ -387,6 +387,15 @@ test("two homes for sale side by side also show what a buyer weighs, and a bill 
   await expect(chat.view.getByRole("row", { name: /^Price per sq ft/ })).toHaveText(/\$465Lowest\$479/);
   await expect(chat.view.getByRole("row", { name: /^Land/ })).toHaveText(/9,583 sq ft0\.7 acresLargest/);
   await expect(chat.view.getByRole("row", { name: /^Tax, insurance, power/ })).toHaveText(/About \$790 a monthNot known/);
+  await expect(chat.view.getByRole("row", { name: /^If you let it/ })).toHaveText(/5\.5% of the price a year, before costsHighest4\.5%/);
+});
+
+test("an open home for sale says what its own page says, and what it would let for", async ({ chat }) => {
+  await chat.open("scene=compare&full=1&sale");
+  await chat.view.getByRole("button", { name: "Larkspur Flats", exact: true }).click();
+  await expect(chat.view.locator(".detail")).toContainText("HOA fee $40 a month");
+  await expect(chat.view.locator(".detail")).toContainText("12 days on the market");
+  await expect(chat.view.locator(".detail")).toContainText("rents for about $1,840 a month");
 });
 
 // The card is as tall as what is in it, so the chat scrolls: a new page in it must not start out of sight.

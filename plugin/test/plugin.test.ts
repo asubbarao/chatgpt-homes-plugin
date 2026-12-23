@@ -685,10 +685,10 @@ test("a rent that looks like one bedroom's is kept, says so, and does not meet a
   await sale("61", 15000); await sale("62", 280000); await sale("63", 45000);
   const buying = (await load.search({ city: "Rentville", state: "TX", looking_to: "buy" }, { must_have: { max_price_usd: 450000 } }, 10)).homes;
   expect(buying.map((h) => [h.home_id, h.price_note])).toEqual([["62", null], ["63", null], ["61", "may not be the asking price: $15000, where $300000 is typical for a home"]]);
-  // with no ZIP code, what is typical in the city is used: Austin's is well over $1,000
+  // with no ZIP code, the city's fair rent is used: Austin's for three bedrooms is well over $1,218
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '50#3' AS home_id, 'rentable' AS source, 'https://r/50' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'building' AS listing_level,
     '50 Nowhere St' AS address, 'Austin' AS city, 'TX' AS state, 3 AS bedrooms, 609 AS price_usd, 'rent_monthly' AS price_kind`);
-  expect((await load.byIds(["50#3"]))[0]!.price_note).toMatch(/^may be the rent for one bedroom: \$609 for 3 bedrooms, where \$\d{4} is typical/);
+  expect((await load.byIds(["50#3"]))[0]!.price_note).toMatch(/^may be for a room, or for people under an income limit: \$609 for 3 bedrooms, where \$\d{4} is a fair rent/);
 });
 
 // Review of 2026-12-22, item 2: "$475 to $600, 1 to 2 bed" led a list of two-bedrooms and its budget was called met.
@@ -799,6 +799,17 @@ test("a home for sale says what owning it typically costs each month, names what
   expect(words.costs(by("4", sale))).toBe("");
   const rent = (await load.search({ city: "Costville", state: "TX", looking_to: "rent" }, {}, 10)).homes;
   expect(by("3", rent).monthly_costs).toBeNull();
+  // for someone buying to let: the fair rent for three bedrooms there, and a year of it against the price
+  await load.query("UPDATE zip_rents SET fair = [1000, 1200, 1500, 2000, 2400]::DOUBLE[] WHERE zip_code = '00008'");
+  await home("5", "00008", "for_sale", 300000); await home("6", "00008", "for_sale", 100000);
+  await load.query("UPDATE listings SET property_type = 'multi-family' WHERE home_id = 'cost6'"); // its bedrooms are the whole building's
+  const let_ = (await load.search({ city: "Costville", state: "TX", looking_to: "buy" }, { sort: "highest_yield" }, 10)).homes;
+  expect(by("1", let_).as_rental).toEqual({ fair_rent_usd: 2000, yield_percent: 4.8 });
+  expect(words.letting(by("1", let_))).toBe("A home this size rents for about $2,000 a month there with utilities (HUD's fair rent for the area, not this home's): 4.8% of the price a year, before costs");
+  expect(by("2", let_).as_rental).toBeNull(); // no fair rent on file for its ZIP code
+  expect(let_[0]!.home_id).toBe("cost5"); // 8% a year: the highest yield first
+  expect(by("3", rent).as_rental).toBeNull();
+  expect(by("6", let_).as_rental).toBeNull();
   // opened by id, the same figures
   expect((await load.byIds(["cost1"]))[0]!.monthly_costs).toEqual({ property_tax_usd: 500, home_insurance_usd: 150, electricity_usd: 150 });
 });
@@ -815,4 +826,34 @@ test("the last eight searches are remembered, each once, whatever order it was a
   for (let n = 1; n <= 10; n++) remember(ask(n));
   remember({ ...ask(5), wants: { must_have: { max_price_usd: 2000, min_bedrooms: 5 } } });
   expect(past().map((p) => p.at)).toEqual([5, 10, 9, 8, 7, 6, 4, 3]);
+});
+
+// Submission review of 2026-12-23: Raleigh's twelve best homes to buy all came from one ZIP code, within $5,000 of each other, because
+// its typical price happened to be what was asked for. 921 homes fit.
+test("homes that are as good as each other take turns by ZIP code, the best of each first; cheapest first stays cheapest first", async () => {
+  const load = new Homes(await database());
+  await load.query("INSERT INTO zip_rents BY NAME SELECT unnest(['00011', '00012', '00013']) AS zip_code, 1600 AS rent, unnest([300000, 400000, 500000]) AS home_value");
+  const home = (id: string, zip_code: string, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'turn${id}' AS home_id, 'xome' AS source, 'https://o/turn${id}' AS source_url, now() AS fetched_at,
+    'for_sale' AS status, 'unit' AS listing_level, '${id} Turn St' AS address, 'Turnville' AS city, 'TX' AS state, '${zip_code}' AS zip_code, ${price} AS price_usd, 'list' AS price_kind, 3 AS bedrooms`);
+  // five in 00011 at what is typical there; two in each of the others, further from what is typical there
+  for (const [id, price] of [["1", 300000], ["2", 301000], ["3", 302000], ["4", 303000], ["5", 304000]] as const) await home(id, "00011", price);
+  await home("6", "00012", 330000); await home("7", "00012", 340000); await home("8", "00013", 380000); await home("9", "00013", 390000);
+  const where = { city: "Turnville", state: "TX", looking_to: "buy" } as const, zips = (homes: Home[]) => homes.map((h) => h.zip_code);
+  const best = (await load.search(where, {}, 6)).homes;
+  expect(zips(best)).toEqual(["00011", "00012", "00013", "00011", "00012", "00013"]);
+  expect(best.map((h) => h.home_id)).toEqual(["turn1", "turn6", "turn9", "turn2", "turn7", "turn8"]); // within a ZIP code, nearest to what is typical there: $390,000 before $380,000 where $500,000 is
+  expect((await load.search(where, { sort: "lowest_price" }, 6)).homes.map((h) => h.price_usd)).toEqual([300000, 301000, 302000, 303000, 304000, 330000]);
+});
+
+// Submission review of 2026-12-23: Nashville's rentals led with "4 bedrooms at $950", counted as within budget. None had a ZIP code yet,
+// so there was no fair rent to hold it against.
+test("a rental whose ZIP code is not known yet is held against its city's fair rent", async () => {
+  const load = new Homes(await database());
+  await load.query("INSERT INTO city_rents BY NAME SELECT 'fairville' AS city_key, 'TX' AS state, 1500 AS rent, [1100, 1300, 1600, 2000, 2300]::DOUBLE[] AS fair");
+  const listing = (id: string, bedrooms: number, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'fair${id}' AS home_id, 'rentable' AS source, 'https://r/fair${id}' AS source_url, now() AS fetched_at,
+    'for_rent' AS status, 'unit' AS listing_level, '${id} Fair St' AS address, 'Fairville' AS city, 'TX' AS state, ${bedrooms} AS bedrooms, ${price} AS price_usd, 'rent_monthly' AS price_kind`);
+  await listing("1", 4, 950); await listing("2", 1, 1200);
+  const found = (await load.search({ city: "Fairville", state: "TX", looking_to: "rent" }, { must_have: { max_price_usd: 2200 } }, 10)).homes;
+  expect(found.map((h) => [h.home_id, h.price_note, h.criteria[0]!.result])).toEqual([["fair2", null, "met"],
+    ["fair1", "may be for a room, or for people under an income limit: $950 for 4 bedrooms, where $2300 is a fair rent", "not_known"]]);
 });

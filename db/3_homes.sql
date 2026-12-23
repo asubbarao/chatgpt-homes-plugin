@@ -31,14 +31,20 @@ read_lately AS MATERIALIZED (  -- of the states asked for, placed by its address
     coalesce(l.latitude, d.latitude, g.latitude) AS latitude, coalesce(l.longitude, d.longitude, g.longitude) AS longitude,
     coalesce(l.address, d.address) AS address, coalesce(l.year_built, d.year_built) AS year_built,
     -- its own unit on that page, if the page names it; else the floor plans of its size
-    coalesce(l.bathrooms, unit_of(d.units, l.home_id).bathrooms,
+    coalesce(l.property_type, d.home.property_type) AS property_type, coalesce(l.bedrooms, d.home.bedrooms) AS bedrooms,
+    coalesce(l.lot_sqft, d.home.lot_sqft) AS lot_sqft,
+    coalesce(l.bathrooms, d.home.bathrooms, unit_of(d.units, l.home_id).bathrooms,
     list_min([plan.bathrooms FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS bathrooms,
     coalesce(l.bathrooms_max, l.bathrooms, unit_of(d.units, l.home_id).bathrooms,
       list_max([plan.bathrooms FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS bathrooms_max,
-    coalesce(l.sqft, unit_of(d.units, l.home_id).sqft, list_min([plan.sqft FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS sqft,
+    coalesce(l.sqft, d.home.sqft, unit_of(d.units, l.home_id).sqft, list_min([plan.sqft FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS sqft,
     coalesce(l.sqft_max, l.sqft, unit_of(d.units, l.home_id).sqft,
       list_max([plan.sqft_max FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS sqft_max,
     CASE WHEN d.features IS NULL THEN l.features ELSE list_distinct(list_concat(coalesce(l.features, []), d.features)) END AS features),
+         -- what only the own page of a home for sale tells
+         CASE WHEN d.home IS NOT NULL THEN {'stories': d.home.stories, 'garage_spaces': d.home.garage_spaces, 'hoa_usd_month': d.home.hoa_usd_month,
+           'tax_usd_year': d.home.tax_usd_year, 'days_on_market': d.home.days_on_market, 'listed_on': d.home.listed_on, 'sale_status': d.home.sale_status}
+           END AS sale,
          g.latitude IS NULL AS lost, g.placed_by IS NOT DISTINCT FROM 'records' AS by_record
   FROM listings l SEMI JOIN asked USING (state) LEFT JOIN details d USING (source_url) LEFT JOIN geocodes g ON g.asked = CASE WHEN l.address IS NOT NULL
     THEN geocode_key(l.address, l.city, l.state, l.zip_code) END
@@ -97,9 +103,26 @@ CREATE OR REPLACE MACRO monthly_costs(h_status, h_price_kind, h_price_usd, h_pri
         AND coalesce(owning.tax_rate, owning.insurance, owning.power) IS NOT NULL
        THEN {'property_tax_usd': CASE WHEN h_price_note IS NULL THEN round(owning.tax_rate * h_price_usd / 12) END::INTEGER,
              'home_insurance_usd': round(owning.insurance / 12)::INTEGER, 'electricity_usd': round(owning.power)::INTEGER} END;
+-- What a home for sale would let for, for someone buying to let: the fair rent of its ZIP code for its bedrooms (HUD, an area
+-- figure that includes utilities), and that rent of a year as a share of the asking price, before any cost. NULL for a rental, a
+-- home without bedrooms or price, a price that may not be the asking price, land, and a multi-family home (its bedrooms are the
+-- whole building's, and it lets by the unit).
+CREATE OR REPLACE MACRO as_rental(h_status, h_price_kind, h_price_usd, h_price_note, h_bedrooms, h_type, fair) AS
+  CASE WHEN h_status = 'for_sale' AND h_price_kind = 'list' AND h_price_usd > 0 AND h_price_note IS NULL AND fair_rent(fair, h_bedrooms) > 0
+            AND coalesce(h_type, '') NOT IN ('multi-family', 'multifamily', 'land')
+       THEN {'fair_rent_usd': fair_rent(fair, h_bedrooms)::INTEGER, 'yield_percent': round(1200.0 * fair_rent(fair, h_bedrooms) / h_price_usd, 1)} END;
 -- The same for a city, for a listing whose ZIP code nobody gives. Of two towns with one name in a state, the bigger.
-CREATE OR REPLACE TABLE city_rents AS SELECT city_key, state, arg_max(living.rent, people)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town')
-  AND living.rent > 0 GROUP BY city_key, state;
+-- fair: the middle of its ZIP codes' fair rents, size by size, and for a city the Census Bureau names otherwise (Nashville) the
+-- middle of their rents too.
+CREATE OR REPLACE TABLE city_rents AS
+WITH named AS (SELECT city_key, state, arg_max(living.rent, people)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town') AND living.rent > 0
+  GROUP BY city_key, state
+), by_zip AS (
+  SELECT c.city AS city_key, c.state, median(r.rent) AS rent,
+         [median(r.fair[1]), median(r.fair[2]), median(r.fair[3]), median(r.fair[4]), median(r.fair[5])]::DOUBLE[] AS fair
+  FROM (SELECT DISTINCT state, city, zip_code FROM static_city_zips) c JOIN zip_rents r USING (zip_code) GROUP BY c.city, c.state
+)
+SELECT city_key, state, coalesce(named.rent, by_zip.rent) AS rent, by_zip.fair FROM named FULL JOIN by_zip USING (city_key, state);
 
 -- The areas' homes on the market, one row per listing. Listings that are the same place on different sites share a
 -- place_id and each other's facts; what is still missing comes from the home's public record.
@@ -161,11 +184,14 @@ placed AS MATERIALIZED (  -- building: building_key of the address, read from it
 doubts AS (
   SELECT l.home_id, CASE
     -- for sale at under a tenth of what homes there are worth: an auction's opening bid, a share, a lot or a rental filed as a sale
+    -- an auction's price is where the bidding opens
+    WHEN l.price_kind = 'list' AND greatest(coalesce(l.sale.sale_status = 'auction', false), contains(l.source_url, 'xome.com/auctions/'))
+      THEN concat('an auction: $', l.price_usd, ' is the minimum bid, not an asking price')
     WHEN l.price_kind = 'list' THEN concat('may not be the asking price: $', l.price_usd, ', where $', t.home_value::INTEGER, ' is typical for a home')
-    WHEN l.price_usd < fair_rent(t.fair, l.bedrooms) * 0.5
+    WHEN l.price_usd < fair_rent(coalesce(t.fair, c.fair), l.bedrooms) * 0.5
       THEN concat('may be for a room, or for people under an income limit: $', l.price_usd, ' for ', CASE WHEN l.bedrooms < 1 THEN 'a studio'
         WHEN l.bedrooms < 2 THEN '1 bedroom' ELSE concat(l.bedrooms::INTEGER, ' bedrooms') END,
-                  ', where $', fair_rent(t.fair, l.bedrooms)::INTEGER, ' is a fair rent')
+                  ', where $', fair_rent(coalesce(t.fair, c.fair), l.bedrooms)::INTEGER, ' is a fair rent')
     WHEN l.bedrooms >= 2 AND l.price_usd < coalesce(t.rent, c.rent) * CASE WHEN l.bedrooms >= 3 THEN 0.75 ELSE 0.5 END
       THEN concat('may be the rent for one bedroom: $', l.price_usd, ' for ', l.bedrooms::INTEGER, ' bedrooms, where $', coalesce(t.rent, c.rent)::INTEGER,
         ' is typical for a home')
@@ -176,7 +202,9 @@ doubts AS (
   LEFT JOIN (SELECT a.home_id, max(b.price_usd) AS price_usd FROM l a JOIN l b ON b.source = a.source
     AND split_part(b.home_id, '#', 1) = split_part(a.home_id, '#', 1)
                AND contains(a.home_id, '#') AND b.bedrooms < a.bedrooms AND b.price_usd > a.price_usd * 1.1 GROUP BY a.home_id) smaller USING (home_id)
-  WHERE CASE l.price_kind WHEN 'rent_monthly' THEN l.price_usd IS NOT NULL WHEN 'list' THEN l.price_usd < t.home_value * 0.1 END
+  WHERE CASE l.price_kind WHEN 'rent_monthly' THEN l.price_usd IS NOT NULL
+    WHEN 'list' THEN greatest(coalesce(l.price_usd < t.home_value * 0.1, false), coalesce(l.sale.sale_status = 'auction', false),
+      contains(l.source_url, 'xome.com/auctions/')) END
 ),
 -- What a building's homes of each size cost, where its site was asked size by size ('rentable:3#2' is building 3's two-bedrooms): the
 -- building's own row then knows that its three-bedrooms are over a budget, whatever its studios cost.
@@ -187,7 +215,12 @@ places AS (  -- the union of what every site says about a place
          min(building_name) AS building_name, min(property_type) AS property_type, first(photo_url ORDER BY home_id)
          FILTER (photo_url IS NOT NULL) AS photo_url, min(year_built) AS year_built,
          min(bathrooms) AS bathrooms, max(coalesce(bathrooms_max, bathrooms)) AS bathrooms_max, min(sqft) AS sqft, max(coalesce(sqft_max, sqft)) AS sqft_max,
-         coalesce(flatten(list(features) FILTER (features IS NOT NULL)), []) AS features
+         coalesce(flatten(list(features) FILTER (features IS NOT NULL)), []) AS features,
+         -- what the sites' own pages of the home say together: one gives the stories, another the fee
+         max(lot_sqft) AS lot_sqft, bool_or(sale IS NOT NULL) AS page_read, max(sale.stories) AS stories, max(sale.garage_spaces) AS garage_spaces,
+         max(sale.hoa_usd_month) AS hoa_usd_month, max(sale.tax_usd_year) AS tax_usd_year, min(sale.days_on_market) AS days_on_market,
+         min(sale.listed_on) AS listed_on,
+         min(sale.sale_status) AS sale_status
   FROM placed GROUP BY place_id
 ), sites AS (
   SELECT place_id, list({'source': source, 'url': source_url, 'price_usd': price_usd, 'price_max_usd': price_max_usd, 'as_of': as_of}
@@ -230,10 +263,14 @@ SELECT l.home_id, l.source, l.source_url, l.fetched_at, l.status, l.listing_leve
        END) AS bathrooms, CASE WHEN l.bathrooms IS NULL THEN p.bathrooms_max ELSE l.bathrooms_max END AS bathrooms_max,
        coalesce(l.sqft, p.sqft, CASE WHEN l.listing_level = 'unit' AND r.bedrooms = coalesce(l.bedrooms, r.bedrooms) THEN r.sqft END) AS sqft,
        CASE WHEN l.sqft IS NULL THEN p.sqft_max ELSE l.sqft_max END AS sqft_max,
-       coalesce(l.lot_sqft, r.lot_sqft) AS lot_sqft, coalesce(l.year_built, p.year_built, r.year_built, b.year_built) AS year_built,
+       coalesce(l.lot_sqft, p.lot_sqft, r.lot_sqft) AS lot_sqft, coalesce(l.year_built, p.year_built, r.year_built, b.year_built) AS year_built,
        l.price_usd, l.price_max_usd, l.price_kind, l.price_includes_fees, d.price_note, z.unit_prices, coalesce(l.photo_url, p.photo_url) AS photo_url,
        list_sort(list_distinct(list_concat(p.features, coalesce(r.features, [])))) AS features,
-       r.last_sold_usd, r.last_sold_date, l.place_id, l.address_key, r.record_key, s.listed_on
+       r.last_sold_usd, r.last_sold_date,
+       CASE WHEN p.page_read THEN {'stories': coalesce(l.sale.stories, p.stories), 'garage_spaces': coalesce(l.sale.garage_spaces, p.garage_spaces),
+         'hoa_usd_month': coalesce(l.sale.hoa_usd_month, p.hoa_usd_month), 'tax_usd_year': coalesce(l.sale.tax_usd_year, p.tax_usd_year),
+         'days_on_market': coalesce(l.sale.days_on_market, p.days_on_market), 'listed_on': coalesce(l.sale.listed_on, p.listed_on),
+         'sale_status': coalesce(l.sale.sale_status, p.sale_status)} END AS sale, l.place_id, l.address_key, r.record_key, s.listed_on
 FROM placed l JOIN places p USING (place_id) JOIN sites s USING (place_id) LEFT JOIN doubts d USING (home_id) LEFT JOIN sized z USING (home_id)
 LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.building = l.building
 -- For sale with no type, bedrooms, bathrooms or size from anybody, and no home on record there: an empty lot, not a home.
@@ -351,10 +388,10 @@ WHERE z.zip_code IS NULL OR static_miles(p.latitude, p.longitude, z.latitude, z.
 -- For each ZIP code of some areas ('' for homes without one), a text that changes whenever its homes would come out differently: a
 -- listing or a record there landed, changed or was placed. plugin/src/homes.ts merges again only the ZIP codes whose text moved.
 CREATE OR REPLACE MACRO merge_stamps(p_areas) AS TABLE
-WITH l AS MATERIALIZED (SELECT home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code, bathrooms, sqft FROM listings_among(p_areas)),
+WITH l AS MATERIALIZED (SELECT home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code, bathrooms, sqft, lot_sqft, sale FROM listings_among(p_areas)),
 asked AS MATERIALIZED (FROM areas_asked(p_areas)),
 listed AS (SELECT coalesce(zip_code, '') AS part,
-  concat_ws(' ', count(*), bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude, bathrooms, sqft))) AS stamp
+  concat_ws(' ', count(*), bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude, bathrooms, sqft, lot_sqft, sale))) AS stamp
   FROM l GROUP BY part),
 recorded AS (
   SELECT zip_code AS part, concat_ws(' ', sum(homes), max(fetched_at)) AS stamp FROM (
