@@ -7,9 +7,10 @@ HOST=homes-production-4ce59832.up.railway.app SERVICE=f171eb01-10d2-414c-a769-f9
 trap 'rm -rf "$OUT"' EXIT
 echo "Health: $(curl -s -m 60 "https://$HOST/health" || echo 'it does not answer')"
 cd "$OUT" && railway link --project 64115d3b-8081-4640-a9cc-b088f7446726 --environment production --service "$SERVICE" < /dev/null > /dev/null
-echo; echo "The last deploys:"; railway deployment list --limit 5 < /dev/null
-echo; echo "The last day:"; railway metrics --since 1d < /dev/null
-echo; echo "This month's bill:"; railway usage < /dev/null
+part() { echo; echo "$1:"; shift; railway "$@" < /dev/null || echo "Railway did not say."; } # one that fails does not hide the others
+part "The last deploys" deployment list --limit 5
+part "The last 12 hours" metrics --since 12h # a whole day is more points than Railway gives
+part "This month's bill" usage
 railway logs --deployment --since 24h --lines 5000 --json < /dev/null > day.jsonl
 cd "$OLDPWD/plugin" && FOUND=$(npx tsx evals/health.ts "$OUT/day.jsonl")
 echo; echo "The logs of the running version, $(wc -l < "$OUT/day.jsonl" | tr -d ' ') lines in 24 hours:"; echo "${FOUND:-Nothing to act on.}"
