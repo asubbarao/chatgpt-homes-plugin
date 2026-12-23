@@ -34,6 +34,8 @@ export const letter = (i: number) => String.fromCharCode(65 + i);
 export const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", ") || [h.city, h.state].filter(Boolean).join(", ") || "Address not given";
 export const name = (h: Home) => h.building_name?.replaceAll("*", "").trim() || street(h); // some owners write **like this**
 export const amount = (h: Home) => (h.status === "not_listed" ? "Not on the market" : h.price_usd === null ? "Price not given" : range(h.price_usd, h.price_max_usd, usd));
+// A price in the few letters there is room for on a map.
+export const pinPrice = (h: Home) => { const low = h.status === "not_listed" ? null : h.price_usd; return low === null ? "" : `${low >= 1e6 ? `$${(low / 1e6).toFixed(low >= 1e7 ? 0 : 2).replace(/\.?0+$/, "")}M` : low >= 1e5 ? `$${Math.round(low / 1000)}k` : usd(low)}${(h.price_max_usd ?? low) > low ? "+" : ""}`; };
 // A rent its site says leaves out fees is said to: nobody should take it for what they will pay.
 export const per = (h: Home) => (h.status !== "not_listed" && h.price_usd !== null && h.price_kind === "rent_monthly" ? ` a month${h.price_includes_fees === false ? " before fees" : ""}` : "");
 export const price = (h: Home) => amount(h) + per(h);
