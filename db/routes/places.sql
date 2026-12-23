@@ -38,11 +38,12 @@ CREATE OR REPLACE ROUTE places_zips_of POST '/zips_of' GROUP places
   BODY TYPE '{"zip_codes":["VARCHAR"],"city":"VARCHAR","state":"VARCHAR","latitude":"DOUBLE","longitude":"DOUBLE"}' AS
 WITH asked AS (
   SELECT zip_code, turn FROM (SELECT unnest($body.zip_codes) AS zip_code, generate_subscripts($body.zip_codes, 1) AS turn)
-  UNION ALL SELECT zip_code, NULL FROM zips_of($body.city, $body.state) WHERE $body.zip_codes IS NULL
+  UNION ALL SELECT zip_code, NULL FROM zips_of($body.city, $body.state) SEMI JOIN (FROM static_zips WHERE homes.total IS DISTINCT FROM 0) USING (zip_code)
+    WHERE $body.zip_codes IS NULL
 ), counted AS (
   SELECT zip_code, turn, coalesce(z.post_city, z.place) AS city, z.state, coalesce(z.homes.total, 0)::INTEGER AS homes, r.home_value,
     static_miles($body.latitude, $body.longitude, z.latitude, z.longitude) AS miles
-  FROM asked JOIN static_zips z USING (zip_code) LEFT JOIN zip_rents r USING (zip_code) WHERE turn IS NOT NULL OR z.homes.total IS DISTINCT FROM 0
+  FROM asked JOIN static_zips z USING (zip_code) LEFT JOIN zip_rents r USING (zip_code)
 )
 SELECT zip_code, city, state, homes FROM counted ORDER BY miles, turn, abs(home_value - median(home_value) OVER ()), zip_code;
 

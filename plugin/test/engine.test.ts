@@ -322,9 +322,9 @@ test("what is on record in a big city is looked through a few ZIP codes at a tim
 test("cheapest first: a sample says what cheap is there, and then the cheap homes alone are read, all of them", async () => {
   for (const enough of [true, false]) {
     const { homes, lists, end, ran, running } = await city();
-    // 60 homes at $1,001 to $1,060 are the sample, of 900 there
+    // the sample, of 900 there: 60 homes from $1,001 up, or 20, which are too few to say what cheap is
     await lists("z:1", 1000);
-    await homes.query("INSERT INTO listings BY NAME SELECT listings.* REPLACE (concat('z:', i) AS home_id, concat(i, ' Test St') AS address, concat('https://', i) AS source_url, 900 + i AS price_usd) FROM listings, range(101, 161) t(i) WHERE home_id = 'z:1'");
+    await homes.query(`INSERT INTO listings BY NAME SELECT listings.* REPLACE (concat('z:', i) AS home_id, concat(i, ' Test St') AS address, concat('https://', i) AS source_url, 900 + i AS price_usd) FROM listings, range(101, ${enough ? 161 : 121}) t(i) WHERE home_id = 'z:1'`);
     await homes.query("DELETE FROM listings WHERE home_id = 'z:1'");
     await readBefore(homes, 9, "1 DAY");
     // Apartment List can be asked for a price, Rentable cannot and is read whole
@@ -333,17 +333,26 @@ test("cheapest first: a sample says what cheap is there, and then the cheap home
       const task = [...running.keys()].find((t) => t.includes("price_max="));
       if (task && !capped) {
         capped = task;
-        if (enough) await homes.query("INSERT INTO listings BY NAME SELECT listings.* REPLACE (concat('c:', i) AS home_id, concat(i, ' Low St') AS address, concat('https://c', i) AS source_url, 500 + i AS price_usd) FROM listings, range(1, 41) t(i) WHERE home_id = 'z:101'");
+        await homes.query("INSERT INTO listings BY NAME SELECT listings.* REPLACE (concat('c:', i) AS home_id, concat(i, ' Low St') AS address, concat('https://c', i) AS source_url, 500 + i AS price_usd) FROM listings, range(1, 41) t(i) WHERE home_id = 'z:101'");
       }
       for (const task of [...running.keys()]) end(task);
     };
     const last = await untilDone(homes, () => void land(), { sort: "lowest_price" }), { homes: best } = await homes.search(RENT, { sort: "lowest_price" }, 12);
-    expect(capped).toBe(`${APARTMENTLIST}?price_max=1003`);
+    expect(capped).toBe(enough ? `${APARTMENTLIST}?price_max=1025` : "");
     expect(ran.filter((t) => t.startsWith(RENTABLE)).length).toBe(21);
-    // too few came for a list: the dearer ones are read too, as they always were
-    expect(last.coverage.summary.startsWith("For the cheapest first, the sites were asked for homes up to $1,003.")).toBe(enough);
+    expect(last.coverage.summary.startsWith("For the cheapest first, the sites were asked for homes up to $1,025.")).toBe(enough);
     expect(best.map((h) => h.price_usd)).toEqual(Array.from({ length: 12 }, (_, i) => (enough ? 501 : 1001) + i));
   }
+  // somebody who wants more than the first did gets an answer of their own, not the first one's
+  const { homes, lists, end, running, ran } = await city();
+  await lists("z:1", 1000);
+  await homes.query("INSERT INTO listings BY NAME SELECT listings.* REPLACE (concat('z:', i) AS home_id, concat(i, ' Test St') AS address, concat('https://', i) AS source_url, 900 + i AS price_usd, CASE WHEN i < 140 THEN 500 ELSE 2000 END AS sqft) FROM listings, range(101, 201) t(i) WHERE home_id = 'z:1'");
+  await readBefore(homes, 9, "1 DAY");
+  await homes.query("INSERT INTO site_totals BY NAME SELECT ? AS reading, 'testville|TX|rent' AS area, 'apartmentlist' AS source, '{}'::JSON AS filters, 900 AS reported, 30 AS pages, now() AS read_at", [reading("apartmentlist")]);
+  const land = () => { for (const task of [...running.keys()]) end(task); };
+  await untilDone(homes, land, { sort: "lowest_price" });
+  await untilDone(homes, land, { sort: "lowest_price", must_have: { min_sqft: 1500 } });
+  expect(ran.filter((t) => t.includes("price_max=")).map((t) => t.split("=").at(-1))).toEqual(["1024", "1064"]);
 }, 60_000);
 
 test("a merge that a newer one has replaced goes at once, but never from under who reads it", async () => {
@@ -363,6 +372,23 @@ test("a merge that a newer one has replaced goes at once, but never from under w
   await slow;
   await expect.poll(tables).toBe(1);
   stop.mockRestore();
+});
+
+test("a merge that is replaced while homes are looked for in another is left alone", async () => {
+  const { homes, instance, lists } = await city(), load = new Homes(instance), rows = instance.rows.bind(instance), BUY = { ...RENT, looking_to: "any" } as const;
+  await lists("z:1", 1000);
+  await load.search(RENT, {}, 10); await load.search(BUY, {}, 10);
+  let go!: () => void, asking!: () => void, first = true;
+  const held = new Promise<void>((resolve) => { go = resolve; }), began = new Promise<void>((resolve) => { asking = resolve; });
+  const spy = vi.spyOn(instance, "rows").mockImplementation((async (path: string, body: unknown) => { if (path === "/homes/holding" && first) { first = false; asking(); await held; } return rows(path, body); }) as typeof instance.rows);
+  const opened = load.byIds(["z:2"]); // in neither yet
+  await began;
+  await lists("z:2", 1002);
+  await load.search(RENT, {}, 10);
+  await expect.poll(async () => (await homes.query("SELECT table_name FROM duckdb_tables() WHERE table_name = 'homes_1'")).length).toBe(0);
+  go();
+  expect((await opened).map((h) => h.home_id)).toEqual(["z:2"]);
+  spy.mockRestore();
 });
 
 test("pages read days ago do not count as read, and pages read further by another question are not offered again", async () => {

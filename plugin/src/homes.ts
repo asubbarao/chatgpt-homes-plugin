@@ -361,9 +361,9 @@ const FIRST_PAGES = 8, DEEPER = 3, PLENTY = 48, LAST_ROUND = 9;
 // Home records are of every home there is, so a search of what is on record (off the market, or any) goes by ZIP code: a part of about so
 // many homes at a time, MOST_PARTS at most. All 600,000 of Houston took the live server over two minutes, and ChatGPT waits for one.
 const PART_HOMES = 30_000, PART_ZIPS = 6, MOST_PARTS = 4;
-// The cheapest homes are not in a sample, but it tells what they cost: the sites are then asked for the homes up to the price that about
-// CHEAPEST of all they have are under, and those are read to the last page. A list holds MOST_SHOWN at most.
-const CHEAPEST = 150, MOST_SHOWN = 25;
+// The cheapest homes are not in a sample, but it tells what they cost: a list holds MOST_SHOWN at most, so the sites are then asked for the
+// homes up to the price of the sample's cheapest MOST_SHOWN, and those are read to the last page.
+const MOST_SHOWN = 25;
 const upto = (round: number, lists: number) => 1 + (round === 1 ? Math.floor(FIRST_PAGES / lists) : Math.ceil((FIRST_PAGES * DEEPER ** (round - 1)) / lists));
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -517,6 +517,7 @@ export class Homes {
   // everybody opening that list shares it. Otherwise the areas they are in are merged.
   private async mergedWith<T>(ids: string[], read: (table: string) => Promise<T>): Promise<T | undefined> {
     for (const merge of [...(await this.store()).kept.values()].reverse()) {
+      if (merge.gone) continue; // while another was looked at
       const [has] = await this.reading(merge, (table) => this.quack.rows<{ every: boolean }>("/homes/holding", { table, ids }), async () => []);
       if (has?.every) return this.merged(merge.areas, merge.listed, read);
     }
@@ -700,7 +701,7 @@ export class Homes {
   private readonly plans = new Map<string, Promise<{ areas: Area[]; place: string; planned: Reach; addresses: number }>>();
   private planned(where: Where, asked: Wants) {
     const filters = filtersFor(where, asked), near = spot(asked);
-    const key = JSON.stringify([where.city, where.state, where.zip_code, where.zip_codes, where.looking_to, filters, asked.sort === "lowest_price", near && [near.latitude, near.longitude, near.max_miles], (asked.also_near ?? []).map((n) => [n.latitude, n.longitude, spotFrom(n).max_miles]), Math.floor(Date.now() / 600_000)]);
+    const key = JSON.stringify([where.city, where.state, where.zip_code, where.zip_codes, where.looking_to, filters, asked.sort === "lowest_price" && asked, near && [near.latitude, near.longitude, near.max_miles], (asked.also_near ?? []).map((n) => [n.latitude, n.longitude, spotFrom(n).max_miles]), Math.floor(Date.now() / 600_000)]);
     const held = this.plans.get(key);
     if (held) return held;
     const made = (async () => {
@@ -770,10 +771,10 @@ export class Homes {
     // The next part of the home records, and all that the sites list there.
     const widen = (from: number) => inTurn(async () => {
       if (planned.part > from) return true; // as below
-      const next = planned.part < MOST_PARTS ? planned.parts.shift() : undefined;
+      const next = planned.part < MOST_PARTS ? planned.parts[0] : undefined;
       if (!next) return false;
       const { tasks, readings, zips, named } = await planAll(this.quack, next, filtersFor(where, asked)), fresh = readings.filter((reading) => !planned.readings.includes(reading));
-      areas.push(...next); planned.tasks.push(...tasks); planned.readings.push(...fresh); planned.zips.push(...zips);
+      planned.parts.shift(); areas.push(...next); planned.tasks.push(...tasks); planned.readings.push(...fresh); planned.zips.push(...zips);
       for (const task of named) planned.named.add(task);
       planned.part++; planned.reached = 0; // the later pages of the new lists are still to be asked for
       await ask(tasks);
@@ -788,7 +789,7 @@ export class Homes {
     };
     // Once the sample is in: asks for the cheap homes alone, or for every page when the sample does not say what cheap is there or the
     // list would show dearer ones too. Says whether anything was asked for.
-    const cheapest = (step: number, { sites }: Coverage) => inTurn(async () => {
+    const cheapest = (step: number) => inTurn(async () => {
       const { cheap } = planned, all = () => { cheap.on = false; planned.round = LAST_ROUND; planned.reached = 0; return true; };
       if (cheap.step > step) return true;
       if (cheap.step > 1 || planned.round === LAST_ROUND) return false;
@@ -797,10 +798,9 @@ export class Homes {
         const { homes } = await this.rank(areas, asked, MOST_SHOWN);
         return homes.length === MOST_SHOWN && homes.every((h) => h.price_usd !== null && h.price_usd <= cheap.upto) ? false : all();
       }
-      const read = sites.reduce((n, s) => n + s.read, 0), there = sites.reduce((n, s) => n + (s.reported ?? s.read), 0), nth = Math.max(3, Math.ceil(read / there * CHEAPEST));
       if (!(await this.quack.rows("/fetch/unread", { readings: planned.readings, upto: upto(LAST_ROUND, 1) })).length) { cheap.step = 2; return false; } // the sample is all there is
-      const { homes } = await this.rank(areas, asked, nth), prices = homes.flatMap((h) => h.price_usd ?? []);
-      if (prices.length < nth) return all();
+      const prices = (await this.rank(areas, asked, MOST_SHOWN)).homes.flatMap((h) => h.price_usd ?? []);
+      if (prices.length < MOST_SHOWN) return all();
       cheap.upto = Math.ceil(Math.max(...prices));
       const { tasks, readings, named } = await planAll(this.quack, areas, { ...filtersFor(where, asked), max_price: cheap.upto });
       Object.assign(cheap, { on: true, readings, fresh: readings.filter((reading) => !planned.readings.includes(reading)) });
@@ -826,7 +826,7 @@ export class Homes {
         const loading = await this.look(place, planned, addresses);
         // The last first page may have landed since: its list's later pages are asked for before anything is said to be done.
         if (planned.reached < round && loading.first_round) { await reach(); if (planned.part === part && planned.cheap.step === step) planned.reached = Math.max(planned.reached, round); continue; }
-        if (byPrice && loading.done && await cheapest(step, loading.coverage)) continue;
+        if (byPrice && loading.done && await cheapest(step)) continue;
         const answer = await enough(loading, { areas, more, deeper: () => deeper(round, part) });
         if (answer === AGAIN) continue;
         // A listing that landed since the records were asked for is in the answer: its ZIP code's records are asked for before
@@ -904,10 +904,10 @@ export class Homes {
   // Homes a chat still names, as byIds. The server forgets what it read when it sleeps, so if fewer than `least` are on file the
   // search they came from is made again, and answered once all of them have landed or nothing more is coming.
   async recall(ids: string[], wants: Wants, where?: Where, signal?: AbortSignal, least = 1): Promise<Home[]> {
-    const asked = await this.settle(wants), held = await this.byIds(ids, asked);
+    const asked = await this.settle(wants), held = await this.byIds(ids, asked), any = { ...asked, sort: undefined }; // in whichever order, until they are found
     if (!where || held.length >= least) return held;
-    await this.search(where, asked, 1, { signal });
-    return this.follow(where, asked, async ({ done }, { deeper }) => {
+    await this.search(where, any, 1, { signal });
+    return this.follow(where, any, async ({ done }, { deeper }) => {
       const found = await this.byIds(ids, asked);
       if (found.length === ids.length) return found;
       return done ? (await deeper() ? AGAIN : found) : undefined;
