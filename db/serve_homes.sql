@@ -18,6 +18,7 @@ SET VARIABLE records_at_once = nullif(getenv('HOMES_RECORDS_AT_ONCE'), '')::INTE
 LOAD quackapi;
 .read db/routes/plugin.sql
 .read db/routes/homes.sql
+.read db/routes/on_map.sql
 .read db/routes/places.sql
 .read db/routes/fetch.sql
 .read db/routes/sitemap.sql

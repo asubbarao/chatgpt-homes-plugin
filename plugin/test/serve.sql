@@ -40,6 +40,7 @@ SELECT p_url AS url, p_city AS city, p_state AS state, p_kind AS kind, now() AS 
   FROM made_up_pages WHERE url = p_url;
 .read db/routes/plugin.sql
 .read db/routes/homes.sql
+.read db/routes/on_map.sql
 .read db/routes/places.sql
 .read db/routes/fetch.sql
 .read db/routes/sitemap.sql

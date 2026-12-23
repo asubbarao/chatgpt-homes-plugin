@@ -178,7 +178,8 @@ Every fetch is one row in a control table (`fetch_tasks`), and nothing is fetche
 | `compare_homes` | Draws two to four homes side by side | ChatGPT |
 | `homes_updates` | Homes that landed since | the list |
 | `home_details` | Homes in full | the list |
-| `map_places` | Schools, stations, parks and shops inside the map's edges | the map |
+| `map_places` | Schools, stations, parks and shops inside the map's edges, or the places of a name | the map |
+| `homes_on_map` | Where all the homes that fit are, also those not on the list | the map |
 
 - **Searching and showing are apart**, so ChatGPT can choose before anything is drawn. OpenAI's [UI guide](https://developers.openai.com/plugins/build/chatgpt-ui) makes the same split, with homes as its example.
 - **All tools only read**, and say so. The ones that reach the listing sites say that too.
@@ -191,7 +192,8 @@ Every fetch is one row in a control table (`fetch_tasks`), and nothing is fetche
 One page (`plugin/web/`), plain TypeScript with MapLibre, in ChatGPT's own fonts and colors, light and dark, phone and desktop.
 
 - **In the chat:** a map with numbered pins and the best homes, each with its price, size, what it meets, misses or does not say, and a line of what is outside its door: the nearest café, park, station or shop, by name and distance.
-- **Full screen:** the map beside the list, or beside one home, with layers for schools, trains, parks and shops.
+- **Full screen:** the map beside the list, or beside one home, with layers for schools, trains, parks and shops. All homes that fit are on it: those not on the list as small marks, bunched where they would cover each other.
+- **Near a place:** a place pressed on the map or written down gets a circle, from a quarter mile to ten miles, and the list holds the homes inside. When more fit than anybody reads through, the list offers one more wish and says how many homes it leaves.
 - **Comparison:** one column per home, one row per requirement, differences first.
 - **While loading:** the list is usable at once and grows by itself.
 - **Nothing fits:** which requirement rules out the most homes, and a button to search without it.
