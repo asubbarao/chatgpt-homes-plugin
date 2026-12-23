@@ -53,6 +53,21 @@ This installs the server alone, without the `find-homes` skill of `plugins/homes
 | 2026-12-22, after 22:17Z | e42e2c1, as its deploy reported | Free, web, Chrome, light | Only 1, 2, 5, 7, 10 and the last run's faults: 1, 2 and 7 passed, 10 in part, 5 failed again |
 | 2026-12-22, after 23:51Z | df5d782, as its deploy reported | Free, web, Chrome, light | Only 1, 2, 5, 10, two more follow-ups and the map after scrolling away: all passed |
 | 2026-12-23, 02:30Z to 03:50Z | 8c81c14 for the first tries of 1 to 5, then 4a8bca0, each read from `/health` | Free, web, Chrome, light | Homes to buy first: 13 of 16 passed, 9 and 10 in part, 15 was not run |
+| 2026-12-23, 04:45Z to 05:10Z | efee6d4, then 8667ffd, as their deploys reported | Free, web, Chrome, light | Only the purchase in Austin, the switch, an open home and comparing: all worked, with two faults found |
+
+### Sixth run, 8667ffd: what the fifth had found, and the switch
+
+| What | Result | What was seen |
+|---|---|---|
+| Buying in Austin under $450,000 near a public elementary school and a park | Pass | The whole answer after 20 s, 26 s on efee6d4. 159 homes fit, in Austin itself, each with its school and park |
+| **For rent**, **Off market**, back to **For sale** | Pass, with a fault | Homes for rent within 13 s, off the market within 30 s, for sale again in under 1 s |
+| An open home | Pass, with a fault | 20 photos, its tax, what it would let for, days on the market, and what is around it on the map |
+| Two saved homes side by side | Pass | Price per sq ft, land, monthly costs and what each would yield are there |
+
+Faults found, both fixed after this run and not yet seen in ChatGPT:
+
+- The homes off the market were numbered from 22: the list of rentals, left while it was filling in, had taken the first numbers.
+- A home whose page gives a property tax of $13,159 a year was said to cost $773 a month in tax, insurance and power, because that used the area's typical tax.
 
 ### Fifth run, 8c81c14 and 4a8bca0: homes to buy first
 

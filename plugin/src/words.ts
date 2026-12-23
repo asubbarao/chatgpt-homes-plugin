@@ -44,16 +44,18 @@ export const price = (h: Home) => amount(h) + per(h);
 // A rent too low to be for the whole home. In full with its reason, and the few words that fit on a row.
 export const doubt = (h: Home) => capital((h.price_note ?? "").replace(/\$(\d+)/g, (_, n: string) => usd(Number(n))));
 export const doubtShort = (h: Home) => doubt(h).split(":")[0]!;
-// What owning a home for sale costs each month beside the mortgage, as is typical where it stands, with what is left out named.
+// What owning a home for sale costs each month beside the mortgage, as is typical where it stands, with what is left out named. The
+// tax its own page gives takes the place of the area's: the two side by side would contradict each other.
 const COSTS = [["property_tax_usd", "property tax"], ["home_insurance_usd", "insurance"], ["electricity_usd", "electricity"]] as const;
+const bills = (h: Home) => COSTS.map(([key, word]) => ({ word, usd: (key === "property_tax_usd" && h.sale?.tax_usd_year ? h.sale.tax_usd_year / 12 : h.monthly_costs?.[key]) ?? null }));
+const total = (of: { usd: number | null }[]) => of.reduce((sum, b) => sum + (b.usd ?? 0), 0);
 export function costs(h: Home): string {
-  const known = COSTS.filter(([key]) => typeof h.monthly_costs?.[key] === "number"), missing = COSTS.filter(([key]) => typeof h.monthly_costs?.[key] !== "number");
+  const known = bills(h).filter((b) => b.usd !== null), missing = bills(h).filter((b) => b.usd === null), all = list(known.map((b) => b.word));
   if (!h.monthly_costs || known.length === 0) return "";
-  const sum = known.reduce((total, [key]) => total + h.monthly_costs![key]!, 0);
-  return `About ${usd(sum)} a month in ${list(known.map(([, word]) => word))}, as is typical there${missing.length ? ` (${list(missing.map(([, word]) => word))} not known)` : ""}, before any mortgage`;
+  return `About ${usd(total(known))} a month in ${all}, ${h.sale?.tax_usd_year ? "with its own tax and the rest " : ""}as is typical there${missing.length ? ` (${list(missing.map((b) => b.word))} not known)` : ""}, before any mortgage`;
 }
 // The same as one figure, only when no part of it is missing: a sum that leaves the tax out would look cheap.
-export const monthly = (h: Home) => { const parts = COSTS.map(([key]) => h.monthly_costs?.[key]); return parts.every((n) => typeof n === "number") ? parts.reduce((a, b) => a + b, 0) : null; };
+export const monthly = (h: Home) => (bills(h).some((b) => b.usd === null) ? null : total(bills(h)));
 export const land = (sqft: number) => (sqft >= 21_780 ? `${Math.round((sqft / 43_560) * 10) / 10} acres` : `${number(sqft)} sq ft`);
 // What a home for sale would let for, for someone buying to let.
 export const letting = (h: Home) => (h.as_rental ? `A home this size rents for about ${usd(h.as_rental.fair_rent_usd)} a month there with utilities (HUD's fair rent for the area, not this home's): ${h.as_rental.yield_percent}% of the price a year, before costs` : "");

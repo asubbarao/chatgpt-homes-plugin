@@ -4,9 +4,9 @@ A ChatGPT plugin that finds US homes by whatever matters to you, and tells you w
 
 > "A 3-bedroom house under $450,000, near a public elementary school and a park."
 
-![A list of homes in ChatGPT, with a map and, under each home, what is within a mile of its door](docs/images/homes-in-the-chat.png)
+![ChatGPT with its answer on the left and, beside it, 159 homes for sale in Austin that fit, each with its school and park, and a map of them](docs/images/a-search-to-buy.jpg)
 
-*The view in our stand-in for ChatGPT, with made-up homes among real places and streets.*
+*This search in ChatGPT on December 23, 2026. "Open map" on the card in the chat opens the panel on the right.*
 
 ## What it does
 

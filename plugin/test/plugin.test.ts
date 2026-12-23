@@ -796,6 +796,9 @@ test("a home for sale says what owning it typically costs each month, names what
   // 1.2 percent of $500,000 is $6,000 a year: $500 a month, with $150 of insurance and $150 of power
   expect(by("1", sale).monthly_costs).toEqual({ property_tax_usd: 500, home_insurance_usd: 150, electricity_usd: 150 });
   expect(words.costs(by("1", sale))).toBe("About $800 a month in property tax, insurance and electricity, as is typical there, before any mortgage");
+  // Its own page says $13,200 of tax a year: $1,100 a month takes the place of the area's $500.
+  expect(words.costs({ ...by("1", sale), sale: { tax_usd_year: 13200 } as Home["sale"] })).toBe("About $1,400 a month in property tax, insurance and electricity, with its own tax and the rest as is typical there, before any mortgage");
+  expect(words.monthly({ ...by("1", sale), sale: { tax_usd_year: 13200 } as Home["sale"] })).toBeCloseTo(1400);
   expect(by("2", sale).monthly_costs).toEqual({ property_tax_usd: null, home_insurance_usd: 200, electricity_usd: null });
   expect(words.costs(by("2", sale))).toBe("About $200 a month in insurance, as is typical there (property tax and electricity not known), before any mortgage");
   expect(by("4", sale).monthly_costs).toBeNull(); // a ZIP code the map has no figures for

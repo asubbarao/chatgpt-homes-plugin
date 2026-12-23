@@ -143,7 +143,7 @@ async function fillIn(to: Listing, search: Search, wants: Asked) {
   for (let failures = 0, heard = false; alive && !to.done && (to === main || to === like);) {
     try {
       const { data, extra } = await call<Update>("homes_updates", { ...wants, limit: Math.min(25, Math.max(LIMIT, to.ids.length)), search: { ...search, marker }, shown: Object.fromEntries(to.ids.map((id) => [id, to.versions.get(id) ?? ""])) });
-      if (!alive) return;
+      if (!alive || (to !== main && to !== like)) return; // left while this was on its way: its homes would take numbers from the list now on screen
       failures = 0; heard = true;
       marker = data.marker;
       hold(to, data.homes, extra.versions);
