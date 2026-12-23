@@ -82,7 +82,8 @@ Before these changes DuckDB was a library loaded into the Node process (`@duckdb
 | `query_places` | `POST /map/ask` |
 | `show_areas` | `GET /map/tags`, `POST /map/areas` |
 | `show_homes`, `compare_homes`, `search_homes` (what is outside the door) | `POST /map/walks` |
-| `map_places` (the view's map) | `POST /map/places` |
+| `map_places` (the view's map) | `POST /map/places`, `/map/called` for a name written down |
+| `homes_on_map` (the view's map) | `POST /homes/on_map`: where every home that fits is, and how many each further wish leaves |
 | `find_areas` | `POST /places/areas` |
 | `search_homes`, `homes_updates`: what the place is | `POST /places/named`, `/areas`, `/zips`, `/extent`, `/address` |
 | the same: what to read, and what was read | `POST /fetch/first_pages`, `/ask`, `/claim`, `/page`, `/land`, `/end`, `/state`, `/coverage` |

@@ -89,7 +89,7 @@ Left as it is: "newest first" reads every page and the home records of every ZIP
 
 ## Every query, before and after
 
-On 2026-12-23 the same 413 requests, from the scenario above, were asked of `main` at `73c60c3` and of the rewritten queries, on two threads each. Every answer was compared, row by row and whatever the order of the rows: they are the same, but for the stamps that say when a list must be made again, which are a hash of what is read and changed with it. In all the requests took 22.0 s instead of 31.9.
+On 2026-12-23 the same 413 requests, from the scenario above, were asked of `main` at `73c60c3` and of the rewritten queries, on two threads each. Every answer was compared, row by row and whatever the order of the rows: they are the same, but for the stamps that say when a list must be made again: they hold the time a page was read, so they differ from run to run on the same version too. In all the requests took 22.0 s instead of 31.9.
 
 | Request | Median before | After | What was wrong |
 |---|---|---|---|

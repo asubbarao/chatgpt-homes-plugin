@@ -38,6 +38,7 @@ SELECT asked, 30.3 AS latitude, -97.7 AS longitude, zip_code, now() AS looked_up
 .read plugin/perf/homes.sql
 .read db/routes/plugin.sql
 .read db/routes/homes.sql
+.read db/routes/on_map.sql
 .read db/routes/places.sql
 .read db/routes/fetch.sql
 .read plugin/perf/plan.sql

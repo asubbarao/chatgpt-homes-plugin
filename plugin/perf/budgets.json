@@ -122,10 +122,12 @@
       "/homes/by_id": 356,
       "/homes/merge": 1308,
       "/homes/nearest": 441,
+      "/homes/on_map": 558,
       "/homes/rank": 365,
       "/homes/stamps": 200,
       "/map/areas": 239,
       "/map/ask": 200,
+      "/map/called": 200,
       "/map/walks": 200,
       "/places/areas": 607,
       "/places/named": 200

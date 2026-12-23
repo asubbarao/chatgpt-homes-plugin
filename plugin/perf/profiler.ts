@@ -11,11 +11,9 @@ type Ran = { status: number; body: string };
 
 // What each route takes, as its CREATE ROUTE says: quackapi_routes() does not tell.
 export function bodyTypes(folder: string): Map<string, string> {
-  const types = new Map<string, string>();
-  for (const file of readdirSync(folder)) {
-    const sql = readFileSync(`${folder}/${file}`, "utf8"), prefix = /CREATE OR REPLACE GROUP \w+ WITH \(prefix='([^']+)'/.exec(sql)?.[1];
-    for (const [, path, type] of sql.matchAll(/CREATE OR REPLACE ROUTE \w+ (?:POST|GET) '([^']+)' GROUP \w+\s+BODY TYPE '([^']+)'/g)) types.set(`${prefix}${path}`, type!);
-  }
+  const types = new Map<string, string>(), files = readdirSync(folder).map((file) => readFileSync(`${folder}/${file}`, "utf8"));
+  const prefixes = new Map(files.flatMap((sql) => [...sql.matchAll(/CREATE OR REPLACE GROUP (\w+) WITH \(prefix='([^']+)'/g)].map(([, group, prefix]) => [group!, prefix!] as const))); // a group's routes may be in several files
+  for (const sql of files) for (const [, path, group, type] of sql.matchAll(/CREATE OR REPLACE ROUTE \w+ (?:POST|GET) '([^']+)' GROUP (\w+)\s+BODY TYPE '([^']+)'/g)) types.set(`${prefixes.get(group!)}${path}`, type!);
   return types;
 }
 

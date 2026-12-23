@@ -38,8 +38,10 @@ class Landing extends Homes {
     const step = Math.min(3, marker + 1), further = this.mode === "further" && round === 1;
     await new Promise((resume) => setTimeout(resume, this.mode === "slow" ? 600_000 : 500));
     if (this.mode === "broken") throw new Error("cut off");
-    const all = await this.search(where, asked, 25), ids = await this.query<{ home_id: string }>(`SELECT home_id FROM listings WHERE page::INTEGER <= ${further ? Math.min(step, 2) : step}`);
+    const all = await this.search(where, asked, Math.max(25, limit)), ids = await this.query<{ home_id: string }>(`SELECT home_id FROM listings WHERE page::INTEGER <= ${further ? Math.min(step, 2) : step}`);
     const now = all.homes.filter((h) => h.status === "not_listed" || this.mode !== "none" && ids.some((i) => i.home_id === h.home_id) && !(this.mode === "swap" && step >= 2 && h.home_id === "x:3")).slice(0, limit), done = step === 3;
+    // Far more fit than a list holds, and all of it has been read: ?scene=many.
+    if (this.mode === "many") return { replaced: "m:0" in shown && all.homes.some((h) => h.home_id === "n:0") ? { "m:0": "n:0" } : {}, homes: all.homes.slice(0, limit).filter((h) => shown[h.home_id] !== versionOf(h)), order: all.homes.slice(0, limit).map((h) => h.home_id), total_matches: all.total_matches, known_matches: all.known_matches, marker: 3, done: true, next_round: null, still_loading: [], could_not_read: [], coverage: this.coverage(3) };
     const replaced: Record<string, string> = this.mode === "swap" && step >= 2 ? { "x:3": "x:4" } : {}; // a better listing of the third home
     return { replaced, homes: now.filter((h) => shown[h.home_id] !== versionOf(h)), order: now.map((h) => h.home_id).reverse(), total_matches: now.length, known_matches: now.filter((h) => h.criteria.every((c) => !c.must_have || c.result === "met")).length, marker: step, done, next_round: further ? 2 : null,
       still_loading: done ? [] : this.mode === "partial" && step === 2 ? [`${NAMES[0]} (2 pages)`] : [`${NAMES[1]} (3 pages)`, ...(step < 2 ? [`${NAMES[0]} (2 pages)`] : [])], could_not_read: step >= 2 && ["partial", "nothing"].includes(this.mode) ? ["Rentable (1 page)"] : [], coverage: this.coverage(step) };
@@ -64,6 +66,13 @@ export async function serve(port = 3200) {
       -97.727 + CASE WHEN i % 2 = 0 THEN 0.012 ELSE 0.07 END * cos(i * 2.4) * (i % 7 + 1) / 7 AS longitude, 3 AS bedrooms, 2.0 AS bathrooms, 1200 + i * 11 AS sqft, 450000 - i * 4100 AS price_usd, 'single-family' AS property_type, 1960 + i AS year_built,
       ['Garage'] AS features, (1 + i // 9)::VARCHAR AS page, ['xome', 'coldwellbanker', 'fsbo'][i % 3 + 1] AS source, 'https://www.xome.com/c' || i AS source_url, 'https://cdn.apartmentlist.com/c.png' AS photo_url, 'for_sale' AS status, 'unit' AS listing_level,
       'Manor' AS city, 'TX' AS state, '78653' AS zip_code, 'list' AS price_kind, now() AS fetched_at FROM range(26) t(i)`);
+  // ?scene=many: 160 houses all over a town, a tower with 14 condos at one point, and a house that a second site gives another size.
+  await new Homes(instance).query(`INSERT INTO listings BY NAME SELECT 'm:' || i AS home_id, (300 + i * 7) || CASE WHEN i >= 160 THEN ' Main St Apt ' || i ELSE ' Heather St' END AS address, 30.4400 + CASE WHEN i < 160 THEN 0.032 * sin(i * 2.399) * sqrt(i / 160) ELSE 0 END AS latitude,
+      -97.6200 + CASE WHEN i < 160 THEN 0.036 * cos(i * 2.399) * sqrt(i / 160) ELSE 0.004 END AS longitude, 2 + i % 4 AS bedrooms, 2.0 AS bathrooms, 1100 + i * 9 AS sqft, 239000 + (i * 37 % 160) * 3100 AS price_usd, CASE WHEN i >= 160 THEN 'condo' ELSE 'single-family' END AS property_type,
+      1970 + i % 50 AS year_built, ['Garage'] AS features, '1' AS page, 'xome' AS source, 'https://www.xome.com/m' || i AS source_url, 'https://cdn.apartmentlist.com/c.png' AS photo_url, 'for_sale' AS status, 'unit' AS listing_level, 'Pflugerville' AS city, 'TX' AS state,
+      '78660' AS zip_code, 'list' AS price_kind, now() AS fetched_at FROM range(174) t(i)`);
+  await new Homes(instance).query(`INSERT INTO listings BY NAME SELECT 'n:0' AS home_id, '300 Heather Street' AS address, 30.44 AS latitude, -97.62 AS longitude, 3 AS bedrooms, 2.0 AS bathrooms, 1350 AS sqft, 245000 AS price_usd, '1' AS page, 'coldwellbanker' AS source,
+      'https://www.coldwellbankerhomes.com/n0' AS source_url, 'for_sale' AS status, 'unit' AS listing_level, 'Pflugerville' AS city, 'TX' AS state, '78660' AS zip_code, 'list' AS price_kind, now() AS fetched_at`);
   await new Homes(instance).query("CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE SELECT 30.2672 AS latitude, -97.7431 AS longitude, p_address AS matched"); // the Census Bureau is not asked
   const script = async (from: string) => (await build({ entryPoints: [from], bundle: true, format: "esm", target: "es2022", write: false })).outputFiles[0]!.text;
   const [page, chat] = await Promise.all([script("test/view.host.ts"), script("test/chat.host.ts")]);

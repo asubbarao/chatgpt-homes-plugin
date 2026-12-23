@@ -19,6 +19,12 @@ export async function placesIn(map: Places, { south, west, north, east }: Box, k
   return map.rows<MapPlace>("/places", { south, west, north, east, asks });
 }
 
+// Places of a name, around the middle of what the map shows: as wide as a metro area, however close the map is.
+export const placesCalled = (map: Places, { south, west, north, east }: Box, words: string) => {
+  const latitude = (south + north) / 2, longitude = (west + east) / 2;
+  return map.rows<MapPlace>("/called", { south: latitude - WIDEST / 2, north: latitude + WIDEST / 2, west: longitude - WIDEST * 0.8, east: longitude + WIDEST * 0.8, words });
+};
+
 // Where to point the map before any home has landed: around the middles of the search's ZIP codes.
 export async function boxOf(homes: Homes, { city, state, zip_code, zip_codes }: Partial<Where>): Promise<Box | null> {
   const { addresses: _, ...found } = await homes.extent(zip_codes?.length ? zip_codes : zip_code ? [zip_code] : null, city, state);
