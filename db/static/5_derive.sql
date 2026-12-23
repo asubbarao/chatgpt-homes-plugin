@@ -34,16 +34,17 @@ SELECT '1400000US' || tract AS id, list(name ORDER BY part DESC, name) AS known_
 UNION ALL SELECT '860Z200US' || zip, list(DISTINCT name ORDER BY name) FROM (SELECT name, unnest(zip_codes) AS zip FROM static_named_neighborhoods) GROUP BY zip;
 
 -- 2. FACTS, one row for each area and number, with its place among areas of its kind: 0 the lowest, 100 the highest.
-CREATE OR REPLACE TEMP TABLE facts AS
-SELECT id, kind, state, fact, round(value, 4) AS value,
-       round(100 * percent_rank() OVER (PARTITION BY kind, fact ORDER BY value))::UTINYINT AS percent_in_country,
-       round(100 * percent_rank() OVER (PARTITION BY kind, state, fact ORDER BY value))::UTINYINT AS percent_in_state
-FROM (UNPIVOT (SELECT id, kind, state, (COLUMNS(* EXCLUDE (id, kind, name, city, zip_code, county, metro, state, latitude, longitude, school_district, crime_reported_by)))::DOUBLE FROM flat WHERE kind IN ('neighborhood', 'named_neighborhood', 'zip', 'city', 'county', 'metro', 'school_district') AND coalesce(people, 0) >= 100)
+-- The place is worked out only where it is written down or tagged: for a neighborhood that is its home value and rent.
+CREATE OR REPLACE TEMP VIEW numbers AS FROM (UNPIVOT (SELECT id, kind, state, (COLUMNS(* EXCLUDE (id, kind, name, city, zip_code, county, metro, state, latitude, longitude, school_district, crime_reported_by)))::DOUBLE FROM flat WHERE kind IN ('neighborhood', 'named_neighborhood', 'zip', 'city', 'county', 'metro', 'school_district') AND coalesce(people, 0) >= 100)
       ON COLUMNS(* EXCLUDE (id, kind, state)) INTO NAME fact VALUE value);
+CREATE OR REPLACE TEMP TABLE facts AS
+SELECT * REPLACE (round(value, 4) AS value), round(100 * percent_rank() OVER (PARTITION BY kind, fact ORDER BY value))::UTINYINT AS percent_in_country,
+       round(100 * percent_rank() OVER (PARTITION BY kind, state, fact ORDER BY value))::UTINYINT AS percent_in_state
+FROM numbers WHERE kind NOT IN ('neighborhood', 'named_neighborhood') OR fact IN ('home_value', 'rent');
 CREATE OR REPLACE TEMP TABLE ranges AS
 SELECT kind, coalesce(state, 'US') AS state, fact, count(*)::INTEGER AS areas, min(value) AS lowest,
        unnest(list_transform([quantile_cont(value, [0.1, 0.25, 0.5, 0.75, 0.9])], lambda q: {'p10': round(q[1], 4)::DOUBLE, 'p25': round(q[2], 4)::DOUBLE, 'middle': round(q[3], 4)::DOUBLE, 'p75': round(q[4], 4)::DOUBLE, 'p90': round(q[5], 4)::DOUBLE}), recursive := true), max(value) AS highest
-FROM facts GROUP BY GROUPING SETS ((kind, fact), (kind, state, fact));
+FROM (SELECT * REPLACE (round(value, 4) AS value) FROM numbers) GROUP BY GROUPING SETS ((kind, fact), (kind, state, fact));
 
 -- 3. TAGS: a word for what an area is like. The rule stands beside the word, and only here.
 CREATE OR REPLACE TEMP TABLE tags (tag VARCHAR, meaning VARCHAR, rule VARCHAR);

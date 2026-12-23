@@ -51,10 +51,16 @@ def note(**fields):
     print(json.dumps({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **fields}), flush=True)
 
 
-def duckdb(*commands: str):
-    """DuckDB sizes itself by the whole machine, not by the share of it this job has, so it is told: each thread takes memory of its own."""
+def duckdb(step: str, *commands: str):
+    """DuckDB sizes itself by the whole machine, not by the share of it this job has, so it is told. What a step took is written down."""
     limits = f"SET threads = {THREADS}; SET memory_limit = '{MEMORY}'"
-    subprocess.run(["duckdb", "-bail", *(part for command in (limits, *commands) for part in ("-c", command))], cwd=REPO, env={**os.environ, "MAP_MEMORY": MEMORY}, check=True)
+    args = ["duckdb", "-bail", *(part for command in (limits, *commands) for part in ("-c", command))]
+    began = time.time()
+    _, status, used = os.wait4(subprocess.Popen(args, cwd=REPO, env={**os.environ, "MAP_MEMORY": MEMORY}).pid, 0)
+    code = os.waitstatus_to_exitcode(status)
+    note(event_name="map.step", severity_text="ERROR" if code else "INFO", outcome="failed" if code else "ok", step=step, seconds=round(time.time() - began), peak_mb=used.ru_maxrss // 1024)
+    if code:
+        raise subprocess.CalledProcessError(code, ["duckdb", step])
 
 
 def downloads(folder: Path) -> set[str]:
@@ -100,9 +106,9 @@ def refresh():
         download()
         Path(REPO, "db/static/data/ask").mkdir(parents=True, exist_ok=True)
         for step in STEPS:
-            duckdb(f".read db/static/{step}.sql")
+            duckdb(step, f".read db/static/{step}.sql")
         step = "questions"
-        duckdb(".read db/static/questions.sql", WRONG)
+        duckdb(step, ".read db/static/questions.sql", WRONG)
     except Exception as error:
         note(event_name="map.refresh", severity_text="ERROR", outcome="failed", step=step, **{"error.type": type(error).__name__})
         raise

@@ -3,6 +3,9 @@
 -- metre of the WGS 84 used everywhere else, so their coordinates are kept and only relabelled.
 .read db/static/0_setup.sql
 SET VARIABLE raw = 'data/static/raw/';
+-- The features of a map layer's pages, in the types of `shape`. Read as text, which takes the size of the pages: read_json sets
+-- aside twice maximum_object_size for each thread before it reads anything, 27 GB for 246 MB of pages at 500 MB and 18 threads.
+CREATE OR REPLACE TEMP MACRO features(files, shape) AS TABLE SELECT unnest(from_json(content, '{"features": [' || shape || ']}').features) AS f FROM read_text(getvariable('raw') || files);
 
 COPY (SELECT * REPLACE (ST_SetCRS(geom, 'OGC:CRS84') AS geom) FROM ST_Read(getvariable('raw') || 'zcta_shapes/cb_2020_us_zcta520_500k.shp')) TO 'data/static/landed/zcta_shapes.parquet' (FORMAT parquet, COMPRESSION zstd);
 COPY (SELECT * REPLACE (ST_SetCRS(geom, 'OGC:CRS84') AS geom) FROM ST_Read(getvariable('raw') || 'place_shapes/cb_2025_us_place_500k.shp')) TO 'data/static/landed/place_shapes.parquet' (FORMAT parquet, COMPRESSION zstd);
@@ -113,7 +116,7 @@ COPY (SELECT v['STATION'] AS STATION, v['LATITUDE']::DOUBLE AS LATITUDE, v['LONG
             FROM read_text(getvariable('raw') || 'climate/*.csv'))) TO 'data/static/landed/climate.parquet' (FORMAT parquet, COMPRESSION zstd);
 -- Superfund sites.
 COPY (SELECT a.Site_Name, a.Site_EPA_ID, a.State, a.City, a.Status, a.Longitude, a.Latitude
-      FROM (SELECT unnest(features).attributes AS a FROM read_json(getvariable('raw') || 'superfund.json', maximum_object_size = 50000000))) TO 'data/static/landed/superfund.parquet' (FORMAT parquet, COMPRESSION zstd);
+      FROM (SELECT f.attributes AS a FROM features('superfund.json', '{"attributes": {"Site_Name": "VARCHAR", "Site_EPA_ID": "VARCHAR", "State": "VARCHAR", "City": "VARCHAR", "Status": "VARCHAR", "Longitude": "DOUBLE", "Latitude": "DOUBLE"}}'))) TO 'data/static/landed/superfund.parquet' (FORMAT parquet, COMPRESSION zstd);
 
 -- Three government layers that the opendata extension reads by itself. The hospitals' date columns are garbled, and -999 means unknown.
 INSTALL opendata FROM community; LOAD opendata;
@@ -166,7 +169,7 @@ COPY (SELECT lpad(ncessch, 12, '0') AS NCESSCH, any_value(round(grad_rate_midpt:
 CREATE OR REPLACE TEMP TABLE historic AS
 SELECT NRIS_Refnum AS reference_number, any_value(RESNAME) AS name, any_value(lower(ResType)) AS category, avg(ST_Y(ST_Centroid(geom))) AS latitude, avg(ST_X(ST_Centroid(geom))) AS longitude
 FROM (SELECT unnest(f.properties), ST_GeomFromGeoJSON(f.geometry) AS geom
-      FROM (SELECT unnest(features) AS f FROM read_json(getvariable('raw') || 'historic_*.geojson', columns = {'features': 'STRUCT(geometry JSON, properties STRUCT(NRIS_Refnum VARCHAR, RESNAME VARCHAR, ResType VARCHAR))[]'}, format = 'unstructured', maximum_object_size = 50000000)) WHERE f.geometry IS NOT NULL AND NOT ST_IsEmpty(ST_CollectionExtract(ST_MakeValid(ST_GeomFromGeoJSON(f.geometry)), 3)))
+      FROM features('historic_*.geojson', '{"geometry": "JSON", "properties": {"NRIS_Refnum": "VARCHAR", "RESNAME": "VARCHAR", "ResType": "VARCHAR"}}') WHERE f.geometry IS NOT NULL)
 WHERE geom IS NOT NULL AND NRIS_Refnum IS NOT NULL GROUP BY NRIS_Refnum;
 COPY (SELECT name, reference_number, category, latitude, longitude FROM historic WHERE category IS DISTINCT FROM 'district') TO 'data/static/landed/historic_places.parquet' (FORMAT parquet, COMPRESSION zstd);
 COPY (SELECT name, reference_number, latitude, longitude FROM historic WHERE category = 'district') TO 'data/static/landed/historic_districts.parquet' (FORMAT parquet, COMPRESSION zstd);
@@ -174,7 +177,7 @@ COPY (SELECT name, reference_number, latitude, longitude FROM historic WHERE cat
 COPY (SELECT origin_id AS origin, destination_id AS destination, round(min(duration_sec) / 60)::USMALLINT AS minutes FROM read_parquet(getvariable('raw') || 'drive_times/*.parquet') WHERE duration_sec <= 5400 GROUP BY ALL) TO 'data/static/landed/drive_times.parquet' (FORMAT parquet, COMPRESSION zstd);
 -- What a modest home rents for with heat and power, by ZIP code (HUD's open table). A ZIP code in two metro areas has several rows.
 COPY (SELECT f.attributes.ID AS zip_code, median(f.attributes.SAFMR_0BR)::INTEGER AS studio, median(f.attributes.SAFMR_1BR)::INTEGER AS bedrooms_1, median(f.attributes.SAFMR_2BR)::INTEGER AS bedrooms_2, median(f.attributes.SAFMR_3BR)::INTEGER AS bedrooms_3, median(f.attributes.SAFMR_4BR)::INTEGER AS bedrooms_4
-      FROM (SELECT unnest(features) AS f FROM read_json(getvariable('raw') || 'fair_market_rents_*.geojson', columns = {'features': 'STRUCT(attributes STRUCT(ID VARCHAR, SAFMR_0BR DOUBLE, SAFMR_1BR DOUBLE, SAFMR_2BR DOUBLE, SAFMR_3BR DOUBLE, SAFMR_4BR DOUBLE))[]'}, format = 'unstructured', maximum_object_size = 50000000)) WHERE regexp_matches(f.attributes.ID, '^\d{5}$') GROUP BY ALL) TO 'data/static/landed/fair_market_rents.parquet' (FORMAT parquet, COMPRESSION zstd);
+      FROM features('fair_market_rents_*.geojson', '{"attributes": {"ID": "VARCHAR", "SAFMR_0BR": "DOUBLE", "SAFMR_1BR": "DOUBLE", "SAFMR_2BR": "DOUBLE", "SAFMR_3BR": "DOUBLE", "SAFMR_4BR": "DOUBLE"}}') WHERE regexp_matches(f.attributes.ID, '^\d{5}$') GROUP BY ALL) TO 'data/static/landed/fair_market_rents.parquet' (FORMAT parquet, COMPRESSION zstd);
 -- The largest ordinary mortgage by county. The sheet's headings hold line breaks and its amounts a dollar sign and commas.
 COPY (SELECT lpad(trim(#1), 2, '0') || lpad(trim(#2), 3, '0') AS county_id, regexp_replace(#6, '[^0-9]', '', 'g')::INTEGER AS loan_limit FROM read_csv(getvariable('raw') || 'loan_limits.csv', header = false, all_varchar = true, delim = ',', quote = '"', escape = '"', strict_mode = false) WHERE regexp_matches(trim(#1), '^\d{1,2}$')) TO 'data/static/landed/loan_limits.parquet' (FORMAT parquet, COMPRESSION zstd);
 -- Where a road or a path crosses a railway on the same level, and the trains a day.
@@ -182,6 +185,6 @@ COPY (SELECT crossingid, TRY_CAST(latitude AS DOUBLE) AS latitude, TRY_CAST(long
       FROM read_csv(getvariable('raw') || 'railway_crossings.csv', header = true, quote = '"', escape = '"', all_varchar = true) WHERE crossingclosed = 'No' AND crossingposition ILIKE 'at grade%' AND TRY_CAST(latitude AS DOUBLE) BETWEEN 17 AND 72 AND TRY_CAST(longitude AS DOUBLE) BETWEEN -180 AND -64 QUALIFY row_number() OVER (PARTITION BY crossingid ORDER BY revisiondate DESC) = 1) TO 'data/static/landed/railway_crossings.parquet' (FORMAT parquet, COMPRESSION zstd);
 -- The towns where the Department of Agriculture does not lend; some outlines cross themselves and are mended.
 COPY (SELECT ST_CollectionExtract(ST_MakeValid(ST_GeomFromGeoJSON(f.geometry)), 3) AS shape
-      FROM (SELECT unnest(features) AS f FROM read_json(getvariable('raw') || 'rural_ineligible_*.geojson', columns = {'features': 'STRUCT(geometry JSON, properties JSON)[]'}, format = 'unstructured', maximum_object_size = 50000000)) WHERE f.geometry IS NOT NULL) TO 'data/static/landed/rural_ineligible.parquet' (FORMAT parquet, COMPRESSION zstd);
+      FROM features('rural_ineligible_*.geojson', '{"geometry": "JSON"}') WHERE f.geometry IS NOT NULL AND NOT ST_IsEmpty(ST_CollectionExtract(ST_MakeValid(ST_GeomFromGeoJSON(f.geometry)), 3))) TO 'data/static/landed/rural_ineligible.parquet' (FORMAT parquet, COMPRESSION zstd);
 COPY (SELECT "Facility ID" AS facility_id, "Facility Name" AS name, "Address" AS address, "City/Town" AS city, "State" AS state, lpad("ZIP Code", 5, '0') AS zip_code, "Hospital Type" AS type, TRY_CAST("Hospital overall rating" AS UTINYINT) AS stars
       FROM read_csv(getvariable('raw') || 'hospital_ratings.csv', header = true, quote = '"', escape = '"', all_varchar = true)) TO 'data/static/landed/hospital_ratings.parquet' (FORMAT parquet, COMPRESSION zstd);
