@@ -72,21 +72,26 @@ streets AS (  -- the address as a key, if a street was asked for
   -- size and price, a photo, a spot on the map), and of those the ones priced nearest to what is typical there for the size, in
   -- steps of a tenth, so that neither the dearest nor a rent too low to be true leads. Then cheapest, and among homes without a
   -- price the closest to the places asked for. level: the homes that are as good as each other by all that comes before the price.
-  SELECT home_id, place_id, zip_code, coalesce(failed, 0) AS failures, first_failed, coalesce(unknown, 0) AS unknowns,
-         dense_rank() OVER (ORDER BY failures > 0, status = 'not_listed', price_note IS NOT NULL, unknowns, coalesce(met, 0) DESC, round(miles, 2) NULLS LAST,
-           CASE coalesce($body.sort, 'best') WHEN 'best' THEN -known_of_it END NULLS LAST) AS level,
-         row_number() OVER (ORDER BY failures > 0, status = 'not_listed', price_note IS NOT NULL, unknowns, coalesce(met, 0) DESC, round(miles, 2) NULLS LAST,
-           CASE coalesce($body.sort, 'best') WHEN 'newest_built' THEN -year_built WHEN 'best' THEN -known_of_it
-             WHEN 'highest_yield' THEN -as_rental(status, price_kind, price_usd, price_note, bedrooms, property_type, fair).yield_percent END NULLS LAST,
-           CASE coalesce($body.sort, 'best') WHEN 'best' THEN round(abs(ln(price_usd / typical)), 1) END NULLS LAST,
-           price_usd NULLS LAST, list_sum([place.miles FOR place IN nearby]) NULLS LAST, home_id) AS first_turn
+  -- Only what the order needs goes through the two sorts, each as one plain value: a home's lists and structs stay behind.
+  SELECT home_id, place_id, zip_code, coalesce(failed, 0) AS failures, first_failed, coalesce(unknown, 0) AS unknowns, price_usd,
+         failures > 0 AS fails, status = 'not_listed' AS not_listed, price_note IS NOT NULL AS noted, coalesce(met, 0) AS wishes_met, round(miles, 2) AS near,
+         CASE coalesce($body.sort, 'best') WHEN 'best' THEN -known_of_it END AS less_known,
+         CASE coalesce($body.sort, 'best') WHEN 'newest_built' THEN -year_built
+           WHEN 'highest_yield' THEN -as_rental(status, price_kind, price_usd, price_note, bedrooms, property_type, fair).yield_percent END AS asked_order,
+         CASE coalesce($body.sort, 'best') WHEN 'best' THEN round(abs(ln(price_usd / typical)), 1) END AS from_typical,
+         list_sum([place.miles FOR place IN nearby]) AS miles_to_places
   FROM homes LEFT JOIN verdicts USING (home_id)
-), spread AS (SELECT *, row_number() OVER (PARTITION BY level, zip_code ORDER BY first_turn) AS in_zip FROM ranked
+), spread AS (  -- a home's turn among the homes of its ZIP code that are as good as it
+  SELECT *, row_number() OVER (PARTITION BY fails, not_listed, noted, unknowns, wishes_met, near, less_known, zip_code
+           ORDER BY asked_order NULLS LAST, from_typical NULLS LAST, price_usd NULLS LAST, miles_to_places NULLS LAST, home_id) AS in_zip
+  FROM ranked
 ), candidates AS MATERIALIZED (
   -- In the best order, homes as good as each other take turns by ZIP code: the best of each first, then the second best of each.
   -- "Nearest to typical there" alone gave a city's twelve best from one ZIP code, within $5,000 of each other (Raleigh, 2026-12-23).
   SELECT home_id, place_id, failures, first_failed, unknowns,
-         row_number() OVER (ORDER BY level, CASE coalesce($body.sort, 'best') WHEN 'best' THEN in_zip END, first_turn) AS turn
+         row_number() OVER (ORDER BY fails, not_listed, noted, unknowns, wishes_met DESC, near NULLS LAST, less_known NULLS LAST,
+           CASE coalesce($body.sort, 'best') WHEN 'best' THEN in_zip END, asked_order NULLS LAST, from_typical NULLS LAST, price_usd NULLS LAST,
+           miles_to_places NULLS LAST, home_id) AS turn
   FROM spread
 ), matching AS MATERIALIZED (  -- the places that fit, each with its best home; known: one of its homes certainly does
   SELECT place_id, arg_min(home_id, turn) AS home_id, min(turn) AS turn, bool_or(unknowns = 0) AS known FROM candidates WHERE failures = 0 GROUP BY place_id
