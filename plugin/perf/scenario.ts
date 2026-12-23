@@ -104,6 +104,7 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
     const rest: [string, unknown?][] = [
       ["/fetch/again", { readings }], ["/fetch/later_pages", { ...AUSTIN, kind: "rent", filters, source: "rentable", pages: Array.from({ length: 39 }, (_, i) => i + 2) }], ["/fetch/site_says", { reading: "perf", area: "perf", source: "rentable", filters, reported: 1, pages: 1 }],
       ["/fetch/give_up", { task: "zip|78704", error: "none" }], ["/fetch/close", { source: "fsbo", until, why: "none" }], ["/fetch/refuse", { source: "fsbo", until, why: "none" }],
+      ["/fetch/no_answer", { asked: ["nowhere"] }], ["/fetch/none_lost", {}],
       ["/fetch/times"], ["/fetch/errors"], ["/homes/settings"], ["/homes/areas_of", { ids: ids.slice(0, 3) }], ["/homes/drop", { table: "merged.homes_1" }],
       ["/places/zips_of", AUSTIN], ["/places/zips_around", { latitude: 30.27, longitude: -97.74, miles: 10, most: 13 }],
     ];
