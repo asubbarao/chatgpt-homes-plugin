@@ -17,7 +17,7 @@ export class Data extends Quack {
     const whole = sql.replace(/'(?:[^']|'')*'|"[^"]*"|--[^\n]*|\?/g, (part) => (part === "?" ? literal(values[next++]) : part));
     const [ran] = await this.rows<{ rows: string }>("/test/run", { sql: whole });
     // The land_records route keeps record_zips in step with the records; a test that writes them itself has it done here.
-    if (/\b(INTO|FROM|UPDATE) records\b/i.test(whole) && !/^\s*(SELECT|FROM|WITH)\b/i.test(whole)) await this.rows("/test/run", { sql: "TRUNCATE record_zips; INSERT INTO record_zips BY NAME SELECT zip_code, state, city_key, count(*) AS homes, max(fetched_at) AS fetched_at FROM records GROUP BY ALL" });
+    if (/\b(INTO|FROM|UPDATE) records\b/i.test(whole) && !/^\s*(SELECT|FROM|WITH)\b/i.test(whole)) await this.rows("/test/run", { sql: "TRUNCATE record_zips; INSERT INTO record_zips BY NAME SELECT zip_code, state, city_key, count(address_key) AS homes, max(fetched_at) AS fetched_at FROM records GROUP BY ALL" });
     return JSON.parse(ran!.rows) as Row[];
   };
 }
