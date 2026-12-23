@@ -54,6 +54,7 @@ This installs the server alone, without the `find-homes` skill of `plugins/homes
 | 2026-12-22, after 23:51Z | df5d782, as its deploy reported | Free, web, Chrome, light | Only 1, 2, 5, 10, two more follow-ups and the map after scrolling away: all passed |
 | 2026-12-23, 02:30Z to 03:50Z | 8c81c14 for the first tries of 1 to 5, then 4a8bca0, each read from `/health` | Free, web, Chrome, light | Homes to buy first: 13 of 16 passed, 9 and 10 in part, 15 was not run |
 | 2026-12-23, 04:45Z to 05:10Z | efee6d4, then 8667ffd, as their deploys reported | Free, web, Chrome, light | Only the purchase in Austin, the switch, an open home and comparing: all worked, with two faults found |
+| 2026-12-23, 05:57Z to 06:03Z | 1d43a2c, as its deploy reported | Free, web, Chrome, light | Only a purchase in Houston: 14 s to the whole answer, and "Look through more homes" went from 197 to 558 homes that fit in about 20 s. **Off market** for the whole city failed: no answer within a minute. The view now looks around the homes on the list instead |
 
 ### Sixth run, 8667ffd: what the fifth had found, and the switch
 

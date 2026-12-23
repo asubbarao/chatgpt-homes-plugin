@@ -298,10 +298,19 @@ async function enter(q: Question, turning = false): Promise<string | undefined> 
   return refused;
 }
 
+// Of a whole city, every page and every record would have to be read before one home can be said to be not for sale (Houston did not
+// answer within a minute). So those are looked for around the homes on the list: in the ZIP codes of its first ones.
+const AROUND = 3;
+function other(now: Question, side: Side): Question {
+  const { search, wants } = turned(now, side), listed = [...sides.values()].find((q) => q.search.looking_to !== "off_market")?.search ?? search;
+  if (side !== "off_market") return { search: { ...search, zip_codes: listed.zip_codes }, wants };
+  const zips = [...new Set(get(inOrder(main)).flatMap((h) => h.zip_code ?? []))].slice(0, AROUND);
+  return { search: { ...search, ...(search.city && !search.zip_code && !search.zip_codes?.length && zips.length ? { zip_codes: zips } : {}) }, wants };
+}
 function turnTo(side: Side) {
   const now = question();
   if (!now || now.search.looking_to === side) return;
-  const was = SIDES.find(([s]) => s === now.search.looking_to)?.[0], to = sides.get(side) ?? turned(now, side);
+  const was = SIDES.find(([s]) => s === now.search.looking_to)?.[0], to = sides.get(side) ?? other(now, side);
   if (was) sides.set(was, now);
   void enter(to, true).then((refused) => { if (refused) { trouble = refused; draw(); } });
 }
@@ -313,7 +322,7 @@ async function toggleBeside() {
   if (!now) return;
   list.withBeside = !list.withBeside;
   if (!list.withBeside || list.beside) { draw(); void tell(); return; }
-  const mine = list.beside = listing({ done: false }), { search, wants } = turned(now, "off_market");
+  const mine = list.beside = listing({ done: false }), { search, wants } = other(now, "off_market");
   draw();
   live.textContent = besideSays();
   try {
@@ -690,13 +699,14 @@ function sitesLine(l: Listing) {
   if (l.done) return el("div", "sites s", ...rows); // stays, so that nothing below it jumps from under a finger
   const doing = (text: string) => (text.startsWith("where ") ? `Finding ${text}` : text.startsWith("the ") ? `Reading ${text}` : text);
   rows.push(...[...new Set(l.loading.map((text) => doing(text.replace(/ \(\d+ pages?\)$/, ""))))].map((text) => el("span", "site", icon("spin", 16, "spin"), text, hidden(" still loading"))));
-  if (!rows.length) rows.push(el("span", "site", icon("spin", 16, "spin"), "Reading the listing sites"));
+  if (!l.loading.length) rows.push(el("span", "site", icon("spin", 16, "spin"), l === main && input.search?.looking_to === "off_market" ? "Making sure that no site lists them" : "Reading the listing sites"));
   return el("div", "sites s", ...rows);
 }
 function notes(l: Listing, unsaid: string[]): Child[] {
   return [
     trouble && el("p", "warn", icon("warn"), el("span", "", trouble)),
     l === main && gaveUp.length > 0 && el("p", "s", `Searched without: ${words.list(gaveUp)}.`),
+    l === main && input.search?.looking_to === "off_market" && input.search.city && input.search.zip_codes?.length ? el("p", "s", `Around the homes you were looking at: ZIP code${input.search.zip_codes.length > 1 ? "s" : ""} ${words.list(input.search.zip_codes)}.`) : null,
     l.broken && el("p", "warn", icon("warn"), el("span", "", "The rest could not be loaded here. Ask ChatGPT to search again for more.")),
     unsaid.length > 0 && el("p", "s", `No listing ${l.done ? "" : "so far "}says anything about: ${words.list(unsaid.map(words.inside))}.`),
   ];
