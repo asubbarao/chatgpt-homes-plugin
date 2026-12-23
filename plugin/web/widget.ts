@@ -147,7 +147,7 @@ async function fillIn(to: Listing, search: Search, wants: Asked, round = 1) {
   Object.assign(to, { done: false, broken: false, round });
   for (let failures = 0, heard = false; alive && !to.done && wanted(to);) {
     try {
-      const { data, extra } = await call<Update>("homes_updates", { ...wants, limit: Math.min(MOST, Math.max(LIMIT, to.most ?? 0, Math.min(25, to.ids.length))), round, search: { ...search, marker }, shown: Object.fromEntries(to.ids.map((id) => [id, to.versions.get(id) ?? ""])) });
+      const { data, extra } = await call<Update>("homes_updates", { ...wants, limit: (to.most = Math.min(MOST, Math.max(LIMIT, to.most ?? 0, Math.min(25, to.ids.length)))), round, search: { ...search, marker }, shown: Object.fromEntries(to.ids.map((id) => [id, to.versions.get(id) ?? ""])) });
       if (!alive || !wanted(to)) return; // left while this was on its way: its homes would take numbers from the list now on screen
       failures = 0; heard = true;
       marker = data.marker;
@@ -178,7 +178,7 @@ function offer(to: Listing, search: Search, wants: Asked) {
 const unlisted = (l: Listing) => (l.done && !l.broken && l.asked && l.total !== null && l.ids.length < MOST ? Math.max(0, l.total - l.ids.length) : 0);
 function showMore(l: Listing) {
   if (!unlisted(l)) return;
-  l.most = Math.min(MOST, l.ids.length + LIMIT); all = true;
+  l.most = Math.min(MOST, (l.most ?? l.ids.length) + LIMIT); all = true; // counted down the ranking, which need not hold ChatGPT's own choice
   void fillIn(l, l.asked!.search, l.asked!.wants, l.round);
   draw();
 }
@@ -229,7 +229,7 @@ async function bring(ids: string[]) {
 const MANY = 24;
 function narrower(l: Listing): Child {
   if (l !== main || !l.done || !l.rest?.narrower.length || (l.total ?? 0) <= MANY || !l.asked) return null;
-  return el("div", "needs", el("p", "s", `${words.number(l.total!)} is a lot. One more wish leaves fewer:`), ...l.rest.narrower.map((n) =>
+  return el("div", "needs", el("p", "s", "One more wish leaves fewer:"), ...l.rest.narrower.map((n) =>
     keyed(`only ${n.ask}`, button("need", () => void enter({ search: l.asked!.search, wants: n.wants }, false, circle), `${words.asked(n.ask)}: ${words.number(n.homes)}`, hidden(" homes")))));
 }
 

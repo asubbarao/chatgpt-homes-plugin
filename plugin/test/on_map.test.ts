@@ -41,6 +41,13 @@ test("a home on two sites is one mark, gone from the rest once either listing is
   expect(all.spots[0]).toMatchObject({ homes: 6, price: 200_000, ids: ["a:0", "a:40", "a:41", "a:42", "a:43", "a:44"] }); // the tower, and the house at the same point
 });
 
+test("a home whose second site does not tell its size or rooms still reaches ChatGPT, without what is not known", async () => {
+  await homes.query("INSERT INTO listings BY NAME SELECT * REPLACE ('c:8' AS home_id, 'c' AS source, 'https://c.example/8' AS source_url, NULL AS sqft, NULL AS bedrooms, NULL AS bathrooms) FROM listings WHERE home_id = 'a:8'");
+  const both = (await found()).homes.concat((await found({ must_have: { max_price_usd: 280_000, min_price_usd: 280_000 } })).homes).find((h) => h.listed_on?.some((l) => l.source === "c"))!;
+  expect(both.listed_on).toHaveLength(2);
+  expect(both.listed_on.find((l) => l.source === "c")).not.toHaveProperty("sqft");
+});
+
 test("one more thing to ask for leaves as many homes as it says", async () => {
   const { narrower, total } = await ask();
   expect(narrower).toHaveLength(3);

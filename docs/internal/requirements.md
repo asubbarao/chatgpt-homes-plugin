@@ -50,7 +50,7 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 | 25 | Homes appear as they land | Done: seen in ChatGPT, 54 homes growing to 432. A list shown by ids alone does not fill in on the live version | `plugin/web/widget.ts` |
 | 26 | Use cases and tools planned from OpenAI's documentation | Done | [design.md](../design.md) |
 | 27 | A use-case matrix first, then a plan with a test for each item | Done | [plan.md](../plan.md), `plugin/test/plan.test.ts` |
-| 28 | A view that makes a good home look like one | Partial: photos first, areas on a map, what is outside the door, compare. Live since 2026-12-22 | `plugin/web/` |
+| 28 | A view that makes a good home look like one | Partial: photos first, areas on a map, what is outside the door, compare. Live since 2026-12-22. Homes near any place, and all homes that fit on the map, are in `main` and wait for the next deploy | `plugin/web/` |
 | 29 | "More like this", and what an area is like | Done | `plugin/web/widget.ts`, `query_places` |
 | 30 | Installed and tested in real ChatGPT | Done: nine runs. The fifth, homes to buy first, passed 13 of 16 steps; two passed in part, and dark mode passed later. The later ones saw its fixes, the switch, a big city and homes not for sale work | [in-chatgpt.md](../evaluation/in-chatgpt.md) |
 | 31 | A free cloud host | Partial: Railway's free trial since 2026-12-23, after Modal's free credit ran out. The trial ends about 2027-01-21, or sooner once $5 is used | `deploy/railway.sh`, `Dockerfile` |

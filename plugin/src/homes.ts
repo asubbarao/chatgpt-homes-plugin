@@ -170,7 +170,8 @@ export type Home = z.infer<typeof home>;
 
 // A home as ChatGPT reads it: what is not known is left out rather than sent as null, and the other sites only when there are any.
 const known = <T extends object>(of: T) => Object.fromEntries(Object.entries(of).filter(([, v]) => v !== null && !(Array.isArray(v) && !v.length))) as Partial<T>;
-export const homeKnown = home.partial().required({ home_id: true, criteria: true }).extend({ criteria: z.array(criterionResult.partial({ detail: true })) });
+export const homeKnown = home.partial().required({ home_id: true, criteria: true }).extend({ criteria: z.array(criterionResult.partial({ detail: true })),
+  listed_on: z.array(home.shape.listed_on.element.partial({ price_usd: true, price_max_usd: true, bedrooms: true, bathrooms: true, sqft: true })).optional() });
 export const onlyKnown = (h: Home): z.infer<typeof homeKnown> => ({
   ...known({ ...h, listed_on: h.listed_on.length > 1 ? h.listed_on.map(known) : [] } as Home), home_id: h.home_id, criteria: h.criteria.map((c) => known(c) as typeof c),
 });
