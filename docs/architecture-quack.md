@@ -32,6 +32,8 @@ DuckDB is a library, not a server, and Node never opens it. Called from inside N
 | A question asks for too much | It ends at its time, size or memory limit. The process goes on, and takes back the room it used |
 | The map's process is stuck | `/health` asks both copies a question and says 503. One that cannot answer `SELECT 1` after running out of memory is ended and started again |
 | A database process ends | It is started again at the next request. Tasks that were half done go back in the list |
+| The file of homes cannot be opened | It is put aside and an empty one takes its place, so the server always starts |
+| A new version does not start | The image is started once while it is built, and one that is not healthy never goes live. One that turns out unhealthy once it is live is taken back by `deploy/railway.sh` |
 | Two people search the same city | They share the pages, the merged homes and the ranking |
 | The server stops half way | What had landed is in the database file, and the rest is asked for again |
 

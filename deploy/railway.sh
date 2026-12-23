@@ -2,46 +2,109 @@
 # Puts the last commit live on Railway and checks it. Needs the Railway command line tool, signed in once: npm i -g @railway/cli && railway login
 #   sh deploy/railway.sh          the server
 #   sh deploy/railway.sh map      first the map in db/static/data, then the server; only after the map was rebuilt, about 10 minutes offline
+#   sh deploy/railway.sh settings  once for a new service: a version is live only once it is healthy, the old one may finish its answers, and it sleeps when idle
+#   sh deploy/railway.sh back     the version before the last deploy again, from its image (Railway keeps it for a day)
+# A version that does not start never goes live (Dockerfile). One that goes live and is not healthy is taken back here by itself.
 # The map (386 MB) is on a volume, because Railway takes uploads of about 100 MB: it goes up in parts, each a small container that copies its part.
 set -eu
 cd "$(dirname "$0")/.."
-HOST=homes-production-4ce59832.up.railway.app VERSION=${VERSION:-$(git rev-parse --short=7 HEAD)} REPO=$PWD OUT=$(mktemp -d)
-trap 'rm -rf "$OUT"' EXIT
-link() { railway link --project 64115d3b-8081-4640-a9cc-b088f7446726 --environment production --service f171eb01-10d2-414c-a769-f947433dea6c > /dev/null; }
-sum() { find ask us -type f | LC_ALL=C sort | xargs "$@" | "$@" | cut -d' ' -f1; }
+HOST=homes-production-4ce59832.up.railway.app REPO=$PWD SERVICE=f171eb01-10d2-414c-a769-f947433dea6c
+VERSION=${VERSION:-$(git rev-parse --short=7 HEAD)}
+LOCK=${TMPDIR:-/tmp}/homes-deploy.lock
+mkdir "$LOCK" 2> /dev/null || { echo "Another deploy is under way. If none is, remove $LOCK"; exit 1; }
+trap 'rm -rf "$LOCK" "${OUT:-}"' EXIT
+trap 'exit 1' INT TERM HUP
+OUT=$(mktemp -d)
 
-send() { for _ in 1 2 3; do railway up --ci > up.log 2>&1 && return; echo "Sent again: $(tail -n 1 up.log)"; done; return 1; } # an upload can break off
+fail() { echo "$1" >&2; exit 1; }
+link() { railway link --project 64115d3b-8081-4640-a9cc-b088f7446726 --environment production --service "$SERVICE" < /dev/null > /dev/null; }
+sum() { find ask us -type f | LC_ALL=C sort | xargs "$@" | "$@" | cut -d' ' -f1; }
+health() { curl -s -m 30 "https://$HOST/health"; } # it may be asleep: waking takes about 6 seconds
+field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
+newest() { railway deployment list --limit 20 --json < /dev/null | node -e '
+  const all = JSON.parse(require("fs").readFileSync(0, "utf8")), one = all.find((d) => d.status === "SUCCESS" || d.status === "SLEEPING"); console.log(one?.id ?? "")'; }
+
+send() { # an upload can break off, and is sent again; an image that cannot be built would fail again
+  for _ in 1 2 3; do
+    railway up --ci < /dev/null > up.log 2>&1 && return
+    if grep -Eqi 'build failed|failed to build|did not complete successfully' up.log; then return 1; fi
+    echo "Sent again: $(tail -n 1 up.log)"
+  done
+  return 1
+}
 
 part() { # what is in $OUT/part goes to the volume
   n=$((n + 1)) && echo "$n" > part/number && echo "Part $n, $(du -sm part | cut -f1) MB"
   send || { tail up.log; exit 1; }
-  for _ in $(seq 60); do railway logs --deployment --lines 20 2> /dev/null | grep "^PART $n " > done.log && break; sleep 5; done
-  [ -s done.log ] || { echo "Part $n did not arrive"; exit 1; }
+  for _ in $(seq 60); do railway logs --deployment --lines 20 < /dev/null 2> /dev/null | grep "^PART $n " > done.log && break; sleep 5; done
+  [ -s done.log ] || fail "Part $n did not arrive"
   rm -rf part && mkdir -p part/ask part/us
 }
 
+live() { # a start of the server other than $BEFORE is healthy, names $1 if that is given, and lists its tools as ChatGPT asks for them
+  for _ in $(seq 60); do
+    NOW=$(health || true)
+    case $NOW in *'"status":"ok"'*"${1:-}"*)
+      if [ -z "$BEFORE" ] || [ "$(echo "$NOW" | field deployment)" != "$BEFORE" ]; then
+        curl -s -m 30 "https://$HOST/mcp" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+          -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | grep -q '"search_homes"' && return
+      fi ;;
+    esac
+    sleep 5
+  done
+  return 1
+}
+
+back() { # to deployment $1
+  [ -n "$1" ] || fail "There is no earlier version to go back to"
+  railway api 'mutation($id: String!) { deploymentRollback(id: $id) }' --raw-var "id=$1" < /dev/null
+  live || fail "The earlier version is not healthy either. Look at: railway logs --deployment"
+  echo "Live again: $(echo "$NOW" | field service.version)"
+}
+
+# Everything that can be known before anything is touched.
+for tool in railway curl node; do command -v "$tool" > /dev/null || fail "$tool is not installed"; done
+railway whoami < /dev/null > /dev/null 2>&1 || fail "Railway's command line is not signed in: railway login"
+cd "$OUT" && link
+WAS=$(health || true) BEFORE=$(echo "$WAS" | field deployment) SERVED=$(newest)
+if [ "${1:-}" = back ]; then
+  back "$(railway deployment list --limit 20 --json < /dev/null | node -e '
+    const all = JSON.parse(require("fs").readFileSync(0, "utf8")), now = process.argv[1]; console.log(all.find((d) => d.id !== now && d.status === "REMOVED")?.id ?? "")' "$SERVED")"
+  exit 0
+fi
+if [ "${1:-}" = settings ]; then
+  echo "{\"services\":{\"$SERVICE\":{\"deploy\":{\"healthcheckPath\":\"/health\",\"healthcheckTimeout\":180,\"drainingSeconds\":15,\"restartPolicyType\":\"ON_FAILURE\",\"restartPolicyMaxRetries\":10,\"sleepApplication\":true}}}}" |
+    railway environment edit -m "How a deploy is checked" --json
+  exit 0
+fi
+echo "Live now: ${WAS:-nothing answers}"
+# Railway shows the logs of the running version only, so they are kept before it goes.
+mkdir -p "$REPO/logs" && railway logs --deployment --since 7d --lines 5000 --json < /dev/null > "$REPO/logs/$(date -u +%Y%m%dT%H%M%SZ).jsonl" 2> /dev/null || echo "The logs of the running version could not be kept"
+
 if [ "${1:-}" = map ]; then
-  WANT=$(cd db/static/data && sum shasum) n=0
-  cd "$OUT" && mkdir -p part/ask part/us && link
+  WANT=$(cd "$REPO/db/static/data" && sum shasum) n=0
+  mkdir -p part/ask part/us
   printf 'FROM busybox:1.37\nCOPY . /\nCMD ["sh", "/copy.sh"]\n' > Dockerfile
   cat > copy.sh <<'IN'
-cd /app/db/static/data && cp -r /part/ask /part/us . && echo "PART $(cat /part/number) $(find ask us -type f | LC_ALL=C sort | xargs sha1sum | sha1sum)"; sleep 100000
+cd /app/db/static/data && cp -r /part/ask /part/us . && echo "PART $(cat /part/number) $(find ask us -type f | LC_ALL=C sort | xargs sha1sum | sha1sum)"
+mkdir -p /www && echo ok > /www/health && exec httpd -f -p "${PORT:-8000}" -h /www # Railway asks this too whether it is healthy
 IN
   for file in "$REPO"/db/static/data/ask/* "$REPO"/db/static/data/us/*; do
     [ $(($(du -sm part | cut -f1) + $(du -sm "$file" | cut -f1))) -lt 85 ] || part
     cp -R "$file" "part/$(basename "$(dirname "$file")")/"
   done
   part
-  grep -q "$WANT" done.log || { echo "The map on the volume is not the one here"; exit 1; }
-  cd "$REPO"
+  grep -q "$WANT" done.log || fail "The map on the volume is not the one here"
+  rm -rf part copy.sh Dockerfile
 fi
 
+cd "$REPO"
 git archive HEAD Dockerfile .dockerignore .railwayignore db plugin deploy/install_duckdb.sh ':!db/static/data' | tar x -C "$OUT" # the commit, not what lies in the folder
-cd "$OUT" && rm -rf part copy.sh && link
-railway variables --set "SERVICE_VERSION=$VERSION" --skip-deploys > /dev/null
-send || { tail up.log; exit 1; }
-for _ in $(seq 60); do
-  curl -sf -m 10 "https://$HOST/health" | grep -q "$VERSION" && echo "Live: $VERSION at https://$HOST/mcp" && exit 0
-  sleep 5
-done
-echo "/health does not name $VERSION"; railway logs --deployment --lines 40; exit 1
+cd "$OUT"
+railway variables --set "SERVICE_VERSION=$VERSION" --skip-deploys < /dev/null > /dev/null
+if send && live "$VERSION"; then echo "Live: $VERSION at https://$HOST/mcp"; exit 0; fi
+tail -n 40 up.log; railway logs --deployment --lines 40 < /dev/null || true
+if health | grep -q '"status":"ok"' && [ "$(newest)" = "$SERVED" ]; then fail "$VERSION did not go live. The version before still answers."; fi
+echo "$VERSION is not healthy: going back"
+back "$SERVED"
+exit 1

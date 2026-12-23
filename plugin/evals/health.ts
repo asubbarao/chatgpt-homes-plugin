@@ -6,7 +6,7 @@ import { answer, quoted } from "./duckdb.js";
 const LOG = `CREATE TEMP TABLE log AS FROM read_json($files, format = 'newline_delimited', ignore_errors = true, columns = {
   'event_name': 'VARCHAR', 'severity_text': 'VARCHAR', 'service.version': 'VARCHAR', 'duration_ms': 'DOUBLE', 'gen_ai.tool.name': 'VARCHAR',
   'outcome': 'VARCHAR', 'error.type': 'VARCHAR', 'homes.asked': 'VARCHAR[]', 'homes.total_matches': 'INTEGER', 'homes.still_loading': 'INTEGER',
-  'source': 'VARCHAR', 'state': 'VARCHAR', 'refused': 'BOOLEAN', 'error': 'VARCHAR', 'step': 'VARCHAR', 'files': 'VARCHAR[]'})
+  'source': 'VARCHAR', 'state': 'VARCHAR', 'refused': 'BOOLEAN', 'error': 'VARCHAR', 'memory_mb': 'INTEGER', 'step': 'VARCHAR', 'files': 'VARCHAR[]'})
 WHERE event_name IS NOT NULL`;
 
 // A share or a 95th percentile of fewer than 20 calls says nothing yet.
@@ -29,6 +29,8 @@ UNION ALL SELECT 2, 'Many searches find nothing', round(100 * avg(("homes.total_
 FROM calls WHERE tool = 'search_homes' AND outcome = 'ok' AND coalesce("homes.still_loading", 0) = 0 HAVING count(*) >= 20 AND avg(("homes.total_matches" = 0)::INT) > 0.25
 UNION ALL SELECT 2, 'The server restarts too often or slowly', count(*) || ' starts, the slowest ' || round(max(duration_ms)) || ' ms', 'Look for a crash or an out-of-memory stop'
 FROM log WHERE event_name = 'server.start' HAVING count(*) > 20 OR max(duration_ms) > 10000
+UNION ALL SELECT 2, 'The server is close to its memory limit', max(memory_mb) || ' MB of 1000', 'Lower HOMES_MEMORY in the Dockerfile, or find the search that takes it'
+FROM log HAVING max(memory_mb) > 900
 UNION ALL SELECT 3, 'A map source could not be downloaded', array_to_string(files, ', '), 'Find its new address in db/static/1_download.sh' FROM log WHERE event_name = 'map.source_down'
 ORDER BY rank, finding`;
 

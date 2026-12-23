@@ -6,12 +6,12 @@ Something is looked at, what is wrong becomes an issue, an issue becomes a faili
 
 | What looks | At what | When | What comes out |
 |---|---|---|---|
-| CI | Types, lint, tests, golden sets, the view in a browser | Before a merge (`npm run verify`); on GitHub when a draft is marked ready, by hand, or for a tag | A red check |
+| CI | Types, lint, tests, golden sets, the view in a browser | Before a merge (`npm run verify`); on GitHub by hand or for a tag | A red check |
 | [Speed](../evaluation/speed.md) | Every tool, route and query: time, memory, rows, plan, SQL rules | Before a merge (`npm run verify`) | A failed check that names the slow query |
 | Evals | Five live searches, and whether the live server is a correct MCP server | Mondays | A red run |
 | [Loop](../../.github/workflows/loop.yml), after those and Map | Did one fail on `main`? | At once | An issue "CI fails on main" |
 | Loop | Is the server up? | Mondays | An issue "The live server is down" |
-| [health.ts](../../plugin/evals/health.ts), by hand | What do the server's logs say? ([limits](../evaluation/telemetry.md)) `railway logs --deployment --since 24h --lines 5000 --json > /tmp/homes.jsonl` where Railway is signed in, then `npx tsx evals/health.ts /tmp/homes.jsonl` in `plugin/` | After a deploy | What was seen and what to do first |
+| [health.ts](../../plugin/evals/health.ts), by hand | What do the server's logs say? ([limits](../evaluation/telemetry.md)) `sh deploy/status.sh` where Railway is signed in | After a deploy | What was seen and what to do first |
 | Loop | Has a source of the map brought out a new year? | Mondays | An issue with the new addresses |
 | [Map](../../.github/workflows/map.yml), which runs [refresh_map.py](../../deploy/refresh_map.py) | Every source of the map again; kept only if every check and question passes | The 2nd of each month | The release `map` and an issue that it can go live; or an issue that it failed |
 | Prompts through a model (Evals, by hand) | Does ChatGPT choose and use the tools well? | After a tool's wording changes, before a release | A report; needs `OPENAI_API_KEY` |
