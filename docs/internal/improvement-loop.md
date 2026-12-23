@@ -1,10 +1,10 @@
 # How the plugin keeps getting better
 
-Something is looked at, what is wrong becomes an issue, an issue becomes a failing test, and the test becomes part of every push. Nothing here changes the plugin by itself: a change is always a pull request.
+Something is looked at, what is wrong becomes an issue, an issue becomes a failing test, and the test becomes part of the checks. Nothing here changes the plugin by itself: a change is always a pull request.
 
 | What looks | At what | When | What comes out |
 |---|---|---|---|
-| CI | Types, lint, tests, golden sets, the view in a browser | Every push | A red check |
+| CI | Types, lint, tests, golden sets, the view in a browser | A pull request opens or is merged | A red check |
 | Evals | Five live searches, and whether the live server is a correct MCP server | Every morning | A red run |
 | [Loop](../../.github/workflows/loop.yml), after those two | Did either fail on `main`? | At once | An issue "CI fails on main" |
 | Loop | Is the server up? What does its last day of logs say? ([limits](../evaluation/telemetry.md)) | Every day | An issue with what was seen and what to do first |

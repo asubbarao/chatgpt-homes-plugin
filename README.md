@@ -75,7 +75,7 @@ A search narrows the place on the map first and reads the listing sites last, on
 
 Read next: [architecture](docs/design.md), [how it did in real ChatGPT, step by step](docs/evaluation/in-chatgpt.md), [how it was made](docs/how-it-was-made.md), [the plan](docs/plan.md). Working notes are in [docs/internal](docs/internal).
 
-Every push runs types, lint, tests, the view in a browser and the tools against a running server. A push to `main` also deploys once the repository holds a token for Modal; until then it is deployed by hand.
+A pull request, when it opens and again when it is merged, runs types, lint, tests, the view in a browser and the tools against a running server. A push to `main` also deploys once the repository holds a token for Modal; until then it is deployed by hand.
 
 ## Where the homes come from
 
