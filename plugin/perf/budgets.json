@@ -48,6 +48,7 @@
       "db/routes/map.sql: regex": 2,
       "db/routes/places.sql: count(*)": 2,
       "db/routes/places.sql: subquery in SELECT": 3,
+      "db/sitemap.sql: regex": 4,
       "db/sources/apartmentlist.sql: like": 1,
       "db/sources/apartmentlist.sql: regex": 9,
       "db/sources/coldwellbanker.sql: regex": 4,
@@ -104,7 +105,8 @@
       "db/static/read.sql: like": 2,
       "db/static/read.sql: LIMIT 1 unordered": 1,
       "db/static/standardize.sql: regex": 3,
-      "db/web.sql: read_text": 1
+      "db/web.sql: read_text": 1,
+      "plugin/perf/load.sql: regex": 1
     }
   },
   "data": {

@@ -59,8 +59,8 @@ judged AS MATERIALIZED (
 near_misses AS (  -- the places that fail one requirement only: what giving it up would add
   SELECT fails[1] AS n, count(DISTINCT place_id) AS places FROM candidates WHERE len(fails) = 1 AND place_id NOT IN (SELECT place_id FROM matching) GROUP BY ALL
 )
-SELECT (SELECT count(DISTINCT place_id) FROM candidates)::INTEGER AS homes_in_area, (SELECT count(*) FROM matching)::INTEGER AS total_matches,
-       (SELECT count(*) FROM matching WHERE known)::INTEGER AS known_matches,  -- the others may fit: their listings leave out something that was required
+SELECT (SELECT count(DISTINCT place_id) FROM candidates)::INTEGER AS homes_in_area, (SELECT count(place_id) FROM matching)::INTEGER AS total_matches,
+       (SELECT count(place_id) FROM matching WHERE known)::INTEGER AS known_matches,  -- the others may fit: their listings leave out something that was required
        (SELECT coalesce(list({'criterion': n, 'homes': places::INTEGER} ORDER BY places DESC, n), []) FROM near_misses) AS one_away,
        (SELECT coalesce(list(s ORDER BY turn), []) FROM (SELECT * EXCLUDE (unit_prices, has, fails, unknown, fits) FROM showing) s) AS found,
        (SELECT coalesce(list({'was': c.home_id, 'now': b.home_id}), []) FROM candidates c JOIN best b USING (place_id) WHERE c.home_id <> b.home_id AND list_contains($body.shown, c.home_id)) AS replaced;
