@@ -11,7 +11,7 @@ As of 2026-12-23 03:05Z, `main` at `cb78702`.
 | Part | State | Shown by | What is missing |
 |---|---|---|---|
 | Finding homes for sale and to rent | Nearly | Five listing sites and home records, live; review items 2, 3, 12, 13, 15, 16, 19 | Homes for sale come first, and the first examples and pictures are still rentals. A search to buy in Raleigh up to $450,000 gave 12 homes all from one ZIP code, at $280,000 to $285,000 |
-| Every kind of seeker, investors too | Nearly | [What home seekers ask](../research/home-seekers.md) | Being researched again, wider: investors, relocating, retiring, families |
+| Every kind of seeker, investors too | Nearly | [What each of them needs](../research/who-is-looking.md) | HOA dues, days on the market and words from the listing |
 | Using it inside ChatGPT | Nearly | [Four runs of the script](../evaluation/in-chatgpt.md); the last one passed all it repeated | A full run of all 16 steps on the version that is live; dark mode and a phone were never seen |
 | The view | Nearly | `npm run test:view`, on a computer and a phone; the new view was used in ChatGPT on 12-23 | "New search" and recent searches are built, not in `main` |
 | The map of the country | Good | `check.sql`, 90 of 96 [questions](../../db/static/questions.sql); special schools and lake beaches are kinds of their own (item 11) | Town names on areas (item 17) are being built |

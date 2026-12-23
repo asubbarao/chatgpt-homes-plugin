@@ -41,3 +41,16 @@ SELECT min(latitude) - 0.02 AS south, min(longitude) - 0.02 AS west, max(latitud
   coalesce(sum(homes.total), 0)::INTEGER AS addresses
 FROM static_zips WHERE CASE WHEN $body.zip_codes IS NOT NULL THEN list_contains($body.zip_codes, zip_code) ELSE zip_code
   IN (SELECT zip_code FROM zips_of($body.city, $body.state)) END;
+
+-- What owning and renting typically cost in some ZIP codes, or in a city's: the middle one of each figure (zip_rents, db/3_homes.sql).
+-- The Census Bureau counts a tax bill up to 10,001 dollars, insurance up to 4,000 a year and power up to 250 a month. Where half the ZIP
+-- codes or more are at such a limit, at_least names the figure: it is that or more. A home's worth past its own limit gives no tax rate.
+CREATE OR REPLACE ROUTE places_money POST '/money' GROUP places BODY TYPE '{"zip_codes":["VARCHAR"],"city":"VARCHAR","state":"VARCHAR"}' AS
+WITH asked AS (SELECT unnest($body.zip_codes) AS zip_code UNION SELECT zip_code FROM zips_of($body.city, $body.state) WHERE $body.zip_codes IS NULL)
+SELECT count(zip_code)::INTEGER AS zips,
+  median(coalesce(owning.tax_rate, CASE WHEN z.home_value <= 2000000 THEN living.property_tax / z.home_value END)) AS tax_rate,
+  median(owning.insurance) AS insurance, median(owning.power) AS power,
+  [median(fair[1]), median(fair[2]), median(fair[3]), median(fair[4]), median(fair[5])] AS fair,
+  list_filter([CASE WHEN avg((living.property_tax > 10000)::INTEGER) >= 0.5 THEN 'tax' END, CASE WHEN median(owning.insurance) >= 4000 THEN 'insurance' END,
+    CASE WHEN median(owning.power) >= 250 THEN 'power' END], lambda figure: figure IS NOT NULL) AS at_least
+FROM zip_rents z SEMI JOIN asked USING (zip_code) LEFT JOIN static_zips USING (zip_code);

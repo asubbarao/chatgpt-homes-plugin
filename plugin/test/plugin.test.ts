@@ -105,6 +105,23 @@ test("near measures distance, drops homes too far away and keeps those with no l
   expect(found.homes.map((h) => [h.home_id, h.miles_away])).toEqual([["a:1", 0], ["a:2", 0.69], ["a:4", undefined]]); // left out: not known; of two listings of one home, the one more is known about
 });
 
+test("two places to be near are each held to their own limit, and either can be given up", async () => {
+  const work = { label: "Work", latitude: 30, longitude: -97, max_miles: 1 }, clinic = { label: "the clinic", latitude: 30.02, longitude: -97, max_miles: 1 };
+  const found = await search({ near: work, also_near: [clinic] });
+  expect(ids(found)).toEqual(["a:2", "a:4"]); // a:2 is 0.7 miles from both; a:1 is by work alone, b:5 by the clinic alone; nobody knows where a:4 is
+  expect(found.homes[0]!.criteria.map((c) => [c.ask, c.result, c.detail])).toEqual([["within 1 mi of Work", "met", undefined], ["within 1 mi of the clinic", "met", "0.7 mi to the clinic"]]);
+  expect(found.homes[1]!.criteria.map((c) => c.result)).toEqual(["not_known", "not_known"]);
+  const asked = { near: work, also_near: [clinic] };
+  expect(without(asked, "within 1 mi of Work")).toMatchObject({ near: clinic, also_near: [] });
+  expect(without(asked, "within 1 mi of the clinic")).toMatchObject({ near: work, also_near: [] });
+  const byBike = await search({ near: work, also_near: [{ ...clinic, max_miles: undefined, max_minutes: 10, by: "bike" }] });
+  expect(byBike.homes[0]!.criteria[1]!.detail).toBe("About 5 min by bike to the clinic");
+  expect((await homes.settle({ also_near: [clinic] }))).toEqual({ near: clinic, also_near: [] }); // one place alone is the one searched around
+  // opened by id, the same words
+  const [home] = await homes.byIds(["a:2"], { near: work, also_near: [clinic] });
+  expect(home!.criteria[1]!.detail).toBe("0.7 mi to the clinic");
+});
+
 test("a home whose listing does not say is counted as one that may fit, not as one that fits", async () => {
   const all = await search({}), garage = await search({ must_have: { features: ["garage"] } });
   expect(all.known_matches).toBe(all.total_matches);
@@ -210,11 +227,11 @@ test("every tool declares all three hints, and only show and compare draw the wi
   }
   type Ui = { resourceUri?: string; visibility?: string[] } | undefined;
   const ui = (t: (typeof tools)[number]) => t._meta?.ui as Ui, forModel = tools.filter((t) => ui(t)?.visibility?.includes("model") ?? true);
-  expect(forModel.map((t) => t.name).sort()).toEqual(["compare_homes", "find_areas", "get_home", "search_homes", "show_homes"]);
+  expect(forModel.map((t) => t.name).sort()).toEqual(["compare_homes", "find_areas", "get_home", "search_homes", "show_homes", "work_out_costs"]);
   expect(forModel.filter((t) => ui(t)?.resourceUri).map((t) => t.name).sort()).toEqual(["compare_homes", "show_homes"]);
   expect(ui(tools.find((t) => t.name === "homes_updates")!)?.visibility).toEqual(["app"]);
   // Every tool that can end in a request to a listing site says so.
-  expect(tools.filter((t) => t.annotations?.openWorldHint).map((t) => t.name).sort()).toEqual(["compare_homes", "get_home", "home_details", "homes_updates", "search_homes", "show_homes"]);
+  expect(tools.filter((t) => t.annotations?.openWorldHint).map((t) => t.name).sort()).toEqual(["compare_homes", "get_home", "home_details", "homes_updates", "search_homes", "show_homes", "work_out_costs"]);
   expect(tools.filter((t) => !forModel.includes(t)).map((t) => t.name).sort()).toEqual(["home_details", "homes_updates", "map_places"]);
   const uri = ui(tools.find((t) => t.name === "show_homes")!)!.resourceUri!, { contents } = await client.readResource({ uri });
   expect(contents[0]!.mimeType).toBe("text/html;profile=mcp-app");

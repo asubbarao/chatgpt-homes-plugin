@@ -45,7 +45,8 @@ CREATE OR REPLACE ROUTE homes_areas_of POST '/areas_of' GROUP homes BODY TYPE '{
 -- each criterion whether the home meets it (true, false, or null for not known). One statement, so the counts and the homes agree.
 CREATE OR REPLACE ROUTE homes_rank POST '/rank' GROUP homes
   BODY TYPE '{"table":"VARCHAR","squares":"VARCHAR","status":"VARCHAR","near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR",
-    "must_have":"BOOLEAN","least":"DOUBLE","most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}],
+    "must_have":"BOOLEAN","least":"DOUBLE","most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER",
+    "latitude":"DOUBLE","longitude":"DOUBLE"}],
     "most":"INTEGER","shown":["VARCHAR"],"sort":"VARCHAR"}' AS
 WITH criteria AS MATERIALIZED (FROM criteria_read($body.criteria)),
 streets AS (  -- the address as a key, if a street was asked for
@@ -53,7 +54,7 @@ streets AS (  -- the address as a key, if a street was asked for
     FROM (SELECT DISTINCT address FROM query_table($body.table) WHERE (SELECT bool_or(c.what = 'street') FROM criteria))
 ), homes AS MATERIALIZED (  -- what a home is judged and ordered by; the rest of it is read only if it is shown
   SELECT home_id, place_id, status, listing_level, price_kind, price_usd, price_max_usd, price_note, unit_prices, bedrooms, bedrooms_max, bathrooms,
-    bathrooms_max, sqft, sqft_max, year_built, lot_sqft, property_type, has,
+    bathrooms_max, sqft, sqft_max, year_built, lot_sqft, property_type, has, latitude, longitude,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, own_street, nearby, map_known, r.fair,
          CASE price_kind WHEN 'rent_monthly' THEN fair_rent(r.fair, bedrooms) WHEN 'list' THEN r.home_value END AS typical,
          coalesce(coalesce(bedrooms_max, bedrooms) = bedrooms, false)::INTEGER + coalesce(coalesce(price_max_usd, price_usd) = price_usd, false)::INTEGER
@@ -105,7 +106,8 @@ SELECT (SELECT count(DISTINCT place_id) FROM candidates)::INTEGER AS homes_in_ar
 CREATE OR REPLACE ROUTE homes_by_id POST '/by_id' GROUP homes
   BODY TYPE '{"table":"VARCHAR","ids":["VARCHAR"],"asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER",
     "max_students":"INTEGER"}],"near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE",
-    "most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}]}' AS
+    "most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER",
+    "latitude":"DOUBLE","longitude":"DOUBLE"}]}' AS
 WITH homes AS MATERIALIZED (
   SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair,
