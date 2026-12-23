@@ -4,4 +4,6 @@
 CREATE MACRO html_extract_text(html, xpath) AS []::VARCHAR[];
 CREATE MACRO xml_extract_elements(html, xpath) AS []::VARCHAR[];
 CREATE MACRO parse_html(html) AS html;
+-- netquack's parse_uri, as far as the sites' adapters use it: the path of a web address
+CREATE MACRO parse_uri(address) AS {'path': regexp_extract(address, '^[a-z]+://[^/?#]+([^?#]*)', 1)};
 .read plugin/test/serve.sql
