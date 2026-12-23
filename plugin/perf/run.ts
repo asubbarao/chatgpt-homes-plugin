@@ -65,7 +65,7 @@ const over = rows.filter((r) => r.amount > r.limit).sort((a, b) => b.amount / Ma
 const limits = (raise: boolean) => {
   for (const { budget, subject, amount, room } of rows) {
     const { known, all } = budgets[budget]!, now = round(amount * room);
-    if (now <= all) delete known[subject]; else if (raise ? amount > (known[subject] ?? all) : now < (known[subject] ?? 0)) known[subject] = now;
+    if (now <= all) delete known[subject]; else if (raise ? amount > (known[subject] ?? 0) : now < (known[subject] ?? 0)) known[subject] = now;
   }
   // what is no longer there needs no limit
   for (const budget of new Set(rows.map((r) => r.budget))) for (const subject of Object.keys(budgets[budget]!.known)) if (!rows.some((r) => r.budget === budget && r.subject === subject)) delete budgets[budget]!.known[subject];

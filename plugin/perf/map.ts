@@ -23,7 +23,9 @@ export function profileMap(root: string, step: string): Step[] {
     ...whole ? ["COPY (SELECT from_zip_code AS origin, to_zip_code AS destination, minutes FROM read_parquet(" + quoted(resolve(root, "db/static/data/ask/drive_times.parquet")) + ")) TO 'data/static/landed/drive_times.parquet';"] : []];
   for (const { sql: statement } of statements(sql)) {
     const made = /^(?:CREATE (?:OR REPLACE )?(?:TEMP )?TABLE (\w+)|(?:INSERT INTO|UPDATE) (\w+)|COPY\b[\s\S]*\bTO '(?:[^']*\/)?([^'/]+)')/i.exec(statement);
-    if (!made) { lines.push(`${statement};`); continue; }
+    if (!made || /^CREATE[^(]*\bTABLE \w+ \(|^INSERT INTO \w+ VALUES\b/i.test(statement)) { // an empty table, or rows written out: DuckDB has no plan of those
+      lines.push(`${statement};`); continue;
+    }
     // Many statements fill one table: the first thing they name tells them apart, and a number if that is the same too.
     const said = made[1] ? `table ${made[1]}` : made[2] ? `into ${made[2]} ${/'(\w+)'/.exec(statement)?.[1] ?? ""}`.trim() : made[3]!, times = (taken.get(said) ?? 0) + 1;
     taken.set(said, times);
