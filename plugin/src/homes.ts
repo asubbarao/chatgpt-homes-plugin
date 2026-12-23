@@ -712,7 +712,7 @@ export class Homes {
     const placed = asked.near !== undefined || (asked.also_near ?? []).length > 0 || (asked.nearby ?? []).length > 0, h0 = criteriaFor(asked);
     // What a home's own page tells and its list may not: asked for of the homes about to be shown, and waited for only when one of
     // these is required, and then for the pages of at most three lists, so that a requirement few homes meet does not read a city.
-    const fromPage = h0.some((c) => c.must_have && /bathrooms|sqft|max_hoa|garage_spaces|max_stories/.test(c.what));
+    const fromPage = h0.some((c) => c.must_have && (/bathrooms|sqft|max_hoa|garage_spaces|max_stories|year_built/.test(c.what) || (c.what === "any_feature" && where.looking_to !== "rent")));
     let lists = 0;
     return this.follow(where, asked, async (loading, areas, more) => {
       heard?.(loading);

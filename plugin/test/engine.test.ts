@@ -660,7 +660,7 @@ test("the own page of a home for sale is read on Xome, Coldwell Banker and FSBO.
   const read = async (source: string, name: string) => {
     await db.query(`COPY (SELECT now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [savedPage(name)]);
     const [row] = await db.query(`SELECT * EXCLUDE (facts, read_at, home), home::JSON::VARCHAR AS home, facts::JSON::VARCHAR AS facts FROM page_details('${source}', '${file}')`);
-    expect(row!.facts).not.toMatch(/Pat|555-0142|example\.com|Example Law/);
+    expect(row!.facts).not.toMatch(/\bPat\b|555-0142|example\.com|Example Law/);
     return { ...(row as { features: string[] | null }), home: JSON.parse(row!.home as string) as Record<string, unknown>, photos: (JSON.parse(row!.facts as string) as { photos: string[] }).photos };
   };
   // Xome: 'No Parking.' beside two garage spaces, a pool field that says both, a crawl space under Basement, a fee without how often
@@ -716,4 +716,38 @@ test("what its own page says of a home for sale is on the home and can be asked 
   // a fee over what was asked is a home that does not fit; silence never is
   const dear = await homes.search({ city: "Testville", state: "TX", looking_to: "buy" }, { must_have: { max_hoa_usd_month: 50 } }, 10);
   expect(dear.homes.map((h) => h.home_id)).toEqual(["xome:2"]);
+});
+
+// Live in Austin, 2026-12-23: of 89 homes read on two sites, only Xome gave the stories of 83 and only Coldwell Banker the monthly fee
+// of 56, and a home with a known $135 fee counted as "not known" when $100 at most was asked. In Columbus an auction's minimum bid led as the lowest price.
+test("what two sites' pages say of one home for sale is put together, and an auction's minimum bid is not an asking price", async () => {
+  const instance = await database(), db = new Homes(instance);
+  await db.query("CREATE OR REPLACE VIEW static_city_zips AS SELECT 'TX' AS state, 'testville' AS city, 1 AS rank, unnest(['00001', '00002']) AS zip_code, 1 AS turn");
+  const listed = (source: string, id: string, street: string, url: string, price: number) => db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${source}:${id}' AS home_id, '${source}' AS source, '${url}' AS source_url,
+    now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, '${street}' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 3 AS bedrooms, ${price} AS price_usd, 'list' AS price_kind`);
+  const read = (source: string, url: string, home: Record<string, number | string>) => db.query(`INSERT INTO details BY NAME SELECT '${url}' AS source_url, '${source}' AS source, now() AS read_at,
+    from_json(?::JSON, '{"bedrooms":"DOUBLE","bathrooms":"DOUBLE","sqft":"INTEGER","lot_sqft":"INTEGER","property_type":"VARCHAR","stories":"INTEGER","garage_spaces":"INTEGER","hoa_usd_month":"INTEGER","tax_usd_year":"INTEGER","days_on_market":"INTEGER","listed_on":"DATE","sale_status":"VARCHAR"}')::STRUCT(bedrooms DOUBLE, bathrooms DOUBLE, sqft INTEGER, lot_sqft INTEGER, property_type VARCHAR, stories INTEGER, garage_spaces INTEGER, hoa_usd_month INTEGER, tax_usd_year INTEGER,
+      days_on_market INTEGER, listed_on DATE, sale_status VARCHAR) AS home`, [JSON.stringify(home)]);
+  await listed("xome", "1", "11005 Bruneau Trl", "https://www.xome.com/realestate/11005-bruneau-trl-L1", 300000);
+  await listed("coldwellbanker", "1", "11005 Bruneau Trail", "https://www.coldwellbanker.com/tx/testville/11005-bruneau-trl/lid-P1", 300000);
+  await read("xome", "https://www.xome.com/realestate/11005-bruneau-trl-L1", { stories: 1, lot_sqft: 6000 });
+  await read("coldwellbanker", "https://www.coldwellbanker.com/tx/testville/11005-bruneau-trl/lid-P1", { hoa_usd_month: 135, sale_status: "active" });
+  const both = { stories: 1, hoa_usd_month: 135, sale_status: "active" };
+  const [xome, banker] = await db.byIds(["xome:1", "coldwellbanker:1"]);
+  expect(xome).toMatchObject({ lot_sqft: 6000, sale: both });
+  expect(banker).toMatchObject({ lot_sqft: 6000, sale: both });
+  const homes = new Homes(instance, taskRunner(instance, () => Promise.resolve()));
+  // $135 a month is known, and it is over $100: the home does not fit, on either site
+  expect((await homes.search(BUY, { must_have: { max_hoa_usd_month: 100 } }, 10)).homes).toEqual([]);
+  expect((await homes.search(BUY, { must_have: { max_hoa_usd_month: 150, max_stories: 1 } }, 10)).homes.map((h) => h.criteria.map((c) => c.result))).toEqual([["met", "met"]]);
+  // an auction, by its address on Xome: cheapest of all, and last, its price no answer to a budget
+  await listed("xome", "2", "1085 E 15th Ave", "https://www.xome.com/auctions/1085-E-15th-Ave-Testville-TX-00001-77", 55000);
+  const cheap = (await homes.search(BUY, { must_have: { max_price_usd: 400000 }, sort: "lowest_price" }, 10)).homes;
+  expect(cheap.map((h) => [h.address, h.price_note, h.criteria[0]!.result])).toEqual([[expect.stringMatching(/^11005 Bruneau/), null, "met"],
+    ["1085 E 15th Ave", "an auction: $55000 is the minimum bid, not an asking price", "not_known"]]);
+  expect(words.doubt(cheap[1]!)).toBe("An auction: $55,000 is the minimum bid, not an asking price");
+  // and one known as an auction only from its own page
+  await listed("coldwellbanker", "3", "7 Gavel St", "https://www.coldwellbanker.com/tx/testville/7-gavel-st/lid-P3", 60000);
+  await read("coldwellbanker", "https://www.coldwellbanker.com/tx/testville/7-gavel-st/lid-P3", { sale_status: "auction" });
+  expect((await db.byIds(["coldwellbanker:3"]))[0]!.price_note).toBe("an auction: $60000 is the minimum bid, not an asking price");
 });
