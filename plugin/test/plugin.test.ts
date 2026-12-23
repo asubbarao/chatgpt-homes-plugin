@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { forget, past, placeIn, remember } from "../web/searches.js";
 import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { z } from "zod";
@@ -745,11 +746,13 @@ test("an open home gets what only its own listing says: photos, days on the mark
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, concat(source, ':', url) AS home_id, source, concat('https://', url) AS source_url, now() AS fetched_at, photo_url, facts::JSON::VARIANT AS facts FROM (VALUES
     ('apartmentlist', 'a', 'https://cdn.example/web/1f.jpg', '{"listing":{"all_photos":[{"id":"1f"},{"id":"2e"},{"id":"../x"}]}}'),
     ('rentable', 'r', 'https://img.example/r.webp', '{"texts":["22","Deal"]}'), ('rentable', 'r0', NULL, '{"texts":["$3,000"]}'),
-    ('coldwellbanker', 'c', NULL, '{"daysOnMarket":71,"virtualTour":"https://tour.example/1","threeDTour":"javascript:alert(1)"}')) t(source, url, photo_url, facts)`);
-  const none = { photos: null, photos_there: null, days_listed: null, tour: null }, homes = ["a", "r", "r0", "c", "unknown"].map((url) => ({ listed_on: [{ url: `https://${url}` }] })) as Parameters<Homes["told"]>[0];
+    ('coldwellbanker', 'c', NULL, '{"daysOnMarket":71,"virtualTour":"https://tour.example/1","threeDTour":"javascript:alert(1)"}'), ('rentable', 'own', 'https://img.example/card.webp', '{"texts":["3"]}')) t(source, url, photo_url, facts)`);
+  await load.query(`INSERT INTO details BY NAME SELECT 'https://own' AS source_url, 'rentable' AS source, now() AS read_at, '{"photos":["https://img.example/1.jpg","https://img.example/2.jpg","http://img.example/3.jpg"]}'::JSON::VARIANT AS facts`);
+  const none = { photos: null, photos_there: null, days_listed: null, tour: null }, homes = ["a", "r", "r0", "c", "own", "unknown"].map((url) => ({ listed_on: [{ url: `https://${url}` }] })) as Parameters<Homes["told"]>[0];
   expect(await load.told(homes)).toEqual({
     "https://a": { ...none, photos: ["https://cdn.example/web/1f.jpg", "https://cdn.example/web/2e.jpg"] },
     "https://r": { ...none, photos_there: 22 }, "https://r0": none, "https://c": { ...none, days_listed: 71, tour: "https://tour.example/1" },
+    "https://own": { ...none, photos: ["https://img.example/1.jpg", "https://img.example/2.jpg"], photos_there: 3 },
   });
 });
 
@@ -775,4 +778,18 @@ test("a home for sale says what owning it typically costs each month, names what
   expect(by("3", rent).monthly_costs).toBeNull();
   // opened by id, the same figures
   expect((await load.byIds(["cost1"]))[0]!.monthly_costs).toEqual({ property_tax_usd: 500, home_insurance_usd: 150, electricity_usd: 150 });
+});
+
+test("a place is read the way people write it", () => {
+  expect(["Boise, ID", "boise idaho", "Kansas City, MO", "New York, New York", "Charleston West Virginia", "83702", "Boise, ID 83702-1234"].map((t) => placeIn(t))).toEqual([
+    { city: "Boise", state: "ID" }, { city: "boise", state: "ID" }, { city: "Kansas City", state: "MO" }, { city: "New York", state: "NY" }, { city: "Charleston", state: "WV" }, { zip_code: "83702", state: "US" }, { zip_code: "83702", state: "US" }]);
+  expect([placeIn("Round Rock", "TX"), placeIn("Round Rock"), placeIn("12 Main", "TX"), placeIn("")]).toEqual([{ city: "Round Rock", state: "TX" }, null, null, null]);
+});
+
+test("the last eight searches are remembered, each once, whatever order it was asked in", () => {
+  forget();
+  const ask = (n: number) => ({ search: { city: "Austin", state: "TX" }, wants: { must_have: { min_bedrooms: n, max_price_usd: 2000 } }, title: "t", about: "", at: n });
+  for (let n = 1; n <= 10; n++) remember(ask(n));
+  remember({ ...ask(5), wants: { must_have: { max_price_usd: 2000, min_bedrooms: 5 } } });
+  expect(past().map((p) => p.at)).toEqual([5, 10, 9, 8, 7, 6, 4, 3]);
 });

@@ -13,7 +13,10 @@ import * as words from "./words.js";
 const FEATURES = ["pets_allowed", "in_unit_laundry", "laundry_in_building", "short_lease", "garage", "parking", "pool", "gym", "air_conditioning", "dishwasher", "balcony_or_patio", "hardwood_floors",
   "walk_in_closet", "fireplace", "elevator", "furnished", "ev_charging", "yard", "basement", "waterfront", "dogs_allowed", "cats_allowed"] as const;
 // What was asked cannot be searched as it stands: an ordinary answer to the person, not a fault of the server.
-export class NoPlace extends Error {}
+// The message is for the model. `said` is the same for the person, when the search was made in the view.
+export class NoPlace extends Error {
+  constructor(message: string, readonly said = "The map has no such place. Check the spelling, or give a ZIP code.") { super(message); }
+}
 // The address has no sign-in, and each new city is read from every listing site. So many new ones a minute and no more, whoever asks;
 // a city read in the last hour is not new. By caller it cannot be counted: everybody who comes through ChatGPT has the same address.
 export const NEW_CITIES = 60;
@@ -514,12 +517,12 @@ export class Homes {
     if (!zip_codes.length && !where.zip_code) {
       // A county is not a city: no site has a page for it, and the map knows its ZIP codes.
       const place = await this.placeNamed(city, where.state);
-      if (place?.kind === "county") throw new NoPlace(`${city} is a county, not a city. Call find_areas with state ${where.state} and county "${city.replace(/\s+county$/i, "")}" for its ZIP codes, then search_homes with those zip_codes.`);
+      if (place?.kind === "county") throw new NoPlace(`${city} is a county, not a city. Call find_areas with state ${where.state} and county "${city.replace(/\s+county$/i, "")}" for its ZIP codes, then search_homes with those zip_codes.`, `${city} is a county. Name a city in it, or a ZIP code.`);
       // A misspelt city is answered at once, before any site is asked about a place that is not there.
-      if (place?.kind === "like") throw new NoPlace(`The map has no place called "${city}" in ${where.state}. Did they mean ${place.city}? Search again with city "${place.city}", and say that you took it to be that.`);
+      if (place?.kind === "like") throw new NoPlace(`The map has no place called "${city}" in ${where.state}. Did they mean ${place.city}? Search again with city "${place.city}", and say that you took it to be that.`, `The map has no ${city} in ${where.state}. Did you mean ${place.city}?`);
       // A neighborhood is searched by the ZIP codes it stands in; one name in several cities is a question for the person.
       if (place?.kind === "neighborhood") {
-        if (place.found.length > 1) throw new NoPlace(`${city} is a neighborhood of several cities in ${where.state}: ${place.found.map((n) => n.city).join(", ")}. Ask which one, then search with that city's name and the neighborhood's ZIP codes: ${place.found.map((n) => `${n.city} ${n.zip_codes.join(" ")}`).join("; ")}.`);
+        if (place.found.length > 1) throw new NoPlace(`${city} is a neighborhood of several cities in ${where.state}: ${place.found.map((n) => n.city).join(", ")}. Ask which one, then search with that city's name and the neighborhood's ZIP codes: ${place.found.map((n) => `${n.city} ${n.zip_codes.join(" ")}`).join("; ")}.`, `${city} is in several cities: ${place.found.map((n) => n.city).join(", ")}. Name the city, or give a ZIP code.`);
         zip_codes = place.found[0]!.zip_codes.slice(0, 12);
       } else {
         // Near a spot: the city as it was named, and the ZIP codes around the spot, whose homes may give another city's name.
@@ -616,7 +619,7 @@ export class Homes {
     const now = Date.now(), wanted = new Set(areas.map((a) => `${a.city}, ${a.state}`.toLowerCase()));
     for (const [city, at] of this.cities) if (now - at > 3_600_000) this.cities.delete(city);
     const fresh = [...wanted].filter((city) => !this.cities.has(city)), lately = [...this.cities.values()].filter((at) => now - at < 60_000).length;
-    if (fresh.length && lately + fresh.length > NEW_CITIES) throw new NoPlace("Many people are searching new cities right now, so this one was not read. Nothing is wrong with the search: make the same one again in a minute.");
+    if (fresh.length && lately + fresh.length > NEW_CITIES) throw new NoPlace("Many people are searching new cities right now, so this one was not read. Nothing is wrong with the search: make the same one again in a minute.", "Many people are searching new cities right now. Try this one again in a minute.");
     for (const city of fresh) this.cities.set(city, now);
   }
 

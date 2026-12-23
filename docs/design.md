@@ -194,6 +194,8 @@ One page (`plugin/web/`), plain TypeScript with MapLibre, in ChatGPT's own fonts
 - **Nothing fits:** which requirement rules out the most homes, and a button to search without it.
 - **The chat knows what is on screen,** so "tell me about the third one" works after the list has changed.
 
+In the view, "More like this" looks for homes like one, "New search" starts over with a place, a price and bedrooms (or hands the person's own words to ChatGPT), and the last eight searches can be gone back to. What was asked is kept in the browser only (`plugin/web/searches.ts`), never the homes: the server reads each listing page once a day, so asking again costs no fetching.
+
 The design is [here](https://claude.ai/artifact/LuWtZci5KaPRX9RAvUPHMz). Next for the view: show the answers of `query_places` as areas on the map, each with its tags and a button to see the homes there.
 
 ## 9. Why the answers can be trusted
