@@ -61,6 +61,20 @@ test("every page a tool draws is served, is one self-contained file, and loads o
   }
 });
 
+// ChatGPT shows no picture from a site the page does not name. The saved pages have a photo from each place a home's own page keeps them.
+test("the photos on the listing sites' own pages are ones the view may load", async () => {
+  const { contents } = await client.readResource({ uri: tools.flatMap((tool) => ui(tool)?.resourceUri ?? [])[0]! });
+  const may = (contents[0]!._meta as { ui: { csp: { resourceDomains: string[] } } }).ui.csp.resourceDomains;
+  const hosts = readdirSync("test/pages").flatMap((file) => [...readFileSync(`test/pages/${file}`, "utf8").matchAll(/(https:\/\/[a-z0-9.-]+)\/[^"\\\s]*(?:\.jpe?g|photos\?)/g)].map(([, host]) => host!));
+  expect(hosts.length).toBeGreaterThan(3);
+  expect(hosts.filter((host) => !may.includes(host))).toEqual([]);
+});
+
+test("the start of the instructions, which ChatGPT weighs most, says the order of the tools and what not to claim", () => {
+  const start = client.getInstructions()!.slice(0, 512);
+  for (const said of ["search_homes", "find_areas", "show_areas", "show_homes", "not_known", "search again with all of it."]) expect(start).toContain(said);
+});
+
 test("a question about places is answered from the map of the country", async () => {
   const answer = await client.callTool({ name: "find_areas", arguments: { state: "RI", places: [{ kind: "train_station", max_miles: 1 }] } });
   expect(answer.isError, JSON.stringify(answer.content)).toBeFalsy();
@@ -82,7 +96,15 @@ test("the package fits the directory's limits, and everything it names exists", 
   for (const prompt of listing.defaultPrompt) expect(prompt).toMatch(/^[^@]{1,128}$/);
   expect(listing.brandColor).toMatch(/^#[0-9A-Fa-f]{6}$/);
   for (const path of [skills, mcpServers, listing.composerIcon, listing.logo, listing.logoDark]) expect(existsSync(`${PLUGIN}/${path}`), path).toBe(true);
+  for (const link of ["websiteURL", "supportURL", "privacyPolicyURL", "termsOfServiceURL"]) expect(listing[link], link).toMatch(/^https:\/\//);
   expect(Object.keys(JSON.parse(readFileSync(`${PLUGIN}/${mcpServers}`, "utf8")).mcpServers)).toContain(name);
+});
+
+test("the portable layout and the older one name the same plugin and the same server", () => {
+  const read = (file: string) => JSON.parse(readFileSync(`${PLUGIN}/${file}`, "utf8")), { $schema, ...portable } = read("plugin.json"), server = read("mcp.json").mcpServers.homes;
+  expect($schema).toMatch(/^https:/);
+  expect(read(".codex-plugin/plugin.json")).toMatchObject(portable);
+  expect([server.type, server.url]).toEqual(["streamable-http", read(".mcp.json").mcpServers.homes.url]);
 });
 
 test("each skill has a name and a description, and names only tools ChatGPT can call", () => {
@@ -90,6 +112,10 @@ test("each skill has a name and a description, and names only tools ChatGPT can 
   for (const folder of readdirSync(`${PLUGIN}/skills`)) {
     const skill = readFileSync(`${PLUGIN}/skills/${folder}/SKILL.md`, "utf8");
     expect(skill).toMatch(new RegExp(`^---\\nname: ${folder}\\ndescription: .{1,1024}\\n`));
-    for (const [, named] of skill.matchAll(/`homes:(\w+)`/g)) expect(callable).toContain(named);
+    const beside = [...skill.matchAll(/\]\((references\/[\w-]+\.md)\)/g)].map(([, file]) => readFileSync(`${PLUGIN}/skills/${folder}/${file}`, "utf8"));
+    for (const [, named] of [skill, ...beside].join("\n").matchAll(/`homes:(\w+)`/g)) expect(callable).toContain(named);
+    const about = readFileSync(`${PLUGIN}/skills/${folder}/agents/openai.yaml`, "utf8");
+    for (const [, icon] of about.matchAll(/icon_\w+: "(.+)"/g)) expect(existsSync(`${PLUGIN}/skills/${folder}/${icon}`), icon).toBe(true);
+    expect(about).toContain(`url: "${JSON.parse(readFileSync(`${PLUGIN}/mcp.json`, "utf8")).mcpServers.homes.url}"`);
   }
 });

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "homes",
+  "version": "0.2.0",
+  "description": "Find US homes by any criteria: price, size, features and what is nearby, whether or not they are on the market.",
+  "author": {
+    "name": "alok"
+  },
+  "repository": "https://github.com/asubbarao/chatgpt-homes-plugin",
+  "license": "UNLICENSED",
+  "keywords": [
+    "homes",
+    "real estate",
+    "rentals",
+    "apartments",
+    "houses",
+    "home search",
+    "schools",
+    "neighborhoods"
+  ]
+}

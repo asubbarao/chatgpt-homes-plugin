@@ -345,8 +345,8 @@ function besideSays() {
   return !n ? b?.done ? "No home on record there that is not for sale fits what you asked for." : "Looking for homes that are not for sale" : `${words.count(n, "home that is", "homes that are")} not for sale ${n === 1 ? "is" : "are"} on the map too, as ${n === 1 ? "a hollow mark" : "hollow marks"}${b!.total !== null && b!.total > n ? `, of ${words.number(b!.total)} on record that may fit` : ""}.`;
 }
 const besideLine = () => main.withBeside && canBeside() && el("p", "s beside-says", !main.beside?.done && icon("spin", 16, "spin"), el("span", "", besideSays()), (main.beside?.ids.length ?? 0) > 0 && keyed("beside list", button("quiet likethis", () => turnTo("off_market"), "List them")));
-// At the end of what is for sale or for rent, the way on to the homes there that are not.
-const elsewhere = () => canBeside() && main.done && el("div", "elsewhere", el("p", "", "Curious about homes that are not for sale?"), el("p", "s", "Homes on record in the same place, with what they last sold for where that is known."), el("div", "acts", keyed("elsewhere", button("sec", () => turnTo("off_market"), "Show homes not for sale"))));
+// At the end of a long list, the way on to the homes there that are not for sale. The short card in the chat has the switch in sight.
+const elsewhere = () => full && canBeside() && main.done && el("div", "elsewhere", el("p", "", "Curious about homes that are not for sale?"), el("p", "s", "Homes on record in the same place, with what they last sold for where that is known."), el("div", "acts", keyed("elsewhere", button("sec", () => turnTo("off_market"), "Show homes not for sale"))));
 
 // For sale, for rent, or not for sale: a tap shows the other homes there with the same wishes, and a tap back the list as it was.
 function kindSwitch(): Child {
