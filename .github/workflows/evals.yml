@@ -23,13 +23,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
       - run: npm ci --no-audit --no-fund
-      - run: MCP_URL=https://homes-production-4ce59832.up.railway.app/mcp npx tsx evals/live.mts
+      - run: MCP_URL=https://aloksubbarao--homes-web.us-east.modal.run/mcp npx tsx evals/live.mts
 
   conformance: # is the live server a correct MCP server, and does its page work in ChatGPT? No model and no account needed
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env: { MCP_URL: "https://homes-production-4ce59832.up.railway.app/mcp", DO_NOT_TRACK: "1" }
+    env: { MCP_URL: "https://aloksubbarao--homes-web.us-east.modal.run/mcp", DO_NOT_TRACK: "1" }
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
