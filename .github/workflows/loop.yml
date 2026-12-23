@@ -37,7 +37,7 @@ jobs:
         run: |
           gh run download "$RUN" --pattern 'speed-*' --dir speed || true # an older run has none
           files=(speed/*/breaches-*.json)
-          if [ ${#files[@]} -ne 4 ]; then echo "::warning::Not every part of the speed tests ended, so nothing is opened or closed"; exit 0; fi
+          if [ ${#files[@]} -ne 5 ]; then echo "::warning::Not every part of the speed tests ended, so nothing is opened or closed"; exit 0; fi
           bash .github/breaches.sh "Slow query: " "${files[@]}"
 
   health: # is the live server up, and what does its last day of logs say?

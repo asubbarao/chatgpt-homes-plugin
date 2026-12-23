@@ -1,16 +1,17 @@
-// npm run perf -- [sql] [plans] [times] [map] [--write]
+// npm run perf -- [sql] [data] [plans] [times] [map] [--write]
 // Fails when a query is slow or built in a way that will be. sql: the rules of duckstack, asked of every query in db/. plans: what
-// DuckDB's profiler says of every request behind every tool. times: how long tools and routes take. map: the step that makes ChatGPT's
+// DuckDB's profiler says of every request behind every tool. data: that the homes all this is measured on are sound (perf/data.sql). times: how long tools and routes take. map: the step that makes ChatGPT's
 // tables. perf/budgets.json holds the limits: `all` is what anything new has to keep to, `known` what was worse when it was
 // measured, which may only get better. --write lowers what got better and never raises a limit. --accept
 // raises them to what was measured, which is a decision to live with it: say why in the pull request.
 import { appendFileSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { answer } from "../evals/duckdb.js";
 import { judgePlans, judgeSql, type Measure } from "./judge.js";
 import { profileMap } from "./map.js";
 import { scenario } from "./scenario.js";
 
 type Budgets = Record<string, { all: number; room: number; unit: string; known: Record<string, number> }>;
-const ROOT = "..", OUT = "dist/perf", FILE = "perf/budgets.json", PARTS = ["sql", "plans", "times", "map"];
+const ROOT = "..", OUT = "dist/perf", FILE = "perf/budgets.json", PARTS = ["sql", "data", "plans", "times", "map"];
 const ROUNDS = 2; // the better of two: whatever else the machine did in one of them is not the query's
 
 const asked = process.argv.slice(2), written = asked.includes("--write"), accepted = asked.includes("--accept"), named = asked.filter((a) => !a.startsWith("--")), parts = named.length ? named : PARTS;
@@ -49,7 +50,10 @@ function map(): Measure[] {
   return [...measures.map((m) => ({ ...m, budget: `map_${m.budget}` })), ...steps.map(({ path, step, plan }) => ({ budget: "map_ms", subject: path, amount: plan.query.total_time * 1000, step, seen: null }))];
 }
 
-const run: Record<string, () => Measure[] | Promise<Measure[]>> = { sql: lint, plans, times, map };
+// A budget met by homes that went missing, or came out twice, is not met.
+const data = () => answer<Measure>(".output /dev/null\n.read plugin/perf/load.sql\n.read plugin/perf/data.sql\n.output\nFROM measures;", ROOT);
+
+const run: Record<string, () => Measure[] | Promise<Measure[]>> = { sql: lint, data, plans, times, map };
 const measures: Measure[] = [];
 for (const part of parts) measures.push(...await run[part]!());
 
