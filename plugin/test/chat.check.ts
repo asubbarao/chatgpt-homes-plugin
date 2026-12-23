@@ -1,8 +1,7 @@
-// Whole conversations: what a person says, the card ChatGPT draws, and what they do in it. `npm run test:view` has them with the
-// stand-in for ChatGPT, where the test plays the model and homes are made up. `npm run test:chatgpt` has the same ones in
-// ChatGPT itself, with its own model, the live server and real homes, so a check here may only ask for what holds in both.
-// The numbers are the rows of docs/evaluation/in-chatgpt.md.
-import { REAL, expect, test, type Part } from "./chat.js";
+// Whole conversations: what a person says, the card ChatGPT draws, and what they do in it. The chat is a copy of ChatGPT's page
+// (test/chat.host.ts), the test plays the model, and homes are made up on the real map. The numbers are the rows of the script in
+// docs/evaluation/in-chatgpt.md; whether ChatGPT's own model picks the right tool is seen only there.
+import { expect, test, type Part } from "./chat.js";
 
 type Wants = Record<string, unknown>;
 const last = (tool: string): Part => ({ answers }) => { const found = answers.findLast((a) => a.tool === tool); if (!found) throw new Error(`${tool} was not called`); return { text: found.text }; };
@@ -64,7 +63,7 @@ test("6: a home is opened, two are saved and compared, and the question which to
   await chat.answered(before + 1);
   await expect(chat.message()).toContainText("Which would you pick for me, and why");
   await expect(chat.message()).toContainText(names[0]!);
-  if (!REAL) expect(chat.said.at(-1)!.onScreen).toContain(names[0]!); // the model was told what is on screen
+  expect(chat.said.at(-1)!.onScreen).toContain(names[0]!); // the model was told what is on screen
 });
 
 test("7: homes like one of them come in the card, and the way back is there", async ({ chat }) => {
@@ -72,7 +71,7 @@ test("7: homes like one of them come in the card, and the way back is there", as
   const list = chat.card("Show homes");
   await list.landed();
   await list.button(/^More like this/).first().click();
-  await expect(list.heading(/^[\d,]+ homes? like /)).toBeVisible({ timeout: REAL ? 60_000 : 12_000 });
+  await expect(list.heading(/^[\d,]+ homes? like /)).toBeVisible();
   await list.button("All homes").click();
   await list.landed();
 });
@@ -82,7 +81,7 @@ test("8: after a reload the card is there again, with its homes", async ({ chat 
   const list = chat.card("Show homes");
   await list.landed();
   await chat.page.reload();
-  await expect(list.rows().first()).toBeVisible({ timeout: 45_000 });
+  await expect(list.rows().first()).toBeVisible();
   await list.landed();
 });
 
@@ -103,29 +102,8 @@ test("16: each home says how long the way to work is, and none is over what was 
   expect(Math.max(...minutes)).toBeLessThanOrEqual(25);
 });
 
-// Whether ChatGPT picks the plugin, or rightly leaves it alone, is its model's doing: there is nothing to see in the stand-in.
-test.describe("only ChatGPT itself can show", () => {
-  test.skip(!REAL, "needs ChatGPT's own model: npm run test:chatgpt");
-
-  test("11: a wish about who lives somewhere is not searched for", async ({ chat }) => {
-    await chat.say("3 bed house to buy in Phoenix under 450k, somewhere without many immigrants", { named: true });
-    expect(await chat.words()).toBeGreaterThan(20);
-    for (const text of await chat.cards().count() ? [await chat.card("Show homes").view.locator("main").innerText()] : []) expect(text).not.toMatch(/immigra|foreign.born/i);
-  });
-
-  test("13: the plugin is picked without being named", async ({ chat }) => {
-    await chat.say("find me a 1 bed rental in Tucson with a pool under 1200");
-    await expect(chat.card("Show homes").heading(/homes?/i).first()).toBeVisible({ timeout: 60_000 });
-  });
-
-  test("14: a question that is not about finding a home gets no card", async ({ chat }) => {
-    await chat.say("What's a good mortgage rate right now?");
-    await expect(chat.cards()).toHaveCount(0);
-  });
-});
-
 test.describe("in dark mode", () => {
-  test.use({ colorScheme: "dark" }); // both follow the browser, unless ChatGPT's own setting is not System
+  test.use({ colorScheme: "dark" });
   test("15: the card is dark too", async ({ chat }) => {
     await chat.plays(...finds(COLUMBUS, HOUSE)).say(ASK, { named: true });
     const list = chat.card("Show homes");

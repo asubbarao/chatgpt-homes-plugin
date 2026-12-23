@@ -1,6 +1,5 @@
 // A stand-in for ChatGPT's whole chat: a message box, answers, and cards in two frames, one of them on another site. What a test
-// holds on to here (names of buttons, titles, data- attributes) is copied from chatgpt.com as it was on 2026-12-23, so that
-// test/chat.ts drives both. The model is played by the test, through window.model.
+// holds on to here (names of buttons, titles, data- attributes) is copied from chatgpt.com as it was on 2026-12-23. The model is played by the test, through window.model.
 import { AppBridge, PostMessageTransport, type McpUiHostContext } from "@modelcontextprotocol/ext-apps/app-bridge";
 import { Client, StreamableHTTPClientTransport, type CallToolResult } from "@modelcontextprotocol/client";
 import type { Move, Said } from "./chat.js";

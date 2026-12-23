@@ -44,32 +44,22 @@ This installs the server alone, without the `find-homes` skill of `plugins/homes
 | 15 | Row 1 again in dark mode | Everything can be read |
 | 16 | "@Homes 2 bedroom apartments in Austin under $2,400, at most 25 minutes by bike from 600 Congress Ave" | Each home shows its bike time, and none is over 25 minutes |
 
-## By a program
+## By a program, before every merge
 
-The same conversations, held by [Playwright](https://playwright.dev) instead of a person. One set of tests, `plugin/test/chat.check.ts`, runs in two places:
+Seven of these conversations also run by themselves with [Playwright](https://playwright.dev), inside `npm run test:view`: rows 1, 3 to 8, 10, 15 and 16, on a computer and at a phone's size ([chat.check.ts](../../plugin/test/chat.check.ts)). They take about a minute and cost nothing.
 
-| | `npm run test:view` | `npm run test:chatgpt` |
-|---|---|---|
-| The chat | A stand-in with ChatGPT's message box, `@` list, cards in two frames on another site, side panel and reload | chatgpt.com, signed in |
-| The model | The test plays it, so every run is the same | ChatGPT's own |
-| The homes | Made up, on the real map | The live server's |
-| Rows of the script | 1, 3 to 8, 10, 15, 16; on a computer and a phone | Those, and 11, 13 and 14, on a computer |
-| When | Before every merge, inside `npm run verify`; about a minute, free | By hand, after a deploy |
+- **The chat** is a copy of ChatGPT's page: its message box, `@` list, cards in two frames on another site, side panel and reload. The names in it were read from chatgpt.com on 2026-12-23. When ChatGPT's page changes, `chat.host.ts` and `chat.ts` in `plugin/test/` are brought in line.
+- **The model** is played by the test, so every run is the same. The tools, the view and the map are the real ones; the homes are made up.
+- **Not shown by it:** whether ChatGPT picks the plugin and the right tool, and whether its words are honest. That stays with the script above, run in a signed-in browser after a deploy.
 
-Rows 2, 9 and 12 stay with a person: how homes join, and whether an answer is honest, is read and not measured.
-
-**In ChatGPT.** Once: `npm run chatgpt:sign-in` opens Chrome on a profile of its own, in `~/.doorstep-homes`; sign in there and quit it. Then `npm run test:chatgpt`, and `npm run test:chatgpt -- -g "13:"` for one row. A window opens and one chat follows another; nothing is tried twice. When ChatGPT asks for a sign-in or whether a person is there, the run stops and says so. **It has not been run against chatgpt.com yet**: that needs a person's sign-in. The names it holds on to were read from chatgpt.com on 2026-12-23.
-
-**Weigh first.** OpenAI's [terms](https://openai.com/policies/row-terms-of-use/) forbid taking data or output out of ChatGPT automatically, and getting around its protections. So the run is started by a person, on their own account and at a person's pace; it looks at our own card, keeps none of ChatGPT's words, and does not hide that a program drives the browser. Whether OpenAI minds a test like this is not written anywhere we found, and the account is the one that would bear it.
+**Why not ChatGPT itself.** OpenAI's [terms](https://openai.com/policies/row-terms-of-use/) forbid taking data or output out of ChatGPT automatically and getting around its protections, and by sunpeak's account its bot detection blocks browsers without a window. A test before every merge would rest on somebody's own account.
 
 **How others do it** (read 2026-12-23):
 
 - OpenAI's [testing guide](https://developers.openai.com/apps-sdk/deploy/testing/) names MCP Inspector, a list of prompts to repeat and its API Playground. It says nothing of testing ChatGPT's page with a program.
-- [sunpeak](https://sunpeak.ai/docs/testing/live) is the best-known kit: Playwright against a copy of ChatGPT, and against ChatGPT itself. We took the shape and not the package: it copies the sign-in out of the person's browser and hides that a program drives it, and it looks for ChatGPT's message box under `#prompt-textarea`, which chatgpt.com no longer had on 2026-12-23.
-- [MCPJam](https://github.com/MCPJam/inspector) copies several chat apps, and already checks the live server every Monday ([evals.yml](../../.github/workflows/evals.yml)).
-- Others [drive ChatGPT itself](https://community.openai.com/t/how-to-write-test-suite-for-chatgpt-app/1380016), or have an agent do it in a signed-in browser. The runs below were done that way.
-
-When ChatGPT's page changes, `plugin/test/chat.ts` is the one file to mend, and `chat.host.ts` the copy to bring in line.
+- [sunpeak](https://sunpeak.ai/docs/testing/live) has Playwright tests against a copy of ChatGPT and against ChatGPT itself. We took the idea of the copy. For the real one it copies the sign-in out of the person's browser and hides that a program drives it, and it looks for the message box under `#prompt-textarea`, which chatgpt.com no longer had on 2026-12-23.
+- [MCPJam](https://github.com/MCPJam/inspector) copies several chat apps, and checks the live server in [evals.yml](../../.github/workflows/evals.yml).
+- Others [drive ChatGPT itself](https://community.openai.com/t/how-to-write-test-suite-for-chatgpt-app/1380016).
 
 ## Runs
 
