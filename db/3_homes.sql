@@ -301,7 +301,8 @@ FROM listings WHERE address IS NOT NULL AND city IS NOT NULL AND latitude IS NUL
   AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL
     AND placed_by IS DISTINCT FROM 'records');
 
--- Where each ZIP code's middle is, how far it reaches from there, as a circle of its size would, and how many homes the Census Bureau counts. A small table made when
+-- Where each ZIP code's middle is, how far it reaches from there, as a circle of its size would, and how many homes the Census Bureau counts. A small table
+-- made when
 -- the database is set up, since every page that lands asks it and the map itself is a large file.
 CREATE OR REPLACE TABLE zip_middles AS SELECT zip_code, latitude, longitude, sqrt(coalesce(land_sq_miles, 0) / pi()) AS reach, homes.total AS homes
 FROM static_zips;

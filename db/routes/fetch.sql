@@ -92,8 +92,9 @@ saved AS MATERIALIZED (
 )
 SELECT unnest(from_json(rows, '[{"file":"VARCHAR","status":"INTEGER","retry_after":"VARCHAR","challenge":"BOOLEAN"}]'), recursive := true) FROM saved;
 
--- The site's own macro by name, and not page_homes, which has DuckDB prepare the SQL of all five sites to run one. Only a site on the list.
-CREATE OR REPLACE MACRO own_reader(p_source) AS concat((SELECT source FROM fetch_sources WHERE source = p_source), '_homes');
+-- The site's own macro by name, and not page_homes, which has DuckDB prepare the SQL of all five sites to run one. No other name gets in.
+CREATE OR REPLACE MACRO own_reader(p_source) AS MAP {'apartmentlist': 'apartmentlist_homes', 'rentable': 'rentable_homes', 'xome': 'xome_homes',
+  'coldwellbanker': 'coldwellbanker_homes', 'fsbo': 'fsbo_homes'}[p_source];
 -- The listings of a saved page in place of what was read from that address before. Both steps or neither.
 CREATE OR REPLACE ROUTE fetch_land POST '/land' GROUP fetch BODY TYPE '{"source":"VARCHAR","url":"VARCHAR","file":"VARCHAR"}' AS
 SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM listings WHERE page = ', quoted($body.url),
