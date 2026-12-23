@@ -30,10 +30,21 @@ CREATE OR REPLACE ROUTE places_zips_around POST '/zips_around' GROUP places
   BODY TYPE '{"latitude":"DOUBLE","longitude":"DOUBLE","miles":"DOUBLE","most":"INTEGER"}' AS
 SELECT zip_code FROM zips_around($body.latitude, $body.longitude, $body.miles) LIMIT $body.most;
 
--- The city and state of each ZIP code, and the ZIP codes of a city.
+-- The city and state of each ZIP code. And ZIP codes in the order to look through their home records in, with how many homes the
+-- Census Bureau counts in each: those named, or a city's. Nearest first to a spot, else as they were named, else those whose homes
+-- are worth nearest to the city's middle first, so that a few of them are like the city. One without homes is left out of a city's.
 CREATE OR REPLACE ROUTE places_zips POST '/zips' GROUP places BODY TYPE '{"zip_codes":["VARCHAR"]}' AS FROM zip_places($body.zip_codes);
-CREATE OR REPLACE ROUTE places_zips_of POST '/zips_of' GROUP places BODY TYPE '{"city":"VARCHAR","state":"VARCHAR"}' AS SELECT zip_code
-  FROM zips_of($body.city, $body.state);
+CREATE OR REPLACE ROUTE places_zips_of POST '/zips_of' GROUP places 
+  BODY TYPE '{"zip_codes":["VARCHAR"],"city":"VARCHAR","state":"VARCHAR","latitude":"DOUBLE","longitude":"DOUBLE"}' AS
+WITH asked AS (
+  SELECT zip_code, turn FROM (SELECT unnest($body.zip_codes) AS zip_code, generate_subscripts($body.zip_codes, 1) AS turn)
+  UNION ALL SELECT zip_code, NULL FROM zips_of($body.city, $body.state) WHERE $body.zip_codes IS NULL
+), counted AS (
+  SELECT zip_code, turn, coalesce(z.post_city, z.place) AS city, z.state, coalesce(z.homes.total, 0)::INTEGER AS homes, r.home_value,
+    static_miles($body.latitude, $body.longitude, z.latitude, z.longitude) AS miles
+  FROM asked JOIN static_zips z USING (zip_code) LEFT JOIN zip_rents r USING (zip_code) WHERE turn IS NOT NULL OR z.homes.total IS DISTINCT FROM 0
+)
+SELECT zip_code, city, state, homes FROM counted ORDER BY miles, turn, abs(home_value - median(home_value) OVER ()), zip_code;
 
 -- Where the middles of some ZIP codes, or of a city's, lie, and how many homes the Census Bureau counts there.
 CREATE OR REPLACE ROUTE places_extent POST '/extent' GROUP places BODY TYPE '{"zip_codes":["VARCHAR"],"city":"VARCHAR","state":"VARCHAR"}' AS

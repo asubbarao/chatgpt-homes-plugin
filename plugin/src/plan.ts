@@ -38,13 +38,12 @@ async function laterPages(quack: Quack, source: string, p: Page, pages: number[]
 export const zipTasks = (zips: string[]): Task[] =>
   zips.map((zip_code, place) => ({ task: `zip|${zip_code}`, source: "realestatedataset", area: null, label: "home records", detail: { zip_code }, place }));
 
-// Every listing site's first page, which then says how many more there are; and to see every home there is, all the area's
-// home records. For homes to rent or buy, records only add facts, so they are asked for once a listing is there to add to.
+// Every listing site's first page, which then says how many more there are; and to see every home there is, the
+// home records of its ZIP code. For homes to rent or buy, records only add facts, so they are asked for once a listing is there to add to.
 export async function plan(quack: Quack, q: Area, filters: Filters): Promise<Plan> {
   filters = { ...filters, zip_code: q.zip_code };
   const kinds = onRecord(q.looking_to) ? ["rent", "sale"] : [q.looking_to === "buy" ? "sale" : "rent"];
-  const zips = !onRecord(q.looking_to) ? [] : q.zip_code ? [q.zip_code]
-    : (await quack.rows<{ zip_code: string }>("/places/zips_of", { city: q.city, state: q.state })).map((row) => row.zip_code);
+  const zips = onRecord(q.looking_to) && q.zip_code ? [q.zip_code] : []; // a city's ZIP codes are areas of their own (byParts in homes.ts)
   const first = (await Promise.all(kinds.map(async (kind) =>
     (await quack.rows<Address & { covered_by: string | null }>("/fetch/first_pages", { city: q.city, state: q.state, kind, filters: JSON.stringify(filters) }))
       .map((address) => ({ ...address, kind }))))).flat();

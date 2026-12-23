@@ -11,6 +11,7 @@ import { noteThrows } from "./log.js";
 import { ICON } from "./pages.js";
 import * as words from "./words.js";
 import { NoPlace, areaFound, areaShape, coverageShape, factAsk, home, homeKnown, needsOf, onlyKnown, placeAsk, sameArea, sameWants, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
+import { onRecord } from "./plan.js";
 import { BadQuery, MOST_ROWS, type Places } from "./query.js";
 import { walks, type Step } from "./walk.js";
 
@@ -160,7 +161,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     description: "Use this when someone wants to find US homes, to buy, to rent, not for sale, or just to know what is there, or changes what they are looking for. Returns homes with each requirement marked met, missed or not_known. Shows nothing on screen: follow with show_homes.",
     inputSchema: z.object({
       ...areaShape, ...wantsShape, limit: z.number().int().min(1).max(25).default(12),
-      round: z.number().int().min(1).max(9).default(1).describe("Of a big city a fair sample is read first, and more by itself when little fits. Pass next_round of the last answer only when they want more homes looked through."),
+      round: z.number().int().min(1).max(9).default(1).describe("Of a big city a fair sample is read first, and more by itself when little fits; for any and off_market, a few ZIP codes. Pass next_round of the last answer only when they want more homes looked through."),
     }),
     outputSchema: z.object({
       homes: z.array(homeKnown).describe("A field that is left out is not known."), total_matches: z.number(), known_matches: z.number().describe("Of these, how many are known to meet every must-have. The listings of the others do not say."), homes_in_area: z.number(),
@@ -190,14 +191,15 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       : result.homes_in_area === 0 && needsOf(asked).some((n) => n.must_have) && !words.unanswered(result.coverage.sites, result.could_not_read)
       ? `No home ${asked_for} in ${place} fits${result.still_loading.length ? " so far" : ""}. The sites were asked only for homes that can fit, so there are more without one of the requirements. Now call show_homes with no home_ids and this search: it gives the person a button for each. Then say which one you would give up first, most often the price, and offer to search without it.`
       : result.homes_in_area === 0
-      ? `No homes ${asked_for} found in ${place}${looking_to === "any" || looking_to === "off_market" ? "" : ". Try looking_to any to see every home on record there"}.`
+      ? `No homes ${asked_for} found in ${place}${onRecord(looking_to) ? "" : ". Try looking_to any to see every home on record there"}.`
       : result.total_matches === 0
         ? `None of the ${result.homes_in_area} places read in ${place} fit everything${result.still_loading.length ? " so far" : ""}. Now call show_homes with no home_ids and this search: the person gets a button for each requirement. if_you_drop lists how many of them fit without each requirement. The sites were asked only for homes that can fit, so there are more without it: search again to see them.${result.if_you_drop.length ? "" : " Nothing read fits even with one requirement less, so say which one you would give up first, most often the price, and offer to search without it."}`
         : `${words.fitting(result.known_matches, result.total_matches)}, of the ${words.number(result.homes_in_area)} places read in ${place}.${result.known_matches < result.total_matches ? " Where one may fit, its listing does not say whether it meets every must-have: never count it as fitting." : ""} Returned the best ${result.homes.length}. A home with a price range is a whole building: say the price depends on the unit. A not_listed home is not on the market as far as we know.`;
     // A search near a spot in a city is a search of the ZIP codes around the spot, whichever city each is in.
-    const around = city && !zip_code && !zip_codes?.length && asked.near ? await homes.zipsNear(asked) : [];
+    const inCity = city && !zip_code && !zip_codes?.length && !onRecord(looking_to); // what is on record goes by ZIP code, and coverage says which
+    const around = inCity && asked.near ? await homes.zipsNear(asked) : [];
     const acrossLine = around.length ? `Homes near ${asked.near!.label ?? asked.near!.address} were looked for in ${city} and in the ZIP codes around it, across the city line too: ${around.join(", ")}.`
-      : city && !zip_code && !zip_codes?.length && asked.near ? `The distance asked takes in more than twelve ZIP codes or none, so only homes in ${city} were looked for: homes outside ${city} were not.` : "";
+      : inCity && asked.near ? `The distance asked takes in more than twelve ZIP codes or none, so only homes in ${city} were looked for: homes outside ${city} were not.` : "";
     const text = [acrossLine, hood ? `${hood.name} is a neighborhood of ${hood.city}; its ZIP codes ${hood.zip_codes.slice(0, 12).join(", ")} were searched, so some homes lie just outside it.${hood.outline ? "" : " Only its middle is on the map, so these are the ZIP codes within about half a mile of it: say so."}` : "", found,
       result.still_loading.length ? `Still loading: ${result.still_loading.join("; ")}. Pass search with marker ${result.marker} to show_homes and the list adds them as they arrive.` : "",
       result.still_loading.length ? `So far ${result.coverage.summary}` : result.coverage.partial ? `This is not everything there is, so tell the person: ${result.coverage.summary}` : result.coverage.summary,
