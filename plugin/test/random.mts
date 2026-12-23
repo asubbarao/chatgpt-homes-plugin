@@ -19,7 +19,7 @@ for (const state of states) {
     const [zip] = await map.query<{ zip_code: string }>("SELECT zip_code FROM static_zips WHERE state = ? AND homes.total >= 300 ORDER BY hash(concat(zip_code, ?)) LIMIT 1", [state, seed]);
     if (!zip) { console.log(`SKIP ${state} | no ZIP code to pick`); continue; }
     const there = (await follow(client, { state, zip_codes: [zip.zip_code], looking_to: "any", limit: 25 })).last.homes
-      .filter((h) => h.latitude !== null && h.longitude !== null && h.bedrooms !== null);
+      .filter((h) => h.latitude != null && h.longitude != null && h.bedrooms != null);
     if (!there.length) { console.log(`SKIP ${state} ${zip.zip_code} | no home there with a location and a bedroom count`); continue; }
     const [{ n }] = await map.query<{ n: number }>("SELECT (hash(?) % ?)::INTEGER AS n", [`${seed}${zip.zip_code}`, there.length]) as [{ n: number }];
     const target: Home = there[n]!;
@@ -31,21 +31,21 @@ for (const state of states) {
     tried += 1;
     const places = near.map((p) => ({ kind: p.kind, name: p.name, max_miles: 3 }));
     const areas = ((await client.callTool({ name: "find_areas", arguments: { state, places, limit: 6 } })).structuredContent as { areas: { zip_code: string }[] }).areas.map((a) => a.zip_code);
-    const inZips = target.zip_code !== null && areas.includes(target.zip_code);
+    const inZips = target.zip_code != null && areas.includes(target.zip_code);
     if (inZips) zipFound += 1;
 
     const looking_to = target.status === "for_rent" ? "rent" : target.status === "for_sale" ? "buy" : "any";
-    const decade = target.year_built !== null ? Math.floor(target.year_built / 10) * 10 : null;
-    const must_have = { min_bedrooms: target.bedrooms!, max_bedrooms: target.bedrooms!, ...(target.bathrooms !== null ? { min_bathrooms: target.bathrooms, max_bathrooms: target.bathrooms } : {}),
-      ...(decade !== null ? { min_year_built: decade, max_year_built: decade + 9 } : {}), ...(target.sqft !== null ? { min_sqft: Math.floor(target.sqft * 0.85), max_sqft: Math.ceil(target.sqft * 1.15) } : {}), ...(target.property_type && ["single-family", "condo", "townhouse", "multi-family", "apartment"].includes(target.property_type) ? { property_types: [target.property_type] } : {}) };
+    const decade = target.year_built != null ? Math.floor(target.year_built / 10) * 10 : null;
+    const must_have = { min_bedrooms: target.bedrooms!, max_bedrooms: target.bedrooms!, ...(target.bathrooms != null ? { min_bathrooms: target.bathrooms, max_bathrooms: target.bathrooms } : {}),
+      ...(decade !== null ? { min_year_built: decade, max_year_built: decade + 9 } : {}), ...(target.sqft != null ? { min_sqft: Math.floor(target.sqft * 0.85), max_sqft: Math.ceil(target.sqft * 1.15) } : {}), ...(target.property_type && ["single-family", "condo", "townhouse", "multi-family", "apartment"].includes(target.property_type) ? { property_types: [target.property_type] } : {}) };
     const nearby = near.map((p) => ({ kind: p.kind, max_miles: Math.min(5, Math.ceil(p.miles * 4 + 1) / 4) }));
-    const said = `${looking_to}, ${target.bedrooms} bd${decade !== null ? `, built in the ${decade}s` : ""}${target.sqft !== null ? `, about ${target.sqft} sq ft` : ""}, near ${near.map((p) => `${p.name} (${p.kind}, ${p.miles} mi)`).join(" and ")}`;
+    const said = `${looking_to}, ${target.bedrooms} bd${decade !== null ? `, built in the ${decade}s` : ""}${target.sqft != null ? `, about ${target.sqft} sq ft` : ""}, near ${near.map((p) => `${p.name} (${p.kind}, ${p.miles} mi)`).join(" and ")}`;
     if (!areas.length) { console.log(`MISS ${state} ${zip.zip_code} | ${said} | find_areas gave no ZIP code`); continue; }
     const { last } = await follow(client, { state, zip_codes: areas, looking_to, must_have, nearby, limit: 25 });
     // The same place may be shown by its listing on another site, which writes "1406 East 11th Street" for "1406 E 11th St".
     const keys = await map.query<{ key: string | null }>("SELECT street_key(a) AS key FROM (SELECT unnest(?::JSON::VARCHAR[]) AS a, generate_subscripts(?::JSON::VARCHAR[], 1) AS n) ORDER BY n",
       Array(2).fill(JSON.stringify([target.address, ...last.homes.map((h) => h.address)])));
-    const place = last.homes.findIndex((h, i) => h.home_id === target.home_id || (h.address !== null && keys[0]!.key !== null && keys[i + 1]!.key === keys[0]!.key && h.zip_code === target.zip_code));
+    const place = last.homes.findIndex((h, i) => h.home_id === target.home_id || (h.address != null && keys[0]!.key !== null && keys[i + 1]!.key === keys[0]!.key && h.zip_code === target.zip_code));
     if (place >= 0) found += 1;
     console.log(`${place >= 0 ? "HIT " : "MISS"} ${state} ${zip.zip_code} | ${said} | ZIP codes ${areas.join(",")}${inZips ? "" : " (not the home's)"} | ${last.total_matches} fit, ${place >= 0 ? `found at ${place + 1}` : "not in the best 25"} | ${target.address}`);
   } catch (error) { console.log(`FAIL ${state} | ${error}`); }

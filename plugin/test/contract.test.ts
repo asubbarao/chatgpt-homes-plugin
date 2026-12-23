@@ -37,6 +37,16 @@ test("every tool says what it is, takes and gives described objects, and declare
   }
 });
 
+test("what ChatGPT reads about the tools before anybody asks anything stays short", () => {
+  const read = tools.filter((tool) => !ui(tool)?.visibility || ui(tool)!.visibility!.includes("model")).map((tool) => tool.description!.length + JSON.stringify(tool.inputSchema).length);
+  expect(read.reduce((a, b) => a + b)).toBeLessThan(35_000);
+});
+
+test("a tool that takes the search again turns down a word search_homes does not know, and names the ones it does", async () => {
+  const answer = await client.callTool({ name: "compare_homes", arguments: { home_ids: ["a:1", "a:2"], must_have: { features: ["swimming_pol"] } } });
+  expect([answer.isError, JSON.stringify(answer.content)]).toEqual([true, expect.stringContaining("in_unit_laundry")]);
+});
+
 test("every page a tool draws is served, is one self-contained file, and loads only from named https sites", async () => {
   const pages = new Set(tools.flatMap((tool) => ui(tool)?.resourceUri ?? []));
   const { resources } = await client.listResources();

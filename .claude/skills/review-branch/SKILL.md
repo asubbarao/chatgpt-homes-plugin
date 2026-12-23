@@ -8,7 +8,7 @@ description: Use when a branch, commit, diff or pull request of the homes plugin
 The output is a short list of proven faults. Two kinds of thing feed it: **leads**, printed by small check functions, and what you find by reading.
 
 ## Steps
-1. Scope. The branch since `origin/main`, unless a base is named. Read `docs/requirements.md` and the project's `CLAUDE.md` if there is one: what is recorded there as decided by alok is not a finding.
+1. Scope. The branch since `origin/main`, unless a base is named. Read `docs/internal/requirements.md` and the project's `CLAUDE.md` if there is one: what is recorded there as decided by alok is not a finding.
 2. Leads: `cd plugin && npm ci && npm run review -- --base origin/main`. All groups, or name some: `npm run review -- sql security`.
 3. Read the changed code and what calls it, one lens at a time: `review-architecture`, `review-correctness`, `review-security`, `review-plugin`, `review-sql`, `review-typescript`. Take the lenses the diff touches; for a whole branch, all six. `review-architecture` starts with alok's chosen stack, on every review.
 4. Prove each candidate (below). Drop what you cannot prove.
