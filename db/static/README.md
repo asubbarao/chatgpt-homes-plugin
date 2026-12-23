@@ -151,7 +151,7 @@ takes Overture's newest release, and the crimes are of the year in the FBI's tit
 
 ```bash
 bash db/static/1_download.sh                      # about 6 GB into data/static/raw
-duckdb -bail -c ".read db/static/2_land.sql"      # every file as Parquet, untouched, into data/static/landed
+duckdb -bail -c ".read db/static/2_land.sql"      # what step 4 reads of every file, as Parquet, into data/static/landed
 duckdb -bail -c ".read db/static/3_overture.sql"  # the US part of Overture Maps, the same way
 duckdb -bail -c ".read db/static/4_build.sql"     # the transformation: all of it into one dataset
 duckdb -bail -c ".read db/static/5_derive.sql"    # the tables ChatGPT asks

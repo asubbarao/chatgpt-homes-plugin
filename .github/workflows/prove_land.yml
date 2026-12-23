@@ -1,0 +1,30 @@
+# Only while this branch is open: step 2 of the map, as it is on main and as it is here, on the real files.
+name: Prove step 2
+on: { push: { branches: ["claude/project-thread-076d0l"], paths: [".github/prove/**", ".github/workflows/prove_land.yml"] } }
+permissions: { contents: read }
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo sh deploy/install_duckdb.sh; pip install -q duckdb==2.0.1 || pip install -q duckdb; df -h . ; nproc; free -g
+      - run: git fetch -q --depth 1 origin main && mkdir -p /tmp/main && git archive FETCH_HEAD db | tar -x -C /tmp/main
+      - name: Download
+        run: |
+          time bash db/static/1_download.sh > /tmp/new.log 2>&1 || echo "::warning::something could not be fetched"
+          tail -5 /tmp/new.log; grep FAILED /tmp/new.log || true; ls data/static/raw/*.ndjson | wc -l
+          sed 's/^cp .*radon.*//' /tmp/main/db/static/1_download.sh > /tmp/old.sh
+          bash /tmp/old.sh > /tmp/old.log 2>&1 || true; grep FAILED /tmp/old.log || true
+          du -sh data/static/raw; df -h .
+      - name: Main
+        run: |
+          python .github/prove/prof.py /tmp/main/db/static/2_land.sql /tmp/plans_old 12GB 4
+          mv data/static/landed data/static/landed_old && mkdir data/static/landed
+      - name: Here
+        run: python .github/prove/prof.py db/static/2_land.sql /tmp/plans_new 12GB 4
+      - name: Here, in 3 GB
+        run: mv data/static/landed data/static/landed_new; mkdir data/static/landed; python .github/prove/prof.py db/static/2_land.sql /tmp/plans_small 3GB 4 | tail -1
+      - name: The same rows?
+        if: always()
+        run: python .github/prove/same.py data/static/landed_old data/static/landed_new
