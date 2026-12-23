@@ -2,7 +2,7 @@
   "mcpServers": {
     "homes": {
       "type": "http",
-      "url": "https://aloksubbarao--homes-web.us-east.modal.run/mcp"
+      "url": "https://homes-production-4ce59832.up.railway.app/mcp"
     }
   }
 }

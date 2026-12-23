@@ -2,7 +2,7 @@
 
 A ChatGPT plugin that finds US homes by whatever matters to you, and tells you what is outside each door.
 
-> "A 2-bedroom under $2,400 that takes dogs, walkable, by a train, near a lake."
+> "A 3-bedroom house under $450,000, near a public elementary school and a park."
 
 ![A list of homes in ChatGPT, with a map and, under each home, what is within a mile of its door](docs/images/homes-in-the-chat.png)
 
@@ -12,6 +12,7 @@ A ChatGPT plugin that finds US homes by whatever matters to you, and tells you w
 
 - **Finds homes for rent or sale, today.** Listings are read live from the listing sites, merged so that each home appears once, and joined with its public record. Homes that are not on the market can be looked up too.
 - **Knows the country.** A map of 2.7 million places and 33,748 ZIP codes ships with the server: schools, trains, parks, groceries, rent, taxes, commute, walkability, flood and climate. ChatGPT can question it directly, so "like 78704, but cheaper" has an answer.
+- **Works out the money.** "$2,900 a month and $30,000 saved" becomes the highest price to look at. For any home for sale it gives the monthly cost and the cash to buy, what letting it out would leave, and whether renting is the better deal, with everything it assumed.
 - **Says how each home did.** Every wish is met, missed or not known. Not known is never shown as met.
 - **Shows what living there is like.** Each home has a line with the nearest coffee, park, train and grocery by distance. Open one and they appear on the map around it.
 - **Stays in the conversation.** Compare homes, ask for more like one, give up a wish or start a new search inside the view, and ChatGPT knows what is on screen. Recent searches are kept in your browser, so going back to one is quick.
@@ -21,14 +22,14 @@ More examples, and what each one does, are in [docs/design.md](docs/design.md).
 ## Try it in ChatGPT
 
 1. Open [chatgpt.com/plugins](https://chatgpt.com/plugins), press **+** and choose **Add custom MCP server**.
-2. Paste `https://aloksubbarao--homes-web.us-east.modal.run/mcp`. It needs no sign-in.
+2. Paste `https://homes-production-4ce59832.up.railway.app/mcp`. It needs no sign-in.
 3. Choose **Create as a plugin**, then start a new chat and mention it.
 
 Good first messages:
 
-- Find a 2 bedroom rental in Austin under $2,500 that allows pets
+- Find a 3 bedroom house in Austin under $450,000 near a public elementary school and a park
 - Where in Denver should I live, near a train and a park, with rent under $2,000?
-- Show homes in 78704 with 3+ bedrooms built after 2000, near a school
+- Find a 2 bedroom rental in Austin under $2,500 that allows pets
 
 OpenAI's [help page](https://help.openai.com/articles/12584461) names Business, Enterprise and Edu for this, and Pro for servers that only read, as this one does. A Free account could add it in our own tests, on the web.
 
@@ -71,7 +72,7 @@ A search narrows the place on the map first and reads the listing sites last, on
 | [`db/static`](db/static) | the map of the country: sources, terms, how to rebuild it |
 | [`plugins/homes`](plugins/homes) | the package ChatGPT installs, with the skill |
 | [`evals`](evals), [`docs/evaluation`](docs/evaluation) | golden sets, and how every part is measured |
-| [`deploy`](deploy) | hosting on Modal |
+| [`deploy`](deploy) | hosting: `railway.sh` puts the last commit live |
 
 Read next: [architecture](docs/design.md), [how it did in real ChatGPT, step by step](docs/evaluation/in-chatgpt.md), [how it was made](docs/how-it-was-made.md), [the plan](docs/plan.md). Working notes are in [docs/internal](docs/internal).
 

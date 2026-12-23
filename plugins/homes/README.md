@@ -11,7 +11,6 @@ This is the package ChatGPT installs. It follows the layout of the official exam
 
 The server itself, with its tools and the list and compare views, is in [`../../plugin`](../../plugin).
 
-Not here yet, and why:
+The website, privacy and terms pages in the manifest are served by the server itself (`plugin/src/pages.ts`).
 
-- `.app.json`: it holds the id ChatGPT gives the app when it is registered. There is no id until that is done.
-- Privacy policy and terms links in the manifest: none exist yet, so none are claimed.
+Not here yet: `.app.json`. It holds the id ChatGPT gives the app when it is registered. There is no id until that is done.

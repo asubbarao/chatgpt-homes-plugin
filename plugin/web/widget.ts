@@ -290,14 +290,14 @@ async function enter(q: Question): Promise<string | undefined> {
 let form: HTMLElement | null = null;
 const closeForm = () => { form = null; draw(); };
 function openForm(said = "", from: { place?: string } = {}) {
-  const search = input.search, { must_have: must = {}, near: _, sort: __, ...wishes } = asked();
+  const search = input.search, { must_have: must = {}, near: _, also_near: __far, sort: __, ...wishes } = asked();
   const { min_price_usd: ___, max_price_usd: ____, min_bedrooms: _____, max_bedrooms: ______, street: _______, ...rest } = must;
   const keepable: Asked = { ...wishes, ...(Object.keys(rest).length ? { must_have: rest } : {}) }, also = words.list([...asks(keepable), ...(wishes.nice_to_have?.features ?? []).map((f) => f.replaceAll("_", " "))]);
   const field = (text: string, node: HTMLElement) => { const l = el("label", "field", el("span", "", text)); l.append(node); return l; };
   const text = (key: string, value: string, hint: string, mode = "text") => { const i = keyed(key, el("input")); i.type = "text"; i.inputMode = mode; i.value = value; i.placeholder = hint; i.autocomplete = "off"; i.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) go(); }); return i; };
   const place = text("place", from.place ?? placeName(search), "Boise, ID"), price = text("price", "", "Any", "numeric"), other = text("other", "", "a yard, near a train, quiet street"), beds = keyed("beds", el("select"));
   for (const n of [0, 1, 2, 3, 4, 5]) { const o = el("option", "", n ? `${n} or more` : "Any"); o.value = String(n); beds.append(o); }
-  let buy = search?.looking_to === "buy";
+  let buy = search?.looking_to !== "rent";
   const kinds = [false, true].map((b) => keyed(b ? "buy" : "rent", button("layer", () => { buy = b; press(); }, b ? "Buy" : "Rent"))), press = () => kinds.forEach((k, i) => { k.classList.toggle("on", Boolean(i) === buy); k.setAttribute("aria-pressed", String(Boolean(i) === buy)); });
   press();
   const same = el("input"); same.type = "checkbox";
@@ -774,10 +774,10 @@ function compare(list: Home[]): Child[] {
 
 // What they asked for, while ChatGPT is still writing it down.
 const asking = (of: Asked = input) => words.list(asks(of));
-function asks({ must_have: must, near, nearby }: Asked): string[] {
+function asks({ must_have: must, near, also_near, nearby }: Asked): string[] {
   const span = (min: number | undefined, max: number | undefined, of: string) => !min && !max ? "" : `${min === max ? words.number(min!) : !max ? `${words.number(min!)}+` : !min ? `up to ${words.number(max)}` : `${words.number(min)} to ${words.number(max)}`} ${of}`;
   return [span(must?.min_bedrooms, must?.max_bedrooms, "bedrooms"), span(must?.min_bathrooms, must?.max_bathrooms, "bathrooms"), span(must?.min_sqft, must?.max_sqft, "sq ft"), must?.street ? `on ${must.street}` : "", must?.max_price_usd ? `up to ${words.usd(must.max_price_usd)}` : "",
-    ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")), near?.label ?? near?.address ? `near ${near?.label ?? near?.address}` : "", ...(nearby ?? []).map((n) => {
+    ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")), ...[near, ...(also_near ?? [])].map((n) => { const where = n?.label ?? n?.address; return where ? `near ${where}` : ""; }), ...(nearby ?? []).map((n) => {
       const what = n?.kind ? [n.name, n.detail, n.kind.replaceAll("_", " ")].filter(Boolean).join(" ") : "";
       return what && `near ${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
     })].filter(Boolean);

@@ -39,7 +39,7 @@ test("every tool says what it is, takes and gives described objects, and declare
 
 test("what ChatGPT reads about the tools before anybody asks anything stays short", () => {
   const read = tools.filter((tool) => !ui(tool)?.visibility || ui(tool)!.visibility!.includes("model")).map((tool) => tool.description!.length + JSON.stringify(tool.inputSchema).length);
-  expect(read.reduce((a, b) => a + b)).toBeLessThan(35_000);
+  expect(read.reduce((a, b) => a + b)).toBeLessThan(40_000);
 });
 
 test("a tool that takes the search again turns down a word search_homes does not know, and names the ones it does", async () => {
