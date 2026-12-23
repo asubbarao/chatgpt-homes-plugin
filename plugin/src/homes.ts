@@ -359,7 +359,8 @@ const areaRows = (areas: Pick<Area, "city" | "state" | "zip_code">[]) => areas.m
 type AreaRows = ReturnType<typeof areaRows>;
 
 // The merged homes kept in the memory of one Quack API process (Homes.merged). A process started again has none.
-type Store = { kept: Map<string, { areas: AreaRows; listed: boolean; until: number; stamps: Map<string, string>; table: Promise<string> }>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; tables: number };
+type Store = { kept: Map<string, { areas: AreaRows; listed: boolean; until: number; stamps: Map<string, string>; table: Promise<string> }>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; ranked: Map<string, Promise<Ranked>>; tables: number };
+type Ranked = { homes_in_area: number; total_matches: number; known_matches: number; one_away: { criterion: number; homes: number }[]; found: Row[]; replaced: { was: string; now: string }[] };
 const STORES = new WeakMap<object, Store>();
 const NO_SQUARES = "merged.no_squares";
 
@@ -381,7 +382,7 @@ export class Homes {
   private async store(): Promise<Store> {
     await this.quack.start();
     const process = this.quack.answering!;
-    if (!STORES.has(process)) STORES.set(process, { kept: new Map(), near: new Map(), tables: 0 });
+    if (!STORES.has(process)) STORES.set(process, { kept: new Map(), near: new Map(), ranked: new Map(), tables: 0 });
     return STORES.get(process)!;
   }
 
@@ -523,6 +524,19 @@ export class Homes {
     return [...new Set(zip_codes)].map((zip_code) => ({ city: known.get(zip_code)?.city ?? city, state: known.get(zip_code)?.state ?? where.state, zip_code, looking_to }));
   }
 
+  // A kept table never changes and has a name of its own, so a question already answered from it has the same answer: a landing
+  // that brought these areas nothing is told without working their list out again.
+  private async ranked(question: { table: string; [asked: string]: unknown }): Promise<Ranked> {
+    const { ranked } = await this.store(), key = JSON.stringify(question);
+    const held = ranked.get(key);
+    if (held) return held;
+    const made = this.quack.rows<Ranked>("/homes/rank", question).then(([one]) => one!);
+    ranked.set(key, made);
+    made.catch(() => { if (ranked.get(key) === made) ranked.delete(key); });
+    for (const old of [...ranked.keys()].slice(0, -24)) ranked.delete(old);
+    return made;
+  }
+
   // Every home in the areas, best first: the best `limit`, and any already on screen.
   private async rank(areas: Area[], asked: Wants, limit: number, shown: string[] = []) {
     const criteria = criteriaFor(asked), asks = nearbyAsks(asked);
@@ -533,11 +547,11 @@ export class Homes {
     const made = performance.now();
     const squares = asks.length ? await this.withNearest(table, asks) : NO_SQUARES;
     const merged = performance.now(), near = spot(asked);
-    const [ranked] = await this.quack.rows<{ homes_in_area: number; total_matches: number; known_matches: number; one_away: { criterion: number; homes: number }[]; found: Row[]; replaced: { was: string; now: string }[] }>("/homes/rank", {
+    const ranked = await this.ranked({
       table, squares, status: listed ? (areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale") : null,
       near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: asRows(criteria), most: limit, shown,
     });
-    const { homes_in_area, total_matches, known_matches, one_away, found, replaced } = ranked!;
+    const { homes_in_area, total_matches, known_matches, one_away, found, replaced } = ranked;
     // For whoever looks after the server: where a search's time went. Nothing in the search reads a clock to decide anything.
     log("search.rank", { areas: areas.length, merge_ms: Math.round(made - began), nearest_ms: Math.round(merged - made), rank_ms: Math.round(performance.now() - merged), homes: homes_in_area, matches: total_matches });
     return {
