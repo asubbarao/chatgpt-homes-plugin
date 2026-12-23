@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS details (
   features VARCHAR[], facts VARIANT);
 -- units: the single homes free in it, where the page names them, each by the id its site's list gives the same home.
 ALTER TABLE details ADD COLUMN IF NOT EXISTS units STRUCT(unit_id VARCHAR, title VARCHAR, bedrooms DOUBLE, bathrooms DOUBLE, sqft INTEGER, rent_usd INTEGER)[];
+-- home: what the own page of a home for sale says of it; NULL for a building of rentals.
+ALTER TABLE details ADD COLUMN IF NOT EXISTS home STRUCT(bedrooms DOUBLE, bathrooms DOUBLE, sqft INTEGER, lot_sqft INTEGER, property_type VARCHAR,
+  stories INTEGER,
+  garage_spaces INTEGER, hoa_usd_month INTEGER, tax_usd_year INTEGER, days_on_market INTEGER, listed_on DATE, sale_status VARCHAR);
 DELETE FROM details WHERE source NOT IN (SELECT source FROM fetch_sources);
 
 -- Home records, listed or not, one row per address. Filled from db/sources/records.sql, one ZIP code at a time.

@@ -49,3 +49,104 @@ CREATE OR REPLACE MACRO coldwellbanker_url(p_city, p_state, p_kind, p_page, f) A
         lambda t: CASE t WHEN 'single-family' THEN 'SFR' WHEN 'multi-family' THEN 'MFR' ELSE upper(t) END), ',') END),
       'status=ACTIVE,COMING_SOON', 'minPrice=' || f.min_price, 'maxPrice=' || f.max_price, 'minBedrooms=' || f.min_bedrooms, CASE WHEN p_page > 1
       THEN concat('page=', p_page) END])) END;
+
+-- A home's own page. robots.txt disallows nothing. The record is in __NEXT_DATA__, as on the list pages.
+CREATE OR REPLACE MACRO coldwellbanker_has_details(p_url) AS regexp_matches(p_url,
+  '^https://www\.coldwellbanker\.com/[a-z]{2}/[^/?#]+/[^/?#]+/lid-[A-Za-z0-9]+$');
+CREATE OR REPLACE MACRO coldwellbanker_details(p_file) AS TABLE
+WITH pages AS (
+  SELECT fetched_at, TRY_CAST(nullif(first_text(body, '//script[@id="__NEXT_DATA__"]'), '') AS JSON)->'$.props.pageProps' AS d FROM read_parquet(p_file)
+), records AS (
+  SELECT fetched_at, d, d->'$.rawPropertyDetails.property' AS p, d->'$.rawPropertyDetails.property.structure' AS s,
+         d->'$.rawPropertyDetails.property.characteristics' AS c, d->'$.rawPropertyDetails.mlsDisplayRules' AS rules
+  FROM pages
+), landed AS (  -- step one: the facts of the home by name, never the agent, the office or the remarks
+  SELECT fetched_at, without_contacts({
+           'listing_id': p->>'$.listing.listingId', 'mls_number': p->>'$.listing.mlsListingId',
+           'place': {'street': CASE WHEN d->>'$.rawPropertyDetails.internal.isAddressWithheld' IS DISTINCT
+           FROM 'true' THEN p->>'$.location.address.unparsedAddress' END,
+             'zip_code': p->>'$.location.address.postalCode', 'latitude': p->>'$.location.gis.latitude', 'longitude': p->>'$.location.gis.longitude',
+             'subdivision': p->>'$.location.area.subdivisionName'},
+           'type': p->>'$.propertyType', 'body': s->>'$.bodyType', 'style': s->>'$.architectureStyle', 'year_built': s->>'$.yearBuilt',
+           'bedrooms': s->>'$.bedroomsTotal', 'full_baths': s->>'$.bathroomsFull', 'half_baths': s->>'$.bathroomsHalf', 'baths': s->>'$.bathroomsTotalDecimal',
+           'sqft': CASE WHEN rules->>'$.globalDoNotDisplaySqFeet' IS DISTINCT FROM 'true' THEN s->>'$.livingArea' END,
+           'sqft_all': CASE WHEN rules->>'$.globalDoNotDisplaySqFeet' IS DISTINCT FROM 'true' THEN coalesce(s->>'$.buildingAreaTotal', s->>'$.buildingArea')
+           END,
+           'lot_sqft': c->>'$.lotSizeSquareFeet', 'lot_acres': c->>'$.lotSizeAcres', 'stories': s->>'$.totalFloorsInBuilding', 'levels': s->>'$.levels',
+           'garage_spaces': s->>'$.garageSpaces', 'has_garage': s->>'$.hasGarage', 'parking_spaces': s->>'$.parkingTotal',
+           'parking': s->>'$.otherParkingSpaces',
+           'basement': s->>'$.basement', 'heating': s->>'$.heating', 'cooling': s->>'$.cooling', 'has_air_conditioning': s->>'$.hasCoolingSystemAc',
+           'has_fireplace': s->>'$.hasFireplace', 'fireplace': s->>'$.fireplaceFeatures', 'has_patio': s->>'$.hasPatio', 'has_deck': s->>'$.hasDeck',
+           'has_view': c->>'$.hasView', 'has_spa': c->>'$.hasSpa', 'new_construction': s->>'$.propertyCondition.isNewConstruction',
+           'more': [{'what': 'Exterior', 'said': s->>'$.exteriorFeatures'}, {'what': 'Lot', 'said': c->>'$.lotFeatures'},
+             {'what': 'Kitchen', 'said': s->>'$.rooms.kitchenDesc'}, {'what': 'Bedrooms', 'said': s->>'$.rooms.bedroomDesc'},
+             {'what': 'Bathroom', 'said': s->>'$.rooms.bathroomDesc'}, {'what': 'Appliances', 'said': p->>'$.equipment.appliances'},
+             {'what': 'Laundry', 'said': c->>'$.laundryFeatures'}, {'what': 'Flooring', 'said': s->>'$.flooring'},
+             {'what': 'Amenities', 'said': p->>'$.amenities'},
+             {'what': 'Accessibility', 'said': s->>'$.accessibilityFeatures'}, {'what': 'Built of', 'said': s->>'$.constructionMaterials'},
+             {'what': 'Roof', 'said': s->>'$.roof'}, {'what': 'Foundation', 'said': s->>'$.foundationDetails'},
+             {'what': 'Water', 'said': p->>'$.utilities.waterSource'},
+             {'what': 'Sewer', 'said': p->>'$.utilities.sewer'}, {'what': 'Zoning', 'said': p->>'$.tax.zoning'}],
+           'hoa': {'fee_usd': p->>'$.hoa.associationFee', 'every': p->>'$.hoa.associationFeeFrequency', 'usd_month': p->>'$.hoa.averageMonthlyPayment'},
+           'tax': {'usd': p->>'$.tax.taxAnnualAmount', 'year': p->>'$.tax.taxYear', 'assessed_usd': p->>'$.tax.taxOtherAnnualAssessmentAmount'},
+           'schools': {'district': p->>'$.location.school.highSchoolDistrict', 'elementary': p->>'$.location.school.elementarySchool',
+             'high': p->>'$.location.school.highSchool',
+             'near': list_transform(coalesce(from_json(p->'$.schools[*].school', '["JSON"]'), []), lambda school: {'name': school->>'$.displayName',
+               'level': school->>'$.level', 'rating': school->>'$.rating'})},
+           'price_usd': p->>'$.listing.price.listPrice', 'price_per_sqft': d->>'$.propertyDetails.about.priceSummary.pricePerSqFt',
+           'price_first_usd': CASE WHEN rules->>'$.globalDoNotDisplayPriceHistory' IS DISTINCT FROM 'true'
+             AND p->>'$.listing.marketing.internetListingDoNotDisplayHistoricalPrices' IS DISTINCT FROM 'true' THEN p->>'$.listing.price.originalListPrice' END,
+           'status': p->>'$.listing.standardStatus', 'foreclosure': p->>'$.listing.contract.specialListingConditions.isForeclosure',
+           'short_sale': p->>'$.listing.contract.specialListingConditions.isShortSale',
+           -- the page has the date in its data even where the listing service does not let it be shown: then it is not kept
+           'listed_at': CASE WHEN rules->>'$.globalDoNotDisplayListingDate' IS DISTINCT FROM 'true' THEN p->>'$.listing.dates.listingContractDate' END,
+           'photos': coalesce(from_json(d->'$.propertyDetails.media.images[*].mediaUrl', '["VARCHAR"]'), [])}::JSON) AS facts
+  FROM records
+), parsed AS (  -- step two: the columns read from it
+  SELECT fetched_at, facts, TRY_CAST(facts->>'$.hoa.fee_usd' AS DOUBLE) AS hoa_usd, nullif(lower(facts->>'$.hoa.every'), '') AS hoa_every,
+         TRY_CAST(facts->>'$.tax.usd' AS DOUBLE) AS tax_usd, TRY_CAST(facts->>'$.price_usd' AS DOUBLE) AS price_usd,
+         TRY_CAST(facts->>'$.price_first_usd' AS DOUBLE) AS price_first_usd, what_it_has(facts->>'$.cooling') AS cooling,
+         TRY_CAST(facts->>'$.listed_at' AS TIMESTAMPTZ)::DATE AS listed_on, replace(lower(facts->>'$.status'), '_', ' ') AS status
+  FROM landed
+)
+SELECT 'coldwellbanker' AS source, fetched_at AS read_at,
+       numbered_street(facts->>'$.place.street') AS address,
+       zip5(facts->>'$.place.zip_code') AS zip_code, nullif(TRY_CAST(facts->>'$.place.latitude' AS DOUBLE), 0) AS latitude,
+       nullif(TRY_CAST(facts->>'$.place.longitude' AS DOUBLE), 0) AS longitude, nullif(TRY_CAST(facts->>'$.year_built' AS INTEGER), 0) AS year_built,
+       nullif(fact_lines(list_concat([
+         {'what': 'Garage', 'said': coalesce(spaces(facts->>'$.garage_spaces'), CASE WHEN facts->>'$.has_garage' = 'true' THEN 'Yes' END)},
+         {'what': 'Parking', 'said': concat_ws(', ', spaces(facts->>'$.parking_spaces'), what_it_has(facts->>'$.parking'))},
+         {'what': 'Fireplace', 'said': coalesce(what_it_has(facts->>'$.fireplace'), CASE WHEN facts->>'$.has_fireplace' = 'true' THEN 'Yes' END)},
+         {'what': 'Basement', 'said': basement_of(facts->>'$.basement')},
+         {'what': 'Cooling', 'said': CASE WHEN facts->>'$.has_air_conditioning' = 'true'
+         AND NOT coalesce(regexp_matches(cooling, 'air condition|central air', 'i'), false)
+           THEN concat_ws(', ', cooling, 'Air conditioning') ELSE cooling END},
+         {'what': 'Heating', 'said': what_it_has(facts->>'$.heating')},
+         {'what': 'Outside', 'said': concat_ws(', ', CASE WHEN facts->>'$.has_patio' = 'true' THEN 'Patio' END, CASE WHEN facts->>'$.has_deck' = 'true'
+         THEN 'Deck' END,
+           CASE WHEN facts->>'$.has_view' = 'true' THEN 'View' END, CASE WHEN facts->>'$.has_spa' = 'true' THEN 'Spa' END)},
+         {'what': 'Condition', 'said': CASE WHEN facts->>'$.new_construction' = 'true' THEN 'New construction' END},
+         {'what': 'Sale', 'said': concat_ws(', ', CASE WHEN facts->>'$.foreclosure' = 'true' THEN 'Foreclosure' END, CASE WHEN facts->>'$.short_sale' = 'true'
+         THEN 'Short sale' END)},
+         {'what': 'HOA Fee', 'said': dollars(hoa_usd) || coalesce(' ' || hoa_every, ' (the page does not say how often)')},
+         {'what': 'Property Tax', 'said': dollars(tax_usd) || coalesce(' in ' || (facts->>'$.tax.year'), '')},
+         {'what': 'Price Reduced', 'said': CASE WHEN price_first_usd > price_usd THEN 'from ' || dollars(price_first_usd) END},
+         {'what': 'Style', 'said': what_it_has(facts->>'$.style')}],
+         list_transform(from_json(facts->'$.more', '[{"what":"VARCHAR","said":"VARCHAR"}]'), lambda f: {'what': f.what, 'said': what_it_has(f.said)}))),
+         []) AS features,
+       -- a studio, or not said
+       {'bedrooms': CASE WHEN facts->>'$.type' = 'CONDO' THEN TRY_CAST(facts->>'$.bedrooms' AS DOUBLE) ELSE nullif(TRY_CAST(facts->>'$.bedrooms' AS DOUBLE), 0)
+       END,
+        'bathrooms': coalesce(TRY_CAST(facts->>'$.full_baths' AS DOUBLE) + coalesce(TRY_CAST(facts->>'$.half_baths' AS DOUBLE), 0) / 2,
+          nullif(TRY_CAST(facts->>'$.baths' AS DOUBLE), 0)),
+        'sqft': coalesce(nullif(TRY_CAST(facts->>'$.sqft' AS DOUBLE), 0), nullif(TRY_CAST(facts->>'$.sqft_all' AS DOUBLE), 0))::INTEGER,
+        'lot_sqft': nullif(round(coalesce(TRY_CAST(facts->>'$.lot_sqft' AS DOUBLE), TRY_CAST(facts->>'$.lot_acres' AS DOUBLE) * 43560)), 0)::INTEGER,
+        'property_type': CASE facts->>'$.type' WHEN 'SFR' THEN 'single-family' WHEN 'CONDO' THEN 'condo' WHEN 'TOWNHOUSE' THEN 'townhouse'
+          WHEN 'MFR' THEN 'multi-family' WHEN 'MFD' THEN 'manufactured' WHEN 'LAND' THEN 'land' END::VARCHAR,
+        'stories': nullif(TRY_CAST(facts->>'$.stories' AS DOUBLE), 0)::INTEGER,
+        'garage_spaces': nullif(TRY_CAST(facts->>'$.garage_spaces' AS DOUBLE), 0)::INTEGER,
+        'hoa_usd_month': nullif(round(TRY_CAST(facts->>'$.hoa.usd_month' AS DOUBLE)), 0)::INTEGER, 'tax_usd_year': nullif(round(tax_usd), 0)::INTEGER,
+        'days_on_market': CASE WHEN status = 'active' THEN fetched_at::DATE - listed_on END::INTEGER, 'listed_on': listed_on,
+        'sale_status': CASE WHEN status = 'active' AND facts->>'$.foreclosure' = 'true' THEN 'foreclosure' ELSE status END} AS home,
+       facts::VARIANT AS facts
+FROM parsed;

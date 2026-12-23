@@ -53,7 +53,7 @@ streets AS (  -- the address as a key, if a street was asked for
     FROM (SELECT DISTINCT address FROM query_table($body.table) WHERE (SELECT bool_or(c.what = 'street') FROM criteria))
 ), homes AS MATERIALIZED (  -- what a home is judged and ordered by; the rest of it is read only if it is shown
   SELECT home_id, place_id, status, listing_level, price_kind, price_usd, price_max_usd, price_note, unit_prices, bedrooms, bedrooms_max, bathrooms,
-    bathrooms_max, sqft, sqft_max, year_built, lot_sqft, property_type, has,
+    bathrooms_max, sqft, sqft_max, year_built, lot_sqft, property_type, has, sale,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, own_street, nearby, map_known, r.fair,
          CASE price_kind WHEN 'rent_monthly' THEN fair_rent(r.fair, bedrooms) WHEN 'list' THEN r.home_value END AS typical,
          coalesce(coalesce(bedrooms_max, bedrooms) = bedrooms, false)::INTEGER + coalesce(coalesce(price_max_usd, price_usd) = price_usd, false)::INTEGER

@@ -31,14 +31,20 @@ read_lately AS MATERIALIZED (  -- of the states asked for, placed by its address
     coalesce(l.latitude, d.latitude, g.latitude) AS latitude, coalesce(l.longitude, d.longitude, g.longitude) AS longitude,
     coalesce(l.address, d.address) AS address, coalesce(l.year_built, d.year_built) AS year_built,
     -- its own unit on that page, if the page names it; else the floor plans of its size
-    coalesce(l.bathrooms, unit_of(d.units, l.home_id).bathrooms,
+    coalesce(l.property_type, d.home.property_type) AS property_type, coalesce(l.bedrooms, d.home.bedrooms) AS bedrooms,
+    coalesce(l.lot_sqft, d.home.lot_sqft) AS lot_sqft,
+    coalesce(l.bathrooms, d.home.bathrooms, unit_of(d.units, l.home_id).bathrooms,
     list_min([plan.bathrooms FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS bathrooms,
     coalesce(l.bathrooms_max, l.bathrooms, unit_of(d.units, l.home_id).bathrooms,
       list_max([plan.bathrooms FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS bathrooms_max,
-    coalesce(l.sqft, unit_of(d.units, l.home_id).sqft, list_min([plan.sqft FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS sqft,
+    coalesce(l.sqft, d.home.sqft, unit_of(d.units, l.home_id).sqft, list_min([plan.sqft FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS sqft,
     coalesce(l.sqft_max, l.sqft, unit_of(d.units, l.home_id).sqft,
       list_max([plan.sqft_max FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS sqft_max,
     CASE WHEN d.features IS NULL THEN l.features ELSE list_distinct(list_concat(coalesce(l.features, []), d.features)) END AS features),
+         -- what only the own page of a home for sale tells
+         CASE WHEN d.home IS NOT NULL THEN {'stories': d.home.stories, 'garage_spaces': d.home.garage_spaces, 'hoa_usd_month': d.home.hoa_usd_month,
+           'tax_usd_year': d.home.tax_usd_year, 'days_on_market': d.home.days_on_market, 'listed_on': d.home.listed_on, 'sale_status': d.home.sale_status}
+           END AS sale,
          g.latitude IS NULL AS lost, g.placed_by IS NOT DISTINCT FROM 'records' AS by_record
   FROM listings l SEMI JOIN asked USING (state) LEFT JOIN details d USING (source_url) LEFT JOIN geocodes g ON g.asked = CASE WHEN l.address IS NOT NULL
     THEN geocode_key(l.address, l.city, l.state, l.zip_code) END
@@ -228,7 +234,7 @@ SELECT l.home_id, l.source, l.source_url, l.fetched_at, l.status, l.listing_leve
        coalesce(l.lot_sqft, r.lot_sqft) AS lot_sqft, coalesce(l.year_built, p.year_built, r.year_built, b.year_built) AS year_built,
        l.price_usd, l.price_max_usd, l.price_kind, l.price_includes_fees, d.price_note, z.unit_prices, coalesce(l.photo_url, p.photo_url) AS photo_url,
        list_sort(list_distinct(list_concat(p.features, coalesce(r.features, [])))) AS features,
-       r.last_sold_usd, r.last_sold_date, l.place_id, l.address_key, r.record_key, s.listed_on
+       r.last_sold_usd, r.last_sold_date, l.sale, l.place_id, l.address_key, r.record_key, s.listed_on
 FROM placed l JOIN places p USING (place_id) JOIN sites s USING (place_id) LEFT JOIN doubts d USING (home_id) LEFT JOIN sized z USING (home_id)
 LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.building = l.building
 -- For sale with no type, bedrooms, bathrooms or size from anybody, and no home on record there: an empty lot, not a home.
@@ -343,9 +349,9 @@ WHERE z.zip_code IS NULL OR static_miles(p.latitude, p.longitude, z.latitude, z.
 -- For each ZIP code of some areas ('' for homes without one), a text that changes whenever its homes would come out differently: a
 -- listing or a record there landed, changed or was placed. plugin/src/homes.ts merges again only the ZIP codes whose text moved.
 CREATE OR REPLACE MACRO merge_stamps(p_areas) AS TABLE
-WITH l AS MATERIALIZED (SELECT home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code, bathrooms, sqft FROM listings_among(p_areas)),
+WITH l AS MATERIALIZED (SELECT home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code, bathrooms, sqft, lot_sqft, sale FROM listings_among(p_areas)),
 listed AS (SELECT coalesce(zip_code, '') AS part,
-  concat_ws(' ', count(*), bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude, bathrooms, sqft))) AS stamp
+  concat_ws(' ', count(*), bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude, bathrooms, sqft, lot_sqft, sale))) AS stamp
   FROM l GROUP BY part),
 recorded AS (
   SELECT zip_code AS part, concat_ws(' ', count(*), max(fetched_at)) AS stamp FROM (

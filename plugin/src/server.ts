@@ -238,7 +238,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   }, somewhere(async ({ home_id, search }, ctx) => {
     const [found] = await homes.recall([home_id], {}, search, ctx.mcpReq.signal);
     if (!found) return problem(`No home with id ${home_id} on file. ${NOT_ON_FILE}`);
-    return { structuredContent: { home: onlyKnown(found) }, content: [{ type: "text", text: `${found.address ?? "Address not known"}, from ${found.source}, read ${found.as_of}.${words.costs(found) ? ` ${words.costs(found)}.` : ""}${words.letting(found) ? ` ${words.letting(found)}.` : ""}` }] };
+    return { structuredContent: { home: onlyKnown(found) }, content: [{ type: "text", text: `${found.address ?? "Address not known"}, from ${found.source}, read ${found.as_of}.${words.costs(found) ? ` ${words.costs(found)}.` : ""}${words.letting(found) ? ` ${words.letting(found)}.` : ""}${words.sale(found) ? ` On its own page: ${words.sale(found)}.` : ""}` }] };
   }));
 
   registerAppTool(server, "show_homes", {
