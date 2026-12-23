@@ -38,7 +38,7 @@ export const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", "
 export const name = (h: Home) => h.building_name?.replaceAll("*", "").trim() || street(h); // some owners write **like this**
 export const amount = (h: Home) => (h.status === "not_listed" ? "Not on the market" : h.price_usd === null ? "Price not given" : range(h.price_usd, h.price_max_usd, usd));
 // A price in the few letters there is room for on a map.
-export const shortUsd = (n: number) => (n >= 1e6 ? `$${(n / 1e6).toFixed(n >= 1e7 ? 0 : 2).replace(/\.?0+$/, "")}M` : n >= 1e5 ? `$${Math.round(n / 1000)}k` : usd(n));
+export const shortUsd = (n: number) => (n >= 999_500 ? `$${Number((n / 1e6).toFixed(n >= 1e7 ? 0 : 2))}M` : n >= 1e5 ? `$${Math.round(n / 1000)}k` : usd(n)); // $999,500 rounds to a million, not to "$1000k"
 export const pinPrice = (h: Home) => { const low = h.status === "not_listed" ? null : h.price_usd; return low === null ? "" : `${shortUsd(low)}${(h.price_max_usd ?? low) > low ? "+" : ""}`; };
 // A rent its site says leaves out fees is said to: nobody should take it for what they will pay.
 export const per = (h: Home) => (h.status !== "not_listed" && h.price_usd !== null && h.price_kind === "rent_monthly" ? ` a month${h.price_includes_fees === false ? " before fees" : ""}` : "");
@@ -58,7 +58,7 @@ export function costs(h: Home): string {
 }
 // The same as one figure, only when no part of it is missing: a sum that leaves the tax out would look cheap.
 export const monthly = (h: Home) => (bills(h).some((b) => b.usd === null) ? null : total(bills(h)));
-export const land = (sqft: number) => (sqft >= 21_780 ? `${Math.round((sqft / 43_560) * 10) / 10} acres` : `${number(sqft)} sq ft`);
+export const land = (sqft: number) => (sqft >= 21_780 ? count(Math.round((sqft / 43_560) * 10) / 10, "acre") : `${number(sqft)} sq ft`);
 // What a home for sale would let for, for someone buying to let.
 export const letting = (h: Home) => (h.as_rental ? `A home this size rents for about ${usd(h.as_rental.fair_rent_usd)} a month there with utilities (HUD's fair rent for the area, not this home's): ${h.as_rental.yield_percent}% of the price a year, before costs` : "");
 // What the home's own page says of a home for sale: its own fee and tax, not the area's.

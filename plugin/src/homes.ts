@@ -21,6 +21,7 @@ export class NoPlace extends Error {
 // The address has no sign-in, and each new city is read from every listing site. So many new ones a minute and no more, whoever asks;
 // a city read in the last hour is not new. By caller it cannot be counted: everybody who comes through ChatGPT has the same address.
 export const NEW_CITIES = 60;
+export const KEPT_ADDRESSES = 1000; // that were looked up; the oldest go first
 export type Neighborhood = { name: string; city: string; zip_codes: string[]; outline: boolean };
 
 // The kinds of place in the static layer (db/static) a home can be asked to be near.
@@ -242,7 +243,7 @@ const spot = ({ near }: Wants): Spot | undefined => near && spotFrom(near);
 function spotFrom(near: Near): Spot {
   if (near.latitude === undefined || near.longitude === undefined) throw new NoPlace(`Nobody has looked up where ${near.address} is.`);
   const label = near.label ?? near.address ?? `${near.latitude.toFixed(3)}, ${near.longitude.toFixed(3)}`, by = near.by ?? "car";
-  const max_miles = near.max_miles ?? Math.round(near.max_minutes! / 60 * PACE[by] / DETOUR * 10) / 10;
+  const max_miles = near.max_miles ?? Math.max(0.1, Math.round(near.max_minutes! / 60 * PACE[by] / DETOUR * 10) / 10); // a minute on foot is not no way at all
   const ask = near.max_miles !== undefined ? `within ${max_miles} mi of ${label}` : `about ${near.max_minutes} min ${BY[by]} from ${label} (${max_miles} mi in a straight line)`;
   return { label, latitude: near.latitude, longitude: near.longitude, max_miles, ask, ...(near.max_minutes !== undefined && near.max_miles === undefined ? { trip: { label, by, most: near.max_minutes } } : {}) };
 }
@@ -582,12 +583,17 @@ export class Homes {
   private async settled(near: Near): Promise<Near> {
     if (near.latitude !== undefined && near.longitude !== undefined) return near;
     const address = near.address!.trim();
-    if (!this.spots.has(address)) this.spots.set(address, this.quack.rows<{ latitude: number; longitude: number }>("/places/address", { address }).then(([found]) => {
-      if (!found) throw new NoPlace(`The Census Bureau's map has no address "${address}". Check it, give the city and state with it, or pass the place's latitude and longitude.`);
-      return found;
-    }));
-    const found = await this.spots.get(address)!.catch((error: unknown) => { this.spots.delete(address); throw error; });
-    return { ...near, ...found };
+    let held = this.spots.get(address);
+    if (!held) {
+      held = this.quack.rows<{ latitude: number; longitude: number }>("/places/address", { address }).then(([found]) => {
+        if (!found) throw new NoPlace(`The Census Bureau's map has no address "${address}". Check it, give the city and state with it, or pass the place's latitude and longitude.`);
+        return found;
+      });
+      this.spots.set(address, held);
+      held.catch(() => this.spots.delete(address));
+      for (const old of [...this.spots.keys()].slice(0, -KEPT_ADDRESSES)) this.spots.delete(old);
+    }
+    return { ...near, ...await held };
   }
 
   // A search near a spot in a city also takes the ZIP codes around the spot, in whichever city: at most twelve, or none. Of several
