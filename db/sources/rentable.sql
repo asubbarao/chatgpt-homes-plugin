@@ -5,7 +5,7 @@
 -- Data: the cards' own markup. The cards also carry phone numbers; they are never landed.
 CREATE OR REPLACE MACRO rentable_homes(p_file) AS TABLE
 WITH pages AS (
-  SELECT fetched_at, url, city, state, body, nullif(regexp_extract(url, '/zip-codes/(\d{5})', 1), '') AS asked_zip, nullif(regexp_extract(url, '/(\d)-bedroom-', 1), '') AS asked_bedrooms
+  SELECT fetched_at, url, city, state, body, CASE WHEN split_part(parse_uri(url).path, '/', 3) = 'zip-codes' THEN split_part(parse_uri(url).path, '/', 4) END AS asked_zip, CASE WHEN contains(parse_uri(url).path, '-bedroom-') THEN split_part(split_part(parse_uri(url).path, '/', 3), '-bedroom-', 1) END AS asked_bedrooms
   FROM read_parquet(p_file)
 ), cards AS (
   SELECT * EXCLUDE (piece, n, asked_for), split_part(piece, 'class="prop-page-link', 1) AS card,  -- the last piece runs on to the end of the page
