@@ -56,6 +56,8 @@ Every line has `timestamp` (ISO 8601, UTC), `severity_text`, `event_name` and `s
 | `homes.partial` | True when the answer is not everything there is. Also true while pages are loading |
 | `homes.zip_codes_fitting` | `find_areas` only: how many ZIP codes fit |
 
+| `memory_mb` | What the whole container held in memory when the call ended, all its processes together. Left out where there is no container |
+
 A number is left out when the tool's answer has no such number.
 
 **`mcp.request`**: one per request that is not a tool call, such as `initialize` or `tools/list`, with `mcp.method.name`, `duration_ms`, `outcome` (`ok`, `error`, `cancelled`) and `client.name`. A burst of `initialize` with no tool call after it means ChatGPT connects but never uses us.
@@ -78,6 +80,15 @@ A site that is already closed to us is not asked, so it leaves no line; `homes.c
 
 **`server.start`**: `duration_ms`, how long until the server could answer. **`control_table`**: only when the control table itself fails, always an `ERROR`.
 
+These say that something broke outside a tool, and each is an `ERROR`:
+
+| Event | Meaning |
+|---|---|
+| `data.ended` | A DuckDB process ended by itself: which one (`serve`), its `exit_code` and `signal`. `SIGKILL` nearly always means that memory ran out. The next question starts it again |
+| `data.set_aside` | The file of homes could not be opened and an empty one took its place. The old one is beside it, ending in `.broken` |
+| `server.crash` | Nobody caught an error and the server ended: its class, and the file and line of ours it came from (`at`). The host starts it again |
+| `health` | `/health` found a part that does not answer within 15 seconds: `homes`, `map`, or `questions` (ChatGPT's own SQL) |
+
 ## Never log
 
 | Never | Why |
@@ -93,7 +104,7 @@ OpenAI's [security guide](https://developers.openai.com/plugins/guides/security-
 
 ## Getting the lines into DuckDB
 
-On Railway, `railway logs --deployment --since 24h --lines 5000 --json > logs/today.jsonl` saves them, where Railway's command line is signed in. Without `--json` they are not JSON, and without `--lines` they stop at 500. They cover only the version now running, so save them before a deploy. `plugin/evals/health.ts` holds the limits below and prints what it finds ([how to run it](../internal/improvement-loop.md)).
+On Railway, `railway logs --deployment --since 24h --lines 5000 --json > logs/today.jsonl` saves them, where Railway's command line is signed in. Without `--json` they are not JSON, and without `--lines` they stop at 500. They cover only the version now running, so `deploy/railway.sh` saves them in `logs/` before each deploy. `plugin/evals/health.ts` holds the limits below and prints what it finds. `sh deploy/status.sh` does all of it at once: health, the last deploys, memory and processor, the bill, and what the logs of the last day say.
 
 Run this once per session. Naming the columns means a field nobody has logged yet is empty rather than an error, and lines that are not JSON are skipped.
 
@@ -182,9 +193,10 @@ These are **starting guesses**. Replace them after a week of real lines. Ignore 
 | A site's failed fetches | Over 20% in a day | Open its page; its parser or limit in `fetch_sources` may need a change |
 | Refusals | Any | Leave it closed. Do not retry or work around it |
 | Searches where nothing fits | Over 25% in a day | Run the same kinds of search by hand; a parser may be reading nothing |
+| `memory_mb` | Over 900 of 1,000 | Lower `HOMES_MEMORY`, or find the search that takes it |
 | Server start | Over 10 s, or over 20 starts in a day | Starts after 15 idle minutes are normal; others mean a crash |
 
-A server that is down logs nothing, so the Loop workflow asks `/health` from outside every day.
+A server that is down logs nothing, so the Loop workflow asks `/health` from outside every Monday. Not more often: each time wakes the server, and a monitor that asks every few minutes would keep it awake and use up the free credit in about three weeks.
 
 ## What the server cannot know
 

@@ -14,7 +14,7 @@ There are two kinds of question. **Engineering**: do the data, the tools and the
 | Logs | One JSON line per event, read with DuckDB | One process on one server. `fetch_tasks` already records when each fetch was asked for, started and finished, and why it failed |
 | Not now | OpenTelemetry, a collector, hosted tracing | Nothing crosses a service yet. [When that changes](telemetry.md) |
 
-**When things run.** Before every merge: `npm run verify`, with no model (on GitHub `checks.yml`, only when a draft is marked ready, by hand or for a tag, to save its free minutes). Every Monday: a few searches on the live server (`evals.yml`). On demand: the golden prompts through a model, because each run costs money; start it from Actions > Evals > Run workflow after a change of wording, and with `held_out` before a release. By hand: only ChatGPT itself can show it.
+**When things run.** Before every merge: `npm run verify`, with no model (on GitHub `checks.yml`, only by hand or for a tag, to save its free minutes). Every Monday: a few searches on the live server (`evals.yml`). On demand: the golden prompts through a model, because each run costs money; start it from Actions > Evals > Run workflow after a change of wording, and with `held_out` before a release. By hand: only ChatGPT itself can show it.
 
 "To build" means no such check was in the repo on 2026-12-22. GitHub only offers `evals.yml` once it is on the main branch.
 
@@ -30,7 +30,8 @@ There are two kinds of question. **Engineering**: do the data, the tools and the
 | Search relevance | Are the best homes first, and none that fail a must-have? | Must-haves broken (must be 0); a known home found in the top 25 | `plugin.test.ts`; `random.mts` (live) | Before a merge; before release |
 | Tool contract | Do names, inputs, outputs and hints stay as ChatGPT expects? | Every tool called through a real MCP client | `contract.test.ts`, `plugin.test.ts` | Before a merge; the live server after each deploy |
 | Widget | Does each state draw, can a person do everything in it, and is it readable, in light, dark and phone sizes? | 48 checks in Chromium on a computer and a phone size, with axe for accessibility | `plugin/test/view.check.ts` (`npm run test:view`), against the stand-in of `view.mts` | Before a merge |
-| In ChatGPT itself | Is it picked, drawn and passed messages? | 15 steps | [in-chatgpt.md](in-chatgpt.md) | By hand after each deploy |
+| Whole conversations | From what a person says to the card and back: follow-ups, comparing, saving, a message from the card, a reload, dark mode | 7 conversations on a computer and a phone, with a copy of ChatGPT's page around the view | `plugin/test/chat.check.ts` (`npm run test:view`) | Before a merge |
+| In ChatGPT itself | Is it picked, drawn and passed messages? | 16 steps | [in-chatgpt.md](in-chatgpt.md) | By hand after each deploy |
 | Latency | How long does a person wait? | p50 and p95 per tool | Queries in [telemetry.md](telemetry.md). Every tool, route and query against its limit: [speed.md](speed.md). Whole searches on the real sites: `plugin/test/speed.mts live` | Before a merge; weekly from logs |
 | Reliability | What happens when a site fails, refuses or the server restarts? | Other sites carry on; nothing is fetched twice | `plugin/test/engine.test.ts` | Before a merge |
 | The plan | Which items of [the plan](../plan.md) are built? | One test per item, expected to fail until it is | `plugin/test/plan.test.ts` | Before a merge |

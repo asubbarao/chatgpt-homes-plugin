@@ -1,11 +1,13 @@
 // The view in a stand-in for ChatGPT, for looking at it and for test/view.check.ts. Made-up homes in Austin land in three
 // steps; the map's places are the real ones. npx tsx test/view.mts, then http://127.0.0.1:3200/?scene=list
+import { readFileSync } from "node:fs";
 import { build } from "esbuild";
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { NoPlace, versionOf, type Coverage } from "../src/homes.js";
 import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
+import { MadeUpHomes } from "../evals/homes.js";
 import { database, Homes } from "./database.js";
 
 const ROWS = `
@@ -63,16 +65,21 @@ export async function serve(port = 3200) {
       ['Garage'] AS features, (1 + i // 9)::VARCHAR AS page, ['xome', 'coldwellbanker', 'fsbo'][i % 3 + 1] AS source, 'https://www.xome.com/c' || i AS source_url, 'https://cdn.apartmentlist.com/c.png' AS photo_url, 'for_sale' AS status, 'unit' AS listing_level,
       'Manor' AS city, 'TX' AS state, '78653' AS zip_code, 'list' AS price_kind, now() AS fetched_at FROM range(26) t(i)`);
   await new Homes(instance).query("CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE SELECT 30.2672 AS latitude, -97.7431 AS longitude, p_address AS matched"); // the Census Bureau is not asked
-  const page = (await build({ entryPoints: ["test/view.host.ts"], bundle: true, format: "esm", target: "es2022", write: false })).outputFiles[0]!.text;
+  const script = async (from: string) => (await build({ entryPoints: [from], bundle: true, format: "esm", target: "es2022", write: false })).outputFiles[0]!.text;
+  const [page, chat] = await Promise.all([script("test/view.host.ts"), script("test/chat.host.ts")]);
+  const anywhere = await MadeUpHomes.create(); // for whole chats (test/chat.check.ts): made-up homes in whatever place is asked for
   const app = createMcpExpressApp({ host: "127.0.0.1" });
   app.post("/mcp/:mode", async (req, res) => {
-    const server = createServer(new Landing(instance, req.params.mode!), undefined, places), transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const server = createServer(req.params.mode === "chat" ? anywhere : new Landing(instance, req.params.mode!), undefined, places), transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => { void transport.close(); void server.close(); });
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
   });
   app.all("/mcp/:mode", (_req, res) => { res.status(405).end(); });
   app.get("/host.js", (_req, res) => { res.type("js").send(page); });
+  app.get("/chat.js", (_req, res) => { res.type("js").send(chat); });
+  app.get(["/chat", "/c/:id"], (_req, res) => { res.type("html").send(readFileSync("test/chat.html", "utf8")); });
+  app.get("/sandbox", (_req, res) => { res.type("html").send(readFileSync("test/sandbox.html", "utf8")); });
   app.get("/", (_req, res) => { res.type("html").send(`<!doctype html><meta name="viewport" content="width=device-width"><title>Stand-in</title><style>body{margin:0;font:16px system-ui}body.dark{background:#212121}#chat{max-width:720px;margin:0 auto;padding:16px}iframe{width:100%;border:1px solid #8884;border-radius:16px;display:block}body.full #chat{max-width:none;padding:0}body.full iframe{height:100vh!important;border:0;border-radius:0}</style><div id="chat"></div><script type="module" src="/host.js"></script>`); });
   return new Promise<{ close: () => void }>((ready) => { const http = app.listen(port, "127.0.0.1", () => ready({ close: () => { http.closeAllConnections(); http.close(); } })); });
 }

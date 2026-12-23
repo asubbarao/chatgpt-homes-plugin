@@ -1,0 +1,21 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Stand-in for the chat</title>
+<style>
+  :root { color-scheme: light dark; } [hidden] { display: none !important; }
+  body { margin: 0; font: 16px system-ui; } main { max-width: 768px; margin: 0 auto; padding: 16px 16px 160px; }
+  [data-user-message-bubble] { width: fit-content; margin: 24px 0 24px auto; padding: 10px 16px; border-radius: 20px; background: #8882; }
+  [data-mcp-app-frame] iframe { width: 100%; border: 1px solid #8884; border-radius: 16px; display: block; }
+  .panel { position: fixed; inset: 0 0 0 auto; width: min(680px, 100%); z-index: 1; display: flex; flex-direction: column; background: Canvas; } .panel iframe { flex: 1; height: 0 !important; border-radius: 0; }
+  .panel button { align-self: end; width: 44px; height: 44px; }
+  form { position: fixed; bottom: 0; inset-inline: 0; max-width: 736px; margin: 0 auto; padding: 16px; background: Canvas; } [role=textbox] { min-height: 24px; padding: 12px; border: 1px solid #8886; border-radius: 20px; }
+</style>
+<main></main>
+<form hidden>
+  <div id="picker" hidden>Doorstep Homes <small>Find US homes to rent or buy by what matters to you.</small></div>
+  <span id="context" hidden>Context</span>
+  <div contenteditable="true" role="textbox" aria-multiline="true" aria-label="Ask ChatGPT"></div>
+  <button type="button" id="stop" aria-label="Stop" hidden>Stop</button>
+  <button type="button" aria-label="Open profile menu">A</button>
+</form>
+<script type="module" src="/chat.js"></script>
