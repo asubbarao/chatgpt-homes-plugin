@@ -32,7 +32,7 @@ export const moneyShape = {
   price_usd: z.number().positive().max(1e9).optional().describe("Without home_ids. Leave out to get the highest price that monthly_budget_usd and cash_usd allow."),
   monthly_budget_usd: z.number().positive().max(1e6).optional().describe("Most they will pay a month, tax, insurance and dues included."),
   cash_usd: z.number().positive().max(1e9).optional().describe("All they have for the down payment and buying costs."),
-  rate_percent: z.number().min(0).max(25).describe("Yearly loan rate. If they gave none, look up this week's 30-year average and say that you used it."),
+  rate_percent: z.number().min(0).max(25).describe("Yearly loan rate. None given: look up this week's 30-year average and say so."),
   down_percent: z.number().min(0).max(100).optional().describe("Left out: what cash_usd leaves, else 20, 25 for a home to let, or the least an FHA (3.5), VA or USDA (0) loan takes."),
   loan: z.enum(LOANS).default("conventional"), years: z.number().int().min(5).max(40).default(30),
   hoa_usd_month: z.number().min(0).max(20_000).optional(),
@@ -45,7 +45,7 @@ const amount = z.number().nullable();
 export const sumShape = z.object({
   home_id: z.string().optional(), name: z.string().optional(), price_usd: z.number(),
   cash_needed: z.object({ down_payment_usd: z.number(), buying_costs_usd: z.number(), total_usd: z.number(), enough: z.boolean().nullable() }),
-  monthly: z.object({ loan_usd: z.number(), property_tax_usd: amount, home_insurance_usd: amount, mortgage_insurance_usd: z.number(), hoa_usd: amount, total_usd: z.number(), within_budget: z.boolean().nullable().describe("Null: a cost not known could take it over."), is_at_least: z.boolean().describe("True: a part is missing or too low, so the real total is higher.") }),
+  monthly: z.object({ loan_usd: z.number(), property_tax_usd: amount, home_insurance_usd: amount, mortgage_insurance_usd: z.number(), hoa_usd: amount, total_usd: z.number(), within_budget: z.boolean().nullable().describe("Null: a cost not known could take it over."), is_at_least: z.boolean().describe("True: the real total is higher.") }),
   on_top: z.object({ electricity_usd: amount, upkeep_usd: z.number() }).describe("Not in the total."),
   after_rent_in_usd: z.number().optional().describe("Living there too: the monthly total less the rent that comes in."),
   let_out: z.object({

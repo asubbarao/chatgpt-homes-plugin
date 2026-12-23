@@ -15,7 +15,7 @@ A ChatGPT plugin that finds US homes by whatever matters to you, and tells you w
 - **Works out the money.** "$2,900 a month and $30,000 saved" becomes the highest price to look at. For any home for sale it gives the monthly cost and the cash to buy, what letting it out would leave, and whether renting is the better deal, with everything it assumed.
 - **Says how each home did.** Every wish is met, missed or not known. Not known is never shown as met.
 - **Shows what living there is like.** Each home has a line with the nearest coffee, park, train and grocery by distance. Open one and they appear on the map around it.
-- **Stays in the conversation.** Compare homes, ask for more like one, or give up a wish inside the view, and ChatGPT knows what is on screen.
+- **Stays in the conversation.** Compare homes, ask for more like one, give up a wish or start a new search inside the view, and ChatGPT knows what is on screen. Recent searches are kept in your browser, so going back to one is quick.
 
 More examples, and what each one does, are in [docs/design.md](docs/design.md).
 
