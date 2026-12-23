@@ -36,6 +36,9 @@ export class Quack {
   // (len(range(100000000)) alone takes 7 GB); past this one the question fails and the server goes on. A Mac has no such limit.
   constructor(private readonly serve: string, private readonly set: { root?: string; env?: Record<string, string>; database?: string; megabytes?: number } = {}) {}
 
+  // The folder the files it is given are named from.
+  get root() { return resolve(this.set.root ?? "."); }
+
   // The process that answers now. What is kept in its memory goes with it: another one knows nothing of it.
   get answering(): object | undefined { return this.child; }
 
@@ -44,8 +47,8 @@ export class Quack {
   }
 
   private async begin(): Promise<Running> {
-    const { root = ".", env = {}, database = ":memory:", megabytes } = this.set;
-    const port = await free(), key = randomUUID(), folder = resolve(root);
+    const { env = {}, database = ":memory:", megabytes } = this.set;
+    const port = await free(), key = randomUUID(), folder = this.root;
     const limits = megabytes ? `ulimit -v ${megabytes * 1000} 2>/dev/null; echo 1000 2>/dev/null >/proc/$$/oom_score_adj; ` : "";
     if (database !== ":memory:") mkdirSync(dirname(resolve(folder, database)), { recursive: true });
     // Its input stays open for as long as this process lives, and it ends when that closes: none is ever left behind.

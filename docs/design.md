@@ -234,7 +234,7 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 | Aggregate ahead of time, at every level | ChatGPT asks simple questions of flat tables, and gets them right more often than long ones |
 | Tags as a list on each area | "All of", "any of" and "none of" are each one function, with no OR |
 | Let ChatGPT write SQL over the map | No form can hold every question about a place |
-| DuckDB inside the server, with no database service | **Not alok's decision, and being replaced** by a Quack API data server: see [stack.md](stack.md) |
+| DuckDB as a server of its own, behind Quack API routes | **alok, 12-22 and 12-23:** never call DuckDB directly, and use Quack API where it does what the rest cannot, inside a design that holds up as a whole. See [architecture-quack.md](architecture-quack.md) |
 | One adapter per site, joined by `UNION ALL` | A site that changes breaks one file, and a new one adds one |
 | Official TypeScript MCP SDK 2 and MCP Apps 2 | The standards ChatGPT implements; other MCP clients work too |
 
