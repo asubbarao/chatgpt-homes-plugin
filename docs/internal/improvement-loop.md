@@ -7,7 +7,7 @@ Something is looked at, what is wrong becomes an issue, an issue becomes a faili
 | What looks | At what | When | What comes out |
 |---|---|---|---|
 | CI | Types, lint, tests, golden sets, the view in a browser | Before a merge (`npm run verify`); on GitHub when a draft is marked ready, by hand, or for a tag | A red check |
-| [Speed](evaluation/speed.md) | Every tool, route and query: time, memory, rows, plan, SQL rules | Before a merge (`npm run verify`) | A failed check that names the slow query |
+| [Speed](../evaluation/speed.md) | Every tool, route and query: time, memory, rows, plan, SQL rules | Before a merge (`npm run verify`) | A failed check that names the slow query |
 | Evals | Five live searches, and whether the live server is a correct MCP server | Mondays | A red run |
 | [Loop](../../.github/workflows/loop.yml), after those two | Did either fail on `main`? | At once | An issue "CI fails on main" |
 | Loop | Is the server up? | Mondays | An issue "The live server is down" |
