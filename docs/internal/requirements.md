@@ -53,7 +53,7 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 | 28 | A view that makes a good home look like one | Partial: photos first, areas on a map, what is outside the door, compare. Live since 2026-12-22 | `plugin/web/` |
 | 29 | "More like this", and what an area is like | Done | `plugin/web/widget.ts`, `query_places` |
 | 30 | Installed and tested in real ChatGPT | Done: four runs. The last, on `df5d782`, passed every step it tried again, comparing without naming Homes among them | [in-chatgpt.md](../evaluation/in-chatgpt.md) |
-| 31 | A free cloud host | Partial: Railway's free trial since 2026-12-23, after Modal's free credit ran out. The trial ends about 2027-01-21, or sooner once $5 is used | `deploy/railway.sh` |
+| 31 | A free cloud host | Partial: Railway's free trial since 2026-12-23, after Modal's free credit ran out. The trial ends about 2027-01-21, or sooner once $5 is used | `deploy/railway.sh`, `Dockerfile` |
 | 32 | What it can and can't do, strengths first, and build what it can't | Partial: written, and 14 more items built on 2026-12-22. Left with a test: S4. U3 is not needed, as ChatGPT passes on the view's calls. Without a test: S7, S9, B8 | [plan.md](../plan.md) |
 
 ## Quality

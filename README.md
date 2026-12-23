@@ -21,7 +21,7 @@ More examples, and what each one does, are in [docs/design.md](docs/design.md).
 ## Try it in ChatGPT
 
 1. Open [chatgpt.com/plugins](https://chatgpt.com/plugins), press **+** and choose **Add custom MCP server**.
-2. Paste `https://aloksubbarao--homes-web.us-east.modal.run/mcp`. It needs no sign-in.
+2. Paste `https://homes-production-4ce59832.up.railway.app/mcp`. It needs no sign-in.
 3. Choose **Create as a plugin**, then start a new chat and mention it.
 
 Good first messages:
@@ -71,7 +71,7 @@ A search narrows the place on the map first and reads the listing sites last, on
 | [`db/static`](db/static) | the map of the country: sources, terms, how to rebuild it |
 | [`plugins/homes`](plugins/homes) | the package ChatGPT installs, with the skill |
 | [`evals`](evals), [`docs/evaluation`](docs/evaluation) | golden sets, and how every part is measured |
-| [`deploy`](deploy) | hosting on Modal |
+| [`deploy`](deploy) | hosting: `railway.sh` puts the last commit live |
 
 Read next: [architecture](docs/design.md), [how it did in real ChatGPT, step by step](docs/evaluation/in-chatgpt.md), [how it was made](docs/how-it-was-made.md), [the plan](docs/plan.md). Working notes are in [docs/internal](docs/internal).
 
