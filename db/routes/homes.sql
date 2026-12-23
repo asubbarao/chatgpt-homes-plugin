@@ -55,11 +55,12 @@ judged AS MATERIALIZED (
   SELECT * FROM (FROM candidates WHERE fits QUALIFY row_number() OVER (PARTITION BY place_id ORDER BY turn) = 1) ORDER BY turn LIMIT $body.most
 ), showing AS (  -- a home on screen stays, unless a better listing of the same place has taken its row
   FROM best UNION ALL FROM candidates WHERE list_contains($body.shown, home_id) AND place_id NOT IN (SELECT place_id FROM best)
-), matching AS (SELECT DISTINCT place_id FROM candidates WHERE fits),
+), matching AS (SELECT place_id, bool_or(unknown = 0) AS known FROM candidates WHERE fits GROUP BY ALL),
 near_misses AS (  -- the places that fail one requirement only: what giving it up would add
-  SELECT fails[1] AS n, count(DISTINCT place_id) AS places FROM candidates WHERE len(fails) = 1 AND place_id NOT IN (FROM matching) GROUP BY ALL
+  SELECT fails[1] AS n, count(DISTINCT place_id) AS places FROM candidates WHERE len(fails) = 1 AND place_id NOT IN (SELECT place_id FROM matching) GROUP BY ALL
 )
 SELECT (SELECT count(DISTINCT place_id) FROM candidates)::INTEGER AS homes_in_area, (SELECT count(*) FROM matching)::INTEGER AS total_matches,
+       (SELECT count(*) FROM matching WHERE known)::INTEGER AS known_matches,  -- the others may fit: their listings leave out something that was required
        (SELECT coalesce(list({'criterion': n, 'homes': places::INTEGER} ORDER BY places DESC, n), []) FROM near_misses) AS one_away,
        (SELECT coalesce(list(s ORDER BY turn), []) FROM (SELECT * EXCLUDE (unit_prices, has, fails, unknown, fits) FROM showing) s) AS found,
        (SELECT coalesce(list({'was': c.home_id, 'now': b.home_id}), []) FROM candidates c JOIN best b USING (place_id) WHERE c.home_id <> b.home_id AND list_contains($body.shown, c.home_id)) AS replaced;

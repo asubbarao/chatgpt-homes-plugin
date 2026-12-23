@@ -104,6 +104,17 @@ test("near measures distance, drops homes too far away and keeps those with no l
   expect(found.homes.map((h) => [h.home_id, h.miles_away])).toEqual([["b:1", 0], ["a:2", 0.69], ["a:4", null]]);
 });
 
+test("a home whose listing does not say is counted as one that may fit, not as one that fits", async () => {
+  const all = await search({}), garage = await search({ must_have: { features: ["garage"] } });
+  expect(all.known_matches).toBe(all.total_matches);
+  expect(garage.total_matches).toBe(5); // nobody says there is none
+  expect(garage.known_matches).toBeGreaterThan(0);
+  expect(garage.known_matches).toBeLessThan(5);
+  const said = await call("search_homes", { city: "Testville", state: "TX", looking_to: "rent", must_have: { features: ["garage"] } });
+  expect((said.content as { text: string }[])[0]!.text).toMatch(/\d homes? fits?, \d more may, of the/);
+  expect([words.fitting(3, 3), words.fitting(1, 1), words.fitting(0, 1026), words.fitting(112, 1026)]).toEqual(["3 homes fit", "1 home fits", "1,026 homes may fit", "112 homes fit, 914 more may"]);
+});
+
 test("a wish no data covers is reported, not dropped", async () => {
   const found = await search({ other_wishes: ["quiet street"] });
   expect(found.homes[0]!.criteria).toEqual([{ ask: "quiet street", result: "not_known", must_have: false, detail: null }]);
