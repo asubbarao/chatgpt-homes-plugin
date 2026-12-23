@@ -101,7 +101,7 @@ test("features match the wording sites use, and one nobody mentions is not_known
 
 test("near measures distance, drops homes too far away and keeps those with no location", async () => {
   const found = await search({ near: { label: "Test Park", latitude: 30, longitude: -97, max_miles: 1 } });
-  expect(found.homes.map((h) => [h.home_id, h.miles_away])).toEqual([["b:1", 0], ["a:2", 0.69], ["a:4", null]]);
+  expect(found.homes.map((h) => [h.home_id, h.miles_away])).toEqual([["b:1", 0], ["a:2", 0.69], ["a:4", undefined]]); // left out: not known
 });
 
 test("a home whose listing does not say is counted as one that may fit, not as one that fits", async () => {
@@ -124,7 +124,7 @@ test("no bedrooms is a studio, a place without a name is called by its kind, and
 
 test("a wish no data covers is reported, not dropped", async () => {
   const found = await search({ other_wishes: ["quiet street"] });
-  expect(found.homes[0]!.criteria).toEqual([{ ask: "quiet street", result: "not_known", must_have: false, detail: null }]);
+  expect(found.homes[0]!.criteria).toEqual([{ ask: "quiet street", result: "not_known", must_have: false }]);
 });
 
 test("no matches says which requirement to loosen", async () => {

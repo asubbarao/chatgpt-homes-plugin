@@ -162,7 +162,7 @@ todo("S4 planning a search asks the database as many questions for twelve ZIP co
   expect(await questions(ZIPS)).toBe(await questions(ZIPS.slice(0, 1)));
 });
 
-todo("S5 ChatGPT gets twelve homes in under 2,500 tokens", async () => {
+built("S5 ChatGPT gets twelve homes in under 2,500 tokens", async () => {
   const load = new Homes(await database(true)), on = await connect(load);
   await list(load, crowd(40));
   const { structuredContent } = await call("search_homes", { city: "Austin", state: "TX", looking_to: "rent", must_have: { min_bedrooms: 1, max_price_usd: 3000 }, limit: 12 }, on);

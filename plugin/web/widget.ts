@@ -123,6 +123,11 @@ async function call<T>(name: string, args: Record<string, unknown>): Promise<{ d
   learn(extra);
   return { data: result.structuredContent as T, extra };
 }
+// ChatGPT is sent only what is known of each home; the view gets them in full.
+async function searchHomes(search: Omit<Search, "marker">, wants: Asked) {
+  const { data, extra } = await call<SearchResult>("search_homes", { ...search, ...wants, limit: LIMIT });
+  return { data: { ...data, homes: extra.homes! }, extra };
+}
 const pause = (ms: number) => new Promise((resume) => setTimeout(resume, ms));
 
 // Each call is answered when something new has landed, so calling again at once is not polling. A call that is cut off on the
@@ -214,7 +219,7 @@ async function searchAgain(search: Search, wants: Asked) {
   draw();
   live.textContent = headline(mine);
   try {
-    const { data, extra } = await call<SearchResult>("search_homes", { ...search, ...wants, limit: LIMIT });
+    const { data, extra } = await searchHomes(search, wants);
     if (main !== mine) return;
     drops = extra.if_you_drop ?? []; needs = extra.needs ?? [];
     hold(mine, data.homes);
@@ -274,7 +279,7 @@ async function moreLike(h: Home) {
   like = mine; open = false; chosen = null; comparison = null;
   draw();
   try {
-    const { data } = await call<SearchResult>("search_homes", { ...search, ...wants, limit: LIMIT });
+    const { data } = await searchHomes(search, wants);
     if (like !== mine) return;
     hold(mine, data.homes);
     join(mine, data.homes.map((o) => o.home_id));

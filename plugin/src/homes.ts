@@ -46,30 +46,48 @@ export const criteriaShape = {
 };
 const requirements = z.object(criteriaShape);
 
+// The same fields without the words that explain them. Three tools take what search_homes takes, and ChatGPT reads every tool
+// before it reads the person: once is enough. (A clone made from its definition leaves the description behind.)
+const unsaid = <S extends z.ZodRawShape>(shape: S) => Object.fromEntries(Object.entries(shape).map(([name, field]) => [name, (field as z.ZodType).clone((field as z.ZodType).def)])) as unknown as S;
+
+const nearShape = {
+  label: z.string().optional().describe("The place as the person named it, e.g. 'Penn Station'."),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  address: z.string().min(5).max(200).optional().describe("In place of latitude and longitude when you only have a street address, with city and state: '233 S Wacker Dr, Chicago, IL'. The server finds where it is."),
+  max_miles: z.number().positive().max(100).optional(),
+  max_minutes: z.number().positive().max(120).optional().describe("In place of max_miles: 'a 25 minute bike ride'. An estimate from straight-line distance at an ordinary pace, without traffic; say so."),
+  by: z.enum(["foot", "bike", "car"]).optional().describe("How they travel, with max_minutes. Left out: car."),
+};
+const nearbyShape = {
+  kind: z.enum(KINDS),
+  detail: z.string().optional().describe("As in find_areas: a word its description must contain, e.g. 'high', 'public', 'elementary'."),
+  name: z.string().optional().describe("Words its name must contain, e.g. 'whole foods'."),
+  min_students: z.number().int().min(1).max(100_000).optional().describe("Schools only, as in find_areas: pass the same numbers here, so that the distance is to a school of that size."),
+  max_students: z.number().int().min(1).max(100_000).optional(),
+  max_miles: z.number().positive().max(5).default(1),
+};
+const nearOf = (shape: typeof nearShape) => z.object(shape).refine((n) => (n.latitude !== undefined && n.longitude !== undefined) || n.address !== undefined, "Give latitude and longitude, or an address.")
+  .refine((n) => n.max_miles !== undefined || n.max_minutes !== undefined, "Give max_miles or max_minutes.").optional();
+
 export const wantsShape = {
   must_have: requirements.optional().describe("Requirements. A home that fails one is left out. A home with no data on one is kept and marked not_known."),
-  nice_to_have: requirements.optional().describe("Preferences. They affect the order and are reported, but never remove a home."),
-  near: z.object({
-    label: z.string().optional().describe("The place as the person named it, e.g. 'Penn Station'."),
-    latitude: z.number().min(-90).max(90).optional(),
-    longitude: z.number().min(-180).max(180).optional(),
-    address: z.string().min(5).max(200).optional().describe("In place of latitude and longitude when you only have a street address, with city and state: '233 S Wacker Dr, Chicago, IL'. The server finds where it is."),
-    max_miles: z.number().positive().max(100).optional(),
-    max_minutes: z.number().positive().max(120).optional().describe("In place of max_miles: 'a 25 minute bike ride'. An estimate from straight-line distance at an ordinary pace, without traffic; say so."),
-    by: z.enum(["foot", "bike", "car"]).optional().describe("How they travel, with max_minutes. Left out: car."),
-  }).refine((n) => (n.latitude !== undefined && n.longitude !== undefined) || n.address !== undefined, "Give latitude and longitude, or an address.")
-    .refine((n) => n.max_miles !== undefined || n.max_minutes !== undefined, "Give max_miles or max_minutes.")
-    .optional().describe("One named place the home should be close to. Straight-line distance. Use a place the person named, never their own location. In a city, homes in the ZIP codes around the place are searched, across the city line too."),
-  nearby: z.array(z.object({
-    kind: z.enum(KINDS),
-    detail: z.string().optional().describe("As in find_areas: a word its description must contain, e.g. 'high', 'public', 'elementary'."),
-    name: z.string().optional().describe("Words its name must contain, e.g. 'whole foods'."),
-    min_students: z.number().int().min(1).max(100_000).optional().describe("Schools only, as in find_areas: pass the same numbers here, so that the distance is to a school of that size."),
-    max_students: z.number().int().min(1).max(100_000).optional(),
-    max_miles: z.number().positive().max(5).default(1),
-  })).optional().describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance. school is where a school is, not which one a home is assigned to; having no bus_stop on file is weaker evidence than having one."),
+  nice_to_have: z.object(unsaid(criteriaShape)).optional().describe("Preferences, with the same fields. They affect the order and are reported, but never remove a home."),
+  near: nearOf(nearShape).describe("One named place the home should be close to. Straight-line distance. Use a place the person named, never their own location. In a city, homes in the ZIP codes around the place are searched, across the city line too."),
+  nearby: z.array(z.object(nearbyShape)).optional().describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance. school is where a school is, not which one a home is assigned to; having no bus_stop on file is weaker evidence than having one."),
   other_wishes: z.array(z.string()).max(10).optional().describe("Anything else they asked for that no other field covers, in their words, e.g. 'quiet street'. Reported as not_known, so nothing they asked for is lost."),
 };
+// For the tools that come after a search and take what it was asked. A word that is not on a list is still turned down, by name;
+// only the lists themselves are not sent again.
+const oneOf = (list: readonly string[]) => z.string().refine((word) => list.includes(word), `One of: ${list.join(", ")}.`);
+const sameRequirements = z.object({ ...unsaid(criteriaShape), features: z.array(oneOf(FEATURES)).optional(), any_features: z.array(oneOf(FEATURES)).min(2).optional() });
+export const sameWants = {
+  must_have: sameRequirements.optional().describe("This, nice_to_have, near, nearby and other_wishes: the same fields and words as in search_homes."),
+  nice_to_have: sameRequirements.optional(),
+  near: nearOf(unsaid(nearShape)),
+  nearby: z.array(z.object({ ...unsaid(nearbyShape), kind: oneOf(KINDS) })).optional(),
+  other_wishes: z.array(z.string()).max(10).optional(),
+} as unknown as typeof wantsShape;
 const wants = z.object(wantsShape);
 export type Wants = z.infer<typeof wants>;
 
@@ -80,6 +98,8 @@ export const areaShape = {
   zip_codes: z.array(z.string().regex(/^\d{5}$/)).min(1).max(12).optional().describe("The ZIP codes find_areas returned. Only these are fetched and searched; they may lie in more than one city or state."),
   looking_to: z.enum(["rent", "buy", "any"]).describe("rent or buy: only homes a listing site shows for that today. any: every home on record in the area, listed or not; ones not on the market have no price."),
 };
+
+export const sameArea: typeof areaShape = unsaid(areaShape);
 
 export const criterionResult = z.object({
   ask: z.string(),
@@ -125,6 +145,13 @@ export const home = z.object({
   criteria: z.array(criterionResult),
 });
 export type Home = z.infer<typeof home>;
+
+// A home as ChatGPT reads it: what is not known is left out rather than sent as null, and the other sites only when there are any.
+const known = <T extends object>(of: T) => Object.fromEntries(Object.entries(of).filter(([, v]) => v !== null && !(Array.isArray(v) && !v.length))) as Partial<T>;
+export const homeKnown = home.partial().required({ home_id: true, criteria: true }).extend({ criteria: z.array(criterionResult.partial({ detail: true })) });
+export const onlyKnown = (h: Home): z.infer<typeof homeKnown> => ({
+  ...known({ ...h, listed_on: h.listed_on.length > 1 ? h.listed_on.map(known) : [] } as Home), home_id: h.home_id, criteria: h.criteria.map((c) => known(c) as typeof c),
+});
 
 // One thing asked: `ask` in words, and `what` with its numbers or words as home_meets checks it (db/7_criteria.sql). A wish nobody
 // can check has a `what` that home_meets does not know, and so is never known.

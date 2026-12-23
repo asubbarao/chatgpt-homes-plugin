@@ -8,7 +8,7 @@ import { areasOf, type Area } from "./areas.js";
 import { boxOf, box, placesIn } from "./places.js";
 import { noteThrows } from "./log.js";
 import * as words from "./words.js";
-import { NoPlace, areaFound, areaShape, coverageShape, factAsk, home, needsOf, placeAsk, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
+import { NoPlace, areaFound, areaShape, coverageShape, factAsk, home, homeKnown, needsOf, onlyKnown, placeAsk, sameArea, sameWants, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
 import { BadQuery, MOST_ROWS, type Places } from "./query.js";
 import { walks, type Step } from "./walk.js";
 
@@ -32,7 +32,7 @@ const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: fa
 const homeIds = (min: number, max: number) => z.array(z.string()).min(min).max(max).describe("home_id values from search_homes, best first.");
 
 // For a tool that names homes by id: the search they came from, should the server have forgotten them since.
-const from = z.object(areaShape).optional().describe("The area and looking_to of the search these homes came from, as you passed them to search_homes. Always pass it: if the server has slept since, it finds the homes again with it.");
+const from = z.object(sameArea).optional().describe("The area and looking_to of the search these homes came from, as you passed them to search_homes. Always pass it: if the server has slept since, it finds the homes again with it.");
 const NOT_ON_FILE = "If the ids came from search_homes, they are no longer listed, or this call was made without its search: pass search and the same requirements, or search again.";
 
 const loadingShape = {
@@ -103,7 +103,7 @@ function registerAreas(server: McpServer, places: Places, uri: string) {
       areas: z.array(z.string().min(2).max(70)).min(1).max(12).describe("Best first. ZIP codes, ids from the areas table, or a city as 'Austin, TX'."),
       looking_to: z.enum(["rent", "buy"]).optional().describe("Leave out when they have not said."),
       tags: z.array(z.string()).max(8).optional().describe("Labels from the tags table that they asked for, e.g. walkable. Each area says whether it has them."),
-      ...wantsShape,
+      ...sameWants,
     }),
     outputSchema: z.object({ view: z.literal("areas"), areas: z.array(areaLine) }),
     annotations: readOnly,
@@ -157,7 +157,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     description: "Use this when someone wants to find US homes, to rent, to buy or just to know what is there, or changes what they are looking for. Returns homes with each requirement marked met, missed or not_known. Shows nothing on screen: follow with show_homes.",
     inputSchema: z.object({ ...areaShape, ...wantsShape, limit: z.number().int().min(1).max(25).default(12) }),
     outputSchema: z.object({
-      homes: z.array(home), total_matches: z.number(), known_matches: z.number().describe("Of these, how many are known to meet every must-have. The listings of the others do not say."), homes_in_area: z.number(),
+      homes: z.array(homeKnown).describe("A field that is left out is not known."), total_matches: z.number(), known_matches: z.number().describe("Of these, how many are known to meet every must-have. The listings of the others do not say."), homes_in_area: z.number(),
       if_you_drop: z.array(z.object({ ask: z.string(), homes: z.number() })),
       ...loadingShape,
     }),
@@ -198,7 +198,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       result.could_not_read.length ? `Could not read: ${result.could_not_read.join("; ")}.` : "",
       "Home records: RealEstateDataset.com, CC BY-NC 4.0.",
       asked.nearby?.length ? "Nearby places: © OpenStreetMap contributors, Overture Maps Foundation, and US public data." : ""].filter(Boolean).join(" ");
-    return { structuredContent: result, _meta: { needs: needsOf(asked), if_you_drop: drops(result.if_you_drop, asked), walks: await walks(door, result.homes) }, content: [{ type: "text", text }] };
+    return { structuredContent: { ...result, homes: result.homes.map(onlyKnown) }, _meta: { homes: result.homes, needs: needsOf(asked), if_you_drop: drops(result.if_you_drop, asked), walks: await walks(door, result.homes) }, content: [{ type: "text", text }] };
   }));
 
   server.registerTool("find_areas", {
@@ -232,21 +232,21 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     title: "Get one home",
     description: "Use this when someone asks about one home from the results. For two or more, or to choose between them, use compare_homes instead. Returns every fact on file, its source and the date it was read.",
     inputSchema: z.object({ home_id: z.string(), search: from }),
-    outputSchema: z.object({ home }),
+    outputSchema: z.object({ home: homeKnown.describe("A field that is left out is not known.") }),
     annotations: { ...readOnly, openWorldHint: true }, // a home forgotten since is read from the listing sites again
     _meta: { "openai/toolInvocation/invoking": "Opening the home…", "openai/toolInvocation/invoked": "Home opened" },
   }, somewhere(async ({ home_id, search }, ctx) => {
     const [found] = await homes.recall([home_id], {}, search, ctx.mcpReq.signal);
     if (!found) return problem(`No home with id ${home_id} on file. ${NOT_ON_FILE}`);
-    return { structuredContent: { home: found }, content: [{ type: "text", text: `${found.address ?? "Address not known"}, from ${found.source}, read ${found.as_of}.` }] };
+    return { structuredContent: { home: onlyKnown(found) }, content: [{ type: "text", text: `${found.address ?? "Address not known"}, from ${found.source}, read ${found.as_of}.` }] };
   }));
 
   registerAppTool(server, "show_homes", {
     title: "Show homes",
     description: "Use this after search_homes, once you have chosen which homes to show. Draws a list with a map in the chat. Pass the same requirements as the search so each home shows how it did, and search always: without it the list stops at the homes you name. When nothing fits, call it with no home_ids: it then shows which requirement rules out the most homes. The person can already see the list, so do not repeat it in text; refer to homes by the numbers returned.",
     inputSchema: z.object({
-      ...wantsShape, home_ids: z.array(z.string()).max(12).default([]).describe("home_id values from search_homes, best first. Empty only when the search found nothing."),
-      search: z.object({ ...areaShape, marker: z.number() }).describe("The area and looking_to of the search, exactly as you passed them to search_homes, and the marker it returned. The list goes on adding homes with it."),
+      ...sameWants, home_ids: z.array(z.string()).max(12).default([]).describe("home_id values from search_homes, best first. Empty only when the search found nothing."),
+      search: z.object({ ...sameArea, marker: z.number() }).describe("The area and looking_to of the search, exactly as you passed them to search_homes, and the marker it returned. The list goes on adding homes with it."),
     }),
     outputSchema: z.object({ view: z.literal("list"), homes: z.array(line) }),
     annotations: { ...readOnly, openWorldHint: true }, // with no home_ids it searches, and a search reads the listing sites
@@ -268,7 +268,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   registerAppTool(server, "compare_homes", {
     title: "Compare homes",
     description: "Use this whenever someone asks to compare homes you have already found, or is choosing between 2 to 4 of them, as in 'compare the first and third': the numbers are those on screen, so take the home_ids from the last show_homes or from what the view says is on screen. Do not search again and do not look on the web first: everything on file is in this answer. Draws them side by side on the person's own requirements, what differs first. Pass the same requirements as the search. The person can already see the table, so do not repeat it: say which one you would pick and why.",
-    inputSchema: z.object({ home_ids: homeIds(2, 4), search: from, ...wantsShape }),
+    inputSchema: z.object({ home_ids: homeIds(2, 4), search: from, ...sameWants }),
     outputSchema: z.object({ view: z.literal("compare"), homes: z.array(compared) }),
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Comparing homes…", "openai/toolInvocation/invoked": "Homes compared" },
@@ -283,7 +283,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   registerAppTool(server, "home_details", {
     title: "Homes in full",
     description: "Used by the list on screen for everything on file about a home, with the nearest place of every kind.",
-    inputSchema: z.object({ home_ids: homeIds(1, 12), search: from, ...wantsShape }),
+    inputSchema: z.object({ home_ids: homeIds(1, 12), search: from, ...sameWants }),
     outputSchema: z.object({ found: z.number() }),
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
@@ -310,7 +310,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     title: "Homes that arrived since",
     description: "Used by the list on screen to add homes as they load.",
     inputSchema: z.object({
-      ...wantsShape, search: z.object({ ...areaShape, marker: z.number() }),
+      ...sameWants, search: z.object({ ...sameArea, marker: z.number() }),
       shown: z.record(z.string(), z.string()).describe("home_id to version, for every home on screen."), limit: z.number().int().min(1).max(25).default(12),
     }),
     outputSchema: z.object({ homes: z.array(home), order: z.array(z.string()), replaced: z.record(z.string(), z.string()), total_matches: z.number(), known_matches: z.number(), done: z.boolean(), ...loadingShape }),
