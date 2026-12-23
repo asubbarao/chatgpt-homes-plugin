@@ -213,7 +213,7 @@ SELECT zip_code, kind, round(min(miles), 2) AS miles, arg_min(name, miles) FILTE
          FILTER (miles <= 3 AND NOT outline)::INTEGER END AS within_3_miles,
        CASE WHEN counted THEN count(*) FILTER (miles <= 5 AND NOT outline)::INTEGER END AS within_5_miles, CASE WHEN counted THEN count(*)
          FILTER (NOT outline)::INTEGER END AS within_10_miles
-FROM (SELECT h.zip_code, kind, name, detail, outline, kind NOT IN ('highway', 'main_road', 'railway', 'lake', 'ocean', 'beach') AS counted,
+FROM (SELECT h.zip_code, kind, name, detail, outline, kind NOT IN ('highway', 'main_road', 'railway', 'lake', 'ocean', 'beach', 'lake_beach') AS counted,
   static_miles(h.latitude, h.longitude, p.latitude, p.longitude) AS miles
       FROM static_points p JOIN homes_at h USING (x, y) WHERE kind <> 'flood_zone')
 WHERE miles <= 10 GROUP BY zip_code, kind, counted;
@@ -347,12 +347,13 @@ INSERT INTO said VALUES
   ('nearby', '*', 'What is around each ZIP code: one row for each ZIP code and kind of place, with the nearest by name and how many there are. No row: none '
   'within 10 miles.', NULL),
   ('nearby', 'zip_code', 'ZIP code.', NULL),
-  ('nearby', 'kind', 'Kind of place, as in places, and also highway, main_road, railway, lake, ocean, beach.', NULL),
+  ('nearby', 'kind', 'Kind of place, as in places, and also highway, main_road, railway, lake, ocean, beach (on the sea), lake_beach.', NULL),
   ('nearby', 'miles', 'From where the people of the ZIP code live to the nearest, in a straight line. For a park or lake to its edge.', 'miles'),
   ('nearby', 'nearest', 'Name of the nearest that has one.', NULL),
   ('nearby', 'nearest_five', 'The five nearest with a name: a list of {name, detail, miles}.', NULL),
   ('nearby', 'within_1_mile',
-  'How many within a mile. NULL for what is a line or an edge and cannot be counted (highway, main_road, railway, lake, ocean, beach): use miles.', 'places'),
+  'How many within a mile. NULL for what is a line or an edge and cannot be counted (highway, main_road, railway, lake, ocean, beach, lake_beach): use miles.',
+  'places'),
   ('nearby', 'within_3_miles', 'How many within 3 miles.', 'places'),
   ('nearby', 'within_5_miles', 'How many within 5 miles.', 'places'),
   ('nearby', 'within_10_miles', 'How many within 10 miles.', 'places'),

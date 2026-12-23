@@ -18,10 +18,14 @@ COPY (
     (bbox.ymin + bbox.ymax) / 2 AS latitude
   FROM read_parquet(getvariable('overture') || 'theme=places/type=place/*.parquet')
   WHERE us_box(bbox) AND addresses[1].country = 'US' AND confidence >= 0.7 AND operating_status IS DISTINCT FROM 'permanently_closed'
-    AND CASE WHEN taxonomy."primary" IN ('restaurant', 'pharmacy', 'library', 'coffee_shop', 'cafe', 'bakery', 'bar', 'pub', 'gastropub', 'brewery', 'cocktail_bar', 'gym', 'sport_or_fitness_facility', 'yoga_studio', 'rock_climbing_gym',
-                                 'preschool', 'day_care_preschool', 'child_care_and_day_care', 'urgent_care_clinic', 'emergency_department', 'emergency_or_urgent_care_facility', 'veterinarian', 'farmers_market',
-                                 'movie_theater', 'theatre_venue', 'music_venue', 'museum', 'history_museum', 'art_museum', 'science_museum', 'childrens_museum', 'zoo', 'aquarium', 'stadium_arena', 'golf_course', 'ski_resort', 'marina', 'hiking_trail',
-                                 'community_center', 'swimming_pool', 'hardware_store', 'warehouse_club_store', 'department_store', 'shopping_mall', 'post_office', 'fire_station', 'police_station', 'ev_charging_station') THEN true
+    AND CASE WHEN taxonomy."primary" IN ('restaurant', 'pharmacy', 'library', 'coffee_shop', 'cafe', 'bakery', 'bar', 'pub', 'gastropub', 'brewery',
+      'cocktail_bar', 'gym', 'sport_or_fitness_facility', 'yoga_studio', 'rock_climbing_gym',
+                                 'preschool', 'day_care_preschool', 'child_care_and_day_care', 'urgent_care_clinic', 'emergency_department',
+                                 'emergency_or_urgent_care_facility', 'veterinarian', 'farmers_market',
+                                 'movie_theater', 'theatre_venue', 'music_venue', 'museum', 'history_museum', 'art_museum', 'science_museum',
+                                 'childrens_museum', 'zoo', 'aquarium', 'stadium_arena', 'golf_course', 'ski_resort', 'marina', 'hiking_trail',
+                                 'community_center', 'swimming_pool', 'hardware_store', 'warehouse_club_store', 'department_store', 'shopping_mall',
+                                 'post_office', 'fire_station', 'police_station', 'ev_charging_station') THEN true
              ELSE ends_with(taxonomy."primary", '_restaurant') END
 ) TO 'data/static/landed/overture_places.parquet' (FORMAT parquet, COMPRESSION zstd);
 
@@ -45,14 +49,16 @@ COPY (
   SELECT id, subtype, class, names."primary" AS name, [{'network': r.network, 'ref': r."ref"} FOR r IN routes IF r."ref" IS NOT NULL] AS routes,
     list_contains(flatten([f."values" FOR f IN coalesce(road_flags, rail_flags)]), 'is_tunnel') AS tunnel, geometry
   FROM read_parquet(getvariable('overture') || 'theme=transportation/type=segment/*.parquet')
-  WHERE us_box(bbox) AND CASE subtype WHEN 'road' THEN class IN ('motorway', 'trunk', 'primary') AND subclass IS DISTINCT FROM 'link' WHEN 'rail' THEN class = 'standard_gauge' ELSE false END
+  WHERE us_box(bbox) AND CASE subtype WHEN 'road' THEN class IN ('motorway', 'trunk', 'primary') AND subclass IS DISTINCT FROM 'link'
+    WHEN 'rail' THEN class = 'standard_gauge' ELSE false END
 ) TO 'data/static/landed/overture_roads.parquet' (FORMAT parquet, COMPRESSION zstd);
 
 -- The sea, the bigger lakes and beaches.
 COPY (
   SELECT id, class, names."primary" AS name, geometry FROM read_parquet(getvariable('overture') || 'theme=base/type=water/*.parquet')
   WHERE us_box(bbox) AND CASE WHEN subtype = 'ocean' THEN true
-                              WHEN subtype IN ('lake', 'reservoir') THEN class IN ('lake', 'reservoir') AND names."primary" IS NOT NULL AND (bbox.xmax - bbox.xmin) * (bbox.ymax - bbox.ymin) > 0.0001
+                              WHEN subtype IN ('lake', 'reservoir') THEN class IN ('lake', 'reservoir') AND names."primary" IS NOT NULL
+                                AND (bbox.xmax - bbox.xmin) * (bbox.ymax - bbox.ymin) > 0.0001
                               ELSE false END
   UNION ALL
   SELECT id, class, names."primary", geometry FROM read_parquet(getvariable('overture') || 'theme=base/type=land/*.parquet') WHERE us_box(bbox)

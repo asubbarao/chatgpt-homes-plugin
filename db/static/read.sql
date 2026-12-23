@@ -224,7 +224,8 @@ CREATE OR REPLACE VIEW static_fact_names AS FROM (VALUES
   'known when none is within about 60 miles.', 'miles', 'high'),
   ('miles_to_ocean', 'Miles in a straight line from where its people live to the nearest sea. A minimum keeps away from it. Not known when none is within '
   'about 60 miles.', 'miles', 'low'),
-  ('miles_to_beach', 'Miles in a straight line from where its people live to the nearest beach. A minimum keeps away from it. Not known when none is within '
+  ('miles_to_beach', 'Miles in a straight line from where its people live to the nearest beach on the sea. A minimum keeps away from it. Not known when none '
+  'is within '
   'about 60 miles.', 'miles', 'low'),
   ('miles_to_lake', 'Miles in a straight line from where its people live to the nearest lake. A minimum keeps away from it. Not known when none is within '
   'about 60 miles.', 'miles', 'low'),
