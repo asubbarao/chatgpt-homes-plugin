@@ -3,9 +3,10 @@
 // per file db/serve_*.sql, and calls its routes. What a route takes and returns is typed there, by the database.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
+import { log, reason } from "./log.js";
 
 // The route answered, and said no. The status is Quack API's: 422 for a value of the wrong type or SQL that cannot run, 504 for
 // a question stopped for taking too long, 507 for an answer larger than the server sends.
@@ -31,6 +32,7 @@ export function detail(body: string): string {
 export class Quack {
   private running?: Promise<Running>;
   private child?: ChildProcess;
+  private readonly closed = new WeakSet<ChildProcess>();
   // `serve` is the file that sets the server up, `root` the repo folder it runs in, `env` what that file reads with getenv,
   // `database` the file it keeps its tables in (in memory if left out). `megabytes` is all the memory the process may ever ask the system for. DuckDB's own limit does not cover every function
   // (len(range(100000000)) alone takes 7 GB); past this one the question fails and the server goes on. A Mac has no such limit.
@@ -43,7 +45,24 @@ export class Quack {
   get answering(): object | undefined { return this.child; }
 
   start(): Promise<unknown> {
-    return this.running ??= this.begin().catch((error: unknown) => { this.running = undefined; throw error; });
+    return this.running ??= this.begin().catch((error: unknown) => this.beginAnew(error)).catch((error: unknown) => { this.running = undefined; throw error; });
+  }
+
+  // The file holds only what can be read again. One that cannot be opened, as after the machine stopped in the middle of writing it, is put
+  // aside and an empty one takes its place; or the server would never start again. Not one that another server is using.
+  private async beginAnew(error: unknown): Promise<Running> {
+    const { database = ":memory:" } = this.set, file = resolve(this.root, database), said = String(error);
+    if (database === ":memory:" || !existsSync(file) || !said.includes("did not start") || /lock/i.test(said)) throw error;
+    const move = (from: string, to: string) => {
+      for (const end of ["", ".wal"]) {
+        rmSync(file + to + end, { force: true });
+        if (existsSync(file + from + end)) renameSync(file + from + end, file + to + end);
+      }
+    };
+    move("", ".broken");
+    const begun = await this.begin().catch(() => { move(".broken", ""); throw error; }); // it was not the file's fault
+    log("data.set_aside", { serve: basename(this.serve), "error.type": reason(error) }, "ERROR");
+    return begun;
   }
 
   private async begin(): Promise<Running> {
@@ -58,17 +77,27 @@ export class Quack {
     // Its input stays open for as long as this process lives, and it ends when that closes: none is ever left behind.
     const child = spawn("/bin/sh", ["-c", `${limits}exec "$0" -no-agent -batch -noheader -list "$1"`, process.env.DUCKDB ?? "duckdb", database],
       { cwd: folder, stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, ...allocator, ...env, QUACK_PORT: String(port), QUACK_KEY: key, QUACK_FOLDER: folder, MALLOC_ARENA_MAX: "2" } });
-    let said = "", ended = false;
+    let said = "", ended = false, answered = false;
     child.stderr!.on("data", (text: Buffer) => { said = (said + text.toString()).slice(-2000); });
     child.stdin!.on("error", () => {}); // it ended first
     child.once("error", (error) => { said = error.message; ended = true; });
-    const gone = new Promise((end) => child.once("exit", () => { ended = true; if (this.child === child) this.running = this.child = undefined; end(null); }));
+    const gone = new Promise((end) => child.once("exit", (code, signal) => {
+      ended = true;
+      // One that ends by itself while in use is started again at the next question, so nobody would ever hear of it. SIGKILL means the system took its memory.
+      if (answered && !this.closed.has(child)) log("data.ended", { serve: basename(this.serve), exit_code: code, signal }, "ERROR");
+      if (this.child === child) {
+        this.child = undefined;
+        if (answered) this.running = undefined; // one that never answered is still being started, and start() says how that ends
+      }
+      end(null);
+    }));
     this.child = child;
     child.stdin!.write(`.read ${this.serve}\n`);
     const running = { process: child, ended: gone, url: `http://127.0.0.1:${port}`, key };
     for (let waited = 0; waited < 60_000; waited += 25) {
+      if (this.closed.has(child)) throw new Error(`${this.serve} was closed while it started`);
       if (ended) throw new Error(`${this.serve} did not start: ${said.trim().split("\n").slice(-4).join(" ")}`);
-      if (await fetch(`${running.url}/health`).then((answer) => answer.ok, () => false)) return running;
+      if (await fetch(`${running.url}/health`).then((answer) => answer.ok, () => false)) { answered = true; return running; }
       await new Promise((go) => setTimeout(go, 25));
     }
     child.kill("SIGKILL");
@@ -93,5 +122,9 @@ export class Quack {
     return JSON.parse(text) as Row[];
   }
 
-  close() { this.child?.kill("SIGKILL"); }
+  close() {
+    if (!this.child) return;
+    this.closed.add(this.child);
+    this.child.kill("SIGKILL");
+  }
 }

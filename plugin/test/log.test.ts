@@ -1,7 +1,10 @@
 // What the server writes about itself: that each call leaves one line saying how it went, and nothing of what was asked.
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
-import { reason, watch } from "../src/log.js";
+import { crashed, memoryHeld, reason, watch } from "../src/log.js";
 import { Refused, taskRunner } from "../src/runner.js";
 import { createServer } from "../src/server.js";
 import { database, Homes } from "./database.js";
@@ -65,4 +68,32 @@ test("the reason of a failure quotes no address", () => {
 test("a call to a tool that does not exist is a failed call, with the code the caller got", async () => {
   const [line] = await ask({ name: "buy_home", arguments: {} });
   expect(line).toMatchObject({ event_name: "mcp.tool_call", severity_text: "WARN", "gen_ai.tool.name": "buy_home", outcome: "tool_error", "error.type": expect.stringMatching(/^-32\d{3}$/) });
+});
+
+test("a database process that ends by itself leaves a line; one that is closed does not", async () => {
+  const lines = written(), data = await database();
+  await data.query("SELECT 1");
+  process.kill((data.answering as { pid: number }).pid, "SIGKILL");
+  await vi.waitFor(() => expect(lines()).toHaveLength(1));
+  expect(lines()[0]).toMatchObject({ event_name: "data.ended", severity_text: "ERROR", serve: expect.stringMatching(/\.sql$/), signal: "SIGKILL" });
+  await data.query("SELECT 1"); // the next question starts it again
+  const again = data.answering as { exitCode: number | null; signalCode: string | null };
+  data.close();
+  await vi.waitFor(() => expect(again.signalCode).toBe("SIGKILL"));
+  expect(lines()).toHaveLength(1);
+});
+
+test("what ended the server is told by its place in our code, not by its words", () => {
+  const lines = written(), error = new TypeError("12 Secret St is not a number");
+  error.stack = `TypeError: ${error.message}\n    at node:internal/x:1:1\n    at rank (file:///app/plugin/src/homes.ts:12:3)`;
+  crashed(error);
+  expect(lines()[0]).toMatchObject({ event_name: "server.crash", severity_text: "ERROR", "error.type": "TypeError", at: "homes.ts:12:3" });
+  expect(JSON.stringify(lines())).not.toContain("Secret");
+});
+
+test("the memory a container holds is read from its own count, and is left out where there is none", () => {
+  const stat = join(mkdtempSync(join(tmpdir(), "cgroup-")), "memory.stat");
+  writeFileSync(stat, "file 900000000\nanon 512000000\nkernel 1\n");
+  expect(memoryHeld(stat)).toBe(512);
+  expect(memoryHeld("/nowhere")).toBeUndefined();
 });

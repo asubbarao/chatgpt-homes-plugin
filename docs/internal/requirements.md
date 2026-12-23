@@ -9,12 +9,12 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 | # | Asked for | State | Where |
 |---|---|---|---|
 | 1 | A ChatGPT plugin: tools that do the work, a skill that tells ChatGPT how, a view in the chat | Done, and run in real ChatGPT on 2026-12-22 | `plugin/src/server.ts`, `plugins/homes/`, `plugin/web/` |
-| 2 | Packaged like OpenAI's figma and notion examples | Partial: `.app.json` needs an id that comes from registering the app | `plugins/homes/` |
+| 2 | Packaged like OpenAI's figma and notion examples | Done: the portable layout and the older one, kept alike by a test. No `.app.json`: a package with one cannot be submitted | `plugins/homes/` |
 | 3 | The official TypeScript MCP SDK, with DuckDB behind it | Done | `plugin/src/` |
 | 4 | Homes by any criteria: for sale first, to rent as well | Done: rent, buy and every home on record by price, size, lot, type, features (all of them or any of them), what is near, a typed address and minutes by car, bike or foot. Minutes are an estimate from the distance. A typed address has not been tried against the live Census lookup | `plugin/src/homes.ts` |
 | 5 | All 50 states | Done: 52 of 52 searches returned homes, and random real homes were found 39 of 39 and 34 of 35 times | `plugin/test/states.mts`, `random.mts` |
 | 6 | Real time, nothing nationwide stored for listings | Done | `plugin/src/plan.ts`, `fetch.ts` |
-| 7 | Nothing in the running of it needs a person's hands | Partial: a deploy is one command from a signed-in computer | `deploy/railway.sh` |
+| 7 | Nothing in the running of it needs a person's hands | Partial: a deploy is one command from a signed-in computer, checks itself and goes back by itself | `deploy/railway.sh` |
 | 8 | Quack API, with a small set of basic routes on it | Done: every question to DuckDB goes over its routes, for the map, the homes and fetching | [architecture-quack.md](../architecture-quack.md), `db/routes/` |
 | 9 | Sitemap, webbed and netquack for reading pages | webbed reads Apartment List, FSBO.com, Coldwell Banker and Xome; netquack takes addresses apart; sitemap files are read with webbed, and tell a search which town a site files a ZIP code under | [stack.md](stack.md) |
 
@@ -52,7 +52,7 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 | 27 | A use-case matrix first, then a plan with a test for each item | Done | [plan.md](../plan.md), `plugin/test/plan.test.ts` |
 | 28 | A view that makes a good home look like one | Partial: photos first, areas on a map, what is outside the door, compare. Live since 2026-12-22 | `plugin/web/` |
 | 29 | "More like this", and what an area is like | Done | `plugin/web/widget.ts`, `query_places` |
-| 30 | Installed and tested in real ChatGPT | Done: nine runs. The fifth, homes to buy first, passed 13 of 16 steps; two passed in part, and dark mode passed later. The later ones saw its fixes, the switch, a big city and homes not for sale work | [in-chatgpt.md](../evaluation/in-chatgpt.md) |
+| 30 | Installed and tested in real ChatGPT | Done: nine runs. The fifth, homes to buy first, passed 13 of 16 steps; two passed in part, and dark mode passed later. The later ones saw its fixes, the switch, a big city and homes not for sale work. Whole conversations also run by themselves before each merge, in a copy of ChatGPT's page | [in-chatgpt.md](../evaluation/in-chatgpt.md) |
 | 31 | A free cloud host | Partial: Railway's free trial since 2026-12-23, after Modal's free credit ran out. The trial ends about 2027-01-21, or sooner once $5 is used | `deploy/railway.sh`, `Dockerfile` |
 | 32 | What it can and can't do, strengths first, and build what it can't | Partial: written, and 14 more items built on 2026-12-22. Left with a test: S4. U3 is not needed, as ChatGPT passes on the view's calls. Without a test: S7, S9, B8 | [plan.md](../plan.md) |
 
@@ -62,7 +62,7 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 |---|---|---|---|
 | 33 | Evaluate every piece, with golden sets | Partial: everything but the 83 prompts, which no model has run. They need an OpenAI key | [evaluation](../evaluation/README.md) |
 | 34 | Telemetry on every part | Partial: every tool call and every fetch. Missing: the steps inside a search, how many homes a fetch gave, how big an answer was, whether the view drew | [telemetry.md](../evaluation/telemetry.md) |
-| 35 | CI/CD, thorough but minimal, industry standard | Partial: on `main` since 2026-12-22. `npm run verify` runs every check before a merge. GitHub repeats them only when a draft is marked ready, by hand or for a tag, because checking every push used up the month's free minutes. Nothing deploys from GitHub until the server has a lasting host | `.github/workflows/` |
+| 35 | CI/CD, thorough but minimal, industry standard | Partial: on `main` since 2026-12-22. `npm run verify` runs every check before a merge. GitHub repeats them only by hand or for a tag, because checking every push used up the month's free minutes. Nothing deploys from GitHub until the server has a lasting host | `.github/workflows/` |
 | 36 | A review agent and review skills, chosen from gstack, pstack, thermo-nuclear, ponytail and others | Done; since 2026-12-22 every review also checks the build against the chosen stack | `.claude/`, [code-review-tools.md](../research/code-review-tools.md) |
 | 37 | All code audited with them; SQL audited; TypeScript and Node held to the same standard | Partial: audited, 22 findings; 19 are fixed, among them every one in search and the map and the ways the server could crash or hang | [third review](../reviews/2026-12-22-third.md) |
 | 38 | Self-improving: faults found, tested and mended as a routine | Partial: running on `main` since 2026-12-22; its first run opened an issue about newer Census data. Its schedule is off until GitHub's free minutes are back | [improvement-loop.md](improvement-loop.md) |

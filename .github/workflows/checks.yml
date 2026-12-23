@@ -1,9 +1,9 @@
 # GitHub's free plan gives 2,000 minutes a month, so a push runs nothing here: `npm run verify` in plugin/ does the same
-# checks on the machine that wrote the change. This runs them once more on a clean one when a draft pull request is marked
-# ready, by hand (Actions > CI > Run workflow), and for a v* tag. Nothing is deployed from here: the server has no lasting host yet.
+# checks on the machine that wrote the change. This runs them once more on a clean one, by hand (Actions > CI > Run workflow) and for
+# a v* tag. Nothing else starts it: once the minutes are used up GitHub refuses every run, and mails each as a failure.
+# Nothing is deployed from here: that is deploy/railway.sh.
 name: CI
 on:
-  pull_request: { types: [ready_for_review] }
   workflow_dispatch:
   push: { tags: ["v*"] }
 permissions:
