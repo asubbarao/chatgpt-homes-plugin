@@ -71,7 +71,7 @@ A search narrows the place on the map first and reads the listing sites last, on
 
 Read next: [architecture](docs/design.md), [requirements and where each stands](docs/requirements.md), [the plan](docs/plan.md).
 
-Every push runs types, lint, tests, the view in a browser and the tools against a running server. `sh deploy/railway.sh` deploys.
+`npm run verify` in `plugin/` runs every check: types, lint, tests, the view in a browser and the map's questions. Run it before merging. To save GitHub's free minutes a push runs nothing there; marking a draft pull request ready, a `v*` tag, or Actions > CI > Run workflow does.
 
 ## Good to know
 

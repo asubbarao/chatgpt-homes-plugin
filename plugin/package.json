@@ -11,8 +11,10 @@
     "lint": "oxlint",
     "test": "node build.mjs && vitest run",
     "test:view": "node build.mjs && playwright test",
+    "verify": "npm audit --audit-level=high && npm run check && npm run lint && npm test && npm run test:view && npm run eval:ci",
     "view": "node build.mjs && tsx test/view.mts",
     "review": "tsx review/run.ts",
+    "format": "tsx review/format_sql.ts",
     "eval:ci": "tsx evals/places.ts",
     "extensions": "cd .. && ${DUCKDB:-duckdb} -no-agent -c \".read db/extensions.sql\"",
     "start": "node build.mjs && tsx src/index.ts"

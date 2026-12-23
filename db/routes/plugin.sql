@@ -6,4 +6,5 @@ CREATE OR REPLACE AUTH plugin AS API_KEY;
 CREATE OR REPLACE MACRO quoted(value) AS concat('''', replace(value::VARCHAR, '''', ''''''), '''');
 -- What the text's last statement answered, as JSON rows. If any of it failed, the route fails with what DuckDB said. The receipt goes
 -- through a list because a macro puts its argument in wherever it is named: named twice, the text would run twice.
-CREATE OR REPLACE MACRO answered(receipt) AS list_transform([receipt], lambda r: CASE WHEN r.status = 200 THEN r.body ELSE error(coalesce(r.body->>'$.detail[0].msg', r.error, r.body)) END)[1];
+CREATE OR REPLACE MACRO answered(receipt) AS list_transform([receipt], lambda r: CASE WHEN r.status = 200 THEN r.body
+  ELSE error(coalesce(r.body->>'$.detail[0].msg', r.error, r.body)) END)[1];

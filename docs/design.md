@@ -147,7 +147,7 @@ flowchart TB
 
 **Why merge.** One site gives a price and a spot, another says there is a garage, the public record knows the year and the size. Together they answer "garage, built after 2000, near a train", which none of them could alone.
 
-**How two listings are known to be one home.** An address becomes a key in five parts: house number, street name, kind of street, direction, unit. Two keys must agree on number, kind and unit; the name may be off by a letter if both stand at the same spot. 94 labelled pairs check this on every push. Price always stays with the site that gave it.
+**How two listings are known to be one home.** An address becomes a key in five parts: house number, street name, kind of street, direction, unit. Two keys must agree on number, kind and unit; the name may be off by a letter if both stand at the same spot. 94 labelled pairs check this in `npm run verify`. Price always stays with the site that gave it.
 
 **Sources.** To rent: Apartment List, Rentable. To buy: Xome, Coldwell Banker, FSBO.com. Home records: RealEstateDataset.com. Locations: the Census geocoder. A new site is one file in `db/sources/` ([how](../db/sources/README.md)).
 
@@ -218,7 +218,7 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 
 ## 11. Checks, deploy, logs
 
-- **Every push:** types, lint, tests without the network (the SQL, the search, every tool through a real MCP client, golden places and address pairs), then the real server over HTTP and the map's 55 questions.
+- **Before every merge (`npm run verify`), and on GitHub when a draft is marked ready:** types, lint, tests without the network (the SQL, the search, every tool through a real MCP client, golden places and address pairs), then the real server over HTTP and the map's 55 questions.
 - **Every morning, once the workflow is on `main`:** a few live searches, and MCPJam's checks of the live server as an MCP server and in ChatGPT.
 - **On demand:** 64 golden conversations through an OpenAI model. Not run yet: it needs a key.
 - **Code review:** `npm run review` prints leads, and the `code-reviewer` agent proves or drops them.

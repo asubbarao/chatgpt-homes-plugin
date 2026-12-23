@@ -7,6 +7,7 @@ import { offerLeads } from "../review/checks/plugin.js";
 import * as security from "../review/checks/security.js";
 import * as sql from "../review/checks/sql.js";
 import * as typescript from "../review/checks/typescript.js";
+import { WIDTH, format, sqlFiles, words } from "../review/format_sql.js";
 
 const SRC = "plugin/src/x.ts", DB = "db/x.sql";
 const key = `ghp_${"a1".repeat(12)}`; // put together here so that no scanner takes it for a real one
@@ -68,4 +69,19 @@ test("offerLeads points at what the model is not told, and passes over tools onl
     { name: "hidden", inputSchema: { properties: { a: {} } }, _meta: { ui: { visibility: ["app"] } } },
   ] }).map((l) => l.text);
   expect(texts).toEqual(["vague: where.zip, all[].kind", "vague: invoked", "vague says openWorldHint: false", "i"]);
+});
+
+test("a line of SQL that is too long is broken where it reads best, and nothing but the breaks changes", () => {
+  const long = `SELECT ${Array.from({ length: 12 }, (_, i) => `column_${i} AS c${i}`).join(", ")} FROM some_table WHERE a = 'x  y' AND b BETWEEN 1 AND 2;  -- ${"why ".repeat(30)}`;
+  const now = format(`${long}\nSELECT 1;\n`);
+  expect(now.split("\n").every((line) => line.length <= WIDTH)).toBe(true);
+  expect(words(now)).toEqual(words(long + "\nSELECT 1;"));
+  expect(format(now)).toBe(now);
+  expect(words("SELECT 'ab'")).toEqual(words("SELECT 'a'\n  'b'"));
+  expect(words("SELECT 'a b'")).not.toEqual(words("SELECT 'a  b'"));
+});
+
+test("no line of the repository's SQL is over the width: npm run format breaks them", () => {
+  const found = sqlFiles().flatMap(([path, text]) => text.split("\n").flatMap((line, i) => (line.length > WIDTH ? [`${path}:${i + 1}`] : [])));
+  expect(found).toEqual([]);
 });
