@@ -10,12 +10,14 @@ WITH pages AS (
 ), held AS (  -- a building is one listing to a site, however many units we read from it
   SELECT p.area AS reading, count(DISTINCT l.source_url)::INTEGER AS read,
          -- whether every one of them says its ZIP code, or had it looked up: only then can the reading answer for one ZIP code
-         bool_and(l.zip_code IS NOT NULL OR geocode_key(l.address, l.city, l.state, l.zip_code) IN (SELECT asked FROM geocodes WHERE zip_code IS NOT NULL)) AS zip_codes_known
+         bool_and(CASE WHEN l.zip_code IS NULL THEN geocode_key(l.address, l.city, l.state, l.zip_code)
+         IN (SELECT asked FROM geocodes WHERE zip_code IS NOT NULL) ELSE true END) AS zip_codes_known
   FROM pages p JOIN listings l ON p.task = concat('page|', l.page)
   WHERE NOT coalesce(l.from_nearby, false) GROUP BY ALL  -- what a site adds from elsewhere is not in its total
 )
 SELECT p.area AS reading, p.source, first(p.label) AS name, first(p.kind) AS kind, first(p.leaves_out) AS leaves_out, first(p.filters) AS filters,
-       first(p.reported) AS reported, first(p.page_count) AS pages, coalesce(first(h.read), 0) AS read, coalesce(first(h.zip_codes_known), true) AS zip_codes_known,
+       first(p.reported) AS reported, first(p.page_count) AS pages, coalesce(first(h.read), 0) AS read,
+       coalesce(first(h.zip_codes_known), true) AS zip_codes_known,
        count(*) FILTER (state = 'done')::INTEGER AS pages_read, count(*) FILTER (state = 'failed')::INTEGER AS pages_failed,
        count(*) FILTER (state IN ('due', 'running'))::INTEGER AS pages_loading, coalesce(bool_or(contains(p.error, 'refused')), false) AS refused,
        -- a page that gave neither a count nor a home is a town with none, or a site that changed its page: nobody can tell which
@@ -29,23 +31,32 @@ CREATE OR REPLACE MACRO first_pages(p_city, p_state, p_kind, p_filters) AS TABLE
 WITH asked AS MATERIALIZED (FROM site_pages(p_city, p_state, p_kind, 1, p_filters)),
 whole AS MATERIALIZED (
   FROM readings_as((SELECT list(s.reading) FROM site_totals s WHERE s.area IN (SELECT area FROM asked)))
-  WHERE complete AND fresh AND (reported IS NULL OR read >= reported / 2)
+  WHERE complete AND fresh AND coalesce(read >= reported / 2, true)
 )
 SELECT a.source, a.name, a.url, a.leaves_out, a.filters::JSON::VARCHAR AS filters, a.area, a.reading,
-       (SELECT w.reading FROM whole w WHERE w.source = a.source AND filters_cover(filters_from(w.filters), a.filters)
-          -- a reading of the whole city stands in for one ZIP code only if its homes can be told apart by ZIP code
-          AND (a.filters.zip_code IS NULL OR filters_from(w.filters).zip_code IS NOT NULL OR w.zip_codes_known) ORDER BY w.reading <> a.reading, w.reading LIMIT 1) AS covered_by
-FROM asked a;
+       c.covered_by
+FROM asked a LEFT JOIN (  -- its own reading before another
+  SELECT a.reading, arg_min(w.reading, {'another': w.reading <> a.reading, 'reading': w.reading}) AS covered_by
+  FROM asked a JOIN whole w USING (source) WHERE filters_cover(filters_from(w.filters), a.filters)
+    -- a reading of the whole city stands in for one ZIP code only if its homes can be told apart by ZIP code
+    AND CASE WHEN a.filters.zip_code IS NOT NULL AND filters_from(w.filters).zip_code IS NULL THEN w.zip_codes_known ELSE true END
+  GROUP BY a.reading
+) c USING (reading);
 
 -- One line per site for a set of readings. Complete: every page was read, and gave about as many homes as the site says. A
 -- site may show one home on two pages and so another on none, or list lots and rooms, which are left out.
 CREATE OR REPLACE MACRO site_coverage(p_readings) AS TABLE
 SELECT * EXCLUDE (every_page) RENAME (whole AS complete) FROM (
-SELECT r.source, first(name) AS name, kind, sum(reported)::INTEGER AS reported, sum(read)::INTEGER AS read, bool_and(r.complete) AS every_page, every_page AND coalesce(sum(r.read) >= 0.9 * sum(r.reported) - 3, true) AS whole,
-       CASE WHEN whole THEN NULL WHEN every_page THEN 'every page was read, but some of what it lists came twice or is not a home' WHEN sum(pages_loading) > 0 THEN 'still loading' WHEN bool_or(refused) THEN 'the site refused'
+SELECT r.source, first(name) AS name, kind, sum(reported)::INTEGER AS reported, sum(read)::INTEGER AS read, bool_and(r.complete) AS every_page, every_page
+  AND coalesce(sum(r.read) >= 0.9 * sum(r.reported) - 3, true) AS whole,
+       CASE WHEN whole THEN NULL WHEN every_page THEN 'every page was read, but some of what it lists came twice or is not a home' WHEN sum(pages_loading) > 0
+         THEN 'still loading' WHEN bool_or(refused) THEN 'the site refused'
             WHEN bool_or(r.said_nothing) THEN 'its page gave neither a count nor a home: it has none here, or its page has changed'
-            WHEN sum(pages_failed) > 0 THEN concat(sum(pages_failed), ' of its pages could not be read') ELSE concat('we stop at ', first(s.pages), ' pages of one list') END AS why_not,
-       max(leaves_out) AS leaves_out, bool_and(filters = no_filters()::JSON) AS whole_city
+            WHEN sum(pages_failed) > 0 THEN concat(sum(pages_failed), ' of its pages could not be read')
+              ELSE concat('we stop at ', first(s.pages), ' pages of one list') END AS why_not,
+       max(leaves_out) AS leaves_out, bool_and(filters = no_filters()::JSON) AS whole_city,
+       -- set so in db/carry_on.sql: we do not ask it, and it has not failed
+       coalesce(first(s.closed_because) = 'not read from this host', false) AS closed_here
 FROM readings_as(p_readings) r JOIN fetch_sources s USING (source) GROUP BY r.source, kind) ORDER BY kind, source;
 
 -- The homes the Census Bureau counts in some ZIP codes (static_zips.homes, as expected_homes gives for one), and the home

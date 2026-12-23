@@ -64,6 +64,7 @@ export const wantsShape = {
     max_students: z.number().int().min(1).max(100_000).optional(),
     max_miles: z.number().positive().max(5).default(1),
   })).optional().describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance. school is where a school is, not which one a home is assigned to; having no bus_stop on file is weaker evidence than having one."),
+  sort: z.enum(["best", "lowest_price", "newest_built"]).optional().describe("The order among homes that fit equally well. best (left out): the homes most is known about first, then those priced nearest to what is typical there for the size. lowest_price: 'cheapest first'. newest_built: by year built."),
   other_wishes: z.array(z.string()).max(10).optional().describe("Anything else they asked for that no other field covers, in their words, e.g. 'quiet street'. Reported as not_known, so nothing they asked for is lost."),
 };
 const wants = z.object(wantsShape);
@@ -285,11 +286,13 @@ export const coverageShape = z.object({
   summary: z.string(),
 });
 export type Coverage = z.infer<typeof coverageShape>;
-type Site = Coverage["sites"][number] & { whole_city: boolean };
+type Site = Coverage["sites"][number] & { whole_city: boolean; closed_here?: boolean };
 
 const count = (n: number) => n.toLocaleString("en-US");
 // Judged only once nothing more is coming: until then every number is low.
-export function judge(sites: Site[], records: Coverage["records"], addresses: number, city: string, done: boolean): Coverage {
+export function judge(every: Site[], records: Coverage["records"], addresses: number, city: string, done: boolean): Coverage {
+  // A site this server is set not to ask (it refuses this host) has not failed: it is said once, and is no reason to call the answer partial.
+  const sites = every.filter((s) => !s.closed_here), closed = every.filter((s) => s.closed_here).map((s) => s.name);
   const looks_wrong: string[] = [], read = sites.reduce((sum, s) => sum + s.read, 0);
   if (done) {
     for (const s of sites) if (s.why_not?.startsWith("every page") && s.reported! >= 10 && s.read < s.reported! / 2) looks_wrong.push(`${s.name} says ${count(s.reported!)} homes and every page was read, but only ${count(s.read)} were on them`);
@@ -301,8 +304,8 @@ export function judge(sites: Site[], records: Coverage["records"], addresses: nu
   const parts = [...short.map(say), ...(records && !records.complete ? [done ? "home records of some ZIP codes could not be read" : "home records are still loading"] : []),
     ...sites.filter((s) => s.leaves_out).map((s) => `${s.name} was not asked for ${s.leaves_out}`), ...looks_wrong.map((why) => `something looks wrong: ${why}`)];
   return {
-    sites: sites.map(({ whole_city: _, ...s }) => s), records, looks_wrong, partial: parts.length > 0,
-    summary: parts.length ? `${parts.join("; ")}.` : "Everything the sites list for this was read.",
+    sites: sites.map(({ whole_city: _, closed_here: __, ...s }) => s), records, looks_wrong, partial: parts.length > 0,
+    summary: [parts.length ? `${parts.join("; ")}.` : "Everything the sites list for this was read.", closed.length ? `${closed.join(" and ")} ${closed.length === 1 ? "is" : "are"} not read from this server.` : ""].filter(Boolean).join(" "),
   };
 }
 
@@ -430,11 +433,13 @@ export class Homes {
   }
 
   // What the map knows a name in a state to be: a city first, then a county, then a neighborhood of one city or of several.
-  async placeNamed(name: string, state: string): Promise<{ kind: "city" | "county" } | { kind: "neighborhood"; found: Neighborhood[] } | undefined> {
-    const [known] = await this.quack.rows<{ city: boolean; county: boolean; neighborhoods: Neighborhood[] }>("/places/named", { name, state });
+  // A name it knows as none of them, spelled nearly as a city of the state is, is taken for a slip: { kind: "like" } names that city.
+  async placeNamed(name: string, state: string): Promise<{ kind: "city" | "county" } | { kind: "neighborhood"; found: Neighborhood[] } | { kind: "like"; city: string } | undefined> {
+    const [known] = await this.quack.rows<{ city: boolean; county: boolean; neighborhoods: Neighborhood[]; most_like: string | null }>("/places/named", { name, state });
     if (known!.city) return { kind: "city" };
     if (known!.county) return { kind: "county" };
-    return known!.neighborhoods.length ? { kind: "neighborhood", found: known!.neighborhoods } : undefined;
+    if (known!.neighborhoods.length) return { kind: "neighborhood", found: known!.neighborhoods };
+    return known!.most_like ? { kind: "like", city: known!.most_like } : undefined;
   }
 
   // The box around the middles of some ZIP codes, or of a city's, and how many homes the Census Bureau counts there.
@@ -474,6 +479,8 @@ export class Homes {
       // A county is not a city: no site has a page for it, and the map knows its ZIP codes.
       const place = await this.placeNamed(city, where.state);
       if (place?.kind === "county") throw new NoPlace(`${city} is a county, not a city. Call find_areas with state ${where.state} and county "${city.replace(/\s+county$/i, "")}" for its ZIP codes, then search_homes with those zip_codes.`);
+      // A misspelt city is answered at once, before any site is asked about a place that is not there.
+      if (place?.kind === "like") throw new NoPlace(`The map has no place called "${city}" in ${where.state}. Did they mean ${place.city}? Search again with city "${place.city}", and say that you took it to be that.`);
       // A neighborhood is searched by the ZIP codes it stands in; one name in several cities is a question for the person.
       if (place?.kind === "neighborhood") {
         if (place.found.length > 1) throw new NoPlace(`${city} is a neighborhood of several cities in ${where.state}: ${place.found.map((n) => n.city).join(", ")}. Ask which one, then search with that city's name and the neighborhood's ZIP codes: ${place.found.map((n) => `${n.city} ${n.zip_codes.join(" ")}`).join("; ")}.`);
@@ -518,7 +525,7 @@ export class Homes {
     const merged = performance.now(), near = spot(asked);
     const ranked = await this.ranked({
       table, squares, status: listed ? (areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale") : null,
-      near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: asRows(criteria), most: limit, shown,
+      near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: asRows(criteria), most: limit, shown, sort: asked.sort ?? null,
     });
     const { homes_in_area, total_matches, known_matches, one_away, found, replaced } = ranked;
     // For whoever looks after the server: where a search's time went. Nothing in the search reads a clock to decide anything.
@@ -605,11 +612,16 @@ export class Homes {
   // has answered once and none has one; or when nothing more is coming.
   async search(where: Where, wants: Wants, limit: number, { signal, heard }: { signal?: AbortSignal; heard?: (loading: Loading) => void } = {}): Promise<SearchResult> {
     const asked = await this.settle(wants);
-    const placed = asked.near !== undefined || (asked.nearby ?? []).length > 0;
+    const placed = asked.near !== undefined || (asked.nearby ?? []).length > 0, h0 = criteriaFor(asked);
     return this.follow(where, asked, async (loading, areas) => {
       heard?.(loading);
       const { done, first_round, ...rest } = loading, { replaced: _, ...found } = await this.rank(areas, asked, limit);
-      const enough = found.homes.some((h) => !placed || h.latitude !== null) || (first_round && found.homes_in_area > 0) || done;
+      // While home records are still coming, a home of which no requirement is known yet says nothing, if one of them is a thing
+      // records give (size, year built, type): the records are what will tell.
+      const waiting = rest.still_loading.some((what) => what.startsWith("home records"));
+      const musts = h0.map((c, i) => (c.must_have ? i : -1)).filter((i) => i >= 0), given = musts.some((i) => /bedrooms|bathrooms|sqft|year_built|property_type/.test(h0[i]!.what));
+      const told = (h: Home) => !waiting || !given || musts.some((i) => h.criteria[i]!.result !== "not_known");
+      const enough = found.homes.some((h) => (!placed || h.latitude !== null) && told(h)) || (first_round && found.homes_in_area > 0 && (found.homes.length === 0 || found.homes.some(told))) || done;
       return enough ? { ...found, ...rest } : undefined;
     }, signal);
   }

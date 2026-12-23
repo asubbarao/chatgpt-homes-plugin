@@ -101,7 +101,7 @@ test("features match the wording sites use, and one nobody mentions is not_known
 
 test("near measures distance, drops homes too far away and keeps those with no location", async () => {
   const found = await search({ near: { label: "Test Park", latitude: 30, longitude: -97, max_miles: 1 } });
-  expect(found.homes.map((h) => [h.home_id, h.miles_away])).toEqual([["b:1", 0], ["a:2", 0.69], ["a:4", null]]);
+  expect(found.homes.map((h) => [h.home_id, h.miles_away])).toEqual([["a:1", 0], ["a:2", 0.69], ["a:4", null]]); // of two listings of one home, the one more is known about
 });
 
 test("a home whose listing does not say is counted as one that may fit, not as one that fits", async () => {
@@ -129,6 +129,9 @@ test("no matches says which requirement to loosen", async () => {
 test("a city not on file is said plainly", async () => {
   const result = await call("search_homes", { city: "Nowhere", state: "TX", looking_to: "rent" });
   expect((result.content as { text: string }[])[0]!.text).toContain("The map has no city called Nowhere in TX");
+  // Review of 2026-12-22, item 16: a name spelled nearly as a city of the state is taken for a slip, and no site is asked about it
+  const slip = ((await call("search_homes", { city: "Pittsburg", state: "PA", looking_to: "rent" })).content as { text: string }[])[0]!.text;
+  expect(slip).toContain('The map has no place called "Pittsburg" in PA. Did they mean Pittsburgh?');
   // a city the map knows, with nothing read there, is an honest "no homes"
   expect(((await call("search_homes", { city: "Marfa", state: "TX", looking_to: "rent" })).content as { text: string }[])[0]!.text).toContain("No homes to rent found in Marfa, TX");
 });
@@ -561,21 +564,21 @@ test("a site that leaves out the kind of street still means the same home, unles
 
 test("a home can be asked for by a range and by its street: exactly three bedrooms, built in the 1960s, about 1,500 sq ft, on Elm", async () => {
   const load = new Homes(await database()), listing = (id: string, address: string, bedrooms: number, sqft: number, year: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}:1' AS home_id, '${id}' AS source,
-    'https://${id}' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, 'single-family' AS property_type, '${address}' AS address, 'Rangeville' AS city, 'TX' AS state, '00002' AS zip_code,
+    'https://${id}' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, 'single-family' AS property_type, '${address}' AS address, 'Spanville' AS city, 'TX' AS state, '00002' AS zip_code,
     200000 AS price_usd, 'list' AS price_kind, ${bedrooms} AS bedrooms, ${sqft} AS sqft, ${year} AS year_built`);
   await listing("a", "1 Elm Street", 3, 1500, 1964); await listing("b", "2 Elm St", 4, 1500, 1964); await listing("c", "3 Elm St", 3, 2400, 1964);
   await listing("d", "4 Elm St", 3, 1500, 1988); await listing("e", "5 Oak Ave", 3, 1500, 1964);
-  const ask = (must_have: object) => load.search({ city: "Rangeville", state: "TX", looking_to: "buy" }, { must_have }, 10).then((found) => found.homes.map((h) => h.address));
+  const ask = (must_have: object) => load.search({ city: "Spanville", state: "TX", looking_to: "buy" }, { must_have }, 10).then((found) => found.homes.map((h) => h.address));
   expect(await ask({ min_bedrooms: 3, max_bedrooms: 3, min_sqft: 1300, max_sqft: 1700, min_year_built: 1960, max_year_built: 1969 })).toEqual(["1 Elm Street", "5 Oak Ave"]);
   expect(await ask({ street: "elm st", max_bedrooms: 3, max_sqft: 1700, max_year_built: 1969 })).toEqual(["1 Elm Street"]);
 });
 
 test("a street is its whole name and house number, 'no pets' is not pets allowed, and a state alone is refused", async () => {
   const load = new Homes(await database()), listing = (id: string, address: string, features: string) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}:1' AS home_id, '${id}' AS source,
-    'https://${id}' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '${address}' AS address, 'Wordville' AS city, 'TX' AS state, '00003' AS zip_code,
+    'https://${id}' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '${address}' AS address, 'Phraseville' AS city, 'TX' AS state, '00003' AS zip_code,
     1500 AS price_usd, 'rent_monthly' AS price_kind, ['${features}'] AS features`);
   await listing("a", "400 Elm Street", "No pets allowed"); await listing("b", "1400 Elm St", "Pets allowed"); await listing("c", "12 Elmwood Ave", "Pool");
-  const ask = (must_have: object) => load.search({ city: "Wordville", state: "TX", looking_to: "rent" }, { must_have }, 10).then((found) => found.homes.filter((h) => h.criteria.every((c) => c.result === "met")).map((h) => h.address));
+  const ask = (must_have: object) => load.search({ city: "Phraseville", state: "TX", looking_to: "rent" }, { must_have }, 10).then((found) => found.homes.filter((h) => h.criteria.every((c) => c.result === "met")).map((h) => h.address));
   expect(await ask({ street: "400 Elm" })).toEqual(["400 Elm Street"]);
   expect((await ask({ street: "Elm" })).toSorted((a, b) => a!.localeCompare(b!))).toEqual(["1400 Elm St", "400 Elm Street"]);
   expect(Object.values((await load.query("SELECT plain_text('307 &amp;amp;amp; 311 East 31st') AS name"))[0]!)).toEqual(["307 & 311 East 31st"]);
@@ -616,7 +619,7 @@ test("a home is measured to a school of the size asked for, not to the nearest s
 
 test("a rent that looks like one bedroom's is kept, says so, and does not meet a budget", async () => {
   const load = new Homes(await database());
-  await load.query("INSERT INTO zip_rents VALUES ('00005', 1500, 300000)");
+  await load.query("INSERT INTO zip_rents BY NAME SELECT '00005' AS zip_code, 1500 AS rent, 300000 AS home_value");
   const listing = (id: string, bedrooms: number, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source, 'https://r/${id}' AS source_url, now() AS fetched_at,
     'for_rent' AS status, 'building' AS listing_level, '${id.split("#")[0]} Campus St' AS address, 'Rentville' AS city, 'TX' AS state, '00005' AS zip_code, ${bedrooms} AS bedrooms, ${price} AS price_usd, 'rent_monthly' AS price_kind`);
   await listing("10#4", 4, 650); await listing("20#2", 2, 1400); await listing("30#1", 1, 1300); await listing("30#3", 3, 1150); await listing("40#1", 1, 600);
@@ -639,16 +642,62 @@ test("a rent that looks like one bedroom's is kept, says so, and does not meet a
   const tight = await load.search({ city: "Rentville", state: "TX", looking_to: "rent" }, { must_have: { max_price_usd: 600 } }, 10);
   expect(tight.homes.map((h) => h.home_id)).toEqual(["40#1"]);
   // for sale at a twentieth of what homes there are worth: kept, said, and never first
-  await load.query("INSERT INTO zip_rents VALUES ('00005', 1500, 300000)");
   const sale = (id: string, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'xome' AS source, 'https://x/${id}' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level,
     '${id} Sale St' AS address, 'Rentville' AS city, 'TX' AS state, '00005' AS zip_code, 4 AS bedrooms, 'single-family' AS property_type, ${price} AS price_usd, 'list' AS price_kind`);
   await sale("61", 15000); await sale("62", 280000); await sale("63", 45000);
   const buying = (await load.search({ city: "Rentville", state: "TX", looking_to: "buy" }, { must_have: { max_price_usd: 450000 } }, 10)).homes;
-  expect(buying.map((h) => [h.home_id, h.price_note])).toEqual([["63", null], ["62", null], ["61", "may not be the asking price: $15000, where $300000 is typical for a home"]]);
+  expect(buying.map((h) => [h.home_id, h.price_note])).toEqual([["62", null], ["63", null], ["61", "may not be the asking price: $15000, where $300000 is typical for a home"]]);
   // with no ZIP code, what is typical in the city is used: Austin's is well over $1,000
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '50#3' AS home_id, 'rentable' AS source, 'https://r/50' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'building' AS listing_level,
     '50 Nowhere St' AS address, 'Austin' AS city, 'TX' AS state, 3 AS bedrooms, 609 AS price_usd, 'rent_monthly' AS price_kind`);
   expect((await load.byIds(["50#3"]))[0]!.price_note).toMatch(/^may be the rent for one bedroom: \$609 for 3 bedrooms, where \$\d{4} is typical/);
+});
+
+// Review of 2026-12-22, item 2: "$475 to $600, 1 to 2 bed" led a list of two-bedrooms and its budget was called met.
+test("a rent under half the fair rent for its size is doubted, and one that is only cheap is not", async () => {
+  const load = new Homes(await database());
+  await load.query("INSERT INTO zip_rents BY NAME SELECT '00006' AS zip_code, 1600 AS rent, 300000 AS home_value, [1200, 1520, 1800, 2280, 2680]::DOUBLE[] AS fair");
+  const listing = (id: string, level: string, bedrooms: number, most: number | null, price: number, top: number | null) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, 'rentable' AS source,
+    'https://r/${id}' AS source_url, now() AS fetched_at, 'for_rent' AS status, '${level}' AS listing_level, '${id} Fair St' AS address, 'Fairrentville' AS city, 'TX' AS state, '00006' AS zip_code,
+    ${bedrooms} AS bedrooms, ${most}::DOUBLE AS bedrooms_max, ${price} AS price_usd, ${top}::INTEGER AS price_max_usd, 'rent_monthly' AS price_kind`);
+  await listing("10", "building", 1, 2, 475, 600); await listing("20", "unit", 2, null, 1600, null); await listing("30", "unit", 0, null, 900, null); await listing("70", "building", 1, 2, 800, 1500);
+  const where = { city: "Fairrentville", state: "TX", looking_to: "rent" } as const;
+  const found = await load.search(where, { must_have: { max_price_usd: 1800, min_bedrooms: 2 } }, 10);
+  const budget = Object.fromEntries(found.homes.map((h) => [h.home_id, [h.price_note, h.criteria[0]!.result]]));
+  expect(budget["10"]).toEqual(["may be for a room, or for people under an income limit: $475 for 1 bedroom, where $1520 is a fair rent", "not_known"]);
+  expect(budget["20"]).toEqual([null, "met"]);
+  // from $800 is a fair price for the building's one-bedrooms, and says nothing of the two-bedrooms asked for
+  expect(budget["70"]).toEqual([null, "not_known"]);
+  expect(found.homes.map((h) => h.home_id)).toEqual(["20", "70", "10"]);
+  const cheap = found.homes.find((h) => h.home_id === "10")!;
+  expect(words.doubtShort(cheap)).toBe("May be for a room, or for people under an income limit");
+  // a studio at three quarters of the fair rent for a studio is just cheap
+  const studios = await load.search(where, { must_have: { max_price_usd: 1000 } }, 10);
+  expect(studios.homes.find((h) => h.home_id === "30")).toMatchObject({ price_note: null, criteria: [{ result: "met" }] });
+});
+
+// Review of 2026-12-22, item 3: with no place to be near, the lowest price decided the order, so the least believable homes led.
+test("homes that fit alike come by how much is known and how near the typical price they are, unless a sort is asked for", async () => {
+  const load = new Homes(await database());
+  await load.query("INSERT INTO zip_rents BY NAME SELECT '00007' AS zip_code, 1600 AS rent, 400000 AS home_value, [1200, 1520, 1800, 2280, 2680]::DOUBLE[] AS fair");
+  const home = (id: string, kind: "rent" | "sale", price: number, more: string) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${kind}${id}' AS home_id, '${kind === "rent" ? "rentable" : "xome"}' AS source,
+    'https://o/${kind}${id}' AS source_url, now() AS fetched_at, '${kind === "rent" ? "for_rent" : "for_sale"}' AS status, 'unit' AS listing_level, '${id} ${kind === "rent" ? "Order" : "Sale"} St' AS address, 'Orderville' AS city, 'TX' AS state,
+    '00007' AS zip_code, ${price} AS price_usd, '${kind === "rent" ? "rent_monthly" : "list"}' AS price_kind, ${more}`);
+  const placed = "30.0 AS latitude, -97.0 AS longitude", photo = "'https://o/p.jpg' AS photo_url";
+  // for rent, two bedrooms, fair rent $1,800: 1 near it with everything known; 2 the same but dearer by a step; 3 cheap; 4 near it with no photo;
+  // 5 near it with neither photo nor place; 6 a range of sizes; 7 with no size; 8 under half the fair rent
+  await home("1", "rent", 1750, `2 AS bedrooms, ${placed}, ${photo}`); await home("2", "rent", 2100, `2 AS bedrooms, ${placed}, ${photo}`); await home("3", "rent", 1100, `2 AS bedrooms, ${placed}, ${photo}`);
+  await home("4", "rent", 1790, `2 AS bedrooms, ${placed}`); await home("5", "rent", 1800, "2 AS bedrooms"); await home("6", "rent", 1700, `1 AS bedrooms, 3::DOUBLE AS bedrooms_max, ${placed}, ${photo}`);
+  await home("7", "rent", 1650, `${placed}, ${photo}`); await home("8", "rent", 700, `2 AS bedrooms, ${placed}, ${photo}`);
+  const rent = { city: "Orderville", state: "TX", looking_to: "rent" } as const, ids = async (where: typeof rent | typeof buy, wants: Wants) => (await load.search(where, wants, 10)).homes.map((h) => h.home_id.slice(-1)).join("");
+  expect(await ids(rent, {})).toBe("12346758");
+  expect(await ids(rent, { sort: "lowest_price" })).toBe("37614528"); // the order before: the price alone, the doubted one last
+  // for sale, where $400,000 is typical: the same eight, at a thousand times the rent, and 8 at a twentieth of the typical price
+  for (const [id, price, more] of [["1", 390, `3 AS bedrooms, ${placed}, ${photo}`], ["2", 520, `3 AS bedrooms, ${placed}, ${photo}`], ["3", 240, `3 AS bedrooms, ${placed}, ${photo}`], ["4", 395, `3 AS bedrooms, ${placed}`], ["5", 400, "3 AS bedrooms"],
+    ["6", 380, `1 AS bedrooms, 3::DOUBLE AS bedrooms_max, ${placed}, ${photo}`], ["7", 600, `3 AS bedrooms, ${placed}, ${photo}`], ["8", 20, `3 AS bedrooms, ${placed}, ${photo}`]] as const) await home(id, "sale", price * 1000, more);
+  const buy = { city: "Orderville", state: "TX", looking_to: "buy" } as const;
+  expect(await ids(buy, {})).toBe("12734658");
+  expect(await ids(buy, { sort: "lowest_price" })).toBe("36145278");
 });
 
 test("what is outside a door comes from the map, nearest first, and is said in a sentence", async () => {

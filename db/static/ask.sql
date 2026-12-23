@@ -1,6 +1,7 @@
 -- The tables ChatGPT may ask, and nothing else: what places in the US are like, with no home in them. Made by 5_derive.sql;
 -- the view dictionary says what every column means. Run from the repo folder. Needs no extension and no network, and may be
 -- locked to db/static/data/ask afterwards.
+SET GLOBAL parquet_metadata_cache = true;  -- the files' headers are read once, not for every question
 CREATE OR REPLACE VIEW areas AS FROM 'db/static/data/ask/areas.parquet';
 CREATE OR REPLACE VIEW neighborhoods AS FROM 'db/static/data/ask/neighborhoods.parquet';
 CREATE OR REPLACE VIEW nearby AS FROM 'db/static/data/ask/nearby.parquet';

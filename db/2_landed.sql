@@ -34,4 +34,5 @@ ALTER TABLE geocodes ADD COLUMN IF NOT EXISTS placed_by VARCHAR;
 
 -- What a site said about a reading on its first page: how many homes match, and on how many pages. NULL: it does not say.
 CREATE TABLE IF NOT EXISTS site_totals (
-  reading VARCHAR PRIMARY KEY, area VARCHAR NOT NULL, source VARCHAR NOT NULL, filters JSON NOT NULL, reported INTEGER, pages INTEGER NOT NULL, read_at TIMESTAMPTZ NOT NULL);
+  reading VARCHAR PRIMARY KEY, area VARCHAR NOT NULL, source VARCHAR NOT NULL, filters JSON NOT NULL, reported INTEGER, pages INTEGER NOT NULL,
+  read_at TIMESTAMPTZ NOT NULL);

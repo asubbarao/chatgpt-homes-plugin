@@ -37,6 +37,8 @@ The server sleeps when nobody uses it, so the first question can take some secon
 You need Node 22 and DuckDB 2.0.1, which serves the data over HTTP with [Quack API](https://github.com/asubbarao/quackapi).
 
 ```sh
+git clone --depth 1 https://github.com/asubbarao/greybeam-founding-takehome   # the map's history is large
+cd greybeam-founding-takehome
 sudo sh deploy/install_duckdb.sh   # or put duckdb 2.0.1 on your PATH yourself
 cd plugin
 npm ci

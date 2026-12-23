@@ -1,6 +1,6 @@
 #!/bin/bash
 # Step 1 of the static layer: download the public source files into data/static/raw (about 6 GB). Files already there are
-# skipped, so it can be run again after a failure. Run from the repo folder; needs curl and unzip.
+# skipped, so it can be run again after a failure. Run from the repo folder; needs curl, unzip and duckdb.
 set -u
 mkdir -p data/static/raw data/static/landed && cd data/static/raw || exit 1
 
@@ -30,17 +30,21 @@ newest() {  # newest <file> <url with YYYY or YY in it>...: the newest year that
   done
   echo "FAILED $file: no year of it found" >&2; return 1
 }
-layer() {  # layer <file> <address of an ArcGIS layer> <fields> [json]: all of a map layer or table, a page of 1,000 at a time, into <file>_<n>.geojson
-  [ -e "$1.done" ] && return 0
-  local n=0 page
+layer() {  # layer <file> <address of an ArcGIS layer> <fields> [json] [key]: all of a map layer or table, a page of 1,000 at a time. Each
+  # page becomes <file>_<n>.ndjson, one feature on each line, so that 2_land.sql streams it and never holds a page whole.
+  [ -e "$1.all" ] && return 0
+  local n=0 page kept
   while :; do
-    page=$1_$n.geojson
-    curl -sSfG --retry 5 --retry-all-errors --max-time 600 -o "$page" "$2/query" --data-urlencode "where=1=1" -d "outFields=$3" -d "outSR=4326&geometryPrecision=5&maxAllowableOffset=0.0002&orderByFields=OBJECTID&resultOffset=$((n * 1000))&resultRecordCount=1000&f=${4:-geojson}" || { echo "FAILED $page" >&2; return 1; }
+    page=$1_$n.part
+    curl -sSfG --retry 5 --retry-all-errors --max-time 600 -o "$page" "$2/query" --data-urlencode "where=1=1" -d "outFields=$3" -d "outSR=4326&geometryPrecision=5&maxAllowableOffset=0.0002&orderByFields=${5:-OBJECTID}&resultOffset=$((n * 1000))&resultRecordCount=1000&f=${4:-geojson}" || { echo "FAILED $page" >&2; return 1; }
     grep -q '"error"' "$page" && { echo "FAILED $page: $(head -c 200 "$page")" >&2; return 1; }
     grep -q '"Feature"\|"attributes"' "$page" || { rm -f "$page"; break; }
+    kept=$1_$n.ndjson
+    duckdb -bail -c "SET threads = 1; COPY (SELECT unnest(features) AS feature FROM read_json('$page', format = 'unstructured', columns = {'features': 'JSON[]'}, maximum_object_size = 100000000)) TO '$kept' (FORMAT json)" > /dev/null || { echo "FAILED $kept" >&2; return 1; }
+    rm -f "$page"
     n=$((n + 1))
   done
-  [ $n -gt 0 ] && touch "$1.done" && echo "$1, $n pages"
+  [ $n -gt 0 ] && touch "$1.all" && echo "$1, $n pages"
 }
 pids=()
 fetch() { get "$@" & pids+=($!); }
@@ -78,7 +82,7 @@ fetch school_students.zip  $NCES/ccd/Data/zip/ccd_sch_052_2526_l_1a_072926.zip
 fetch school_teachers.zip  $NCES/ccd/Data/zip/ccd_sch_059_2526_l_1a_072926.zip
 # Environmental Protection Agency: the walkability index with jobs in reach, and the Superfund sites
 fetch walkability.csv      https://edg.epa.gov/EPADataCommons/public/OA/EPA_SmartLocationDatabase_V3_Jan_2021_Final.csv
-[ -s superfund.json ] || curl -g -sSf -o superfund.json "https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/Superfund_National_Priorities_List_(NPL)_Sites_with_Status_Information/FeatureServer/0/query?where=1%3D1&outFields=*&returnGeometry=false&orderByFields=ObjectId2&resultRecordCount=2000&f=json" || rm -f superfund.json
+layer superfund_sites "https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/Superfund_National_Priorities_List_(NPL)_Sites_with_Status_Information/FeatureServer/0" Site_Name,Status,Longitude,Latitude json ObjectId2 & pids+=($!)
 # FEMA: natural hazards by tract (its site refuses cloud machines: deploy/refresh_map.py keeps a copy), and the flood zones of the country (2.5 GB, put into one file by the boettiger lab)
 fetch risk_index.zip       https://www.fema.gov/about/reports-and-data/openfema/nri/v120/NRI_Table_CensusTracts.zip
 fetch flood_zones.parquet  https://s3-west.nrp-nautilus.io/public-hazard/flood-hazard.parquet
@@ -120,27 +124,27 @@ done
 fetch school_graduation_2019.csv https://educationdata.urban.org/csv/edfacts/schools_edfacts_grad_rates_2019.csv
 # National Park Service: the National Register of Historic Places, what is known as a point and what as an outline
 NPS=https://mapservices.nps.gov/arcgis/rest/services/cultural_resources/nrhp_locations/MapServer
-layer historic_points   $NPS/0 NRIS_Refnum,RESNAME,ResType & pids+=($!)
-layer historic_outlines $NPS/1 NRIS_Refnum,RESNAME,ResType & pids+=($!)
+layer nrhp_points   $NPS/0 NRIS_Refnum,RESNAME,ResType & pids+=($!)
+layer nrhp_outlines $NPS/1 NRIS_Refnum,RESNAME,ResType & pids+=($!)
 # OpenTimes: minutes by car between ZIP codes, one file for each state they start in (its number, as the census has it)
 mkdir -p drive_times
 for fips in 01 02 04 05 06 08 09 10 11 12 13 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 44 45 46 47 48 49 50 51 53 54 55 56; do
   fetch drive_times/$fips.parquet "https://data.opentimes.org/times/version=0.0.1/mode=car/year=2024/geography=zcta/state=$fips/times-0.0.1-car-2024-zcta-$fips-0.parquet"
 done
 # HUD: what a modest home rents for in each ZIP code with heat and power, by bedrooms. FHFA: the largest ordinary mortgage in each county
-layer fair_market_rents https://services.arcgis.com/VTyQ9soqVukalItT/ArcGIS/rest/services/HUD_PDR_Small_Area_Fair_Market_Rents/FeatureServer/1 ID,SAFMR_0BR,SAFMR_1BR,SAFMR_2BR,SAFMR_3BR,SAFMR_4BR json & pids+=($!)
+layer fair_rents https://services.arcgis.com/VTyQ9soqVukalItT/ArcGIS/rest/services/HUD_PDR_Small_Area_Fair_Market_Rents/FeatureServer/1 ID,SAFMR_0BR,SAFMR_1BR,SAFMR_2BR,SAFMR_3BR,SAFMR_4BR json & pids+=($!)
 newest loan_limits.csv https://www.fhfa.gov/document/d/cll/fullcountyloanlimitlistYYYY_hera-based_final_flat.csv & pids+=($!)
 # Federal Railroad Administration: where roads cross railways, with the trains a day and where they may not whistle
 fetch railway_crossings.csv "https://data.transportation.gov/resource/m2f8-22s6.csv?\$select=crossingid,latitude,longitude,statename,crossingclosed,crossingtype,crossingpurpose,crossingposition,totaldaylightthrutrains,totalnighttimethrutrains,totalswitchingtrains,whistleban,revisiondate&\$limit=1000000"
 # US Department of Agriculture: the towns where its loans without a down payment are NOT given
-layer rural_ineligible https://rdgdwe.sc.egov.usda.gov/arcgis/rest/services/Eligibility/Eligibility/MapServer/4 OBJECTID & pids+=($!)
+layer no_rural_loans https://rdgdwe.sc.egov.usda.gov/arcgis/rest/services/Eligibility/Eligibility/MapServer/4 OBJECTID & pids+=($!)
 # Medicare: the stars it gives each hospital. The file's address changes with each release and stands in the catalogue
 [ -s hospital_ratings.csv ] || fetch hospital_ratings.csv "$(curl -sS https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/xubh-q36u | grep -o 'https:[^"]*Hospital_General_Information[^"]*\.csv' | tr -d '\\' | head -1)"
 failed=0
 for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
 
-for file in superfund.json crime_table8.xlsx crime_table10.xlsx pm25_tract_2022.csv fars_accident_{2022,2023,2024}.csv school_results_all_students_{2018,2020}.csv historic_points.done historic_outlines.done rural_ineligible.done fair_market_rents.done; do
-  [ -e "$file" ] && { [ -s "$file" ] || [[ $file == *.done ]]; } || { echo "FAILED $file is missing" >&2; failed=1; }
+for file in crime_table8.xlsx crime_table10.xlsx pm25_tract_2022.csv fars_accident_{2022,2023,2024}.csv school_results_all_students_{2018,2020}.csv superfund_sites.all nrhp_points.all nrhp_outlines.all no_rural_loans.all fair_rents.all; do
+  [ -e "$file" ] && { [ -s "$file" ] || [[ $file == *.all ]]; } || { echo "FAILED $file is missing" >&2; failed=1; }
 done
 
 for zip in *.zip; do
