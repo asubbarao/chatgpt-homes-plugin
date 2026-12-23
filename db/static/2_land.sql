@@ -133,9 +133,7 @@ COPY (SELECT lpad(STATEFP, 2, '0') || lpad(COUNTYFP, 3, '0') || lpad(TRACTCE, 6,
         all_varchar = true)) TO 'data/static/landed/walkability.parquet' (FORMAT parquet, COMPRESSION zstd);
 
 -- Natural hazards by tract: of 100 tracts, how many lose less to each.
-COPY (SELECT TRACTFIPS, COLUMNS('^(IFLD|CFLD|WFIR|HRCN|TRND|ERQK|HWAV|WNTW|HAIL)_ALR_NPCTL$')::DOUBLE
-      FROM read_csv(getvariable('raw') || 'risk_index/NRI_Table_CensusTracts.csv', header = true, quote = '"', escape = '"',
-        all_varchar = true)) TO 'data/static/landed/risk_index.parquet' (FORMAT parquet, COMPRESSION zstd);
+COPY (FROM 'db/static/risk_index.parquet') TO 'data/static/landed/risk_index.parquet' (FORMAT parquet, COMPRESSION zstd);
 
 -- The ground that floods with a chance of one in a hundred or more in any year, streamed from file to file. Invalid outlines are
 -- repaired. One narrower than a metre is empty after the rounding, and an empty outline meets no building.
