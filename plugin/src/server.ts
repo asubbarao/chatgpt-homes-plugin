@@ -129,7 +129,7 @@ function problem(text: string) {
 }
 // A search that names nowhere to look is turned down in words ChatGPT can act on.
 const somewhere = <In, Ctx, Out>(answer: (input: In, ctx: Ctx) => Promise<Out>) => async (input: In, ctx: Ctx) => {
-  try { return await answer(input, ctx); } catch (error) { if (error instanceof NoPlace) return problem(error.message); throw error; }
+  try { return await answer(input, ctx); } catch (error) { if (error instanceof NoPlace) return { ...problem(error.message), _meta: { said: error.said } }; throw error; }
 };
 
 // ChatGPT gets one short line per home, with the number the person sees beside it. The homes in full go to the view alone.

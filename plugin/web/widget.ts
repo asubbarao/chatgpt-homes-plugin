@@ -10,6 +10,7 @@ import { covered, kept, type Kept } from "./host.js";
 import { similar, type Search } from "./like.js";
 import { button, dot, el, hidden, icon, iconOf, label, type Child } from "./dom.js";
 import { around, corners, HomesMap } from "./map.js";
+import { ago, forget, nameOf, past, placeIn, placeName, remember, titleOf, type Question } from "./searches.js";
 
 type Asked = Partial<Wants>;
 type Input = Asked & { home_ids?: string[]; search?: Search; areas?: string[]; tags?: string[]; looking_to?: "rent" | "buy" };
@@ -32,7 +33,8 @@ let input: Input = {}, shown: "waiting" | "areas" | "list" | "compare" | "proble
 let main = listing({ done: false }), like: Listing | null = null;
 // The choice of areas ChatGPT drew, what was asked of them, and the one that is looked at or whose homes are listed.
 let areas: Area[] = [], areasAsk: Input = {}, area: Area | null = null;
-let needs: Need[] = [], undo: { ask: string; search: Search; wants: Asked } | null = null; // what was asked, and the last thing given up
+type Undo = { ask: string; search: Search; wants: Asked } | null;
+let needs: Need[] = [], undo: Undo = null; // what was asked, and the last thing given up
 let sortBy = "best";
 let drops: Drop[] = [], gaveUp: string[] = [], box: Box | null = null, trouble = "";
 let all = false;                    // the card shows every home, not only the first few
@@ -118,9 +120,10 @@ function swap(to: Listing, replaced: Record<string, string>) {
 function progress(to: Listing, from: Pick<Update, "total_matches" | "known_matches" | "still_loading" | "could_not_read" | "coverage">, done: boolean) {
   Object.assign(to, { total: from.total_matches, known: from.known_matches, loading: from.still_loading, failed: from.could_not_read, sites: from.coverage.sites, short: from.coverage.partial ? from.coverage.summary : null, done });
 }
+class Refused extends Error {} // the server answered, and why it found nothing to do, in words for the person where it has them
 async function call<T>(name: string, args: Record<string, unknown>): Promise<{ data: T; extra: Extra }> {
   const result = await app.callServerTool({ name, arguments: args });
-  if (result.isError || !result.structuredContent) throw new Error(name);
+  if (result.isError || !result.structuredContent) throw new Refused((result._meta as { said?: string } | undefined)?.said ?? "");
   const extra = (result._meta ?? {}) as Extra;
   learn(extra);
   return { data: result.structuredContent as T, extra };
@@ -166,8 +169,9 @@ function tell() {
   const list = current(), text = [
     area ? `In the view the person asked for the homes in ${words.areaName(area)}, out of the areas you showed.` : "",
     shown === "list" && list.ids.length > 1 ? "To compare some of these, call compare_homes with their ids; do not search the web." : "",
+    input !== own && input.search ? `The search on screen was made in the view and takes the place of yours. As search_homes takes it: ${JSON.stringify({ ...from()?.search, ...asked() })}` : "",
     gaveUp.length ? `In the view the person gave up: ${gaveUp.join("; ")}. Leave ${gaveUp.length > 1 ? "them" : "it"} out of any later search.` : "",
-    `${list.like ? `The person asked the view for homes like ${words.name(home(list.like)!)}. ` : ""}On screen now, by the ${shown === "compare" ? "letter" : "number"} the person sees: ${list.total === null ? "" : `${words.fitting(list.known, list.total)}${list.done ? "" : " so far"}.`}${list.done && list.short ? ` This is not everything there is, so tell the person: ${list.short}` : ""}`,
+    `${list.like ? `The person asked the view for homes like ${words.name(home(list.like)!)}. ` : ""}On screen now, by the ${shown === "compare" ? "letter" : "number"} the person sees: ${list.total === null ? "" : `${words.fitting(list.known, list.total, list.done)}.`}${list.done && list.short ? ` This is not everything there is, so tell the person: ${list.short}` : ""}`,
     ...get(inOrder(list)).map(line),
     open && chosen ? `They are looking at home ${tag(chosen)}.` : "",
     comparison ? `They are looking at these side by side: ${words.list(get(comparison.ids).map((h) => tag(h.home_id)))}.` : picked.size ? `They saved these homes with the heart: ${get([...picked]).map((h) => `${tag(h.home_id)} (${h.home_id})`).join(", ")}.` : "",
@@ -216,7 +220,8 @@ async function giveUp(drop: Drop) {
   undo = { ask: drop.ask, search, wants: asked() };
   await searchAgain(search, drop.wants);
 }
-async function searchAgain(search: Search, wants: Asked) {
+// Returns why there is nothing to search, where the place is not known.
+async function searchAgain(search: Search, wants: Asked): Promise<string | undefined> {
   const mine = listing({ done: false });
   input = { search, ...wants };
   main = mine; drops = []; needs = []; trouble = "";
@@ -224,15 +229,101 @@ async function searchAgain(search: Search, wants: Asked) {
   live.textContent = headline(mine);
   try {
     const { data, extra } = await searchHomes(search, wants);
-    if (main !== mine) return;
+    if (main !== mine) return undefined;
     drops = extra.if_you_drop ?? []; needs = extra.needs ?? [];
     hold(mine, data.homes);
     join(mine, data.homes.map((h) => h.home_id));
     progress(mine, data, !data.still_loading.length);
     draw();
+    if (mine.ids.length) note({ search, wants });
     if (data.still_loading.length) await fillIn(mine, { ...search, marker: data.marker }, wants);
     else { live.textContent = headline(mine); void tell(); }
-  } catch { if (main === mine) { Object.assign(mine, { done: true, broken: true }); draw(); } }
+  } catch (error) {
+    if (main !== mine) return undefined;
+    Object.assign(mine, { done: true, broken: true });
+    if (error instanceof Refused && error.message) return error.message;
+    draw();
+  }
+  return undefined;
+}
+
+// ---- one search after another
+
+// A search the person left, as it was: going back to it asks for nothing again.
+type Visit = { input: Input; main: Listing; box: Box | null; needs: Need[]; drops: Drop[]; gaveUp: string[]; undo: Undo; numbers: [string, number][]; picked: string[]; sortBy: string; all: boolean };
+const visits = new Map<string, Visit>();
+let own: Input = input;                                  // the search as ChatGPT made it
+let came: (Question & { title: string }) | null = null;  // the search the one on screen was started from
+const question = (): Question | null => { const search = from()?.search; return search ? { search, wants: asked() } : null; };
+const note = (q: Question, title = titleOf(q.search)) => remember({ ...q, title, about: asking(q.wants), at: Date.now() });
+
+// Another search in this view, or one from before. Each has homes numbered from 1 and its own saved ones. When the place is
+// not known the search before is put back, and what the server said is returned.
+async function enter(q: Question): Promise<string | undefined> {
+  const now = question(), left = shown === "list" && now && main.ids.length > 0 ? { ...now, title: titleOf(now.search) } : null;
+  if (left) visits.set(nameOf(left), { input, main, box, needs, drops, gaveUp, undo, numbers: [...numbers], picked: [...picked], sortBy, all });
+  const put = (v: Visit) => {
+    ({ input, main, box, needs, drops, gaveUp, undo, sortBy, all } = v);
+    numbers.clear(); picked.clear();
+    for (const [id, n] of v.numbers) numbers.set(id, n);
+    for (const id of v.picked) picked.add(id);
+  };
+  like = null; comparison = null; chosen = null; open = false; reopen = null; area = null; form = null; trouble = ""; last = null; listScroll = 0;
+  const cameBefore = came, been = visits.get(nameOf(q));
+  came = left;
+  if (been) {
+    put(been);
+    note(q);
+    draw(); void tell();
+    if (!main.done && input.search) await fillIn(main, { ...input.search, marker: 0 }, asked());
+    return undefined;
+  }
+  numbers.clear(); picked.clear();
+  shown = "list"; box = null; gaveUp = []; undo = null; sortBy = "best"; all = false;
+  const refused = await searchAgain(q.search, q.wants);
+  if (refused && left) { put(visits.get(nameOf(left))!); came = cameBefore; }
+  return refused;
+}
+
+// A new search: where, to rent or buy, up to how much. Whatever else they have in mind is written in their own words, and
+// ChatGPT makes that search. It is one element for as long as it is open, so that nothing typed is lost when homes land.
+let form: HTMLElement | null = null;
+const closeForm = () => { form = null; draw(); };
+function openForm(said = "", from: { place?: string } = {}) {
+  const search = input.search, { must_have: must = {}, near: _, sort: __, ...wishes } = asked();
+  const { min_price_usd: ___, max_price_usd: ____, min_bedrooms: _____, max_bedrooms: ______, street: _______, ...rest } = must;
+  const keepable: Asked = { ...wishes, ...(Object.keys(rest).length ? { must_have: rest } : {}) }, also = words.list([...asks(keepable), ...(wishes.nice_to_have?.features ?? []).map((f) => f.replaceAll("_", " "))]);
+  const field = (text: string, node: HTMLElement) => { const l = el("label", "field", el("span", "", text)); l.append(node); return l; };
+  const text = (key: string, value: string, hint: string, mode = "text") => { const i = keyed(key, el("input")); i.type = "text"; i.inputMode = mode; i.value = value; i.placeholder = hint; i.autocomplete = "off"; i.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) go(); }); return i; };
+  const place = text("place", from.place ?? placeName(search), "Boise, ID"), price = text("price", "", "Any", "numeric"), other = text("other", "", "a yard, near a train, quiet street"), beds = keyed("beds", el("select"));
+  for (const n of [0, 1, 2, 3, 4, 5]) { const o = el("option", "", n ? `${n} or more` : "Any"); o.value = String(n); beds.append(o); }
+  let buy = search?.looking_to === "buy";
+  const kinds = [false, true].map((b) => keyed(b ? "buy" : "rent", button("layer", () => { buy = b; press(); }, b ? "Buy" : "Rent"))), press = () => kinds.forEach((k, i) => { k.classList.toggle("on", Boolean(i) === buy); k.setAttribute("aria-pressed", String(Boolean(i) === buy)); });
+  press();
+  const same = el("input"); same.type = "checkbox";
+  const problem = el("p", "warn", icon("warn"), el("span", "", said || "Write the city and its state, such as Boise, ID, or a ZIP code."));
+  problem.setAttribute("role", "alert"); problem.hidden = !said;
+  const go = () => {
+    const at = placeIn(place.value, search?.state), most = Number(price.value.replace(/[^\d.]/g, "")) * (/k\s*$/i.test(price.value) ? 1000 : /m\s*$/i.test(price.value) ? 1_000_000 : 1), least = Number(beds.value);
+    if (!at) { problem.lastElementChild!.textContent = "Write the city and its state, such as Boise, ID, or a ZIP code."; problem.hidden = false; place.focus(); return; }
+    const wants: Asked = { ...(same.checked ? keepable : {}), must_have: { ...(same.checked ? rest : {}), ...(most > 0 ? { max_price_usd: most } : {}), ...(least ? { min_bedrooms: least } : {}) } };
+    if (other.value.trim()) { form = null; draw(); return void say(`Find homes to ${buy ? "buy" : "rent"} in ${placeName(at)}${asking(wants) ? `, ${asking(wants)}` : ""}. Also: ${other.value.trim()}`); }
+    void enter({ search: { ...at, looking_to: buy ? "buy" : "rent" }, wants }).then((refused) => { if (refused) openForm(refused, { place: place.value }); });
+  };
+  const here = question(), before = past().filter((p) => !here || nameOf(p) !== nameOf(here));
+  form = el("div", "newsearch",
+    keyed("new", button("quiet back", closeForm, icon("back"), "This list")),
+    el("h2", "", "New search"), problem,
+    label(el("div", "kinds", ...kinds), "To rent or to buy"),
+    el("div", "fields", field("City and state, or ZIP code", place), field(`Up to, in dollars`, price), field("Bedrooms", beds)),
+    also && el("label", "keepit", same, el("span", "", `Keep the rest of what you asked for: ${also}`)),
+    field("Anything else, in your own words", other), el("p", "s", "With something written here, ChatGPT makes the search."),
+    el("div", "acts", button("pri", go, "Search")),
+    before.length > 0 && el("h2", "", "Go back to a search"),
+    before.length > 0 && el("ul", "pasts", ...before.map((p) => el("li", "", keyed(`past ${nameOf(p)}`, button("pastone", () => void enter(p).then((refused) => { if (refused) openForm(refused); }), el("strong", "", p.title), el("span", "s", [p.about, ago(p.at)].filter(Boolean).join(", "))))))),
+    before.length > 0 && button("quiet likethis", () => { forget(); openForm(); }, "Clear these"));
+  form.querySelector(".kinds")!.setAttribute("role", "group");
+  draw();
 }
 
 // The homes in one of the areas, here, with everything the person said they need in a home; and the way back to the areas.
@@ -254,7 +345,7 @@ function keep() {
   const can = app.getHostCapabilities()?.viewState;
   if (!can || can.readOnly || shown !== "list" || areas.length) return;
   const { home_ids: _, ...now } = input;
-  const state: Kept = { v: 1, numbers: [...numbers].sort((a, b) => a[1] - b[1]).map(([id]) => id), picked: [...picked], layers: [...layers], all, open: reopen ?? (open && !like ? chosen : null), gaveUp, asked: gaveUp.length ? now : null };
+  const state: Kept = { v: 1, numbers: [...numbers].sort((a, b) => a[1] - b[1]).map(([id]) => id), picked: [...picked], layers: [...layers], all, open: reopen ?? (open && !like ? chosen : null), gaveUp, asked: input === own ? null : now };
   const text = JSON.stringify(state);
   if (text === saved || text.length * 3 > can.maxBytes) return;
   saved = text;
@@ -289,6 +380,7 @@ async function moreLike(h: Home) {
     join(mine, data.homes.map((o) => o.home_id));
     progress(mine, data, !data.still_loading.length);
     draw();
+    if (mine.ids.length) note({ search, wants }, `Like ${words.name(h)}`);
     if (data.still_loading.length) await fillIn(mine, { ...search, marker: data.marker }, wants);
     else void tell();
   } catch { if (like === mine) { Object.assign(mine, { done: true, broken: true }); draw(); } }
@@ -471,36 +563,40 @@ const compareSaved = () => { const n = get([...picked]).length; return n > 1 && 
 function lightRow(id: string | null) { for (const row of view.querySelectorAll<HTMLElement>("[data-home]")) row.classList.toggle("lit", row.dataset.home === id); }
 const over = <T extends HTMLElement>(h: Home, row: T) => {
   row.dataset.home = h.home_id;
+  // A press anywhere on the row opens its home; the name is the button for it.
+  row.addEventListener("click", (e) => { if (!(e.target as Element).closest("button, a") && !getSelection()?.toString()) row.querySelector<HTMLElement>(".name")!.click(); });
   row.addEventListener("pointerenter", () => map.light(h.home_id));
   row.addEventListener("pointerleave", () => map.light(null));
   return row;
 };
+const likeThis = (h: Home) => keyed(`like ${h.home_id}`, button("quiet likethis", () => void moreLike(h), "More like this", hidden(` ${words.name(h)}`)));
 function cardRow(h: Home, leaveOut: string[], list: Home[]) {
   const { telling, all: every, text } = words.fit(h, leaveOut), picture = photo(h, "lead");
   return over(h, el("li", `row${picture ? " led" : ""}`, picture && el("div", "frame", picture), num(h),
-    el("div", "about", money(h), doubt(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h)), whyLine(h, list, main), noPin(h, main),
-      text && el("div", "checks", el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h)))), heart(h), doorstep(walks.get(h.home_id))));
+    el("div", "about", money(h), doubt(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h)), whyLine(h, list, current()), noPin(h, current()),
+      text && el("div", "checks", el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h))), likeThis(h)), heart(h), doorstep(walks.get(h.home_id))));
 }
 function sideRow(h: Home, leaveOut: string[], list: Home[]) {
   const { telling, all: every, text } = words.fit(h, leaveOut), id = h.home_id, picture = photo(h, "lead");
-  const more = button("quiet", () => void moreLike(h), "More like this", hidden(` ${words.name(h)}`));
-  more.dataset.key = `like ${id}`;
   return over(h, el("li", `siderow${id === chosen ? " on" : ""}${picture ? " led" : ""}`, picture && el("div", "frame", picture), num(h),
     el("div", "about", money(h), doubt(h), nameButton(h, () => { chosen = id; open = true; draw(); void lookCloser(id); void tell(); }), el("p", "s", words.facts(h)), whyLine(h, list, current()), noPin(h, current()),
       el("div", "checks", text && el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h)))),
-    heart(h), el("div", "tools", el("p", "", words.outside(walks.get(id) ?? [])), more)));
+    heart(h), el("div", "tools", el("p", "", words.outside(walks.get(id) ?? [])), likeThis(h))));
 }
+const newSearch = () => keyed("new", button("need", () => openForm(), icon("search", 14), "New search"));
 // Sorting, what was asked with a way to give each thing up, and word of better homes that landed below: all without a chat message.
 function controls(l: Listing): Child[] {
   const select = el("select"), late = l.done && sortBy === "best" ? better(l) : null, last = undo;
   for (const [key, text] of [["best", input.sort === "lowest_price" ? "Cheapest fit first" : input.sort === "newest_built" ? "Newest fit first" : "Best fit first"], ...orders(l).map((o) => [o.key, o.text] as const)] as const) { const option = el("option", "", text); option.value = key; option.selected = key === sortBy; select.append(option); }
   select.addEventListener("change", () => { sortBy = select.value; draw(); void tell(); });
-  const canDrop = l === main && Boolean(input.search);
+  const canDrop = l === main && Boolean(input.search), again = l === main ? came : null;
   return [
     el("div", "controls", l.ids.length > 1 && keyed("sort", label(select, "Sort")),
       canDrop && last && gaveUp.at(-1) === last.ask && keyed("undo", label(button("need gone", () => { gaveUp.pop(); undo = null; void searchAgain(last.search, last.wants); }, icon("plus", 14), words.asked(last.ask)), `${words.asked(last.ask)}: put it back and search again`)),
       canDrop && needs.length > 0 && folded("What you asked for", el("div", "needs", el("p", "s", "Tap one to give it up."), ...needs.map((n) => n.wants && keyed(`need ${n.ask}`, label(button("need", () => void giveUp({ ask: n.ask, homes: 0, wants: n.wants }), words.asked(n.ask), icon("close", 14)), `${words.asked(n.ask)}: give it up and search again`))))),
-      late && keyed("again", button("need late", () => { const rank = l.best.filter((id) => l.ids.includes(id)); l.ids = [...rank, ...l.ids.filter((id) => !rank.includes(id))]; draw(); void tell(); l.first = new Set(l.ids); live.textContent = "Sorted, best fit first"; }, `Sort again: ${late}`))),
+      late && keyed("again", button("need late", () => { const rank = l.best.filter((id) => l.ids.includes(id)); l.ids = [...rank, ...l.ids.filter((id) => !rank.includes(id))]; draw(); void tell(); l.first = new Set(l.ids); live.textContent = "Sorted, best fit first"; }, `Sort again: ${late}`)),
+      again && keyed("came", label(button("need", () => void enter(again), icon("back", 14), again.title), `Back to the search before: ${again.title}`)),
+      input.search && newSearch()),
   ];
 }
 
@@ -509,12 +605,13 @@ function headline(l: Listing) {
   if (anchor) return l.ids.length ? `${words.count(l.ids.length, "home")} like ${words.name(anchor)}` : l.done ? `No others like ${words.name(anchor)} nearby` : `Looking for homes like ${words.name(anchor)}`;
   if (!l.ids.length) return l.done ? "No homes to show" : `Looking for homes${place ? ` in ${place}` : ""}`;
   if (l.total === null) return words.count(l.ids.length, "home");
-  return `${words.fitting(l.known, l.total)}${l.done ? "" : " so far"}`;
+  return words.fitting(l.known, l.total, l.done);
 }
 function sitesLine(l: Listing) {
   if (l.done) return null;
   const rows: Child[] = l.sites.filter((s) => !l.loading.some((text) => text.startsWith(s.name))).map((s) => (words.silent(s, l.failed) ? el("span", "site", icon("warn", 16), `${s.name}, could not be read`) : el("span", "site", icon("met", 16), `${s.name}, ${words.number(s.read)} read`)));
-  rows.push(...l.loading.map((text) => el("span", "site", icon("spin", 16, "spin"), text.replace(/ \(\d+ pages?\)$/, ""), hidden(" still loading"))));
+  const doing = (text: string) => (text.startsWith("where ") ? `Finding ${text}` : text.startsWith("the ") ? `Reading ${text}` : text);
+  rows.push(...[...new Set(l.loading.map((text) => doing(text.replace(/ \(\d+ pages?\)$/, ""))))].map((text) => el("span", "site", icon("spin", 16, "spin"), text, hidden(" still loading"))));
   if (!rows.length) rows.push(el("span", "site", icon("spin", 16, "spin"), "Reading the listing sites"));
   return el("div", "sites s", ...rows);
 }
@@ -546,19 +643,21 @@ const readOn = (list: Home[]) => { const days = [...new Set(list.map((h) => h.as
 const bones = (n: number) => Array.from({ length: n }, () => { const li = el("li", "row", el("span", "num bone"), el("div", "about", el("div", "bar wide"), el("div", "bar"), el("div", "bar long"))); li.setAttribute("aria-hidden", "true"); return li; });
 
 function card(): Child[] {
-  const list = get(inOrder(main)), visible = all ? list : list.slice(0, first()), left = list.length - visible.length, unsaid = words.unsaid(list);
-  const best = main.total !== null && main.total > list.length && main.done ? `This list holds the ${list.length} best. ` : "";
+  const l = current(), list = get(inOrder(l)), visible = all ? list : list.slice(0, first()), left = list.length - visible.length, unsaid = words.unsaid(list);
+  const best = l.total !== null && l.total > list.length && l.done ? `This list holds the ${list.length} best. ` : "";
+  if (form) return [el("div", "pad", form)];
   return [
     hasMap() && mapBox("small"),
-    el("div", "pad", backToAreas(),
-      el("div", "head", el("h2", "", headline(main)), el("span", "s", main.done ? best + readOn(visible) : list.length ? "" : asking())),
-      sitesLine(main), ...notes(main, unsaid), ...(list.length ? controls(main) : []),
-      el("ol", "rows", ...visible.map((h) => cardRow(h, unsaid, list)), ...(main.done ? [] : bones(Math.max(0, Math.min(2, first() - visible.length))))),
+    el("div", "pad", backToMain() || backToAreas(),
+      el("div", "head", el("h2", "", headline(l)), el("span", "s", l.done ? best + readOn(visible) : list.length ? "" : asking())),
+      sitesLine(l), ...notes(l, unsaid), ...(list.length ? controls(l) : []),
+      el("ol", "rows", ...visible.map((h) => cardRow(h, unsaid, list)), ...(l.done ? [] : bones(Math.max(0, Math.min(2, first() - visible.length))))),
       list.length > 0 && (left > 0 || !hasMap() || picked.size > 1) && el("div", "acts", compareSaved(), !hasMap() && openMap(),
         left > 0 && keyed("more", button("sec", () => { all = true; draw(); }, `Show ${left} more`))),
-      ...footnotes(main, unsaid)),
+      ...footnotes(l, unsaid)),
   ];
 }
+const backToMain = () => like && keyed("back", button("quiet back", () => { like = null; chosen = null; draw(); void tell(); }, icon("back"), "All homes"));
 const openMap = () => keyed("map", button("pri", () => look(null), "Open map"));
 const keyed = <T extends HTMLElement>(key: string, node: T) => { node.dataset.key = key; return node; };
 function mapBox(size: "small" | "large") {
@@ -579,6 +678,7 @@ function layerName(kind: string) {
 }
 
 function nothing(): Child[] {
+  if (form) return [el("div", "pad", form)];
   const place = where(), failed = words.unanswered(main.sites, main.failed);
   if (failed || main.broken) return [el("div", "pad", backToAreas(), el("h2", "", "No listings could be read"), ...notes(main, []), ...footnotes(main, []), el("div", "acts", button("pri", () => void say("Try that search again"), "Try again")))];
   // When not one home read would fit with one thing less, there is nothing to count, but giving something up is still the way on.
@@ -587,11 +687,12 @@ function nothing(): Child[] {
     drops.length > 0 && el("p", "s", "Of the homes read, this many fit if you give up one thing."),
     el("ul", "drops", ...drops.slice(0, 4).map((d) => el("li", "", el("strong", "", words.count(d.homes, "home")), el("span", "grow", `without “${d.ask}”`), drop(d, "Drop it")))),
     ...notes(main, []), ...footnotes(main, []), !drops.length && el("p", "s", top.length ? "Even with one thing less, none of the homes read so far would fit. Give one up, and the sites are asked again." : "Tell ChatGPT what matters least, or name another place."),
-    !drops.length && top.length > 0 && el("div", "acts", ...top.map((d) => drop(d, `Drop “${d.ask}”`))))];
+    !drops.length && top.length > 0 && el("div", "acts", ...top.map((d) => drop(d, `Drop “${d.ask}”`))), input.search && el("div", "acts", newSearch()))];
 }
 
 function side(): Child[] {
-  const l = current(), list = get(inOrder(l)), unsaid = words.unsaid(list), back = like && keyed("back", button("quiet back", () => { like = null; chosen = null; draw(); void tell(); }, icon("back"), "All homes"));
+  const l = current(), list = get(inOrder(l)), unsaid = words.unsaid(list), back = backToMain();
+  if (form) return [el("div", "pad", form)];
   if (l === main && l.done && !l.ids.length) return nothing();
   return [
     el("div", "sidehead", back || backToAreas(), el("h2", "", headline(l)), compareSaved()),
@@ -670,19 +771,21 @@ function compare(list: Home[]): Child[] {
 }
 
 // What they asked for, while ChatGPT is still writing it down.
-function asking() {
-  const { must_have: must, near, nearby } = input;
+const asking = (of: Asked = input) => words.list(asks(of));
+function asks({ must_have: must, near, nearby }: Asked): string[] {
   const span = (min: number | undefined, max: number | undefined, of: string) => !min && !max ? "" : `${min === max ? words.number(min!) : !max ? `${words.number(min!)}+` : !min ? `up to ${words.number(max)}` : `${words.number(min)} to ${words.number(max)}`} ${of}`;
-  return words.list([span(must?.min_bedrooms, must?.max_bedrooms, "bedrooms"), span(must?.min_bathrooms, must?.max_bathrooms, "bathrooms"), span(must?.min_sqft, must?.max_sqft, "sq ft"), must?.street ? `on ${must.street}` : "", must?.max_price_usd ? `up to ${words.usd(must.max_price_usd)}` : "",
+  return [span(must?.min_bedrooms, must?.max_bedrooms, "bedrooms"), span(must?.min_bathrooms, must?.max_bathrooms, "bathrooms"), span(must?.min_sqft, must?.max_sqft, "sq ft"), must?.street ? `on ${must.street}` : "", must?.max_price_usd ? `up to ${words.usd(must.max_price_usd)}` : "",
     ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")), near?.label ?? near?.address ? `near ${near?.label ?? near?.address}` : "", ...(nearby ?? []).map((n) => {
       const what = n?.kind ? [n.name, n.detail, n.kind.replaceAll("_", " ")].filter(Boolean).join(" ") : "";
       return what && `near ${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
-    })].filter(Boolean));
+    })].filter(Boolean);
 }
 
 let panel: HTMLElement | null = null; // kept, so the list stays scrolled where it was when more homes land
 function draw() {
-  const inside = view.contains(document.activeElement), focus = (document.activeElement as HTMLElement | null)?.dataset?.key, page = open ? `home ${chosen}` : comparison ? "compare" : like ? `like ${like.like}` : shown === "areas" ? "areas" : "list";
+  if (form?.isConnected && form.dataset.full === String(full)) return; // what is being typed is left alone
+  if (form) form.dataset.full = String(full);
+  const inside = view.contains(document.activeElement), focus = (document.activeElement as HTMLElement | null)?.dataset?.key, page = form ? "form" : open ? `home ${chosen}` : comparison ? "compare" : like ? `like ${like.like}` : shown === "areas" ? "areas" : "list";
   if (full) {
     const h = open && chosen ? home(chosen) : undefined, scrolled = panel?.dataset.page === page ? panel.scrollTop : page === "list" ? listScroll : 0;
     if (panel?.dataset.page === "list") listScroll = panel.scrollTop;
@@ -776,6 +879,8 @@ app.ontoolresult = async (result) => {
   map.start(host.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   fitted = ""; draw();
   live.textContent = headline(main);
+  own = input;
+  if (input.search && said.view === "list" && ids.length && !left) note(question()!);
   if (left?.asked) { const { search, ...wants } = left.asked as Input; if (search) return void searchAgain(search, wants); }
   if (input.search && said.view === "list") void fillIn(main, input.search, asked());
 };

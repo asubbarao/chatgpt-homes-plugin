@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { forget, past, placeIn, remember } from "../web/searches.js";
 import { tmpdir } from "node:os";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { z } from "zod";
@@ -775,4 +776,18 @@ test("a home for sale says what owning it typically costs each month, names what
   expect(by("3", rent).monthly_costs).toBeNull();
   // opened by id, the same figures
   expect((await load.byIds(["cost1"]))[0]!.monthly_costs).toEqual({ property_tax_usd: 500, home_insurance_usd: 150, electricity_usd: 150 });
+});
+
+test("a place is read the way people write it", () => {
+  expect(["Boise, ID", "boise idaho", "Kansas City, MO", "New York, New York", "Charleston West Virginia", "83702", "Boise, ID 83702-1234"].map((t) => placeIn(t))).toEqual([
+    { city: "Boise", state: "ID" }, { city: "boise", state: "ID" }, { city: "Kansas City", state: "MO" }, { city: "New York", state: "NY" }, { city: "Charleston", state: "WV" }, { zip_code: "83702", state: "US" }, { zip_code: "83702", state: "US" }]);
+  expect([placeIn("Round Rock", "TX"), placeIn("Round Rock"), placeIn("12 Main", "TX"), placeIn("")]).toEqual([{ city: "Round Rock", state: "TX" }, null, null, null]);
+});
+
+test("the last eight searches are remembered, each once, whatever order it was asked in", () => {
+  forget();
+  const ask = (n: number) => ({ search: { city: "Austin", state: "TX" }, wants: { must_have: { min_bedrooms: n, max_price_usd: 2000 } }, title: "t", about: "", at: n });
+  for (let n = 1; n <= 10; n++) remember(ask(n));
+  remember({ ...ask(5), wants: { must_have: { max_price_usd: 2000, min_bedrooms: 5 } } });
+  expect(past().map((p) => p.at)).toEqual([5, 10, 9, 8, 7, 6, 4, 3]);
 });
