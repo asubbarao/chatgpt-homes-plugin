@@ -12,4 +12,4 @@ Only what the code and the README do not say. alok decided each of these; do not
 - **Pull requests** of up to about 5,000 lines, from a branch off `main`. One that finishes, starts or breaks something changes its row in [the self-improvement map](docs/internal/self-improvement-map.md) and in [requirements.md](docs/internal/requirements.md).
 - **One mistake pointed out twice becomes a check** in `plugin/review/checks/` or a test, not a longer list here.
 
-Making a number better (speed, memory, prompts passed, open items)? Use the skill `improve-to-goal`. Reviewing? `review-branch`.
+Making a number better (speed, memory, prompts passed, open items)? Use the skill `improve-to-goal`. Reviewing? `review-branch`. Designing tools, changing the view, testing in ChatGPT or preparing submission? `chatgpt-plugin-specialist`, which routes to the vendored OpenAI, MCP Apps and MCP SDK skills.
