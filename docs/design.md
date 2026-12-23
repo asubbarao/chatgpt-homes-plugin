@@ -150,7 +150,7 @@ flowchart TB
 
 **Why merge.** One site gives a price and a spot, another says there is a garage, the public record knows the year and the size. Together they answer "garage, built after 2000, near a train", which none of them could alone.
 
-**How two listings are known to be one home.** An address becomes a key in five parts: house number, street name, kind of street, direction, unit. Two keys must agree on number, kind and unit; the name may be off by a letter if both stand at the same spot. 94 labelled pairs check this in `npm run verify`. Price always stays with the site that gave it.
+**How two listings are known to be one home.** An address becomes a key in five parts: house number, street name, kind of street, direction, unit. Two keys must agree on number, kind and unit; the name may be off by a letter if both stand at the same spot. 98 labelled pairs check this in `npm run verify`. Price always stays with the site that gave it.
 
 **Sources.** To rent: Apartment List, Rentable. To buy: Xome, Coldwell Banker, FSBO.com. Home records: RealEstateDataset.com. Locations: the Census geocoder. A new site is one file in `db/sources/` ([how](../db/sources/README.md)).
 

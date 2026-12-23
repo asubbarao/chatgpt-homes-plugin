@@ -2,15 +2,15 @@
 
 One page that answers "where are we?". **Good** means built, in `main` and shown to work by the thing named beside it. **Nearly** means it works and something named is missing. **Open** means it does not work yet.
 
-As of 2026-12-23 03:50Z, `main` at `676a3d3`.
+As of 2026-12-23 05:05Z, `main` at `8667ffd`.
 
-**In one line: 4 of 12 parts are good, 7 are nearly there and 1 is open.** Of the 22 items the [three reviews](../reviews/2026-12-22-merged.md) asked for, 16 are in `main`, 5 are left (6, 7, 10, 17, 21) and 1 is dropped.
+**In one line: 5 of 12 parts are good, 7 are nearly there and none is open.** Of the 22 items the [three reviews](../reviews/2026-12-22-merged.md) asked for, 16 are in `main`, 5 are left (6, 7, 10, 17, 21) and 1 is dropped.
 
 ## Where each part stands
 
 | Part | State | Shown by | What is missing |
 |---|---|---|---|
-| Finding homes for sale and to rent | Nearly | Five listing sites and home records, live; review items 2, 3, 12, 13, 15, 16, 19 | Homes for sale come first, also in the examples; the README's picture still shows rentals. Fixed and seen live on 2026-12-23: searches to buy in Raleigh and Austin each show 12 homes from 12 ZIP codes |
+| Finding homes for sale and to rent | Good | Five listing sites and home records, live; review items 2, 3, 12, 13, 15, 16, 19. Homes for sale come first. Seen live on 2026-12-23: searches to buy in Raleigh and Austin each show 12 homes from 12 ZIP codes | Nothing before sending. Next: wishes read from a seller's own words |
 | Every kind of seeker, investors too | Nearly | [What each of them needs](../research/who-is-looking.md) | In main: HOA dues, property tax, garage, stories and sale status from a home's own page, and what it would bring as a rental. Left for after the release: words from the listing, days on the market from list pages |
 | Using it inside ChatGPT | Nearly | [Five runs of the script](../evaluation/in-chatgpt.md); the last, homes to buy first, passed 13 of 16 | The steps its fixes touch, again on the final version; dark mode and a phone were never seen |
 | The view | Nearly | `npm run test:view`, on a computer and a phone; "More like this", "New search" and going back to earlier searches were used in ChatGPT on 12-23 | The fixes that run led to, seen on the final version |
@@ -20,8 +20,8 @@ As of 2026-12-23 03:50Z, `main` at `676a3d3`.
 | Built on the chosen stack | Good | [stack.md](stack.md), and the architecture check in every review | Nothing |
 | Code, types and SQL | Good | `npm run verify`; no SQL line over 160 characters | About 190 long lines of TypeScript (item 21) |
 | Checks and telemetry | Good | `npm run verify` before each merge; [telemetry](../evaluation/telemetry.md) | GitHub's own runs are off until its free minutes are back, about 01-01 |
-| Hosting | Open | Live and free on Railway | Test versions are live, so no named commit stands yet. Three big searches at once filled its 1 GB; a leaner version is being tested. The trial ends about 01-21 or after $5 of use, and load tests use that up in days, so it may not last through the review |
-| The page a reader opens first | Nearly | README and documents rewritten | The README's picture shows made-up homes, and [how-it-was-made.md](../how-it-was-made.md) is a draft (items 6 and 7) |
+| Hosting | Nearly | Live and free on Railway; Dallas and Phoenix at once no longer stop it | The version with the switch between for sale, for rent and off market goes live next, and is then left alone. The free $5 ends between 01-07 and 01-12 at the resting cost measured on 12-23 |
+| The page a reader opens first | Nearly | README and documents rewritten; [how it measures up](../for-hiringcafe.md); a plain clone (2.7 GB) and the short one (760 MB) both work, and the short one installs and passes its tests | The README's picture shows made-up homes, and [how-it-was-made.md](../how-it-was-made.md) is a draft (items 6 and 7) |
 
 Dropped: item 9, the prompts through a model by script. It needs a paid OpenAI key, and the project stays inside free tiers. The runs in real ChatGPT take its place.
 
@@ -30,10 +30,9 @@ Dropped: item 9, the prompts through a model by script. It needs a paid OpenAI k
 The submission review of 12-23 calls it close, and not ready. Its musts:
 
 1. One named commit live, left alone, on a host that lasts through the review.
-2. Homes to buy that do not all come from one ZIP code.
-3. A purchase as the first example, with a real picture.
-4. All 16 steps in ChatGPT on that same commit.
-5. alok: read `how-it-was-made.md`, settle the repository's name, give the panel access, send it.
+2. A real picture of a search to buy at the top of the README.
+3. The ChatGPT steps that the last changes touch, again on that same commit.
+4. alok: read `how-it-was-made.md`, settle the repository's name, give the panel access, send it.
 
 ## Next in line after that
 

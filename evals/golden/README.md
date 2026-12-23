@@ -9,7 +9,7 @@ How to run the prompts through a model: `docs/evaluation/README.md`. Nothing run
 |---|---|---|
 | `prompts.jsonl` | a conversation, and which tools should be called with what | 83 |
 | `places.jsonl` | a question about places, and the ZIP codes that `find_areas` must or must not give | 58 |
-| `same_home.jsonl` | two addresses, and whether they are one home | 94 |
+| `same_home.jsonl` | two addresses, and whether they are one home | 98 |
 | `random_homes.jsonl` | a ZIP code to pick a home from | 102, two for each state and DC |
 
 ## prompts.jsonl

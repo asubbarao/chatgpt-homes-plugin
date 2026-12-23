@@ -40,7 +40,7 @@ A city nobody has asked for yet is read from the listing sites while you wait, s
 You need Node 22 and DuckDB 2.0.1, which serves the data over HTTP with [Quack API](https://github.com/asubbarao/quackapi).
 
 ```sh
-git clone --depth 1 https://github.com/asubbarao/greybeam-founding-takehome   # the map's history is large
+git clone --depth 1 https://github.com/asubbarao/greybeam-founding-takehome   # 760 MB; without --depth 1 it is 2.7 GB, and works too
 cd greybeam-founding-takehome
 sudo sh deploy/install_duckdb.sh   # or put duckdb 2.0.1 on your PATH yourself
 cd plugin
@@ -74,7 +74,7 @@ A search narrows the place on the map first and reads the listing sites last, on
 | [`evals`](evals), [`docs/evaluation`](docs/evaluation) | golden sets, and how every part is measured |
 | [`deploy`](deploy) | hosting: `railway.sh` puts the last commit live |
 
-Read next: [architecture](docs/design.md), [how it did in real ChatGPT, step by step](docs/evaluation/in-chatgpt.md), [how it was made](docs/how-it-was-made.md), [the plan](docs/plan.md). Working notes are in [docs/internal](docs/internal).
+Read next: [fast, comprehensive, honest, useful: how it measures up](docs/for-hiringcafe.md), [architecture](docs/design.md), [how it did in real ChatGPT, step by step](docs/evaluation/in-chatgpt.md), [how it was made](docs/how-it-was-made.md), [the plan](docs/plan.md). Working notes are in [docs/internal](docs/internal).
 
 `npm run verify` in `plugin/` runs every check: types, lint, tests, the view in a browser and the map's questions. Run it before merging. To save GitHub's free minutes a push runs nothing there; marking a draft pull request ready, a `v*` tag, or Actions > CI > Run workflow does.
 
