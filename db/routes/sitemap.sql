@@ -4,12 +4,12 @@
 -- The files to start from, one per site.
 CREATE OR REPLACE ROUTE fetch_town_sitemaps POST '/town_sitemaps' GROUP fetch AS FROM town_sitemaps;
 
--- Saves one file under data/sitemaps/<site>/ and says how the site answered.
+-- Saves one file under data/sitemaps/<site>/ and says how the site answered. The file's name is worked out in the call itself and again
+-- beside it: read_blob, which runs curl, takes no column of another table.
+CREATE OR REPLACE MACRO sitemap_file(p_source, p_url) AS
+  concat('data/sitemaps/', regexp_replace(p_source, '[^a-z]', '', 'g'), '/', md5(p_url), CASE WHEN ends_with(p_url, '.gz') THEN '.xml.gz' ELSE '.xml' END);
 CREATE OR REPLACE ROUTE fetch_sitemap POST '/sitemap' GROUP fetch BODY TYPE '{"source":"VARCHAR","url":"VARCHAR"}' AS
-WITH placed AS MATERIALIZED (
-  SELECT concat('data/sitemaps/', regexp_replace($body.source, '[^a-z]', '', 'g'), '/', md5($body.url), CASE WHEN ends_with($body.url, '.gz') THEN '.xml.gz' ELSE '.xml' END) AS file
-)
-SELECT file, s.status, s.retry_after FROM placed, LATERAL (FROM sitemap_saved($body.url, file)) s;
+SELECT sitemap_file($body.source, $body.url) AS file, status, retry_after FROM sitemap_saved($body.url, sitemap_file($body.source, $body.url));
 
 -- The files a saved index names that are worth reading.
 CREATE OR REPLACE ROUTE fetch_sitemap_names POST '/sitemap_names' GROUP fetch BODY TYPE '{"source":"VARCHAR","file":"VARCHAR"}' AS FROM town_files($body.source, $body.file);
