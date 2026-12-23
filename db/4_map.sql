@@ -6,12 +6,6 @@
 CREATE OR REPLACE MACRO tile_x(lon) AS floor(lon / 0.15)::INTEGER;
 CREATE OR REPLACE MACRO tile_y(lat) AS floor(lat / 0.075)::INTEGER;
 CREATE OR REPLACE MACRO map_square(lat, lon) AS (round(lat * 1000)::BIGINT * 1000000 + round(lon * 1000)::BIGINT);
--- Is place p one that ask a means? The one rule for the nearest places (db/3_homes.sql) and for the search by area (db/6_areas.sql). Words
--- are looked for anywhere in the place's own. A school that reports 0 students has none of its own (a program run inside another
--- school): it is no small school. NULL in an ask asks nothing.
-CREATE OR REPLACE MACRO answers_ask(p, a) AS p.kind = a.kind AND coalesce(contains(lower(p.detail), a.detail), a.detail IS NULL)
-  AND coalesce(contains(lower(p.name), a.name), a.name IS NULL)
-  AND coalesce(p.students >= a.min_students, a.min_students IS NULL) AND coalesce(nullif(p.students, 0) <= a.max_students, a.max_students IS NULL);
 CREATE OR REPLACE VIEW around AS SELECT dx, dy FROM (SELECT unnest([-1, 0, 1]) AS dx) CROSS JOIN (SELECT unnest([-1, 0, 1]) AS dy);
 
 CREATE OR REPLACE MACRO same_street(p_matched,

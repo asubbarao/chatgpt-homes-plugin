@@ -531,9 +531,11 @@ test("near a high school means a high school: the nearest school of another sort
     FROM (VALUES ('Small School', 'public, elementary, grades KG-5', 30.001), ('Big School', 'public, high, grades 9-12', 30.02)) t(name, detail, latitude)`);
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:1' AS home_id, 's' AS source, 'https://s' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level,
     '1 Test St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 30.0 AS latitude, -97.0 AS longitude`);
-  const [found] = await load.byIds(["s:1"], { nearby: [{ kind: "school", max_miles: 1 }, { kind: "school", detail: "high", max_miles: 1 }, { kind: "school", detail: "high", max_miles: 2 }, { kind: "school", name: "Big", max_miles: 2 }] });
+  const [found] = await load.byIds(["s:1"], { nearby: [{ kind: "school", max_miles: 1 }, { kind: "school", detail: "high", max_miles: 1 }, { kind: "school", detail: "high", max_miles: 2 }, { kind: "school", name: "Big", max_miles: 2 },
+    { kind: "school", detail: "Public elementary school", max_miles: 1 }, { kind: "school", detail: "private elementary", max_miles: 1 }] });
   expect(found!.criteria.map((c) => [c.ask, c.result, c.detail])).toEqual([["school within 1 mi", "met", "Small School, 0.07 mi"], ["high school within 1 mi", "missed", "Big School, 1.38 mi"],
-    ["high school within 2 mi", "met", "Big School, 1.38 mi"], ["Big school within 2 mi", "met", "Big School, 1.38 mi"]]);
+    ["high school within 2 mi", "met", "Big School, 1.38 mi"], ["Big school within 2 mi", "met", "Big School, 1.38 mi"],
+    ["Public elementary school within 1 mi", "met", "Small School, 0.07 mi"], ["private elementary school within 1 mi", "missed", null]]);
 });
 
 test("homes without a price come closest first to the places asked for", async () => {

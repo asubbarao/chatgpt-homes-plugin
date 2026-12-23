@@ -48,13 +48,13 @@ CREATE OR REPLACE ROUTE map_places POST '/places' GROUP map
   BODY TYPE '{"south":"DOUBLE","west":"DOUBLE","north":"DOUBLE","east":"DOUBLE","asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR",
     "min_students":"INTEGER","max_students":"INTEGER"}]}' AS
 WITH asks AS MATERIALIZED (
-  SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students FROM (SELECT unnest($body.asks) AS a)
+  SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students FROM (SELECT unnest($body.asks) AS a)
+), seen AS MATERIALIZED (  -- the box first: the join on the asks then reads only what is in it
+  SELECT kind, name, detail, students, latitude, longitude FROM places
+  WHERE latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east AND kind IN (SELECT kind FROM asks)
 )
-SELECT kind, name, latitude, longitude FROM places p
-WHERE latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east
-  AND EXISTS (FROM asks a WHERE a.kind = p.kind AND contains(lower(coalesce(p.detail, '')), coalesce(a.detail, ''))
-    AND contains(lower(coalesce(p.name, '')), coalesce(a.name, ''))
-    AND coalesce(p.students, 0) BETWEEN coalesce(a.min_students, 0) AND coalesce(a.max_students, 1000000))
+SELECT kind, name, latitude, longitude FROM seen p
+WHERE EXISTS (FROM asks a WHERE answers_ask(p, a))
 QUALIFY row_number() OVER (PARTITION BY kind ORDER BY static_miles(latitude, longitude, ($body.south + $body.north) / 2, ($body.west + $body.east) / 2),
   name) <= 30;
 
