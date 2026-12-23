@@ -44,6 +44,23 @@ This installs the server alone, without the `find-homes` skill of `plugins/homes
 | 15 | Row 1 again in dark mode | Everything can be read |
 | 16 | "@Homes 2 bedroom apartments in Austin under $2,400, at most 25 minutes by bike from 600 Congress Ave" | Each home shows its bike time, and none is over 25 minutes |
 
+## By a program, before every merge
+
+Seven of these conversations also run by themselves with [Playwright](https://playwright.dev), inside `npm run test:view`: rows 1, 3 to 8, 10, 15 and 16, on a computer and at a phone's size ([chat.check.ts](../../plugin/test/chat.check.ts)). They take about a minute and cost nothing.
+
+- **The chat** is a copy of ChatGPT's page: its message box, `@` list, cards in two frames on another site, side panel and reload. The names in it were read from chatgpt.com on 2026-12-23. When ChatGPT's page changes, `chat.host.ts` and `chat.ts` in `plugin/test/` are brought in line.
+- **The model** is played by the test, so every run is the same. The tools, the view and the map are the real ones; the homes are made up.
+- **Not shown by it:** whether ChatGPT picks the plugin and the right tool, and whether its words are honest. That stays with the script above, run in a signed-in browser after a deploy.
+
+**Why not ChatGPT itself.** OpenAI's [terms](https://openai.com/policies/row-terms-of-use/) forbid taking data or output out of ChatGPT automatically and getting around its protections, and by sunpeak's account its bot detection blocks browsers without a window. A test before every merge would rest on somebody's own account.
+
+**How others do it** (read 2026-12-23):
+
+- OpenAI's [testing guide](https://developers.openai.com/apps-sdk/deploy/testing/) names MCP Inspector, a list of prompts to repeat and its API Playground. It says nothing of testing ChatGPT's page with a program.
+- [sunpeak](https://sunpeak.ai/docs/testing/live) has Playwright tests against a copy of ChatGPT and against ChatGPT itself. We took the idea of the copy. For the real one it copies the sign-in out of the person's browser and hides that a program drives it, and it looks for the message box under `#prompt-textarea`, which chatgpt.com no longer had on 2026-12-23.
+- [MCPJam](https://github.com/MCPJam/inspector) copies several chat apps, and checks the live server in [evals.yml](../../.github/workflows/evals.yml).
+- Others [drive ChatGPT itself](https://community.openai.com/t/how-to-write-test-suite-for-chatgpt-app/1380016).
+
 ## Runs
 
 | Date | Server | ChatGPT | Result |
@@ -57,6 +74,10 @@ This installs the server alone, without the `find-homes` skill of `plugins/homes
 | 2026-12-23, 05:57Z to 06:03Z | 1d43a2c, as its deploy reported | Free, web, Chrome, light | Only a purchase in Houston: 14 s to the whole answer, and "Look through more homes" went from 197 to 558 homes that fit in about 20 s. **Off market** for the whole city failed: no answer within a minute. The view now looks around the homes on the list instead |
 | 2026-12-23, 07:51Z to 07:54Z | 5d5f5a5, as its deploy reported | Free, web, Chrome, light | The same purchase in Houston, homes not for sale, the large map and one home's page: all worked, with three small faults of the map, since fixed |
 | 2026-12-23, 08:23Z to 08:26Z | 74f4528, as its deploy reported | Free, web, Chrome, light | Only a purchase in Austin and the three fixes: 21 s to the whole answer, homes not for sale as small houses, no home under the buttons. The photo at a pin still stayed when the pointer jumped straight into the chat |
+
+### A look at ChatGPT's page, 2026-12-23, after 22:00Z
+
+One search, to read what a program can hold on to: a 3-bedroom house to buy in Columbus under $400,000 near a park. The version was not checked. ChatGPT worked for 20 s, the card held 98 homes that fit and 2 more that may, and **Open map** opened the panel. One fault of ChatGPT's words: it wrote "I found 7 three-bedroom houses", counting those it was handed and not the 98 on the card.
 
 ### Eighth run, 5d5f5a5: homes not for sale, the map and one home
 

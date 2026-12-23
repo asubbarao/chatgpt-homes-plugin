@@ -55,7 +55,7 @@ Check it:
 ```sh
 npm run check && npm run lint
 npm test           # the server, the SQL and the tools
-npm run test:view  # the view in a real browser, on a computer and a phone
+npm run test:view  # the view and whole chats in a real browser, on a computer and a phone
 ```
 
 ## How it is built
