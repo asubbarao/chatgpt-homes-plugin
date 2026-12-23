@@ -57,3 +57,110 @@ CREATE OR REPLACE MACRO xome_url(p_city, p_state, p_kind, p_page, f) AS CASE WHE
         CASE WHEN list_contains(f.property_types, 'multi-family') THEN 'multifamily' END], lambda t: t IS NOT NULL), ',') END,
       'status=for-sale', 'price_min=' || f.min_price, 'price_max=' || f.max_price, 'beds=' || f.min_bedrooms, CASE WHEN p_page > 1 THEN concat('page=', p_page)
       END])) END;
+
+-- A home's own page: a home for sale at /realestate/<address>-L<number>, or an auction at /auctions/<address>-<number>. robots.txt
+-- allows both. The record is in the page's own Next.js stream, as the answer its script had already fetched.
+CREATE OR REPLACE MACRO xome_has_details(p_url) AS
+  regexp_matches(p_url, '^https://www\.xome\.com/(realestate/[A-Za-z0-9-]+-L\d+|auctions/[A-Za-z0-9-]+-\d+)$');
+-- What the page says under a label: its facts are [{label, value}]
+CREATE OR REPLACE MACRO xome_says(rows, name) AS list_filter(rows, lambda r: r.label = name)[1].value;
+CREATE OR REPLACE MACRO xome_details(p_file) AS TABLE
+WITH pages AS (
+  SELECT fetched_at, TRY_CAST(nullif(regexp_extract(next_stream(body), '"state":\{"data":(\{"(?:raw|data)":\{.*?),"dataUpdateCount":', 1), '') AS JSON) AS d
+  FROM read_parquet(p_file)
+), records AS (  -- a home for sale has `raw`, an auction `data`
+  SELECT fetched_at, d->'$.raw' AS r, d->'$.data' AS a, list_concat(
+      coalesce(from_json(d->'$.raw.essessentialsFacts', '[{"label":"VARCHAR","value":"VARCHAR"}]'), []),
+      coalesce(from_json(d->'$.raw.interior', '[{"label":"VARCHAR","value":"VARCHAR"}]'), []),
+      coalesce(from_json(d->'$.raw.exterior', '[{"label":"VARCHAR","value":"VARCHAR"}]'), []),
+      coalesce(from_json(d->'$.raw.detailedRoomInformation', '[{"label":"VARCHAR","value":"VARCHAR"}]'), []),
+      coalesce(from_json(d->'$.raw.schoolInformation', '[{"label":"VARCHAR","value":"VARCHAR"}]'), []),
+      coalesce(from_json(d->'$.raw.financialConsiderations', '[{"label":"VARCHAR","value":"VARCHAR"}]'), []),
+      coalesce(from_json(d->'$.data.propertyDetailWidgetInfo.basicDetails', '[{"label":"VARCHAR","value":"VARCHAR"}]'), []),
+      coalesce(from_json(d->'$.data.propertyDetailWidgetInfo.interiorFeatures', '[{"label":"VARCHAR","value":"VARCHAR"}]'), []),
+      coalesce(from_json(d->'$.data.propertyDetailWidgetInfo.exteriorLotFeatures', '[{"label":"VARCHAR","value":"VARCHAR"}]'), [])) AS l
+  FROM pages
+), landed AS (  -- step one: the facts of the home by name, never the agent, the trustee of a foreclosure or the description
+  SELECT fetched_at, without_contacts({
+           'listing_id': coalesce(r->>'$.listingID', a->>'$.listingKey'), 'mls_number': xome_says(l, 'MLS #'),
+           'place': {'street': coalesce(r->>'$.unstructuredAddress', a->>'$.unstructuredAddress'), 'unit': xome_says(l, 'Units #'),
+             'zip_code': coalesce(r->>'$.postalCode', a->>'$.postalCode'), 'latitude': coalesce(r->>'$.latitude', a->>'$.latitude'),
+             'longitude': coalesce(r->>'$.longitude', a->>'$.longitude'), 'subdivision': xome_says(l, 'Subdivision'), 'county': xome_says(l, 'County')},
+           'type': coalesce(xome_says(l, 'Residence'), xome_says(l, 'Property Type')), 'year_built': coalesce(xome_says(l, 'Year Built'), a->>'$.yearBuilt'),
+           'bedrooms': coalesce(r->>'$.numberBedrooms', a->>'$.bedroomsTotal'),
+           'baths': coalesce(xome_says(l, 'Bathrooms'), a->>'$.bathroomsTotal'),  -- '1 Full/1 Half', '2 Full/ Half', ' Full/ Half'
+           'sqft': CASE WHEN r IS NULL THEN a->>'$.buildingAreaTotal' WHEN r->>'$.showTotalArea' = 'true' THEN r->>'$.totalAreaLow' END,
+           'sqft_levels': xome_says(l, 'Square Footage'), 'lot_acres': xome_says(l, 'Lot'), 'lot_dimensions': xome_says(l, 'Lot Dimensions'),
+           'stories': xome_says(l, 'Stories'), 'garage_spaces': coalesce(xome_says(l, 'Garage'), a->>'$.garageSpaces'),
+           'pool': {'said': xome_says(l, 'Pool'), 'kind': xome_says(l, 'Pool Description')}, 'fireplace': xome_says(l, 'Fireplaces'),
+           'basement': xome_says(l, 'Basement'), 'heating': xome_says(l, 'Heating'), 'cooling': xome_says(l, 'Cooling'),
+           'waterfront': xome_says(l, 'Water Front Type'), 'parking': xome_says(l, 'Parking'), 'grounds': xome_says(l, 'General'),
+           'more': list_transform([{'what': 'Interior', 'label': 'Additional Interior Features'}, {'what': 'Appliances', 'label': 'Appliances'},
+             {'what': 'Flooring', 'label': 'Flooring'}, {'what': 'Kitchen', 'label': 'Kitchen'}, {'what': 'Bathroom', 'label': 'Bath Description'},
+             {'what': 'Rooms', 'label': 'Rooms'}, {'what': 'Laundry', 'label': 'Laundry'}, {'what': 'Windows and Doors', 'label': 'Doors/Windows'},
+             {'what': 'Security', 'label': 'Security'}, {'what': 'Patio or Porch', 'label': 'Patio'}, {'what': 'Fence', 'label': 'Fence'},
+             {'what': 'Exterior', 'label': 'Additional Exterior/Lot Features'}, {'what': 'View', 'label': 'Lot View'},
+             {'what': 'Sprinklers', 'label': 'Sprinkler'}, {'what': 'Built of', 'label': 'Exterior'}, {'what': 'Roof', 'label': 'Roof'},
+             {'what': 'Sewer', 'label': 'Sewer'}, {'what': 'Zoning', 'label': 'Zoning'}, {'what': 'Occupancy', 'label': 'Occupancy Status'}],
+             lambda f: {'what': f.what, 'said': xome_says(l, f.label)}),
+           'hoa': {'fee_usd': xome_says(l, 'HOA'), 'every': r->>'$.associationFeeFrequency'},
+           'tax': {'usd': xome_says(l, 'Tax Amount'), 'year': xome_says(l, 'Tax Year')},
+           'schools': {'district': xome_says(l, 'District'), 'elementary': xome_says(l, 'Elementary'), 'middle': xome_says(l, 'Middle'),
+             'high': xome_says(l, 'High')},
+           'price_usd': r->>'$.listPriceLow', 'price_before_usd': CASE WHEN r->>'$.showPriceChanges' = 'true' THEN r->>'$.previousPrice' END,
+           'status': coalesce(r->>'$.mlsStatusName2', a->>'$.auctionListingStatus'),
+           -- the page has the date in its data even where the listing service does not let it be shown: then it is not kept
+           'listed_at': CASE WHEN r->>'$.showDaysOnMarket' = 'true' THEN r->>'$.listDateDtm' END,
+           'days_on_market': CASE WHEN r->>'$.showDaysOnMarket' = 'true' THEN r->>'$.daysOnMarket' END,
+           'open_house': CASE WHEN r->>'$.openHouseStartDtmUtc' > '2000' THEN {'from_utc': r->>'$.openHouseStartDtmUtc', 'to_utc': r->>'$.openHouseStopDtmUtc'}
+           END,
+           'auction': CASE WHEN a IS NOT NULL THEN {'kind': a->>'$.auctionSaleTransactionTypeDisplayString', 'event': a->>'$.auctionInfo.eventName',
+             'starts_at': a->>'$.auctionInfo.auctionStartDate', 'ends_at': a->>'$.auctionInfo.auctionEndDate',
+             'place': a->>'$.auctionInfo.liveAuctionLocationName', 'bid': a->>'$.auctionInfo.bidAmount', 'bid_kind': trim(a->>'$.auctionInfo.bidType'),
+             'reserve': a->>'$.auctionInfo.reserve', 'cash_only': a->>'$.isCashPurchase'} END,
+           'photos': coalesce(from_json(r->'$.listingImages[*].filePath', '["VARCHAR"]'), from_json(a->'$.photos', '["VARCHAR"]'), [])}::JSON) AS facts
+  FROM records
+), parsed AS (  -- step two: the columns read from it
+  SELECT fetched_at, facts, regexp_extract(facts->>'$.baths', '^\s*(\d+)', 1) AS full_baths, regexp_extract(facts->>'$.baths', '(\d+) Half', 1) AS half_baths,
+         TRY_CAST(facts->>'$.hoa.fee_usd' AS DOUBLE) AS hoa_usd, lower(facts->>'$.hoa.every') AS hoa_every,
+         TRY_CAST(regexp_replace(facts->>'$.tax.usd', '[^0-9.]', '', 'g') AS DOUBLE)::INTEGER AS tax_usd,
+         TRY_CAST(facts->>'$.price_usd' AS DOUBLE) AS price_usd, TRY_CAST(facts->>'$.price_before_usd' AS DOUBLE) AS price_before_usd,
+         TRY_CAST(facts->>'$.auction.starts_at' AS TIMESTAMPTZ) AS auction_at, facts->>'$.auction.kind' AS auction_kind,
+         concat_ws(', ', facts->>'$.pool.said', facts->>'$.pool.kind') AS pool, lower(facts->>'$.type') AS type
+  FROM landed
+)
+SELECT 'xome' AS source, fetched_at AS read_at, numbered_street(facts->>'$.place.street') AS address,
+       zip5(facts->>'$.place.zip_code') AS zip_code, nullif(TRY_CAST(facts->>'$.place.latitude' AS DOUBLE), 0) AS latitude,
+       nullif(TRY_CAST(facts->>'$.place.longitude' AS DOUBLE), 0) AS longitude, nullif(TRY_CAST(facts->>'$.year_built' AS INTEGER), 0) AS year_built,
+       nullif(fact_lines(list_concat([
+         {'what': 'Garage', 'said': spaces(facts->>'$.garage_spaces')}, {'what': 'Parking', 'said': what_it_has(facts->>'$.parking')},
+         -- 'Pool, Private, No Pool' says both: then it is not known
+         {'what': 'Pool', 'said': CASE WHEN NOT regexp_matches(pool, '\bno\b|\bnone\b', 'i') THEN what_it_has(pool) END},
+         {'what': 'Fireplace', 'said': CASE WHEN NOT contains(lower(facts->>'$.fireplace'), 'no fireplace') THEN what_it_has(facts->>'$.fireplace') END},
+         {'what': 'Basement', 'said': basement_of(facts->>'$.basement')}, {'what': 'Waterfront', 'said': what_it_has(facts->>'$.waterfront')},
+         {'what': 'Cooling', 'said': what_it_has(facts->>'$.cooling')}, {'what': 'Heating', 'said': what_it_has(facts->>'$.heating')},
+         {'what': 'Outside', 'said': what_it_has(facts->>'$.grounds')},
+         {'what': 'HOA Fee', 'said': dollars(hoa_usd) || coalesce(' ' || hoa_every, ' (the page does not say how often)')},
+         {'what': 'Property Tax', 'said': dollars(tax_usd) || coalesce(' in ' || (facts->>'$.tax.year'), '')},
+         {'what': 'Price Reduced', 'said': CASE WHEN price_before_usd > price_usd THEN 'from ' || dollars(price_before_usd) END},
+         {'what': 'Auction', 'said': concat_ws(', ', auction_kind, strftime(auction_at AT TIME ZONE 'UTC', '%-d %B %Y'))},
+         {'what': 'Open House', 'said': strftime(TRY_CAST(facts->>'$.open_house.from_utc' AS TIMESTAMP), '%-d %B %Y')}],
+         list_transform(from_json(facts->'$.more', '[{"what":"VARCHAR","said":"VARCHAR"}]'), lambda f: {'what': f.what, 'said': what_it_has(f.said)}))),
+         []) AS features,
+       {'bedrooms': nullif(TRY_CAST(facts->>'$.bedrooms' AS DOUBLE), 0),  -- 0 is what an auction or a duplex has when nobody filled it in
+        'bathrooms': CASE WHEN full_baths <> '' THEN full_baths::DOUBLE + coalesce(TRY_CAST(half_baths AS DOUBLE), 0) / 2 END,
+        'sqft': nullif(TRY_CAST(replace(facts->>'$.sqft', ',', '') AS DOUBLE), 0)::INTEGER,
+        'lot_sqft': nullif(round(TRY_CAST(facts->>'$.lot_acres' AS DOUBLE) * 43560), 0)::INTEGER,
+        -- Xome calls some condos single family: a numbered unit is not one, and the page does not say what it is
+        'property_type': CASE WHEN type = 'land' THEN 'land' WHEN contains(type, 'condo') THEN 'condo' WHEN contains(type, 'town') THEN 'townhouse'
+          WHEN regexp_matches(type, 'plex|multi') THEN 'multi-family' WHEN regexp_matches(type, 'manufactured|mobile') THEN 'manufactured'
+          WHEN type = 'single family' AND facts->>'$.place.unit' IS NULL THEN 'single-family' END::VARCHAR,
+        'stories': nullif(TRY_CAST(facts->>'$.stories' AS DOUBLE), 0)::INTEGER,
+        'garage_spaces': nullif(TRY_CAST(facts->>'$.garage_spaces' AS DOUBLE), 0)::INTEGER,
+        'hoa_usd_month': round(hoa_usd / CASE WHEN starts_with(hoa_every, 'month') THEN 1 WHEN starts_with(hoa_every, 'quarter') THEN 3
+          WHEN starts_with(hoa_every, 'semi') THEN 6 WHEN left(hoa_every, 4) IN ('annu', 'year') THEN 12 END)::INTEGER,
+        'tax_usd_year': nullif(tax_usd, 0), 'days_on_market': TRY_CAST(facts->>'$.days_on_market' AS INTEGER),
+        'listed_on': TRY_CAST(facts->>'$.listed_at' AS TIMESTAMP)::DATE,
+        'sale_status': CASE WHEN coalesce(facts->>'$.auction.kind', auction_at::VARCHAR) IS NOT NULL THEN 'auction' ELSE lower(facts->>'$.status') END} AS home,
+       facts::VARIANT AS facts
+FROM parsed;

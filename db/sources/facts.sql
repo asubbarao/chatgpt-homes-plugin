@@ -37,3 +37,22 @@ CREATE OR REPLACE MACRO with_parts(piece, parts) AS list_reduce([piece, '', '', 
   list_reduce(list_concat([whole], list_filter(parts, lambda p: contains(whole, concat(':', split_part(p, '>', 1), '>')))), lambda filled, p:
     replace(replace(filled, concat('<template id="P:', split_part(p, '>', 1), '>'), p[strpos(p, '>') + 1:]),
     concat('<template id="B:', split_part(p, '>', 1), '>'), p[strpos(p, '>') + 1:])) ELSE whole END);
+
+-- For the pages of homes for sale.
+-- A street that begins with a house number (not 0, which sites write for none), and the five digits a ZIP code begins with.
+CREATE OR REPLACE MACRO numbered_street(street) AS CASE WHEN ltrim(street, '0')[1] BETWEEN '1' AND '9' THEN plain_text(street) END;
+CREATE OR REPLACE MACRO zip5(zip) AS CASE WHEN length(left(zip, 5)) = 5 AND left(zip, 1) BETWEEN '0' AND '9' AND zip[5] BETWEEN '0' AND '9'
+  AND TRY_CAST(left(zip, 5) AS UINTEGER) IS NOT NULL THEN left(zip, 5) END;
+-- A site's list in words, without what the home does not have: 'Driveway, Garage, No Parking.' is 'Driveway, Garage', and
+-- 'Electric, No Fireplace.' is nothing when that is what is asked about. NULL if nothing is left.
+CREATE OR REPLACE MACRO what_it_has(said) AS nullif(array_to_string(list_filter(regexp_split_to_array(plain_text(said), '\s*(,|\.(\s|$))\s*'),
+  lambda part: part <> '' AND NOT regexp_matches(part, '^(no|none|not|n/?a|false|unknown|0)\b', 'i')), ', '), '');
+-- [{what, said}] as plain lines, 'Heating: Central'; what is not said is left out.
+CREATE OR REPLACE MACRO fact_lines(pairs) AS list_transform(list_filter(pairs, lambda t: coalesce(t.said, '') <> ''), lambda t: concat(t.what, ': ', t.said));
+-- 'Garage: 2 spaces', and an amount as the page's own dollars
+CREATE OR REPLACE MACRO spaces(n) AS CASE WHEN TRY_CAST(n AS DOUBLE) > 0 THEN concat(n::DOUBLE::INTEGER, CASE WHEN n::DOUBLE::INTEGER = 1 THEN ' space'
+  ELSE ' spaces' END) END;
+CREATE OR REPLACE MACRO dollars(n) AS CASE WHEN n > 0 THEN concat('$', format('{:,}', n::BIGINT)) END;
+-- a basement, not the crawl space or slab some sites put under the same name
+CREATE OR REPLACE MACRO basement_of(said) AS nullif(array_to_string(list_filter(string_split(what_it_has(said), ', '),
+  lambda part: NOT regexp_matches(part, 'crawl|slab|pier|other', 'i')), ', '), '');

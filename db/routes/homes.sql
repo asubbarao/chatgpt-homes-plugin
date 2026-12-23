@@ -54,7 +54,7 @@ streets AS (  -- the address as a key, if a street was asked for
     FROM (SELECT DISTINCT address FROM query_table($body.table) WHERE (SELECT bool_or(c.what = 'street') FROM criteria))
 ), homes AS MATERIALIZED (  -- what a home is judged and ordered by; the rest of it is read only if it is shown
   SELECT home_id, place_id, status, listing_level, price_kind, price_usd, price_max_usd, price_note, unit_prices, bedrooms, bedrooms_max, bathrooms,
-    bathrooms_max, sqft, sqft_max, year_built, lot_sqft, property_type, has, latitude, longitude,
+    bathrooms_max, sqft, sqft_max, year_built, lot_sqft, property_type, has, sale, zip_code, latitude, longitude,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, own_street, nearby, map_known, r.fair,
          CASE price_kind WHEN 'rent_monthly' THEN fair_rent(r.fair, bedrooms) WHEN 'list' THEN r.home_value END AS typical,
          coalesce(coalesce(bedrooms_max, bedrooms) = bedrooms, false)::INTEGER + coalesce(coalesce(price_max_usd, price_usd) = price_usd, false)::INTEGER
@@ -66,18 +66,28 @@ streets AS (  -- the address as a key, if a street was asked for
     min(n) FILTER (must_have AND NOT met) AS first_failed,
     count(home_id) FILTER (must_have AND met IS NULL) AS unknown
   FROM (SELECT home_id, n, must_have, home_meets(h, c) AS met FROM homes h CROSS JOIN criteria) GROUP BY home_id
-), candidates AS MATERIALIZED (
+), ranked AS (
   -- On the market first, a price that may not be the home's after the ones that are, then fewest unknowns, most wishes met, nearest.
-  -- Then, unless the person asked for the cheapest or the newest built: the homes most is known about (an exact size and price, a
-  -- photo, a spot on the map), and of those the ones priced nearest to what is typical there for the size, in steps of a tenth, so
-  -- that neither the dearest nor a rent too low to be true leads. Then cheapest, and among homes without a price the closest to
-  -- the places asked for.
-  SELECT home_id, place_id, coalesce(failed, 0) AS failures, first_failed, coalesce(unknown, 0) AS unknowns,
+  -- Then, unless the person asked for the cheapest, the newest built or the highest yield: the homes most is known about (an exact
+  -- size and price, a photo, a spot on the map), and of those the ones priced nearest to what is typical there for the size, in
+  -- steps of a tenth, so that neither the dearest nor a rent too low to be true leads. Then cheapest, and among homes without a
+  -- price the closest to the places asked for. level: the homes that are as good as each other by all that comes before the price.
+  SELECT home_id, place_id, zip_code, coalesce(failed, 0) AS failures, first_failed, coalesce(unknown, 0) AS unknowns,
+         dense_rank() OVER (ORDER BY failures > 0, status = 'not_listed', price_note IS NOT NULL, unknowns, coalesce(met, 0) DESC, round(miles, 2) NULLS LAST,
+           CASE coalesce($body.sort, 'best') WHEN 'best' THEN -known_of_it END NULLS LAST) AS level,
          row_number() OVER (ORDER BY failures > 0, status = 'not_listed', price_note IS NOT NULL, unknowns, coalesce(met, 0) DESC, round(miles, 2) NULLS LAST,
-           CASE coalesce($body.sort, 'best') WHEN 'newest_built' THEN -year_built WHEN 'best' THEN -known_of_it END NULLS LAST,
+           CASE coalesce($body.sort, 'best') WHEN 'newest_built' THEN -year_built WHEN 'best' THEN -known_of_it
+             WHEN 'highest_yield' THEN -as_rental(status, price_kind, price_usd, price_note, bedrooms, property_type, fair).yield_percent END NULLS LAST,
            CASE coalesce($body.sort, 'best') WHEN 'best' THEN round(abs(ln(price_usd / typical)), 1) END NULLS LAST,
-           price_usd NULLS LAST, list_sum([place.miles FOR place IN nearby]) NULLS LAST, home_id) AS turn
+           price_usd NULLS LAST, list_sum([place.miles FOR place IN nearby]) NULLS LAST, home_id) AS first_turn
   FROM homes LEFT JOIN verdicts USING (home_id)
+), spread AS (SELECT *, row_number() OVER (PARTITION BY level, zip_code ORDER BY first_turn) AS in_zip FROM ranked
+), candidates AS MATERIALIZED (
+  -- In the best order, homes as good as each other take turns by ZIP code: the best of each first, then the second best of each.
+  -- "Nearest to typical there" alone gave a city's twelve best from one ZIP code, within $5,000 of each other (Raleigh, 2026-12-23).
+  SELECT home_id, place_id, failures, first_failed, unknowns,
+         row_number() OVER (ORDER BY level, CASE coalesce($body.sort, 'best') WHEN 'best' THEN in_zip END, first_turn) AS turn
+  FROM spread
 ), matching AS MATERIALIZED (  -- the places that fit, each with its best home; known: one of its homes certainly does
   SELECT place_id, arg_min(home_id, turn) AS home_id, min(turn) AS turn, bool_or(unknowns = 0) AS known FROM candidates WHERE failures = 0 GROUP BY place_id
 ), best AS MATERIALIZED (FROM matching ORDER BY turn LIMIT $body.most
@@ -88,6 +98,7 @@ streets AS (  -- the address as a key, if a street was asked for
     LEFT JOIN criteria ON true GROUP BY home_id, miles
 ), found AS (
   SELECT h.* EXCLUDE (unit_prices, has), monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
+         as_rental(h.status, h.price_kind, h.price_usd, h.price_note, h.bedrooms, h.property_type, r.fair) AS as_rental,
          round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, coalesce(checks, []) AS checks, turn
   FROM homes_with_nearest($body.table, $body.squares) h JOIN showing USING (home_id) JOIN checked USING (home_id)
     LEFT JOIN zip_rents r ON r.zip_code = h.zip_code
@@ -111,7 +122,8 @@ CREATE OR REPLACE ROUTE homes_by_id POST '/by_id' GROUP homes
 WITH homes AS MATERIALIZED (
   SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair,
-         monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs
+         monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
+         as_rental(h.status, h.price_kind, h.price_usd, h.price_note, h.bedrooms, h.property_type, r.fair) AS as_rental
   FROM query_table($body.table) h LEFT JOIN zip_rents r USING (zip_code)
   LEFT JOIN (FROM squares_nearest($body.table, $body.asks, 'merged.no_squares', p_ids := $body.ids) WHERE len($body.asks) > 0) s
     ON s.square = map_square(h.latitude, h.longitude)
