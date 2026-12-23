@@ -11,7 +11,8 @@ SELECT zip_code FROM (FROM static_city_zips WHERE state = upper(p_state) AND cit
 -- The fields the plugin understands. A file that lacks one gives NULL for it; one with more is no trouble.
 CREATE OR REPLACE VIEW record_fields AS
 SELECT NULL::VARCHAR AS id, NULL::VARCHAR AS street, NULL::VARCHAR AS unit, NULL::VARCHAR AS city, NULL::VARCHAR AS state, NULL::VARCHAR AS zip,
-       NULL::DOUBLE AS lat, NULL::DOUBLE AS lng, NULL::VARCHAR AS property_type, NULL::DOUBLE AS beds, NULL::DOUBLE AS baths, NULL::DOUBLE AS sqft, NULL::DOUBLE AS lot_sqft,
+       NULL::DOUBLE AS lat, NULL::DOUBLE AS lng, NULL::VARCHAR AS property_type, NULL::DOUBLE AS beds, NULL::DOUBLE AS baths, NULL::DOUBLE AS sqft,
+         NULL::DOUBLE AS lot_sqft,
        NULL::DOUBLE AS year_built, NULL::BOOLEAN AS garage, NULL::BOOLEAN AS pool, NULL::BOOLEAN AS central_air, NULL::BOOLEAN AS fireplace,
        NULL::BOOLEAN AS waterfront, NULL::BOOLEAN AS basement, NULL::DOUBLE AS last_sold_price, NULL::VARCHAR AS last_sold_date
 WHERE false;
@@ -27,7 +28,8 @@ WITH facts AS (
 SELECT fact.id::VARCHAR AS record_id, now() AS fetched_at,
        fact.street::VARCHAR AS street, fact.unit::VARCHAR AS unit, fact.city::VARCHAR AS city, fact.state::VARCHAR AS state,
        fact.zip::VARCHAR AS zip_code, fact.lat::DOUBLE AS latitude, fact.lng::DOUBLE AS longitude,
-       replace(replace(lower(fact.property_type::VARCHAR), '_', '-'), ' ', '-') AS property_type,  -- single-family, condo, townhouse, multi-family, apartment, manufactured, other
+       -- single-family, condo, townhouse, multi-family, apartment, manufactured, other
+       replace(replace(lower(fact.property_type::VARCHAR), '_', '-'), ' ', '-') AS property_type,
        fact.beds::DOUBLE AS bedrooms, nullif(fact.baths::DOUBLE, 0) AS bathrooms, TRY_CAST(fact.sqft AS INTEGER) AS sqft,
        TRY_CAST(fact.lot_sqft AS INTEGER) AS lot_sqft, TRY_CAST(fact.year_built AS INTEGER) AS year_built,
        -- the source marks what a home has and leaves the rest blank, so a blank is unknown, not "no"

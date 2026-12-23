@@ -8,12 +8,21 @@
 CREATE OR REPLACE MACRO site_pages(p_city, p_state, p_kind, p_page, p_filters) AS TABLE
 -- A page is asked for once, whatever city the person put beside its ZIP code: where a site's address for a ZIP code does not
 -- name the city (any_city), the ZIP code stands in the area's name in place of the city.
-SELECT * EXCLUDE (any_city), concat_ws('|', CASE WHEN any_city AND filters.zip_code IS NOT NULL THEN filters.zip_code ELSE city_key(p_city) END, upper(p_state), p_kind) AS area, concat_ws('|', area, source, filters::JSON) AS reading FROM (
-  SELECT 'apartmentlist' AS source, 'Apartment List' AS name, f AS filters, apartmentlist_url(p_city, p_state, p_kind, p_page, f) AS url, apartmentlist_url('zz', p_state, p_kind, p_page, f) = apartmentlist_url(p_city, p_state, p_kind, p_page, f) AS any_city, NULL::VARCHAR AS leaves_out FROM (SELECT unnest(apartmentlist_asks(p_filters)) AS f)
-  UNION ALL SELECT 'rentable', 'Rentable', f, rentable_url(p_city, p_state, p_kind, p_page, f), rentable_url('zz', p_state, p_kind, p_page, f) = rentable_url(p_city, p_state, p_kind, p_page, f), rentable_leaves_out(p_filters) FROM (SELECT unnest(rentable_asks(p_filters)) AS f)
-  UNION ALL SELECT 'xome', 'Xome', f, xome_url(p_city, p_state, p_kind, p_page, f), xome_url('zz', p_state, p_kind, p_page, f) = xome_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(xome_asks(p_filters)) AS f)
-  UNION ALL SELECT 'coldwellbanker', 'Coldwell Banker', f, coldwellbanker_url(p_city, p_state, p_kind, p_page, f), coldwellbanker_url('zz', p_state, p_kind, p_page, f) = coldwellbanker_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(coldwellbanker_asks(p_filters)) AS f)
-  UNION ALL SELECT 'fsbo', 'FSBO.com', f, fsbo_url(p_city, p_state, p_kind, p_page, f), fsbo_url('zz', p_state, p_kind, p_page, f) = fsbo_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(fsbo_asks(p_filters)) AS f)
+SELECT * EXCLUDE (any_city), concat_ws('|', CASE WHEN any_city AND filters.zip_code IS NOT NULL THEN filters.zip_code ELSE city_key(p_city) END, upper(p_state),
+  p_kind) AS area, concat_ws('|', area, source, filters::JSON) AS reading FROM (
+  SELECT 'apartmentlist' AS source, 'Apartment List' AS name, f AS filters, apartmentlist_url(p_city, p_state, p_kind, p_page, f) AS url,
+    apartmentlist_url('zz', p_state, p_kind, p_page, f) = apartmentlist_url(p_city, p_state, p_kind, p_page, f) AS any_city, NULL::VARCHAR AS leaves_out
+    FROM (SELECT unnest(apartmentlist_asks(p_filters)) AS f)
+  UNION ALL SELECT 'rentable', 'Rentable', f, rentable_url(p_city, p_state, p_kind, p_page, f),
+    rentable_url('zz', p_state, p_kind, p_page, f) = rentable_url(p_city, p_state, p_kind, p_page, f), rentable_leaves_out(p_filters)
+    FROM (SELECT unnest(rentable_asks(p_filters)) AS f)
+  UNION ALL SELECT 'xome', 'Xome', f, xome_url(p_city, p_state, p_kind, p_page, f),
+    xome_url('zz', p_state, p_kind, p_page, f) = xome_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(xome_asks(p_filters)) AS f)
+  UNION ALL SELECT 'coldwellbanker', 'Coldwell Banker', f, coldwellbanker_url(p_city, p_state, p_kind, p_page, f),
+    coldwellbanker_url('zz', p_state, p_kind, p_page, f) = coldwellbanker_url(p_city, p_state, p_kind, p_page, f), NULL
+    FROM (SELECT unnest(coldwellbanker_asks(p_filters)) AS f)
+  UNION ALL SELECT 'fsbo', 'FSBO.com', f, fsbo_url(p_city, p_state, p_kind, p_page, f),
+    fsbo_url('zz', p_state, p_kind, p_page, f) = fsbo_url(p_city, p_state, p_kind, p_page, f), NULL FROM (SELECT unnest(fsbo_asks(p_filters)) AS f)
 ) WHERE url IS NOT NULL;
 
 -- The homes on one saved page.

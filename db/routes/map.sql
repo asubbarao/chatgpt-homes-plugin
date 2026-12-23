@@ -16,13 +16,16 @@ SELECT tag, meaning, rule, zip_codes FROM tags ORDER BY tag;
 -- the map is absent. miles is the circle with as much land as the area; parts are its neighborhoods.
 CREATE OR REPLACE ROUTE map_areas POST '/areas' GROUP map BODY TYPE '{"areas":["VARCHAR"]}' AS
 WITH asked AS MATERIALIZED (
-  SELECT DISTINCT ask, CASE WHEN regexp_full_match(ask, '\d{5}') THEN '860Z200US' || ask ELSE ask END AS id, ask[:-5] AS name, ask[-2:] AS state FROM (SELECT unnest($body.areas[:12]) AS ask)
+  SELECT DISTINCT ask, CASE WHEN regexp_full_match(ask, '\d{5}') THEN '860Z200US' || ask ELSE ask END AS id, ask[:-5] AS name, ask[-2:] AS state
+    FROM (SELECT unnest($body.areas[:12]) AS ask)
 ), chosen AS MATERIALIZED (  -- of the areas' many columns only those the answer has
-  SELECT ask, id, kind, a.name, city, county, a.state, zip_code, latitude, longitude, people, people_per_sq_mile, rent, home_value, property_tax, commute_minutes,
+  SELECT ask, id, kind, a.name, city, county, a.state, zip_code, latitude, longitude, people, people_per_sq_mile, rent, home_value, property_tax,
+    commute_minutes,
          restaurants_within_mile, coffee_shops_within_mile, parks_within_mile, tags FROM areas a JOIN asked USING (id)
   UNION ALL BY NAME
   SELECT ask, a.id, kind, name, city, county, state, zip_code, latitude, longitude, people, people_per_sq_mile, rent, home_value, property_tax, commute_minutes,
-         restaurants_within_mile, coffee_shops_within_mile, parks_within_mile, tags FROM areas a JOIN (FROM asked WHERE ask[-4:-3] = ', ') USING (name, state) WHERE kind = 'city'
+         restaurants_within_mile, coffee_shops_within_mile, parks_within_mile, tags FROM areas a JOIN (FROM asked WHERE ask[-4:-3] = ', ') USING (name, state)
+         WHERE kind = 'city'
   QUALIFY row_number() OVER (PARTITION BY ask ORDER BY people DESC) = 1
 ), around AS (
   SELECT zip_code, list({'kind': kind, 'name': nearest, 'miles': miles, 'within_1_mile': within_1_mile} ORDER BY miles, kind) AS near
@@ -42,15 +45,18 @@ LEFT JOIN pieces ON pieces.zip_code = c.zip_code AND c.kind = 'zip';
 -- What lies inside the edges of a map: at most 30 of each kind, those nearest its middle. Asked for a high school, only high
 -- schools come back.
 CREATE OR REPLACE ROUTE map_places POST '/places' GROUP map
-  BODY TYPE '{"south":"DOUBLE","west":"DOUBLE","north":"DOUBLE","east":"DOUBLE","asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER","max_students":"INTEGER"}]}' AS
+  BODY TYPE '{"south":"DOUBLE","west":"DOUBLE","north":"DOUBLE","east":"DOUBLE","asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR",
+    "min_students":"INTEGER","max_students":"INTEGER"}]}' AS
 WITH asks AS MATERIALIZED (
   SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students FROM (SELECT unnest($body.asks) AS a)
 )
 SELECT kind, name, latitude, longitude FROM places p
 WHERE latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east
-  AND EXISTS (FROM asks a WHERE a.kind = p.kind AND contains(lower(coalesce(p.detail, '')), coalesce(a.detail, '')) AND contains(lower(coalesce(p.name, '')), coalesce(a.name, ''))
+  AND EXISTS (FROM asks a WHERE a.kind = p.kind AND contains(lower(coalesce(p.detail, '')), coalesce(a.detail, ''))
+    AND contains(lower(coalesce(p.name, '')), coalesce(a.name, ''))
     AND coalesce(p.students, 0) BETWEEN coalesce(a.min_students, 0) AND coalesce(a.max_students, 1000000))
-QUALIFY row_number() OVER (PARTITION BY kind ORDER BY static_miles(latitude, longitude, ($body.south + $body.north) / 2, ($body.west + $body.east) / 2), name) <= 30;
+QUALIFY row_number() OVER (PARTITION BY kind ORDER BY static_miles(latitude, longitude, ($body.south + $body.north) / 2, ($body.west + $body.east) / 2),
+  name) <= 30;
 
 -- What is outside each door: the nearest place of each kind within a mile, nearest first. door in the answer counts from 0.
 CREATE OR REPLACE ROUTE map_walks POST '/walks' GROUP map BODY TYPE '{"doors":[{"latitude":"DOUBLE","longitude":"DOUBLE"}],"kinds":["VARCHAR"]}' AS

@@ -6,24 +6,32 @@ CREATE OR REPLACE GROUP homes WITH (prefix='/homes', auth=plugin, tags='homes');
 -- anything it is made from changes. plugin/src/homes.ts gives the tables their names and says when one goes.
 ATTACH IF NOT EXISTS ':memory:' AS merged;
 CREATE TABLE IF NOT EXISTS merged.no_squares (square BIGINT, spots STRUCT(ask INTEGER, kind VARCHAR, "name" VARCHAR, lat DOUBLE, lon DOUBLE)[]);
-CREATE OR REPLACE MACRO kept_table(name) AS CASE WHEN regexp_full_match(name, 'merged\.((homes|squares)_\d+|no_squares)') THEN name ELSE error('no such table') END;
+CREATE OR REPLACE MACRO kept_table(name) AS CASE WHEN regexp_full_match(name, 'merged\.((homes|squares)_\d+|no_squares)') THEN name ELSE error('no such table')
+  END;
 
 -- What some areas' homes are made from, by ZIP code (merge_stamps): a text for each that changes when its homes would.
 CREATE OR REPLACE ROUTE homes_stamps POST '/stamps' GROUP homes BODY TYPE '{"areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}]}' AS
 SELECT part, stamp FROM merge_stamps($body.areas);
 
 -- With `was`, an earlier merge of the same areas, only the ZIP codes in `changed` are merged again and the rest is taken from it.
-CREATE OR REPLACE ROUTE homes_merge POST '/merge' GROUP homes BODY TYPE '{"table":"VARCHAR","areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}],"listed":"BOOLEAN","was":"VARCHAR","changed":["VARCHAR"]}' AS
+CREATE OR REPLACE ROUTE homes_merge POST '/merge' GROUP homes
+  BODY TYPE '{"table":"VARCHAR","areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}],"listed":"BOOLEAN","was":"VARCHAR",
+    "changed":["VARCHAR"]}' AS
 SELECT answered(quackapi_selfdispatch(concat('CREATE TABLE ', kept_table($body.table), ' AS FROM homes_merged(', quoted($body.areas::JSON),
   '::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ', $body.listed,
-  CASE WHEN $body.was IS NULL THEN ')' ELSE concat(', p_zips := ', quoted($body.changed::JSON), '::JSON::VARCHAR[]) UNION ALL BY NAME FROM ', kept_table($body.was),
+  CASE WHEN $body.was IS NULL THEN ')' ELSE concat(', p_zips := ', quoted($body.changed::JSON), '::JSON::VARCHAR[]) UNION ALL BY NAME FROM ',
+    kept_table($body.was),
     ' WHERE NOT in_part(', quoted($body.changed::JSON), '::JSON::VARCHAR[], zip_code)') END))) AS made;
 
 -- The nearest of each place asked for, by square of the map: made for a first merge, and for a later one the squares it brings are added.
-CREATE OR REPLACE ROUTE homes_nearest POST '/nearest' GROUP homes BODY TYPE '{"squares":"VARCHAR","table":"VARCHAR","asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER","max_students":"INTEGER"}],"new":"BOOLEAN"}' AS
-SELECT answered(quackapi_selfdispatch(concat(CASE WHEN $body.new THEN 'CREATE TABLE ' ELSE 'INSERT INTO ' END, kept_table($body.squares), CASE WHEN $body.new THEN ' AS ' ELSE ' ' END,
+CREATE OR REPLACE ROUTE homes_nearest POST '/nearest' GROUP homes
+  BODY TYPE '{"squares":"VARCHAR","table":"VARCHAR","asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER",
+    "max_students":"INTEGER"}],"new":"BOOLEAN"}' AS
+SELECT answered(quackapi_selfdispatch(concat(CASE WHEN $body.new THEN 'CREATE TABLE ' ELSE 'INSERT INTO ' END, kept_table($body.squares), CASE WHEN $body.new
+  THEN ' AS ' ELSE ' ' END,
   'FROM squares_nearest(', quoted(kept_table($body.table)), ', ', quoted($body.asks::JSON),
-  '::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[], ', quoted(CASE WHEN $body.new THEN 'merged.no_squares' ELSE $body.squares END), ')'))) AS made;
+  '::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[], ',
+  quoted(CASE WHEN $body.new THEN 'merged.no_squares' ELSE $body.squares END), ')'))) AS made;
 
 CREATE OR REPLACE ROUTE homes_drop POST '/drop' GROUP homes BODY TYPE '{"table":"VARCHAR"}' AS
 SELECT answered(quackapi_selfdispatch(concat('DROP TABLE IF EXISTS ', kept_table($body.table)))) AS dropped;
@@ -36,18 +44,25 @@ CREATE OR REPLACE ROUTE homes_areas_of POST '/areas_of' GROUP homes BODY TYPE '{
 -- Every home of a merge against what was asked, best first: the best most of them, and any already on screen. checks says of
 -- each criterion whether the home meets it (true, false, or null for not known). One statement, so the counts and the homes agree.
 CREATE OR REPLACE ROUTE homes_rank POST '/rank' GROUP homes
-  BODY TYPE '{"table":"VARCHAR","squares":"VARCHAR","status":"VARCHAR","near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE","most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}],"most":"INTEGER","shown":["VARCHAR"],"sort":"VARCHAR"}' AS
+  BODY TYPE '{"table":"VARCHAR","squares":"VARCHAR","status":"VARCHAR","near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR",
+    "must_have":"BOOLEAN","least":"DOUBLE","most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}],
+    "most":"INTEGER","shown":["VARCHAR"],"sort":"VARCHAR"}' AS
 WITH criteria AS MATERIALIZED (FROM criteria_read($body.criteria)),
 streets AS (  -- the address as a key, if a street was asked for
-  SELECT address, street_key(address) AS own_street FROM (SELECT DISTINCT address FROM query_table($body.table) WHERE (SELECT bool_or(c.what = 'street') FROM criteria))
+  SELECT address, street_key(address) AS own_street
+    FROM (SELECT DISTINCT address FROM query_table($body.table) WHERE (SELECT bool_or(c.what = 'street') FROM criteria))
 ), homes AS MATERIALIZED (  -- what a home is judged and ordered by; the rest of it is read only if it is shown
-  SELECT home_id, place_id, status, listing_level, price_kind, price_usd, price_max_usd, price_note, unit_prices, bedrooms, bedrooms_max, bathrooms, bathrooms_max, sqft, sqft_max, year_built, lot_sqft, property_type, has,
+  SELECT home_id, place_id, status, listing_level, price_kind, price_usd, price_max_usd, price_note, unit_prices, bedrooms, bedrooms_max, bathrooms,
+    bathrooms_max, sqft, sqft_max, year_built, lot_sqft, property_type, has,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, own_street, nearby, map_known, r.fair,
          CASE price_kind WHEN 'rent_monthly' THEN fair_rent(r.fair, bedrooms) WHEN 'list' THEN r.home_value END AS typical,
-         coalesce(coalesce(bedrooms_max, bedrooms) = bedrooms, false)::INTEGER + coalesce(coalesce(price_max_usd, price_usd) = price_usd, false)::INTEGER + (photo_url IS NOT NULL)::INTEGER + (latitude IS NOT NULL)::INTEGER AS known_of_it
-  FROM homes_with_nearest($body.table, $body.squares) LEFT JOIN streets USING (address) LEFT JOIN zip_rents r USING (zip_code) WHERE coalesce(status = $body.status, true)
+         coalesce(coalesce(bedrooms_max, bedrooms) = bedrooms, false)::INTEGER + coalesce(coalesce(price_max_usd, price_usd) = price_usd, false)::INTEGER
+         + (photo_url IS NOT NULL)::INTEGER + (latitude IS NOT NULL)::INTEGER AS known_of_it
+  FROM homes_with_nearest($body.table, $body.squares) LEFT JOIN streets USING (address) LEFT JOIN zip_rents r USING (zip_code)
+    WHERE coalesce(status = $body.status, true)
 ), verdicts AS (
-  SELECT home_id, count(*) FILTER (met) AS met, count(*) FILTER (must_have AND NOT met) AS failed, min(n) FILTER (must_have AND NOT met) AS first_failed, count(*) FILTER (must_have AND met IS NULL) AS unknown
+  SELECT home_id, count(*) FILTER (met) AS met, count(*) FILTER (must_have AND NOT met) AS failed, min(n) FILTER (must_have AND NOT met) AS first_failed,
+    count(*) FILTER (must_have AND met IS NULL) AS unknown
   FROM (SELECT home_id, n, must_have, home_meets(h, c) AS met FROM homes h CROSS JOIN criteria) GROUP BY home_id
 ), candidates AS MATERIALIZED (
   -- On the market first, a price that may not be the home's after the ones that are, then fewest unknowns, most wishes met, nearest.
@@ -67,7 +82,8 @@ streets AS (  -- the address as a key, if a street was asked for
 ), showing AS MATERIALIZED (  -- a home on screen stays, unless a better listing of the same place has taken its row
   SELECT home_id, turn FROM best UNION ALL SELECT home_id, turn FROM candidates ANTI JOIN best USING (place_id) WHERE list_contains($body.shown, home_id)
 ), checked AS (
-  SELECT home_id, miles, list(home_meets(h, c) ORDER BY n) FILTER (n IS NOT NULL) AS checks FROM (FROM homes SEMI JOIN showing USING (home_id)) h LEFT JOIN criteria ON true GROUP BY home_id, miles
+  SELECT home_id, miles, list(home_meets(h, c) ORDER BY n) FILTER (n IS NOT NULL) AS checks FROM (FROM homes SEMI JOIN showing USING (home_id)) h
+    LEFT JOIN criteria ON true GROUP BY home_id, miles
 ), found AS (
   SELECT h.* EXCLUDE (unit_prices, has), round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, coalesce(checks, []) AS checks, turn
   FROM homes_with_nearest($body.table, $body.squares) h JOIN showing USING (home_id) JOIN checked USING (home_id)
@@ -78,24 +94,32 @@ SELECT (SELECT count(DISTINCT place_id) FROM candidates)::INTEGER AS homes_in_ar
        (SELECT count(*) FROM matching WHERE known)::INTEGER AS known_matches,  -- the others may fit: their listings leave out something that was required
        (SELECT coalesce(list({'criterion': n, 'homes': places::INTEGER} ORDER BY places DESC, n), []) FROM near_misses) AS one_away,
        (SELECT coalesce(list(f ORDER BY turn), []) FROM found f) AS found,
-       (SELECT coalesce(list({'was': c.home_id, 'now': b.home_id} ORDER BY c.turn), []) FROM candidates c JOIN best b USING (place_id) WHERE c.home_id <> b.home_id AND list_contains($body.shown, c.home_id)) AS replaced;
+       (SELECT coalesce(list({'was': c.home_id, 'now': b.home_id} ORDER BY c.turn), []) FROM candidates c JOIN best b USING (place_id)
+       WHERE c.home_id <> b.home_id AND list_contains($body.shown, c.home_id)) AS replaced;
 
 -- Some homes by id, with the nearest place of each kind asked for, against the same criteria.
 CREATE OR REPLACE ROUTE homes_by_id POST '/by_id' GROUP homes
-  BODY TYPE '{"table":"VARCHAR","ids":["VARCHAR"],"asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER","max_students":"INTEGER"}],"near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE","most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}]}' AS
+  BODY TYPE '{"table":"VARCHAR","ids":["VARCHAR"],"asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER",
+    "max_students":"INTEGER"}],"near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE",
+    "most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}]}' AS
 WITH homes AS MATERIALIZED (
   SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair
   FROM query_table($body.table) h LEFT JOIN zip_rents r USING (zip_code)
-  LEFT JOIN (FROM squares_nearest($body.table, $body.asks, 'merged.no_squares', p_ids := $body.ids) WHERE len($body.asks) > 0) s ON s.square = map_square(h.latitude, h.longitude)
+  LEFT JOIN (FROM squares_nearest($body.table, $body.asks, 'merged.no_squares', p_ids := $body.ids) WHERE len($body.asks) > 0) s
+    ON s.square = map_square(h.latitude, h.longitude)
   WHERE list_contains($body.ids, home_id)
 ), checked AS (SELECT home_id, list(home_meets(h, c) ORDER BY n) AS checks FROM homes h CROSS JOIN criteria_read($body.criteria) GROUP BY home_id)
-SELECT homes.* EXCLUDE (miles, own_street, unit_prices, has, fair), round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, coalesce(checks, []) AS checks
+SELECT homes.* EXCLUDE (miles, own_street, unit_prices, has, fair), round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of,
+  coalesce(checks, []) AS checks
 FROM homes LEFT JOIN checked USING (home_id);
 
 -- The ZIP codes where a listing of these areas has landed: the ones whose home records are worth reading.
-CREATE OR REPLACE ROUTE homes_landed_zips POST '/landed_zips' GROUP homes BODY TYPE '{"areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}],"status":"VARCHAR","known":["VARCHAR"]}' AS
-SELECT DISTINCT zip_code FROM listings_among($body.areas) WHERE status = $body.status AND regexp_matches(zip_code, '^\d{5}$') AND NOT list_contains($body.known, zip_code);
+CREATE OR REPLACE ROUTE homes_landed_zips POST '/landed_zips' GROUP homes
+  BODY TYPE '{"areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}],"status":"VARCHAR","known":["VARCHAR"]}' AS
+SELECT DISTINCT zip_code FROM listings_among($body.areas) WHERE status = $body.status AND regexp_matches(zip_code, '^\d{5}$')
+  AND NOT list_contains($body.known, zip_code);
 
 -- How the process is set: many more threads than there are processors only get in each other's way.
-CREATE OR REPLACE ROUTE homes_settings GET '/settings' GROUP homes AS SELECT current_setting('threads')::INTEGER AS threads, current_setting('memory_limit') AS memory;
+CREATE OR REPLACE ROUTE homes_settings GET '/settings' GROUP homes AS SELECT current_setting('threads')::INTEGER AS threads,
+  current_setting('memory_limit') AS memory;
