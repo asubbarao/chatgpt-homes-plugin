@@ -5,6 +5,7 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
 import { areasOf, type Area } from "./areas.js";
+import { NoSum, moneyAnswer, moneyShape, said as sumsSaid, workOut, workOutHighest } from "./money.js";
 import { boxOf, box, placesIn } from "./places.js";
 import { noteThrows } from "./log.js";
 import * as words from "./words.js";
@@ -21,7 +22,7 @@ function widget() {
   }
   return built;
 }
-const INSTRUCTIONS = `Finds US homes to rent or buy, or with looking_to any, every home on record. Order: when the person names only a city or a ZIP code, search_homes. When they describe a place by what is there or what it is like, or name a whole state, find_areas first, then search_homes with its zip_codes. Still choosing where to live: show_areas. After a search, show_homes with the ids that fit best and the same search; the person sees the list, so do not repeat it. To compare: compare_homes with their ids and that search, never the web. Never present not_known as met. Never call the list everything there is. When they change anything, search again with all of it.
+const INSTRUCTIONS = `Finds US homes to rent or buy, or with looking_to any, every home on record. Order: when the person names only a city or a ZIP code, search_homes. When they describe a place by what is there or what it is like, or name a whole state, find_areas first, then search_homes with its zip_codes. Still choosing where to live: show_areas. After a search, show_homes with the ids that fit best and the same search; the person sees the list, so do not repeat it. A monthly budget, cash to buy, a loan, letting out, or rent against buying: work_out_costs. To compare: compare_homes with their ids and that search, never the web. Never present not_known as met. Never call the list everything there is. When they change anything, search again with all of it.
 find_areas answers from a map of the country and fetches no home, so only homes that can fit are fetched. places: what is close by, such as a public high school of a certain size, several parks, a grocery and a station. facts: the ZIP code as a whole, such as typical rent or home value, property tax, commute, walkability, reported crime, flood and other risks, climate. school_district: a district by name. Say that a fact is typical of the ZIP code, not measured at a home: a low flood figure never makes a home safe, and crime is one figure per police force, so it cannot tell parts of a city apart. Repeat the same places in search_homes as nearby, so that each home's own distance is measured; nearby works for every home with a location, even when no listing mentions the place.
 query_places asks the same map in SQL, for what find_areas cannot put: the most or the least, comparing or counting places, somewhere like one place but cheaper, or cities, counties and neighborhoods in place of ZIP codes. Call describe_places first. When homes are wanted next, have it return zip_code and pass those to search_homes; when the choice of place is the question, pass the best few to show_areas. If find_areas can answer, use find_areas. In its SQL, several wishes at once are list_has_all(tags, [...]) and one or the other is list_has_any(tags, [...]), never OR. Areas also come by metro. Drive times are without traffic. School ranks are from 2018-19 and compare schools within one state only.
 The first answer comes while more homes are loading: show it right away, passing search with the marker to show_homes, and the list fills itself in. Do not search again just to wait. When coverage says partial and nothing is still loading, say in a sentence what is missing.
@@ -191,7 +192,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     // A search near a spot in a city is a search of the ZIP codes around the spot, whichever city each is in.
     const around = city && !zip_code && !zip_codes?.length && asked.near ? await homes.zipsNear(asked) : [];
     const acrossLine = around.length ? `Homes near ${asked.near!.label ?? asked.near!.address} were looked for in ${city} and in the ZIP codes around it, across the city line too: ${around.join(", ")}.`
-      : city && !zip_code && !zip_codes?.length && asked.near ? `The distance takes in more than twelve ZIP codes, so only homes in ${city} were looked for: homes outside ${city} were not.` : "";
+      : city && !zip_code && !zip_codes?.length && asked.near ? `The distance asked takes in more than twelve ZIP codes or none, so only homes in ${city} were looked for: homes outside ${city} were not.` : "";
     const text = [acrossLine, hood ? `${hood.name} is a neighborhood of ${hood.city}; its ZIP codes ${hood.zip_codes.slice(0, 12).join(", ")} were searched, so some homes lie just outside it.${hood.outline ? "" : " Only its middle is on the map, so these are the ZIP codes within about half a mile of it: say so."}` : "", found,
       result.still_loading.length ? `Still loading: ${result.still_loading.join("; ")}. Pass search with marker ${result.marker} to show_homes and the list adds them as they arrive.` : "",
       result.still_loading.length ? `So far ${result.coverage.summary}` : result.coverage.partial ? `This is not everything there is, so tell the person: ${result.coverage.summary}` : result.coverage.summary,
@@ -239,6 +240,32 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const [found] = await homes.recall([home_id], {}, search, ctx.mcpReq.signal);
     if (!found) return problem(`No home with id ${home_id} on file. ${NOT_ON_FILE}`);
     return { structuredContent: { home: onlyKnown(found) }, content: [{ type: "text", text: `${found.address ?? "Address not known"}, from ${found.source}, read ${found.as_of}.${words.costs(found) ? ` ${words.costs(found)}.` : ""}` }] };
+  }));
+
+  server.registerTool("work_out_costs", {
+    title: "Work out the money",
+    description: "Use this when someone buying talks about money beyond the asking price: a monthly budget, the cash they have, a kind of loan, what they can afford, a home to let out or to live in with tenants, or renting against buying. With homes, it works out each. With a place and a budget, it finds the highest price they can pay: pass that to search_homes as max_price_usd. Do not do these sums yourself: it uses the tax and insurance typical of the ZIP code. Tell the person the rate, the share paid down, what was assumed and what is not known.",
+    inputSchema: z.object(moneyShape), outputSchema: moneyAnswer,
+    annotations: { ...readOnly, openWorldHint: true }, // a home forgotten since is read from the listing sites again
+    _meta: { "openai/toolInvocation/invoking": "Working out the money…", "openai/toolInvocation/invoked": "Money worked out" },
+  }, somewhere(async (ask, ctx) => {
+    const { home_ids, search, zip_codes, city, state, price_usd: price } = ask;
+    try {
+      let answer, left = 0;
+      if (home_ids) {
+        const found = (await homes.recall(home_ids, {}, search, ctx.mcpReq.signal)).filter((h) => h.status === "for_sale" && h.price_usd !== null && !h.price_note);
+        left = home_ids.length - found.length;
+        if (!found.length) return problem(`None of those homes is on file with an asking price. ${NOT_ON_FILE}`);
+        const zips = [...new Set(found.map((h) => h.zip_code ?? ""))], locals = new Map(await Promise.all(zips.map(async (zip) => [zip, await homes.local(zip ? [zip] : [])] as const)));
+        answer = workOut(found.map((home) => ({ home, price: home.price_usd!, bedrooms: home.bedrooms, units: home.property_type === "multi-family", local: locals.get(home.zip_code ?? "")! })), ask);
+      } else {
+        if (!zip_codes?.length && !(city && state)) return problem("Say where: zip_codes, or a city and its state. Tax and insurance depend on it.");
+        const local = await homes.local(zip_codes?.length ? zip_codes : null, city, state);
+        if (!local.zips) return problem("The map has no figures for that place. Check the spelling, or pass a ZIP code.");
+        answer = price === undefined ? workOutHighest(local, ask) : workOut([{ price, bedrooms: ask.bedrooms ?? null, local }], ask);
+      }
+      return { structuredContent: answer, content: [{ type: "text", text: `${sumsSaid(answer, ask)}${left ? ` ${words.count(left, "home was", "homes were")} left out: not for sale, not on file, or no sure asking price.` : ""}` }] };
+    } catch (error) { if (error instanceof NoSum) return problem(error.message); throw error; }
   }));
 
   registerAppTool(server, "show_homes", {

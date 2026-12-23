@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { detailTasks, liveRunner } from "./fetch.js";
 import { log, reason } from "./log.js";
+import type { Local } from "./money.js";
 import { planAll, zipTasks, type Area, type Filters, type Plan, type Where } from "./plan.js";
 import { Quack } from "./quack.js";
 import type { Runner } from "./runner.js";
@@ -67,13 +68,16 @@ const nearbyShape = {
   max_students: z.number().int().min(1).max(100_000).optional(),
   max_miles: z.number().positive().max(5).default(1),
 };
-const nearOf = (shape: typeof nearShape) => z.object(shape).refine((n) => (n.latitude !== undefined && n.longitude !== undefined) || n.address !== undefined, "Give latitude and longitude, or an address.")
-  .refine((n) => n.max_miles !== undefined || n.max_minutes !== undefined, "Give max_miles or max_minutes.").optional();
+type Near = z.infer<z.ZodObject<typeof nearShape>>;
+const placed = (n: Near) => (n.latitude !== undefined && n.longitude !== undefined) || n.address !== undefined, PLACED = "Give latitude and longitude, or an address.";
+const limited = (n: Near) => n.max_miles !== undefined || n.max_minutes !== undefined, LIMITED = "Give max_miles or max_minutes.";
+const nearOf = (shape: typeof nearShape) => z.object(shape).refine(placed, PLACED).refine(limited, LIMITED).optional();
 
 export const wantsShape = {
   must_have: requirements.optional().describe("Requirements. A home that fails one is left out. A home with no data on one is kept and marked not_known."),
   nice_to_have: z.object(unsaid(criteriaShape)).optional().describe("Preferences, with the same fields. They affect the order and are reported, but never remove a home."),
   near: nearOf(nearShape).describe("One named place the home should be close to. Straight-line distance. Use a place the person named, never their own location. In a city, homes in the ZIP codes around the place are searched, across the city line too."),
+  also_near: z.array(z.object(unsaid(nearShape)).refine(placed, PLACED).refine(limited, LIMITED)).max(3).optional().describe("More named places it must be close to as well, each with its own limit and the same fields as near: a second workplace, a parent's home. near is the first; every one must hold."),
   nearby: z.array(z.object(nearbyShape)).optional().describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance. school is where a school is, not which one a home is assigned to; having no bus_stop on file is weaker evidence than having one."),
   sort: z.enum(["best", "lowest_price", "newest_built"]).optional().describe("The order among homes that fit equally well. best (left out): the homes most is known about first, then those priced nearest to what is typical there for the size. lowest_price: 'cheapest first'. newest_built: by year built."),
   other_wishes: z.array(z.string()).max(10).optional().describe("Anything else they asked for that no other field covers, in their words, e.g. 'quiet street'. Reported as not_known, so nothing they asked for is lost."),
@@ -83,9 +87,10 @@ export const wantsShape = {
 const oneOf = (list: readonly string[]) => z.string().refine((word) => list.includes(word), `One of: ${list.join(", ")}.`);
 const sameRequirements = z.object({ ...unsaid(criteriaShape), features: z.array(oneOf(FEATURES)).optional(), any_features: z.array(oneOf(FEATURES)).min(2).optional() });
 export const sameWants = {
-  must_have: sameRequirements.optional().describe("This, nice_to_have, near, nearby, sort and other_wishes: the same fields and words as in search_homes."),
+  must_have: sameRequirements.optional().describe("This, nice_to_have, near, also_near, nearby, sort and other_wishes: the same fields and words as in search_homes."),
   nice_to_have: sameRequirements.optional(),
   near: nearOf(unsaid(nearShape)),
+  also_near: z.array(z.object(unsaid(nearShape)).refine(placed, PLACED).refine(limited, LIMITED)).max(3).optional(),
   nearby: z.array(z.object({ ...unsaid(nearbyShape), kind: oneOf(KINDS) })).optional(),
   sort: z.enum(["best", "lowest_price", "newest_built"]).optional(),
   other_wishes: z.array(z.string()).max(10).optional(),
@@ -160,10 +165,10 @@ export const onlyKnown = (h: Home): z.infer<typeof homeKnown> => ({
 
 // One thing asked: `ask` in words, and `what` with its numbers or words as home_meets checks it (db/7_criteria.sql). A wish nobody
 // can check has a `what` that home_meets does not know, and so is never known.
-type Check = { what: string; least?: number; most?: number; low?: number; high?: number; words?: string[]; text?: string; nearby?: number };
-type Criterion = Check & { ask: string; must_have: boolean; trip?: Trip };
+type Check = { what: string; least?: number; most?: number; low?: number; high?: number; words?: string[]; text?: string; nearby?: number; latitude?: number; longitude?: number };
+type Criterion = Check & { ask: string; must_have: boolean; trip?: Trip; to?: string };
 // As the routes take them: every field, or null.
-const asRows = (criteria: Criterion[]) => criteria.map(({ what, must_have, least = null, most = null, low = null, high = null, words = null, text = null, nearby = null }) => ({ what, must_have, least, most, low, high, words, text, ask: nearby }));
+const asRows = (criteria: Criterion[]) => criteria.map(({ what, must_have, least = null, most = null, low = null, high = null, words = null, text = null, nearby = null, latitude = null, longitude = null }) => ({ what, must_have, least, most, low, high, words, text, ask: nearby, latitude, longitude }));
 
 const money = (n: number) => `$${n.toLocaleString("en-US")}`;
 const named = (feature: string) => feature.replaceAll("_", " ");
@@ -217,8 +222,8 @@ type Trip = { label: string; by: keyof typeof PACE; most: number };
 type Spot = { label: string; latitude: number; longitude: number; max_miles: number; ask: string; trip?: Trip };
 const BY = { foot: "on foot", bike: "by bike", car: "by car" };
 // The place to be near, once it is known where it is (Homes.settle): undefined when nothing was asked.
-function spot({ near }: Wants): Spot | undefined {
-  if (!near) return undefined;
+const spot = ({ near }: Wants): Spot | undefined => near && spotFrom(near);
+function spotFrom(near: Near): Spot {
   if (near.latitude === undefined || near.longitude === undefined) throw new NoPlace(`Nobody has looked up where ${near.address} is.`);
   const label = near.label ?? near.address ?? "that place", by = near.by ?? "car";
   const max_miles = near.max_miles ?? Math.round(near.max_minutes! / 60 * PACE[by] / DETOUR * 10) / 10;
@@ -238,6 +243,7 @@ function criteriaFor(asked: Wants): Criterion[] {
     ...(near ? [{
       ask: near.ask, must_have: true, what: "near", most: near.max_miles, trip: near.trip,
     }] : []),
+    ...(asked.also_near ?? []).map(spotFrom).map(({ ask, max_miles, trip, label, latitude, longitude }) => ({ ask, must_have: true, what: "also_near", most: max_miles, trip, to: label, latitude, longitude })),
     ...(asked.nearby ?? []).map((place, i) => ({
       ask: `${called(place)} within ${place.max_miles} mi`, must_have: true, what: "nearby", most: place.max_miles, nearby: i + 1,
     })),
@@ -248,14 +254,15 @@ function criteriaFor(asked: Wants): Criterion[] {
 
 // The same search with one thing given up, for the view to run when the person says so.
 export function without(asked: Wants, ask: string, must_have = true): Wants | undefined {
-  const { must_have: must = {}, nice_to_have: nice = {}, nearby = [], other_wishes: wishes = [] } = asked;
+  const { must_have: must = {}, nice_to_have: nice = {}, also_near = [], nearby = [], other_wishes: wishes = [] } = asked;
   const fewerOf = (of: Record<string, unknown>) => Object.entries(of).flatMap(([key, value]) => [
     ...(Array.isArray(value) && value.length > 1 ? value.map((one) => ({ ...of, [key]: value.filter((other) => other !== one) })) : []),
     Object.fromEntries(Object.entries(of).filter(([other]) => other !== key)),
   ]);
   const fewer = [
     ...fewerOf(must).map((must_have) => ({ ...asked, must_have })), ...fewerOf(nice).map((nice_to_have) => ({ ...asked, nice_to_have })),
-    { ...asked, near: undefined },
+    { ...asked, near: also_near[0], ...(also_near.length ? { also_near: also_near.slice(1) } : {}) }, // the next place takes its turn
+    ...also_near.map((_, i) => ({ ...asked, also_near: also_near.filter((_, other) => other !== i) })),
     ...nearby.map((_, i) => ({ ...asked, nearby: nearby.filter((_, other) => other !== i) })), ...wishes.map((_, i) => ({ ...asked, other_wishes: wishes.filter((_, other) => other !== i) })),
   ] as Wants[];
   const asks = (wants: Wants) => criteriaFor(wants).map((c) => `${c.must_have} ${c.ask}`), all = asks(asked), one = `${must_have} ${ask}`;
@@ -267,11 +274,20 @@ export const needsOf = (asked: Wants) => criteriaFor(asked).map((c) => ({ ask: c
 // A home as the routes give it: what the view shows of it, and `checks`, one for each criterion.
 type Row = Omit<Home, "criteria" | "nearby"> & { checks: (boolean | null)[]; nearby: { ask: number; kind: string; name: string | null; miles: number }[] };
 
+// As miles_between (db/3_homes.sql) measures it.
+function milesTo(home: Pick<Home, "latitude" | "longitude">, latitude: number, longitude: number): number | null {
+  if (home.latitude === null || home.longitude === null) return null;
+  const rad = Math.PI / 180, half = (d: number) => Math.sin(d * rad / 2) ** 2;
+  return 3958.8 * 2 * Math.asin(Math.sqrt(half(latitude - home.latitude) + Math.cos(home.latitude * rad) * Math.cos(latitude * rad) * half(longitude - home.longitude)));
+}
+
 function detail(criterion: Criterion, row: Row, met: boolean): string | null {
-  if (criterion.trip && row.miles_away !== null) {
-    const { label, by, most } = criterion.trip, minutes = Math.max(1, Math.round(row.miles_away * DETOUR / PACE[by] * 60));
+  const { latitude, longitude, to } = criterion, away = latitude === undefined ? row.miles_away : milesTo(row, latitude, longitude!);
+  if (criterion.trip && away !== null) {
+    const { label, by, most } = criterion.trip, minutes = Math.max(1, Math.round(away * DETOUR / PACE[by] * 60));
     return `About ${met ? Math.min(minutes, most) : Math.max(minutes, most + 1)} min ${BY[by]} to ${label}`; // at the edge, rounding must not contradict the mark
   }
+  if (to !== undefined && away !== null) return `${away.toFixed(1)} mi to ${to}`;
   const nearest = criterion.nearby && row.nearby.find((n) => n.ask === criterion.nearby);
   return nearest ? `${nearest.name ?? words.place(nearest)}, ${nearest.miles} mi` : null;
 }
@@ -483,26 +499,34 @@ export class Homes {
     return (await this.quack.rows<{ south: number | null; west: number | null; north: number | null; east: number | null; addresses: number }>("/places/extent", { zip_codes, city, state }))[0]!;
   }
 
+  // What owning and renting typically cost in some ZIP codes, or in a city's (src/money.ts).
+  async local(zip_codes: string[] | null, city = "", state = ""): Promise<Local> { return (await this.quack.rows<Local>("/places/money", { zip_codes, city, state }))[0]!; }
+
   // Where the place to be near is: an address is looked up once, at the Census Bureau, and kept while the server runs.
   private readonly spots = new Map<string, Promise<{ latitude: number; longitude: number }>>();
   async settle(asked: Wants): Promise<Wants> {
-    const { near } = asked;
-    if (!near || near.latitude !== undefined && near.longitude !== undefined) return asked;
+    const [near, also_near] = await Promise.all([asked.near && this.settled(asked.near), asked.also_near && Promise.all(asked.also_near.map((n) => this.settled(n)))]);
+    return near === asked.near && !also_near?.length ? asked : { ...asked, near, also_near };
+  }
+  private async settled(near: Near): Promise<Near> {
+    if (near.latitude !== undefined && near.longitude !== undefined) return near;
     const address = near.address!.trim();
     if (!this.spots.has(address)) this.spots.set(address, this.quack.rows<{ latitude: number; longitude: number }>("/places/address", { address }).then(([found]) => {
       if (!found) throw new NoPlace(`The Census Bureau's map has no address "${address}". Check it, give the city and state with it, or pass the place's latitude and longitude.`);
       return found;
     }));
     const found = await this.spots.get(address)!.catch((error: unknown) => { this.spots.delete(address); throw error; });
-    return { ...asked, near: { ...near, ...found } };
+    return { ...near, ...found };
   }
 
-  // A search near a spot in a city also takes the ZIP codes around the spot, in whichever city: at most twelve, or none.
+  // A search near a spot in a city also takes the ZIP codes around the spot, in whichever city: at most twelve, or none. Of several
+  // spots, the ZIP codes around every one of them.
   async zipsNear(asked: Wants): Promise<string[]> {
-    const near = spot(asked);
-    if (!near) return [];
-    const around = await this.quack.rows<{ zip_code: string }>("/places/zips_around", { latitude: near.latitude, longitude: near.longitude, miles: near.max_miles, most: 13 });
-    return around.length > 12 ? [] : around.map((z) => z.zip_code);
+    const near = spot(asked), spots = near ? [near, ...(asked.also_near ?? []).map(spotFrom)] : [];
+    const [first = [], ...others] = await Promise.all(spots.map(async ({ latitude, longitude, max_miles: miles }) =>
+      (await this.quack.rows<{ zip_code: string }>("/places/zips_around", { latitude, longitude, miles, most: spots.length > 1 ? 2000 : 13 })).map((z) => z.zip_code)));
+    const around = first.filter((zip) => others.every((zips) => zips.includes(zip)));
+    return around.length > 12 ? [] : around;
   }
 
   // The areas a search names: the city, or one for each ZIP code, in the city and state the static layer says it is in. A
@@ -595,7 +619,7 @@ export class Homes {
   private readonly plans = new Map<string, Promise<{ areas: Area[]; place: string; planned: Plan; addresses: number }>>();
   private planned(where: Where, asked: Wants) {
     const filters = filtersFor(where, asked), near = spot(asked);
-    const key = JSON.stringify([where.city, where.state, where.zip_code, where.zip_codes, where.looking_to, filters, near && [near.latitude, near.longitude, near.max_miles], Math.floor(Date.now() / 600_000)]);
+    const key = JSON.stringify([where.city, where.state, where.zip_code, where.zip_codes, where.looking_to, filters, near && [near.latitude, near.longitude, near.max_miles], (asked.also_near ?? []).map((n) => [n.latitude, n.longitude, spotFrom(n).max_miles]), Math.floor(Date.now() / 600_000)]);
     const held = this.plans.get(key);
     if (held) return held;
     const made = (async () => {
@@ -670,7 +694,7 @@ export class Homes {
   // has answered once and none has one; or when nothing more is coming.
   async search(where: Where, wants: Wants, limit: number, { signal, heard }: { signal?: AbortSignal; heard?: (loading: Loading) => void } = {}): Promise<SearchResult> {
     const asked = await this.settle(wants);
-    const placed = asked.near !== undefined || (asked.nearby ?? []).length > 0, h0 = criteriaFor(asked);
+    const placed = asked.near !== undefined || (asked.also_near ?? []).length > 0 || (asked.nearby ?? []).length > 0, h0 = criteriaFor(asked);
     // What a home's own page tells and its list may not: asked for of the homes about to be shown, and waited for only when one of
     // these is required, and then for the pages of at most three lists, so that a requirement few homes meet does not read a city.
     const fromPage = h0.some((c) => c.must_have && /bathrooms|sqft/.test(c.what));

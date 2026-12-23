@@ -41,3 +41,10 @@ SELECT min(latitude) - 0.02 AS south, min(longitude) - 0.02 AS west, max(latitud
   coalesce(sum(homes.total), 0)::INTEGER AS addresses
 FROM static_zips WHERE CASE WHEN $body.zip_codes IS NOT NULL THEN list_contains($body.zip_codes, zip_code) ELSE zip_code
   IN (SELECT zip_code FROM zips_of($body.city, $body.state)) END;
+
+-- What owning and renting typically cost in some ZIP codes, or in a city's: the middle one of each figure (zip_rents, db/3_homes.sql).
+CREATE OR REPLACE ROUTE places_money POST '/money' GROUP places BODY TYPE '{"zip_codes":["VARCHAR"],"city":"VARCHAR","state":"VARCHAR"}' AS
+WITH asked AS (SELECT unnest($body.zip_codes) AS zip_code UNION SELECT zip_code FROM zips_of($body.city, $body.state) WHERE $body.zip_codes IS NULL)
+SELECT count(zip_code)::INTEGER AS zips, median(owning.tax_rate) AS tax_rate, median(owning.insurance) AS insurance, median(owning.power) AS power,
+  [median(fair[1]), median(fair[2]), median(fair[3]), median(fair[4]), median(fair[5])] AS fair
+FROM zip_rents SEMI JOIN asked USING (zip_code);

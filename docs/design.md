@@ -41,6 +41,9 @@ flowchart LR
 | "Cheaper, and it must have a garage" | The search again with everything kept. What was read today is not read again |
 | "More like the second one" | The list finds homes of the same kind and size, at about the same price, close by |
 | "Compare the first and third" | `compare_homes`: side by side on their own requirements, what differs first |
+| "$2,900 a month all in, $30,000 saved, around Columbus" | `work_out_costs` finds the highest price for that, then `search_homes` with it |
+| "Would the second one pay for itself if I let it out?" | `work_out_costs`: cash flow and cap rate, with what was assumed |
+| "I work at the hospital, my husband downtown, 30 minutes each" | `search_homes` with `near` and `also_near`, each with its own limit |
 | "Every home on this street, for sale or not" | `search_homes` with `looking_to: any`, from public home records |
 
 Homes can be asked for by price, bedrooms, bathrooms, size, year built, type, street, 16 features, distance from any named place, and distance to 15 kinds of place. Anything else a person wishes for is kept in their words and reported as not known, so that nothing they said is lost.

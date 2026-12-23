@@ -60,7 +60,7 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 
 | # | Asked for | State | Where |
 |---|---|---|---|
-| 33 | Evaluate every piece, with golden sets | Partial: everything but the 74 prompts, which no model has run. They need an OpenAI key | [evaluation](../evaluation/README.md) |
+| 33 | Evaluate every piece, with golden sets | Partial: everything but the 83 prompts, which no model has run. They need an OpenAI key | [evaluation](../evaluation/README.md) |
 | 34 | Telemetry on every part | Partial: every tool call and every fetch. Missing: the steps inside a search, how many homes a fetch gave, how big an answer was, whether the view drew | [telemetry.md](../evaluation/telemetry.md) |
 | 35 | CI/CD, thorough but minimal, industry standard | Partial: on `main` since 2026-12-22. `npm run verify` runs every check before a merge. GitHub repeats them only when a draft is marked ready, by hand or for a tag, because checking every push used up the month's free minutes. Nothing deploys from GitHub until the server has a lasting host | `.github/workflows/` |
 | 36 | A review agent and review skills, chosen from gstack, pstack, thermo-nuclear, ponytail and others | Done; since 2026-12-22 every review also checks the build against the chosen stack | `.claude/`, [code-review-tools.md](../research/code-review-tools.md) |
@@ -69,3 +69,4 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 | 39 | Research: OpenAI's pages, MCP Apps and SDK, DuckDB extensions, what people look for, who to follow | Done, renewed 2026-12-22 | [research](../research/) |
 | 40 | OpenAI's and Anthropic's skills installed, so that every session is a plugin specialist | Partial: in pull request 1, not merged | |
 | 41 | Submitted by 2026-12-27 | Missing | |
+| 42 | Every kind of person who looks for a home, buyers of houses first, investors too | Partial: researched; monthly budget, cash, loans, letting out, rent or buy and two commutes are built. HOA dues, days on the market and words from the listing are being built | [who-is-looking.md](../research/who-is-looking.md), `plugin/src/money.ts` |
