@@ -17,6 +17,6 @@ COPY db /app/db
 COPY plugin ./
 # DuckDB's extensions are downloaded into the image, so that a start waits for none of them.
 RUN node build.mjs && npm run --silent extensions && npm prune --omit=dev --no-audit --no-fund
-# Sized for 1 GB: DuckDB spills what does not fit to disk, and a second thread needs more than there is (Miami failed). A bigger machine can raise both.
-ENV HOST=0.0.0.0 PORT=8000 HOMES_MEMORY=400MB HOMES_THREADS=1 HOMES_CLOSED_SOURCES=apartmentlist
+# Sized for 1 GB: DuckDB spills what does not fit to disk, and a second thread (Miami) or 32 files of home records at once (Dallas and Phoenix together) need more than there is. A bigger machine can raise both.
+ENV HOST=0.0.0.0 PORT=8000 HOMES_MEMORY=400MB HOMES_THREADS=1 HOMES_RECORDS_AT_ONCE=4 HOMES_CLOSED_SOURCES=apartmentlist
 CMD ["sh", "-c", "export PUBLIC_HOST=${PUBLIC_HOST:-$RAILWAY_PUBLIC_DOMAIN} SERVICE_VERSION=${SERVICE_VERSION:-$(printf %.7s \"$RAILWAY_GIT_COMMIT_SHA\")}; exec node --import tsx src/index.ts"]
