@@ -13,6 +13,7 @@ export type Ground = Spot & { id: string; label: string | null; name: string; pa
 type Spot = { latitude: number; longitude: number };
 export type Walk = { from: Spot; steps: (Spot & { kind: string; name: string })[] };
 const RINGS = [{ miles: 0.25, text: "¼ mi" }, { miles: 0.5, text: "½ mi" }, { miles: 1, text: "1 mi" }], DEGREE = 69; // miles in a degree of latitude
+const FAR = 110; // pixels to a mile, under which places are only dots
 const STYLES = { light: "https://tiles.openfreemap.org/styles/positron", dark: "https://tiles.openfreemap.org/styles/dark" };
 
 const mercator = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
@@ -140,7 +141,7 @@ export class HomesMap {
     // large, so in the chat they may run under the button: drawn smaller, they would hardly be seen.
     const { south, west, north, east } = this.view, still = this.element.classList.contains("still");
     this.streets?.resize();
-    this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? (this.areas.length ? 12 : 32) : 84, bottom: still ? (this.areas.length ? 12 : 60) : 32, left: 36, right: 36 }, animate: false, maxZoom: 15 });
+    this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? (this.areas.length ? 12 : 32) : 72, bottom: still ? (this.areas.length ? 12 : 60) : 32, left: 48, right: 48 }, animate: false, maxZoom: 15 });
   }
   // To one spot, near enough to see the others given around it.
   goTo(spot: Spot, others: Spot[] = []) {
@@ -240,14 +241,25 @@ export class HomesMap {
     const taken: [number, number, number, number][] = [], free = (l: number, t: number, r: number, b: number, inside = true) => (!inside || (l > 0 && r < w)) && taken.every(([l2, t2, r2, b2]) => r < l2 || l > r2 || b < t2 || t > b2);
     // A home's number always shows, and its price beside it where that covers no other home's: the best fit is asked first.
     const pins = this.pins.map((p) => ({ x: at(p).x, y: at(p).y, id: p.id, half: 12 + (p.number.length + p.price.length) * 4.2, price: p.price })).filter((p) => p.x > -20 && p.y > -20 && p.x < w + 20 && p.y < h + 20);
-    for (const p of pins) taken.push([p.x - 14, p.y - 14, p.x + 14, p.y + 14]);
-    for (const p of pins) {
+    // Where homes lie on top of each other the open one, the saved ones and then the better fit keep their number, and the others are
+    // dots until the map is closer or their row is pointed at.
+    const whole: typeof pins = [], first = (id: string) => (id === this.chosen ? 0 : this.pins.find((p) => p.id === id)!.saved ? 1 : 2);
+    for (const p of pins.toSorted((a, b) => first(a.id) - first(b.id))) {
+      const tiny = whole.some((o) => Math.abs(o.x - p.x) < 24 && Math.abs(o.y - p.y) < 24), r = tiny ? 6 : 14;
+      this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("tiny", tiny);
+      if (tiny) this.drawn.get(`pin ${p.id}`)?.node.classList.remove("wide"); else whole.push(p);
+      taken.push([p.x - r, p.y - r, p.x + r, p.y + r]);
+    }
+    for (const p of whole) {
       const others = taken.filter(([l, t]) => l !== p.x - 14 || t !== p.y - 14), wide = p.price !== "" && others.every(([l, t, r, b]) => p.x + p.half < l || p.x - p.half > r || p.y + 14 < t || p.y - 14 > b);
       this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("wide", wide);
       if (wide) taken.push([p.x - p.half, p.y - 14, p.x + p.half, p.y + 14]);
     }
+    // Seen from far off, a place is a dot in its colour: whole neighborhoods of names say nothing about one home.
+    const middle = { latitude: (this.bounds().south + this.bounds().north) / 2, longitude: (this.bounds().west + this.bounds().east) / 2 }, far = Math.abs(at(middle).y - at({ ...middle, latitude: middle.latitude + 1 / DEGREE }).y) < FAR;
+    this.marks.classList.toggle("far", far);
     for (const [key, { node, at: spot }] of [...this.drawn].reverse()) {
-      const { x, y } = at(spot), out = x < -20 || y < -20 || x > w + 20 || y > h + 20, name = key.startsWith("place") && node.querySelector("span"), place = key.startsWith("place");
+      const { x, y } = at(spot), out = x < -20 || y < -20 || x > w + 20 || y > h + 20, name = key.startsWith("place") && node.querySelector("span"), place = key.startsWith("place"), dotted = far && place && !key.startsWith("place step");
       node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
       if (key.startsWith("ring")) { node.style.setProperty("--r", `${Math.round(y - at({ ...spot, latitude: spot.latitude + Number(node.dataset.miles) / DEGREE }).y)}px`); continue; }
       node.style.visibility = out ? "hidden" : "";
@@ -260,6 +272,7 @@ export class HomesMap {
       }
       // Two places on top of each other cannot be read: the first stays. One that is told beside the map always shows.
       if (place && !key.startsWith("place step") && !free(x - 7, y - 7, x + 7, y + 7, false)) { node.style.visibility = "hidden"; continue; }
+      if (dotted) { if (name) name.hidden = true; taken.push([x - 4, y - 4, x + 4, y + 4]); continue; }
       if (name) {
         const right = x + 14 + name.textContent!.length * 6.6, fits = free(x + 10, y - 9, right, y + 9);
         name.hidden = !fits;

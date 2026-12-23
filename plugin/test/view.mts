@@ -24,6 +24,7 @@ class Landing extends Homes {
   constructor(instance: ConstructorParameters<typeof Homes>[0], private readonly mode: string) { super(instance); }
   private coverage(step: number): Coverage {
     const partial = step >= 3;
+    if (this.mode === "crowd") return { sites: ["Coldwell Banker", "FSBO.com", "Xome"].map((name, i) => ({ name, kind: "sale", reported: 700, read: step * [91, 10, 212][i]!, complete: false, why_not: null, leaves_out: null })), records: null, looks_wrong: [], partial, summary: partial ? "Xome says 700 homes for sale match and 636 were read." : "" };
     return { sites: NAMES.map((name, i) => ({ name, kind: "rent", reported: 40, read: step > i && !(this.mode === "partial" && i === 1) && this.mode !== "nothing" ? 12 * step : 0, complete: false, why_not: null, leaves_out: null })), records: null, looks_wrong: [], partial, summary: partial ? "Apartment List says 40 homes to rent match and 36 were read (we stop at 40 pages of one list)." : "" };
   }
   // Off the market takes longer than anything on its way for the list before, as it does live.
@@ -53,6 +54,11 @@ export async function serve(port = 3200) {
       '78702' AS zip_code, 'list' AS price_kind, now() AS fetched_at`);
   await new Homes(instance).query(`INSERT INTO records BY NAME SELECT 'r1' AS record_id, now() AS fetched_at, '1505 Garden St' AS street, 'Austin' AS city, 'TX' AS state, '78702' AS zip_code, 30.2560 AS latitude, -97.7270 AS longitude, 3 AS bedrooms,
       2.0 AS bathrooms, 1320 AS sqft, 1938 AS year_built, 'single-family' AS property_type, [] AS features, 412000 AS last_sold_usd, DATE '2019-05-02' AS last_sold_date, '1505 garden st|78702' AS address_key, 'austin' AS city_key`);
+  // ?scene=crowd: a list as long as a real one to buy, half of it close together, which is when the head of the list and the map fill up.
+  await new Homes(instance).query(`INSERT INTO listings BY NAME SELECT 'c:' || i AS home_id, (1200 + i * 37) || ' Pecan St' AS address, 30.268 + CASE WHEN i % 2 = 0 THEN 0.012 ELSE 0.09 END * sin(i * 2.4) * (i % 7 + 1) / 7 AS latitude,
+      -97.727 + CASE WHEN i % 2 = 0 THEN 0.012 ELSE 0.07 END * cos(i * 2.4) * (i % 7 + 1) / 7 AS longitude, 3 AS bedrooms, 2.0 AS bathrooms, 1200 + i * 11 AS sqft, 450000 - i * 4100 AS price_usd, 'single-family' AS property_type, 1960 + i AS year_built,
+      ['Garage'] AS features, (1 + i // 9)::VARCHAR AS page, ['xome', 'coldwellbanker', 'fsbo'][i % 3 + 1] AS source, 'https://www.xome.com/c' || i AS source_url, 'https://cdn.apartmentlist.com/c.png' AS photo_url, 'for_sale' AS status, 'unit' AS listing_level,
+      'Manor' AS city, 'TX' AS state, '78653' AS zip_code, 'list' AS price_kind, now() AS fetched_at FROM range(26) t(i)`);
   await new Homes(instance).query("CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE SELECT 30.2672 AS latitude, -97.7431 AS longitude, p_address AS matched"); // the Census Bureau is not asked
   const page = (await build({ entryPoints: ["test/view.host.ts"], bundle: true, format: "esm", target: "es2022", write: false })).outputFiles[0]!.text;
   const app = createMcpExpressApp({ host: "127.0.0.1" });
