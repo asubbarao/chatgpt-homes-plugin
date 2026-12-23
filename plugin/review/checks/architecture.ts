@@ -1,6 +1,6 @@
 import { lead, type Check, type Scope } from "../lib.js";
 
-// What alok chose to build with, and the job each piece was chosen for (docs/stack.md has the words and the state of each).
+// What alok chose to build with, and the job each piece was chosen for (docs/internal/stack.md has the words and the state of each).
 // `call` is what a line that really uses it looks like: an INSTALL or LOAD is not a use, and neither is a comment.
 type Piece = { name: string; job: string; call: RegExp };
 export const STACK: Piece[] = [
@@ -17,7 +17,7 @@ const code = (text: string) => text.replace(/^\s*(--|\/\/|#).*$/gm, "").replace(
 export const chosen_stack: Check = ({ paths, read }: Scope) => {
   const product = paths.filter((path) => PRODUCT.test(path)).map((path) => code(read(path)));
   return STACK.filter(({ call }) => !product.some((text) => call.test(text))).map(({ name, job }) =>
-    lead("docs/stack.md", 0, `${name}: ${job}`, "alok chose this and nothing in the product uses it. Put it to its job, or quote where alok agreed to go without it. A session's own reason is not enough."));
+    lead("docs/internal/stack.md", 0, `${name}: ${job}`, "alok chose this and nothing in the product uses it. Put it to its job, or quote where alok agreed to go without it. A session's own reason is not enough."));
 };
 
 // The moment a piece goes: lines this branch took out that used it.
