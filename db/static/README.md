@@ -138,7 +138,10 @@ Kinds of places: `school`, `college`, `daycare`, `library`, `grocery`, `small_gr
 `playground`, `dog_park`, `train_station`, `bus_stop`, `ferry_terminal`, `airport` (only those with airline flights),
 `superfund_site`, `ev_charger`, `historic_place`, `historic_district`, `fatal_crash` (2022 to 2024).
 
-Lines and edges have `outline = true` and no pin: `highway`, `main_road`, `railway`, `lake`, `ocean`, `beach`, `flood_zone`
+Set apart, so that they are not taken for what they are not: `special_school` (juvenile detention, special education and
+alternative schools; `school` is the ordinary ones) and `lake_beach` (a beach with no sea within about a mile; `beach` is on the sea).
+
+Lines and edges have `outline = true` and no pin: `highway`, `main_road`, `railway`, `lake`, `ocean`, `beach`, `lake_beach`, `flood_zone`
 (one row for each 100 metre square with buildings), and the edges of parks and nature reserves. The nearest row is then the
 distance to the park and not to its middle. Leave them in to measure, take them out to count or to draw pins. They are
 most of the rows, so always filter `static_points` by `kind`.
@@ -158,8 +161,43 @@ duckdb -bail -c ".read db/static/check.sql"       # stops if anything is off
 ```
 
 The first three steps take a while on a home connection (Overture is read over the network); the transformation takes
-about ten minutes. Then run `duckdb < db/static/questions.sql` to see which questions pass. Keys such as `city_key` are
+about eight minutes and 6 GB or more. Then run `duckdb < db/static/questions.sql` to see which questions pass. Keys such as `city_key` are
 stored, so a change to that macro in `db/addresses.sql` needs step 4 again.
+
+## What the build takes
+
+Measured on 2026-12-23 with every statement profiled, on a machine with 4 cores and 15 GB. Step 3 read the real Overture
+release in 7 minutes within 6 GB and gave the eight landed files again, row for row. Step 4:
+
+| | before | after |
+|---|---|---|
+| rows that pass through its plans | 7.3 billion | 4.3 billion |
+| temp files at the worst moment | 44 GB, and the last write failed | 10 GB, only while the output is sorted for writing |
+| smallest memory it was run in | 11 GB (failed) | 6 GB |
+| seconds | 645 | 462 |
+
+The statements that changed most (before the later mends to weather and the medians):
+
+| table | rows inside, before | after | memory used MB, before | after | temp files on disk MB, before | after | seconds, before | after |
+|---|---|---|---|---|---|---|---|---|
+| found_3 (third round of the nearest search) | 1,928,760,771 | 217,374,085 | 11,001 | 6,327 | 42,033 | 0 | 107 | 27 |
+| weather | 1,216,219,271 | 86,465,976 | 11,024 | 6,124 | 25,151 | 0 | 133 | 13 |
+| dot_areas | 535,244,962 | 535,244,965 | 11,000 | 7,252 | 1,489 | 0 | 99 | 110 |
+| measured (one row per dot and area, 47 columns) | 434,387,030 | gone | 11,001 | gone | 37,825 | gone | 32 | gone |
+| the last write, now sorted and straight from the query | 0 | 404,656,511 | 0 (failed) | 11,015 | 0 | 9,634 | 2 | 80 |
+| us (the output, stored before it was written) | 361,341,990 | gone | 11,004 | gone | 44,210 | gone | 30 | gone |
+| likeness | 325,928,461 | 157,159,547 | 11,001 | 6,947 | 42,085 | 0 | 42 | 4 |
+| found_4 (a fourth round took its far cases) | gone | 227,666,478 | gone | 6,122 | gone | 0 | gone | 42 |
+| each_near, added up over areas | 105,405,155 | 108,956,335 | 11,033 | 11,033 | 42,796 | 260 | 9 | 7 |
+
+What was wrong: a table with one row per dot and area and 47 columns (108 million rows) where a sum per area was wanted;
+weather unnested to nine rows per place and station; a nearest search whose third round looked 60 miles for what a 20 mile
+round finds; `median()` over 2.4 million groups, which keeps every value in memory and cannot go to disk; temp tables
+kept to the end; and the output stored as a table before it was written.
+
+Two builds, one with 11 GB and 4 threads and one with 6 GB and 8 threads, give the same 10,833,168 rows for every place.
+Of 167,000 areas about a hundred differ by one in the last digit of a rounded number, because sums of decimals added in
+another order differ in the last bit. Where two rows were equally good the first one met used to win; now a fixed one does.
 
 ## Which DuckDB extensions, and why
 
