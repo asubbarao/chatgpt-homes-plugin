@@ -622,7 +622,7 @@ function notes(l: Listing, unsaid: string[]): Child[] {
     trouble && el("p", "warn", icon("warn"), el("span", "", trouble)),
     l === main && gaveUp.length > 0 && el("p", "s", `Searched without: ${words.list(gaveUp)}.`),
     l.broken && el("p", "warn", icon("warn"), el("span", "", "The rest could not be loaded here. Ask ChatGPT to search again for more.")),
-    unsaid.length > 0 && el("p", "s", `No listing ${l.done ? "" : "so far "}says anything about: ${words.list(unsaid)}.`),
+    unsaid.length > 0 && el("p", "s", `No listing ${l.done ? "" : "so far "}says anything about: ${words.list(unsaid.map(words.inside))}.`),
   ];
 }
 // What the list rests on, under the homes: which sites failed, what was checked, and why there may be more.
@@ -778,7 +778,7 @@ function asks({ must_have: must, near, also_near, nearby }: Asked): string[] {
   const span = (min: number | undefined, max: number | undefined, of: string) => !min && !max ? "" : `${min === max ? words.number(min!) : !max ? `${words.number(min!)}+` : !min ? `up to ${words.number(max)}` : `${words.number(min)} to ${words.number(max)}`} ${of}`;
   return [span(must?.min_bedrooms, must?.max_bedrooms, "bedrooms"), span(must?.min_bathrooms, must?.max_bathrooms, "bathrooms"), span(must?.min_sqft, must?.max_sqft, "sq ft"), must?.street ? `on ${must.street}` : "", must?.max_price_usd ? `up to ${words.usd(must.max_price_usd)}` : "",
     ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")), ...[near, ...(also_near ?? [])].map((n) => { const where = n?.label ?? n?.address; return where ? `near ${where}` : ""; }), ...(nearby ?? []).map((n) => {
-      const what = n?.kind ? [n.name, n.detail, n.kind.replaceAll("_", " ")].filter(Boolean).join(" ") : "";
+      const what = n?.kind ? [n.name, words.sort(n.detail, n.kind)].filter(Boolean).join(" ") : "";
       return what && `near ${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
     })].filter(Boolean);
 }

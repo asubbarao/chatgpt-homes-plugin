@@ -36,8 +36,8 @@ WITH scope AS MATERIALIZED (
     AND coalesce(county_key(county) = county_key(p_county), p_county IS NULL)
     AND len([f FOR f IN p_facts IF NOT (coalesce(facts[f.fact] >= f.min, f.min IS NULL) AND coalesce(facts[f.fact] <= f.max, f.max IS NULL))]) = 0
 ), asks AS MATERIALIZED (
-  SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, coalesce(a.max_miles, 1) AS max_miles, coalesce(a.min_count, 1) AS min_count, a.min_students,
-    a.max_students, n
+  SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name) AS name, coalesce(a.max_miles, 1) AS max_miles,
+    coalesce(a.min_count, 1) AS min_count, a.min_students, a.max_students, n
   FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS n)
 ), tiles AS MATERIALIZED (  -- by tile, never by state, as the nearest may be across the line
   SELECT zip_code AS near_zip, latitude AS lat, longitude AS lon, reach, tile_x(longitude) + dx AS x, tile_y(latitude) + dy AS y

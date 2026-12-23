@@ -18,6 +18,8 @@ export const TYPE: Record<string, string> = { "single-family": "House", condo: "
 export const number = (n: number) => n.toLocaleString("en-US");
 export const usd = (n: number) => `$${number(Math.round(n))}`;
 export const count = (n: number, one: string, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
+// "elementary school", also when the asker's own words already end in "school".
+export const sort = (detail: string | undefined, kind: string) => { const noun = kind.replaceAll("_", " "); return detail?.toLowerCase().endsWith(noun) ? detail : [detail, noun].filter(Boolean).join(" "); };
 export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const tidy = (s: string) => s.replace(/^in unit /, "in-unit ").replace(/^walk in /, "walk-in ").replace(/^ev /, "EV ");
 export const asked = (s: string) => capital(tidy(s));
@@ -96,6 +98,8 @@ export function unsaid(homes: Home[]): string[] {
   if (homes.length < 2) return [];
   return homes[0]!.criteria.filter((c) => !isBudget(c) && homes.every((h) => h.criteria.find((o) => o.ask === c.ask)?.result === "not_known")).map((c) => c.ask);
 }
+// A wish in ChatGPT's own words may start like a sentence, and stands in the middle of ours.
+export const inside = (ask: string) => (/^[A-Z][^A-Z]*$/.test(ask) ? ask.charAt(0).toLowerCase() + ask.slice(1) : ask);
 // A price limit that nothing here could be held against: every home shown leaves its price out.
 export function unpriced(homes: Home[]): string {
   const limits = (homes[0]?.criteria ?? []).filter(isBudget).map((c) => c.ask);

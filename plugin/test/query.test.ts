@@ -16,7 +16,7 @@ beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "map-"));
   const db = resolve("../db"), data = join(root, "db/static/data/ask");
   mkdirSync(data, { recursive: true });
-  for (const name of ["serve_map.sql", "routes", "static/ask.sql"]) symlinkSync(join(db, name), join(root, "db", name));
+  for (const name of ["serve_map.sql", "asks.sql", "routes", "static/ask.sql"]) symlinkSync(join(db, name), join(root, "db", name));
   symlinkSync(join(db, "static/data/us"), join(root, "db/static/data/us"));
   outside = join(root, "db/static/data/secret.csv");
   writeFileSync(outside, "a\n1\n");

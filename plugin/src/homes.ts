@@ -236,7 +236,7 @@ function spotFrom(near: Near): Spot {
 
 // "public high school", and the asks as db/3_homes.sql numbers them.
 const called = ({ kind, detail, name, min_students: min, max_students: max }: { kind: string; detail?: string; name?: string; min_students?: number; max_students?: number }) =>
-  [name, detail, kind.replaceAll("_", " "), min && max ? `of ${min} to ${max} students` : min ? `of ${min}+ students` : max ? `of up to ${max} students` : ""].filter(Boolean).join(" ");
+  [name, words.sort(detail, kind), min && max ? `of ${min} to ${max} students` : min ? `of ${min}+ students` : max ? `of up to ${max} students` : ""].filter(Boolean).join(" ");
 const nearbyAsks = (asked: Wants) => (asked.nearby ?? []).map(({ kind, detail, name, min_students, max_students }) => ({ kind: kind as string, detail: detail ?? null, name: name ?? null, min_students: min_students ?? null, max_students: max_students ?? null }));
 
 function criteriaFor(asked: Wants): Criterion[] {
