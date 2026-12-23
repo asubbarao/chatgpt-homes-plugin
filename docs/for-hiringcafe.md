@@ -1,0 +1,29 @@
+# Doorstep Homes, in HiringCafe's four words
+
+HiringCafe calls the job search it is building ["fast, comprehensive, honest, and actually useful"](https://hiringcafe.com/work-here/founding-engineer-product-fullstack). Looking for a home has the same trouble as looking for a job: many sites, the same thing listed twice, and gaps that nobody admits to. So this page holds the plugin to those four words, with what was measured and where it falls short.
+
+| | What it does | Measured | Where it falls short |
+|---|---|---|---|
+| **Fast** | The list appears with the first homes that fit and fills in while the rest arrive | A new city, on the live server when quiet: first homes to buy after 3.5 to 5.1 s in Raleigh, Tampa and Columbus | Houston took 13 s for the first homes and 99 s until everything was read. In ChatGPT, which thinks before and after, a card takes 14 to 46 s |
+| **Comprehensive** | Reads five listing sites and a public record of homes when asked, and joins them to a map of 2.7 million places | Searches in all 50 states and DC gave homes. The map answers 90 of 96 [test questions](../db/static/questions.sql) about places | The largest sites refuse automatic reading, so they are left out. Five sites are not the whole market |
+| **Honest** | Marks every wish met, missed or not known, and says how many homes each site has and how many of them were read | Told whether two addresses are one home, it is right for 95 of 98 [labelled pairs](../evals/golden/same_home.jsonl); the 3 misses are marked in the file | What a seller writes in a description is not read, so "quiet street" is always not known |
+| **Useful** | Stays in the conversation: compare, "cheaper, with a garage", more like this one, what it costs each month | [13 of 16 steps](evaluation/in-chatgpt.md) passed in real ChatGPT on 2026-12-23, 2 in part, 1 was not run | Not tried on a phone or in dark mode |
+
+The times are from single runs on 2026-12-23, on a free server with 1 GB of memory.
+
+## Honest, in practice
+
+- **One home on two sites is shown once,** with a link to each.
+- **An auction's minimum bid is not a price.** It is named as a bid, and ranks below homes with an asking price.
+- **When nothing fits, it says which wish to give up.** "5 bedrooms with a pool in Boise under $150,000" gets that answer and not an empty list.
+- **"Pittsburg, PA" gets a question,** whether Pittsburgh was meant, and not a guess.
+- **Money comes with its assumptions:** the loan rate, the taxes and the insurance that went into a monthly cost are written beside it.
+- **Nobody pays to be ranked.** The order is how well a home fits, and homes that fit equally well take turns by ZIP code.
+
+## What HiringCafe does that this should learn next
+
+1. **Turn free text into wishes.** HiringCafe reads "visa sponsorship" out of a job post. The same reading of a seller's description would answer "in-law suite", "natural light" or "fixer-upper". It is the largest gain left.
+2. **Lead with age.** Days on the market, a price cut and "new this week" on every row.
+3. **Show what was left out,** and offer "only homes that say so" for one wish.
+
+How it is built is in [design.md](design.md), and how the work was done in [how-it-was-made.md](how-it-was-made.md).
