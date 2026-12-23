@@ -56,6 +56,8 @@ export class HomesMap {
     this.element.append(this.ground, this.shapes, over, this.marks, this.note);
     this.note.hidden = true;
     new ResizeObserver(() => this.sized() && this.again()).observe(this.element);
+    // A pin that moved from under the pointer while the page was drawn again never tells that the pointer left it.
+    document.addEventListener("pointermove", (event) => { if (this.glance && !(event.target as Element).closest?.(".pin")) this.on.over(null); });
     // Links in the map's credits leave through ChatGPT like every other link.
     this.element.addEventListener("click", (event) => {
       const link = (event.target as Element).closest?.("a");
@@ -127,7 +129,7 @@ export class HomesMap {
     this.frame();
     this.place();
   }
-  private again() { if (this.touched) this.streets?.resize(); else this.frame(); this.place(); }
+  again() { if (this.touched) this.streets?.resize(); else this.frame(); this.place(); }
   // ChatGPT takes a card that is out of sight off the page: it has no size then, and the browser need not say when it is back.
   // The next frame is not drawn before that, so what could not be measured is done again there.
   private sized() {
@@ -137,11 +139,13 @@ export class HomesMap {
   }
   private frame() {
     if (!this.sized()) return;
-    // Room for the buttons over the map: "Open map" below in the chat, the kinds of place above in full screen. Areas are
+    // What ChatGPT lays over the view, its message box in the full window, covers the foot of a map that is beside the list.
+    const covered = innerWidth < 720 ? 0 : Math.min(this.element.clientHeight / 3, parseFloat(document.documentElement.style.getPropertyValue("--covered")) || 0);
+    // Room for the credits below and for the buttons over the map: "Open map" below in the chat, the kinds of place above in full screen. Areas are
     // large, so in the chat they may run under the button: drawn smaller, they would hardly be seen.
     const { south, west, north, east } = this.view, still = this.element.classList.contains("still");
     this.streets?.resize();
-    this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? (this.areas.length ? 12 : 32) : 72, bottom: still ? (this.areas.length ? 12 : 60) : 32, left: 48, right: 48 }, animate: false, maxZoom: 15 });
+    this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? (this.areas.length ? 12 : 32) : 72, bottom: still ? (this.areas.length ? 12 : 60) : 56 + covered, left: 48, right: 48 }, animate: false, maxZoom: 15 });
   }
   // To one spot, near enough to see the others given around it.
   goTo(spot: Spot, others: Spot[] = []) {

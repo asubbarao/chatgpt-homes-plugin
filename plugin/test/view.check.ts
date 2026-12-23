@@ -589,6 +589,17 @@ test("what the map shows is chosen from one button, which a press on the map put
   await expect(parks).toBeHidden();
 });
 
+// Seen in ChatGPT on 2026-12-23: the map moved and was drawn again under a resting pointer, so its pin never told that the pointer left.
+test("the look at a home goes away with the pointer, also when the list was drawn again meanwhile", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  await chat.view.locator(".pin").filter({ hasText: "1912 Holly St" }).hover();
+  await expect(chat.view.locator(".peek")).toBeVisible();
+  await chat.button("Zoom in").evaluate((zoom) => { (zoom as HTMLElement).click(); (zoom as HTMLElement).click(); document.querySelector<HTMLElement>("[data-key='save x:1']")!.click(); }); // the map moves and the list is drawn again, at once
+  await chat.rows().first().hover();
+  await expect(chat.view.locator(".peek")).toHaveCount(0);
+});
+
 test("of a big city a part is read, and the person can have more looked through", async ({ chat }) => {
   await chat.open("scene=further");
   const further = chat.button("Look through more homes");

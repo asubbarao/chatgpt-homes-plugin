@@ -995,7 +995,9 @@ function follow(change: McpUiHostContext | undefined) {
   map.setTheme(theme);
   if (change?.styles?.variables) applyHostStyleVariables(change.styles.variables);
   if (change?.styles?.css?.fonts) applyHostFonts(change.styles.css.fonts);
-  document.documentElement.style.setProperty("--covered", `${covered(host["openai/occludingRects"], innerHeight)}px`);
+  const foot = `${covered(host["openai/occludingRects"], innerHeight)}px`, moved = foot !== document.documentElement.style.getPropertyValue("--covered");
+  document.documentElement.style.setProperty("--covered", foot);
+  if (moved) map.again();
   for (const [side, px] of Object.entries(host.safeAreaInsets ?? {})) document.documentElement.style.setProperty(`--safe-${side}`, `${px}px`);
   if (change?.displayMode === "inline" && hostFull) { hostFull = false; close(); }
   if (change?.displayMode === "fullscreen" && !hostFull) { hostFull = full = true; beside(); draw(); } // ChatGPT's own expand button
