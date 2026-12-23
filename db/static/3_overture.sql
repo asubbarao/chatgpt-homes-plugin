@@ -4,7 +4,8 @@
 SET threads = 24;  -- the scans wait for many small reads over the network, not for the processor
 -- The newest release: one stays online for about two months.
 SET VARIABLE overture = (SELECT 's3://overturemaps-us-west-2/release/' || max(release) || '/' FROM (
-  SELECT unnest(regexp_extract_all(content, 'release/([0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+)/', 1)) AS release FROM read_text('https://overturemaps-us-west-2.s3.amazonaws.com/?delimiter=/&prefix=release/')));
+  SELECT unnest(regexp_extract_all(content, 'release/([0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+)/', 1)) AS release
+    FROM read_text('https://overturemaps-us-west-2.s3.amazonaws.com/?delimiter=/&prefix=release/')));
 SELECT coalesce(getvariable('overture'), error('Overture Maps lists no release')) AS taken_from;
 -- A box around the 50 states. It also holds parts of Canada, Mexico and the Caribbean; step 4 drops what is in no US county.
 CREATE OR REPLACE TEMP MACRO us_box(b) AS b.xmin BETWEEN -180 AND -66 AND b.ymin BETWEEN 18 AND 72;
@@ -12,13 +13,18 @@ CREATE OR REPLACE TEMP MACRO us_box(b) AS b.xmin BETWEEN -180 AND -66 AND b.ymin
 -- Pharmacies, libraries and the other places people like to have near. Not places of worship: which ones are near a home
 -- is not something to choose homes by on a person's behalf.
 COPY (
-  SELECT id, taxonomy."primary" AS category, names."primary" AS name, confidence, (bbox.xmin + bbox.xmax) / 2 AS longitude, (bbox.ymin + bbox.ymax) / 2 AS latitude
+  SELECT id, taxonomy."primary" AS category, names."primary" AS name, confidence, (bbox.xmin + bbox.xmax) / 2 AS longitude,
+    (bbox.ymin + bbox.ymax) / 2 AS latitude
   FROM read_parquet(getvariable('overture') || 'theme=places/type=place/*.parquet')
   WHERE us_box(bbox) AND addresses[1].country = 'US' AND confidence >= 0.7 AND operating_status IS DISTINCT FROM 'permanently_closed'
-    AND (taxonomy."primary" IN ('pharmacy', 'library', 'coffee_shop', 'cafe', 'bakery', 'bar', 'pub', 'gastropub', 'brewery', 'cocktail_bar', 'gym', 'sport_or_fitness_facility', 'yoga_studio', 'rock_climbing_gym',
-                                 'preschool', 'day_care_preschool', 'child_care_and_day_care', 'urgent_care_clinic', 'emergency_department', 'emergency_or_urgent_care_facility', 'veterinarian', 'farmers_market',
-                                 'movie_theater', 'theatre_venue', 'music_venue', 'museum', 'history_museum', 'art_museum', 'science_museum', 'childrens_museum', 'zoo', 'aquarium', 'stadium_arena', 'golf_course', 'ski_resort', 'marina', 'hiking_trail',
-                                 'community_center', 'swimming_pool', 'hardware_store', 'warehouse_club_store', 'department_store', 'shopping_mall', 'post_office', 'fire_station', 'police_station', 'ev_charging_station')
+    AND (taxonomy."primary" IN ('pharmacy', 'library', 'coffee_shop', 'cafe', 'bakery', 'bar', 'pub', 'gastropub', 'brewery', 'cocktail_bar', 'gym',
+      'sport_or_fitness_facility', 'yoga_studio', 'rock_climbing_gym',
+                                 'preschool', 'day_care_preschool', 'child_care_and_day_care', 'urgent_care_clinic', 'emergency_department',
+                                 'emergency_or_urgent_care_facility', 'veterinarian', 'farmers_market',
+                                 'movie_theater', 'theatre_venue', 'music_venue', 'museum', 'history_museum', 'art_museum', 'science_museum',
+                                 'childrens_museum', 'zoo', 'aquarium', 'stadium_arena', 'golf_course', 'ski_resort', 'marina', 'hiking_trail',
+                                 'community_center', 'swimming_pool', 'hardware_store', 'warehouse_club_store', 'department_store', 'shopping_mall',
+                                 'post_office', 'fire_station', 'police_station', 'ev_charging_station')
          OR taxonomy."primary" LIKE '%\_restaurant' ESCAPE '\' OR taxonomy."primary" = 'restaurant')
 ) TO 'data/static/landed/overture_places.parquet' (FORMAT parquet, COMPRESSION zstd);
 
@@ -26,7 +32,8 @@ COPY (
 COPY (
   SELECT id, class, names."primary" AS name, source_tags AS tags, ST_X(ST_Centroid(geometry)) AS longitude, ST_Y(ST_Centroid(geometry)) AS latitude
   FROM read_parquet(getvariable('overture') || 'theme=base/type=infrastructure/*.parquet')
-  WHERE us_box(bbox) AND class IN ('bus_stop', 'bus_station', 'railway_station', 'railway_halt', 'subway_station', 'ferry_terminal', 'international_airport', 'regional_airport', 'municipal_airport', 'airport')
+  WHERE us_box(bbox) AND class IN ('bus_stop', 'bus_station', 'railway_station', 'railway_halt', 'subway_station', 'ferry_terminal', 'international_airport',
+    'regional_airport', 'municipal_airport', 'airport')
 ) TO 'data/static/landed/overture_transit.parquet' (FORMAT parquet, COMPRESSION zstd);
 
 -- Parks and playgrounds with their outlines (from OpenStreetMap).
@@ -38,17 +45,21 @@ COPY (
 
 -- Highways, other main roads and railways as lines: what one hears from a home, and what one drives to work on.
 COPY (
-  SELECT id, subtype, class, names."primary" AS name, [{'network': r.network, 'ref': r."ref"} FOR r IN routes IF r."ref" IS NOT NULL] AS routes, list_contains(flatten([f."values" FOR f IN coalesce(road_flags, rail_flags)]), 'is_tunnel') AS tunnel, geometry
+  SELECT id, subtype, class, names."primary" AS name, [{'network': r.network, 'ref': r."ref"} FOR r IN routes IF r."ref" IS NOT NULL] AS routes,
+    list_contains(flatten([f."values" FOR f IN coalesce(road_flags, rail_flags)]), 'is_tunnel') AS tunnel, geometry
   FROM read_parquet(getvariable('overture') || 'theme=transportation/type=segment/*.parquet')
-  WHERE us_box(bbox) AND ((subtype = 'road' AND class IN ('motorway', 'trunk', 'primary') AND subclass IS DISTINCT FROM 'link') OR (subtype = 'rail' AND class = 'standard_gauge'))
+  WHERE us_box(bbox) AND ((subtype = 'road' AND class IN ('motorway', 'trunk', 'primary') AND subclass IS DISTINCT FROM 'link')
+    OR (subtype = 'rail' AND class = 'standard_gauge'))
 ) TO 'data/static/landed/overture_roads.parquet' (FORMAT parquet, COMPRESSION zstd);
 
 -- The sea, the bigger lakes and beaches.
 COPY (
   SELECT id, class, names."primary" AS name, geometry FROM read_parquet(getvariable('overture') || 'theme=base/type=water/*.parquet')
-  WHERE us_box(bbox) AND (subtype = 'ocean' OR (subtype IN ('lake', 'reservoir') AND class IN ('lake', 'reservoir') AND names."primary" IS NOT NULL AND (bbox.xmax - bbox.xmin) * (bbox.ymax - bbox.ymin) > 0.0001))
+  WHERE us_box(bbox) AND (subtype = 'ocean' OR (subtype IN ('lake', 'reservoir') AND class IN ('lake', 'reservoir') AND names."primary" IS NOT NULL
+    AND (bbox.xmax - bbox.xmin) * (bbox.ymax - bbox.ymin) > 0.0001))
   UNION ALL
-  SELECT id, class, names."primary", geometry FROM read_parquet(getvariable('overture') || 'theme=base/type=land/*.parquet') WHERE us_box(bbox) AND class = 'beach'
+  SELECT id, class, names."primary", geometry FROM read_parquet(getvariable('overture') || 'theme=base/type=land/*.parquet') WHERE us_box(bbox)
+    AND class = 'beach'
 ) TO 'data/static/landed/overture_shore.parquet' (FORMAT parquet, COMPRESSION zstd);
 
 -- Which ZIP code and city 117 million street addresses give, as counts on a grid of about 100 metres: where in a ZIP code
@@ -70,11 +81,14 @@ COPY (
 -- Neighborhoods by the names people use, and every town and hamlet. Overture has an outline for four in ten neighborhoods,
 -- for the rest a point (shape is NULL). parts: what a neighborhood lies in, the biggest first, such as ['New York', 'Queens'].
 COPY (
-  SELECT id, d.subtype, d.class, names."primary" AS name, list_distinct([r."value" FOR r IN names.rules IF r."value" <> names."primary"]) AS also_called, region[4:] AS state,
-         [h."name" FOR h IN hierarchies[1] IF h.subtype NOT IN ('country', 'region', 'county') AND h.division_id <> id] AS parts, population, cartography.prominence AS prominence,
+  SELECT id, d.subtype, d.class, names."primary" AS name, list_distinct([r."value" FOR r IN names.rules IF r."value" <> names."primary"]) AS also_called,
+    region[4:] AS state,
+         [h."name" FOR h IN hierarchies[1] IF h.subtype NOT IN ('country', 'region', 'county') AND h.division_id <> id] AS parts, population,
+         cartography.prominence AS prominence,
          ST_X(geometry) AS longitude, ST_Y(geometry) AS latitude, shape
   FROM read_parquet(getvariable('overture') || 'theme=divisions/type=division/*.parquet') d
-  LEFT JOIN (SELECT division_id AS id, ST_Union_Agg(geometry) AS shape FROM read_parquet(getvariable('overture') || 'theme=divisions/type=division_area/*.parquet')
+  LEFT JOIN (SELECT division_id AS id, ST_Union_Agg(geometry) AS shape
+    FROM read_parquet(getvariable('overture') || 'theme=divisions/type=division_area/*.parquet')
              WHERE country = 'US' AND class = 'land' AND subtype IN ('macrohood', 'neighborhood', 'microhood') GROUP BY division_id) USING (id)
   WHERE country = 'US' AND d.subtype IN ('macrohood', 'neighborhood', 'microhood', 'locality')
 ) TO 'data/static/landed/overture_divisions.parquet' (FORMAT parquet, COMPRESSION zstd);

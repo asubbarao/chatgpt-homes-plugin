@@ -12,9 +12,12 @@ CREATE OR REPLACE ROUTE fetch_sitemap POST '/sitemap' GROUP fetch BODY TYPE '{"s
 SELECT sitemap_file($body.source, $body.url) AS file, status, retry_after FROM sitemap_saved($body.url, sitemap_file($body.source, $body.url));
 
 -- The files a saved index names that are worth reading.
-CREATE OR REPLACE ROUTE fetch_sitemap_names POST '/sitemap_names' GROUP fetch BODY TYPE '{"source":"VARCHAR","file":"VARCHAR"}' AS FROM town_files($body.source, $body.file);
+CREATE OR REPLACE ROUTE fetch_sitemap_names POST '/sitemap_names' GROUP fetch BODY TYPE '{"source":"VARCHAR","file":"VARCHAR"}' AS
+  FROM town_files($body.source, $body.file);
 
 -- The towns of a saved file in place of what was read from that address before. Both steps or neither.
 CREATE OR REPLACE ROUTE fetch_land_towns POST '/land_towns' GROUP fetch BODY TYPE '{"source":"VARCHAR","url":"VARCHAR","file":"VARCHAR"}' AS
-SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM site_towns WHERE listed_in = ', quoted($body.url), '; INSERT INTO site_towns BY NAME SELECT *, ', quoted($body.url),
-  ' AS listed_in, now() AS read_at FROM towns_listed(', quoted($body.source), ', ', quoted($body.file), '); COMMIT; SELECT count(*) AS towns FROM site_towns WHERE listed_in = ', quoted($body.url)))), '[{"towns":"INTEGER"}]'), recursive := true);
+SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM site_towns WHERE listed_in = ', quoted($body.url),
+  '; INSERT INTO site_towns BY NAME SELECT *, ', quoted($body.url),
+  ' AS listed_in, now() AS read_at FROM towns_listed(', quoted($body.source), ', ', quoted($body.file),
+  '); COMMIT; SELECT count(*) AS towns FROM site_towns WHERE listed_in = ', quoted($body.url)))), '[{"towns":"INTEGER"}]'), recursive := true);

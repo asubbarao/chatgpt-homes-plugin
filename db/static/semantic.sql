@@ -7,9 +7,14 @@
 -- SHOW COLUMNS IN SEMANTIC VIEW areas; lists all that can be asked of it. places counts pins, not the edges of parks and lakes.
 -- A typical_ metric over several areas is their average, weighted by people. Always name one kind of area: they overlap.
 INSTALL semantic_views FROM community; LOAD semantic_views;
-CREATE OR REPLACE VIEW semantic_areas AS SELECT *, people AS people_here, miles_to.park::DOUBLE AS miles_to_park, miles_to.grocery::DOUBLE AS miles_to_grocery, miles_to.school::DOUBLE AS miles_to_school, miles_to.bus_stop::DOUBLE AS miles_to_bus_stop, miles_to.coffee_shop::DOUBLE AS miles_to_coffee_shop, miles_to.restaurant::DOUBLE AS miles_to_restaurant, miles_to.daycare::DOUBLE AS miles_to_daycare, miles_to.library::DOUBLE AS miles_to_library, miles_to.gym::DOUBLE AS miles_to_gym FROM static_areas;
-CREATE OR REPLACE VIEW semantic_places AS SELECT kind AS place_kind, name AS place_name, detail, state AS place_state, zip_code, level AS school_level, students, students_per_teacher FROM static_points WHERE NOT outline;
-CREATE OR REPLACE VIEW semantic_zips AS SELECT name AS zip_code, city AS zip_city, county AS zip_county, state AS zip_state, people AS zip_people, household_income, rent, home_value FROM static_areas WHERE kind = 'zip';
+CREATE OR REPLACE VIEW semantic_areas AS SELECT *, people AS people_here, miles_to.park::DOUBLE AS miles_to_park, miles_to.grocery::DOUBLE AS miles_to_grocery,
+  miles_to.school::DOUBLE AS miles_to_school, miles_to.bus_stop::DOUBLE AS miles_to_bus_stop, miles_to.coffee_shop::DOUBLE AS miles_to_coffee_shop,
+  miles_to.restaurant::DOUBLE AS miles_to_restaurant, miles_to.daycare::DOUBLE AS miles_to_daycare, miles_to.library::DOUBLE AS miles_to_library,
+  miles_to.gym::DOUBLE AS miles_to_gym FROM static_areas;
+CREATE OR REPLACE VIEW semantic_places AS SELECT kind AS place_kind, name AS place_name, detail, state AS place_state, zip_code, level AS school_level,
+  students, students_per_teacher FROM static_points WHERE NOT outline;
+CREATE OR REPLACE VIEW semantic_zips AS SELECT name AS zip_code, city AS zip_city, county AS zip_county, state AS zip_state, people AS zip_people,
+  household_income, rent, home_value FROM static_areas WHERE kind = 'zip';
 
 CREATE OR REPLACE SEMANTIC VIEW areas AS
   TABLES (a AS semantic_areas PRIMARY KEY (geo_id))
@@ -108,7 +113,8 @@ CREATE OR REPLACE SEMANTIC VIEW places AS
   RELATIONSHIPS (in_zip AS p(zip_code) REFERENCES z)
   DIMENSIONS (
     p.place_kind AS p.place_kind, p.detail AS p.detail, p.place_name AS p.place_name, p.place_state AS p.place_state, p.school_level AS p.school_level,
-    z.zip AS z.zip_code, z.zip_city AS z.zip_city, z.zip_county AS z.zip_county, z.zip_state AS z.zip_state, z.zip_income AS z.household_income, z.zip_rent AS z.rent, z.zip_home_value AS z.home_value
+    z.zip AS z.zip_code, z.zip_city AS z.zip_city, z.zip_county AS z.zip_county, z.zip_state AS z.zip_state, z.zip_income AS z.household_income,
+    z.zip_rent AS z.rent, z.zip_home_value AS z.home_value
   )
   METRICS (
     p.how_many AS count(*),
