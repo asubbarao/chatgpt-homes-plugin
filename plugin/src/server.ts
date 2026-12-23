@@ -233,7 +233,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   }, async ({ home_id }) => {
     const [found] = await homes.byIds([home_id]);
     if (!found) return problem(`No home with id ${home_id}. Use a home_id from search_homes.`);
-    return { structuredContent: { home: found }, content: [{ type: "text", text: `${found.address ?? "Address not known"}, from ${found.source}, read ${found.as_of}.` }] };
+    return { structuredContent: { home: found }, content: [{ type: "text", text: `${found.address ?? "Address not known"}, from ${found.source}, read ${found.as_of}.${words.costs(found) ? ` ${words.costs(found)}.` : ""}` }] };
   });
 
   registerAppTool(server, "show_homes", {
