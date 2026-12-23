@@ -100,6 +100,29 @@ test("a site that refuses is asked for nothing more, and other sites carry on", 
   expect(why!.error).toContain("not asked: the site refused (429)");
 });
 
+// Review of 2026-12-22, item 12: a site closed with HOMES_CLOSED_SOURCES went through the words of a site that failed, so every answer apologised.
+test("a site this server is set not to ask has not failed, and a site that refuses has", async () => {
+  const { homes, lists, started, end } = await city();
+  await homes.query("UPDATE fetch_sources SET closed_until = now() + INTERVAL 10 YEARS, closed_because = 'not read from this host' WHERE source = 'apartmentlist'"); // as db/carry_on.sql does
+  await lists("z:1", 1000);
+  await homes.search(RENT, {}, 10);
+  await started(1);
+  end(RENTABLE);
+  await expect.poll(async () => (await homes.query("SELECT state FROM fetch_tasks WHERE task = ?", [RENTABLE]))[0]!.state).toBe("done");
+  const found = await homes.search(RENT, {}, 10);
+  expect(found.could_not_read).toEqual([]);
+  expect(found.coverage.sites.map((s) => s.name)).toEqual(["Rentable"]);
+  expect(found.coverage.summary).toContain("Apartment List is not read from this server.");
+  expect(found.coverage.summary).not.toContain("could not be read");
+  expect(found.coverage.summary).not.toContain("refused");
+  // the same site, when it is the site that said no
+  await homes.query("UPDATE fetch_sources SET closed_because = 'not asked: the site refused (429)' WHERE source = 'apartmentlist'");
+  await homes.query("UPDATE fetch_tasks SET error = 'not asked: the site refused (429)' WHERE source = 'apartmentlist'");
+  const refused = await homes.search(RENT, {}, 10);
+  expect(refused.could_not_read).toHaveLength(1);
+  expect(refused.coverage.sites.map((s) => s.name)).toEqual(["Apartment List", "Rentable"]);
+});
+
 test("a server that stopped half way carries on when it starts again", async () => {
   const instance = await database(), before = standIn(), after = standIn();
   await taskRunner(instance, before.work).ask([file("zip|1"), file("zip|2")]);
@@ -298,6 +321,21 @@ test("asked what is near, a search waits for a home it can place", async () => {
   expect(answered).toBe(false);
   end("locate|1");
   expect((await answer).homes[0]).toMatchObject({ home_id: "z:0", criteria: [{ result: "not_known" }] }); // nobody could place it, and that was the last hope
+});
+
+// Review of 2026-12-22, item 19: a first answer went out with every requirement "not known" while the records that know were loading.
+test("asked for what only home records know, a search waits for them and not for the rest", async () => {
+  const { homes, lists, started, end, running } = await city();
+  await lists("z:1", 1000);
+  let answered = false;
+  const answer = homes.search(RENT, { must_have: { min_year_built: 1990 } }, 10).then((r) => { answered = true; return r; });
+  await started(3); // both sites, and the records of the ZIP code the listing is in
+  end(APARTMENTLIST); end(RENTABLE);
+  await expect.poll(async () => (await homes.query("SELECT state FROM fetch_tasks WHERE task = ?", [RENTABLE]))[0]!.state).toBe("done");
+  expect(answered).toBe(false); // every site has answered, and the only home says nothing of its year: the records will
+  expect([...running.keys()]).toEqual(["zip|00001"]);
+  end("zip|00001");
+  expect((await answer).homes[0]).toMatchObject({ home_id: "z:1", criteria: [{ result: "not_known" }] }); // the records had nothing on it either, and nothing more is coming
 });
 
 test("ZIP codes chosen from the map are fetched by themselves, each page once, and nothing of the rest of the city", async () => {

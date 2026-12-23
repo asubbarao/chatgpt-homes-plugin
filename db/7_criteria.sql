@@ -52,7 +52,9 @@ CREATE OR REPLACE MACRO at_most(h_level, h_from, h_to, most) AS
 CREATE OR REPLACE MACRO home_meets(h, c) AS CASE c.what
   -- Over the budget is over it; under it, a rent that may be for one bedroom tells us nothing about the home: not known. And a
   -- building whose homes of the size asked for (low to high bedrooms) are all over it does not fit, whatever its smaller ones cost.
-  WHEN 'max_price' THEN CASE WHEN h.price_usd > c.most THEN false WHEN h.price_note IS NOT NULL THEN NULL WHEN coalesce(h.price_max_usd, h.price_usd) <= c.most THEN true
+  -- Nor does a rent under half the fair rent for the size asked for say what such a home costs: a building's "from" rent is its smallest home's.
+  WHEN 'max_price' THEN CASE WHEN h.price_usd > c.most THEN false WHEN h.price_note IS NOT NULL THEN NULL
+    WHEN h.price_kind = 'rent_monthly' AND h.price_usd < fair_rent(h.fair, c.low) * 0.5 THEN NULL WHEN coalesce(h.price_max_usd, h.price_usd) <= c.most THEN true
     WHEN len(list_filter(h.unit_prices, lambda u: u.bedrooms BETWEEN c.low AND c.high)) > 0
      AND len(list_filter(h.unit_prices, lambda u: u.bedrooms BETWEEN c.low AND c.high AND u.price_usd <= c.most)) = 0 THEN false END
   WHEN 'min_price' THEN CASE WHEN h.price_usd >= c.least THEN true WHEN coalesce(h.price_max_usd, h.price_usd) < c.least THEN false END

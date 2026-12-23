@@ -36,21 +36,29 @@ CREATE OR REPLACE ROUTE homes_areas_of POST '/areas_of' GROUP homes BODY TYPE '{
 -- Every home of a merge against what was asked, best first: the best most of them, and any already on screen. checks says of
 -- each criterion whether the home meets it (true, false, or null for not known). One statement, so the counts and the homes agree.
 CREATE OR REPLACE ROUTE homes_rank POST '/rank' GROUP homes
-  BODY TYPE '{"table":"VARCHAR","squares":"VARCHAR","status":"VARCHAR","near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE","most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}],"most":"INTEGER","shown":["VARCHAR"]}' AS
+  BODY TYPE '{"table":"VARCHAR","squares":"VARCHAR","status":"VARCHAR","near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE","most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}],"most":"INTEGER","shown":["VARCHAR"],"sort":"VARCHAR"}' AS
 WITH asked AS MATERIALIZED (FROM criteria_read($body.criteria)),
 homes AS (
-  SELECT h.*, miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, CASE WHEN (SELECT names_street FROM asked) THEN street_key(address) END AS own_street
-  FROM homes_with_nearest($body.table, $body.squares) h WHERE $body.status IS NULL OR status = $body.status
+  SELECT h.*, miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, CASE WHEN (SELECT names_street FROM asked) THEN street_key(address) END AS own_street,
+         r.fair, CASE h.price_kind WHEN 'rent_monthly' THEN fair_rent(r.fair, h.bedrooms) WHEN 'list' THEN r.home_value END AS typical
+  FROM homes_with_nearest($body.table, $body.squares) h LEFT JOIN zip_rents r USING (zip_code) WHERE coalesce(status = $body.status, true)
 ), checked AS (SELECT h.*, list_transform(criteria, lambda c: home_meets(h, c)) AS checks, musts FROM homes h, asked),
 judged AS MATERIALIZED (
   SELECT * EXCLUDE (miles, own_street, musts), round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of,
          list_filter(musts, lambda n: checks[n] IS NOT DISTINCT FROM false) AS fails, len(list_filter(musts, lambda n: checks[n] IS NULL)) AS unknown
   FROM checked
 ), candidates AS MATERIALIZED (
-  -- On the market first, a price that may not be the home's after the ones that are, then fewest unknowns, most wishes met, nearest,
-  -- cheapest, and among homes without a price the closest to the places asked for.
+  -- On the market first, a price that may not be the home's after the ones that are, then fewest unknowns, most wishes met, nearest.
+  -- Then, unless the person asked for the cheapest or the newest built: the homes most is known about (an exact size and price, a
+  -- photo, a spot on the map), and of those the ones priced nearest to what is typical there for the size, in steps of a tenth, so
+  -- that neither the dearest nor a rent too low to be true leads. Then cheapest, and among homes without a price the closest to
+  -- the places asked for.
   SELECT *, len(fails) = 0 AS fits, row_number() OVER (ORDER BY len(fails) > 0, status = 'not_listed', price_note IS NOT NULL, unknown, len(list_filter(checks, lambda c: c)) DESC,
-    miles_away NULLS LAST, price_usd NULLS LAST, list_sum(list_transform(nearby, lambda n: n.miles)) NULLS LAST, home_id) AS turn FROM judged
+    miles_away NULLS LAST,
+    CASE coalesce($body.sort, 'best') WHEN 'newest_built' THEN -year_built WHEN 'best' THEN -(coalesce(coalesce(bedrooms_max, bedrooms) = bedrooms, false)::INTEGER + coalesce(coalesce(price_max_usd, price_usd) = price_usd, false)::INTEGER
+      + (photo_url IS NOT NULL)::INTEGER + (latitude IS NOT NULL)::INTEGER) END NULLS LAST,
+    CASE coalesce($body.sort, 'best') WHEN 'best' THEN round(abs(ln(price_usd / typical)), 1) END NULLS LAST,
+    price_usd NULLS LAST, list_sum(list_transform(nearby, lambda n: n.miles)) NULLS LAST, home_id) AS turn FROM judged
 ), best AS (  -- a place shows its best home
   SELECT * FROM (FROM candidates WHERE fits QUALIFY row_number() OVER (PARTITION BY place_id ORDER BY turn) = 1) ORDER BY turn LIMIT $body.most
 ), showing AS (  -- a home on screen stays, unless a better listing of the same place has taken its row
@@ -61,7 +69,7 @@ near_misses AS (  -- the places that fail one requirement only: what giving it u
 )
 SELECT (SELECT count(DISTINCT place_id) FROM candidates)::INTEGER AS homes_in_area, (SELECT count(*) FROM matching)::INTEGER AS total_matches,
        (SELECT coalesce(list({'criterion': n, 'homes': places::INTEGER} ORDER BY places DESC, n), []) FROM near_misses) AS one_away,
-       (SELECT coalesce(list(s ORDER BY turn), []) FROM (SELECT * EXCLUDE (unit_prices, has, fails, unknown, fits) FROM showing) s) AS found,
+       (SELECT coalesce(list(s ORDER BY turn), []) FROM (SELECT * EXCLUDE (unit_prices, has, fails, unknown, fits, fair, typical) FROM showing) s) AS found,
        (SELECT coalesce(list({'was': c.home_id, 'now': b.home_id}), []) FROM candidates c JOIN best b USING (place_id) WHERE c.home_id <> b.home_id AND list_contains($body.shown, c.home_id)) AS replaced;
 
 -- Some homes by id, with the nearest place of each kind asked for, against the same criteria.
@@ -69,10 +77,10 @@ CREATE OR REPLACE ROUTE homes_by_id POST '/by_id' GROUP homes
   BODY TYPE '{"table":"VARCHAR","ids":["VARCHAR"],"asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER","max_students":"INTEGER"}],"near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE","most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}]}' AS
 WITH asked AS MATERIALIZED (FROM criteria_read($body.criteria)),
 homes AS (
-  SELECT h.*, miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, CASE WHEN (SELECT names_street FROM asked) THEN street_key(address) END AS own_street
-  FROM homes_near_from($body.table, $body.asks, $body.ids) h
+  SELECT h.*, miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, CASE WHEN (SELECT names_street FROM asked) THEN street_key(address) END AS own_street, r.fair
+  FROM homes_near_from($body.table, $body.asks, $body.ids) h LEFT JOIN zip_rents r USING (zip_code)
 )
-SELECT h.* EXCLUDE (miles, own_street, unit_prices, has), round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, list_transform(criteria, lambda c: home_meets(h, c)) AS checks FROM homes h, asked;
+SELECT h.* EXCLUDE (miles, own_street, unit_prices, has, fair), round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, list_transform(criteria, lambda c: home_meets(h, c)) AS checks FROM homes h, asked;
 
 -- The ZIP codes where a listing of these areas has landed: the ones whose home records are worth reading.
 CREATE OR REPLACE ROUTE homes_landed_zips POST '/landed_zips' GROUP homes BODY TYPE '{"areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}],"status":"VARCHAR","known":["VARCHAR"]}' AS

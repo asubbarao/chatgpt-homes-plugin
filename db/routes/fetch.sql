@@ -55,7 +55,7 @@ WHERE list_contains($body.readings, t.area) AND state IN ('done', 'failed') AND 
 
 -- How a question's tasks stand: first_round says that a site's first page is among them.
 CREATE OR REPLACE ROUTE fetch_state POST '/state' GROUP fetch BODY TYPE '{"readings":["VARCHAR"],"tasks":["VARCHAR"]}' AS
-SELECT label, source, CASE WHEN state IN ('due', 'running') THEN 'loading' ELSE state END AS state, count(*)::INTEGER AS n, max(landed) AS landed, bool_or(area IS NOT NULL AND place <= 1) AS first_round
+SELECT label, source, CASE WHEN error = 'not read from this host' THEN 'closed' WHEN state IN ('due', 'running') THEN 'loading' ELSE state END AS state, count(*)::INTEGER AS n, max(landed) AS landed, bool_or(area IS NOT NULL AND place <= 1) AS first_round
 FROM fetch_tasks WHERE list_contains($body.readings, area) OR task IN (SELECT unnest($body.tasks)) GROUP BY ALL ORDER BY min(place), label;
 CREATE OR REPLACE ROUTE fetch_coverage POST '/coverage' GROUP fetch BODY TYPE '{"readings":["VARCHAR"]}' AS SELECT * EXCLUDE (source) FROM site_coverage($body.readings);
 CREATE OR REPLACE ROUTE fetch_records_read POST '/records_read' GROUP fetch BODY TYPE '{"zip_codes":["VARCHAR"]}' AS FROM record_coverage($body.zip_codes);

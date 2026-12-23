@@ -45,7 +45,8 @@ SELECT r.source, first(name) AS name, kind, sum(reported)::INTEGER AS reported, 
        CASE WHEN whole THEN NULL WHEN every_page THEN 'every page was read, but some of what it lists came twice or is not a home' WHEN sum(pages_loading) > 0 THEN 'still loading' WHEN bool_or(refused) THEN 'the site refused'
             WHEN bool_or(r.said_nothing) THEN 'its page gave neither a count nor a home: it has none here, or its page has changed'
             WHEN sum(pages_failed) > 0 THEN concat(sum(pages_failed), ' of its pages could not be read') ELSE concat('we stop at ', first(s.pages), ' pages of one list') END AS why_not,
-       max(leaves_out) AS leaves_out, bool_and(filters = no_filters()::JSON) AS whole_city
+       max(leaves_out) AS leaves_out, bool_and(filters = no_filters()::JSON) AS whole_city,
+       coalesce(first(s.closed_because) = 'not read from this host', false) AS closed_here  -- set so in db/carry_on.sql: we do not ask it, and it has not failed
 FROM readings_as(p_readings) r JOIN fetch_sources s USING (source) GROUP BY r.source, kind) ORDER BY kind, source;
 
 -- The homes the Census Bureau counts in some ZIP codes (static_zips.homes, as expected_homes gives for one), and the home
