@@ -31,3 +31,31 @@ When a run fails, change the query. `--accept` raises a limit to what was measur
 `MCP_URL=https://... npm run perf:live` asks a live server the README's prompts, once cold and once more, and fails over 10 seconds, or 3 the second time.
 
 `plugin/test/perf.test.ts` makes each fault on purpose, to show that it is found.
+
+## Where the time of a big city goes
+
+Austin to buy, 3+ bedrooms, from an empty database: 418 saved pages of the listing sites and 61 files of home records played back with the delays they have on the network, on two processors, 400 MB. On 2026-12-23, main at `efee6d4`:
+
+| Part | Processor time | Why |
+|---|---|---|
+| Making the list again, 24 times | 22 s | At every landing, and it grows with all that has landed |
+| Reading 79 list pages | 12 s | Every page up to 40 of each site |
+| Reading 20 homes' own pages | 10 s | The database prepared all five sites' readers to run one |
+| Home records of 44 ZIP codes | 9 s | Of every ZIP code with a home in it, for a list of 12 |
+| Bookkeeping | 6 s | |
+
+What was changed, each measured beside the old version:
+
+| Search | Finished before | Finished after | First homes before | after |
+|---|---|---|---|---|
+| Austin, 3+ bedrooms | 43.0 s | 8.9 s | 3.1 s | 2.7 s |
+| Austin, 3+ bedrooms and 1,800 sq ft | 41.6 s | 13.9 s | 9.9 s | 3.1 s |
+| Raleigh, any home | 34.1 s | 9.4 s | 2.9 s | 2.6 s |
+| Austin, 3+ bedrooms, cheapest first, which reads every page | not measured | 25.4 s | not measured | 2.8 s |
+
+The first two rounds of pages reach as many ZIP codes as all forty, at the same prices: seven pages of each site cover 43 to 46 of Austin's ZIP codes. What is given up: the list is the best of about 240 homes, not of 3,100, until more are asked for.
+
+Weighed and not built:
+
+- **One reading for each ZIP code**, as a map loads tiles: Austin would need 90 first pages to show 12 homes, more than reading the city.
+- **Reading popular cities ahead of time:** no visitor pays the wait, but the server does all day, and it runs on a fixed free credit. A page that was read is already kept for a day and shared by everybody.

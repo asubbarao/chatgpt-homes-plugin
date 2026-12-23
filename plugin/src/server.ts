@@ -38,7 +38,7 @@ const from = z.object(sameArea).optional().describe("The area and looking_to of 
 const NOT_ON_FILE = "If the ids came from search_homes, they are no longer listed, or this call was made without its search: pass search and the same requirements, or search again.";
 
 const loadingShape = {
-  next_round: z.number().nullable().describe("The sites have more pages than were read. To look through more homes for the same question, search again with round set to this. Null: there is no more."),
+  next_round: z.number().nullable().describe("The sites have more pages than were read. To look through more homes for the same question, search again with round set to this. Null: there is no more, or it is still loading."),
   marker: z.number().describe("How far this answer has read. Pass it on in search."),
   still_loading: z.array(z.string()).describe("What is still on its way. The list drawn by show_homes adds it by itself."),
   could_not_read: z.array(z.string()).describe("Sources that failed. Their homes or facts are missing from this answer."),

@@ -139,7 +139,7 @@ const pause = (ms: number) => new Promise((resume) => setTimeout(resume, ms));
 // way (a phone that slept, a proxy that gave up waiting) is made again; the marker makes sure nothing is missed.
 async function fillIn(to: Listing, search: Search, wants: Asked, round = 1) {
   let marker = search.marker ?? 0;
-  to.done = false;
+  Object.assign(to, { done: false, broken: false });
   for (let failures = 0, heard = false; alive && !to.done && (to === main || to === like);) {
     try {
       const { data, extra } = await call<Update>("homes_updates", { ...wants, limit: Math.min(25, Math.max(LIMIT, to.ids.length)), round, search: { ...search, marker }, shown: Object.fromEntries(to.ids.map((id) => [id, to.versions.get(id) ?? ""])) });
