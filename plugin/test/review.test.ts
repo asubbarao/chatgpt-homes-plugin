@@ -7,6 +7,7 @@ import { offerLeads } from "../review/checks/plugin.js";
 import * as security from "../review/checks/security.js";
 import * as sql from "../review/checks/sql.js";
 import * as typescript from "../review/checks/typescript.js";
+import { WIDTH, format, sqlFiles, words } from "../review/format_sql.js";
 
 const SRC = "plugin/src/x.ts", DB = "db/x.sql";
 const key = `ghp_${"a1".repeat(12)}`; // put together here so that no scanner takes it for a real one
@@ -44,11 +45,19 @@ test("a chosen piece counts as used only where the product calls it, and is noti
 
 test("unreached names the macros and extensions the server never gets to, through any number of steps", () => {
   const scope = madeUp({
-    "db/load.sql": ".read db/setup.sql\n.read db/a.sql",
+    "db/serve_homes.sql": ".read db/setup.sql\n.read db/a.sql\n.read db/routes/homes.sql",
+    "db/serve_map.sql": ".read db/static/ask.sql",
+    "db/static/ask.sql": "CREATE OR REPLACE VIEW for_chatgpt AS FROM 'a.parquet';",
+    "db/routes/homes.sql": "CREATE OR REPLACE ROUTE homes GET '/homes' AS FROM by_a_route();",
     "db/setup.sql": "INSTALL used FROM community; LOAD used;  -- fetch_it('curl ... |')\nINSTALL idle FROM community; LOAD idle;  -- parse_it",
-    "db/a.sql": "-- outer_one uses inner_one\nCREATE OR REPLACE MACRO inner_one(a) AS fetch_it(a);\nCREATE OR REPLACE MACRO outer_one(a) AS TABLE SELECT inner_one(a);  -- note; more\nCREATE OR REPLACE MACRO left_over(a) AS parse_it(a);",
+    "db/a.sql": "-- outer_one uses inner_one\nCREATE OR REPLACE MACRO inner_one(a) AS fetch_it(a);\nCREATE OR REPLACE MACRO outer_one(a) AS TABLE SELECT inner_one(a);  -- note; more\nCREATE OR REPLACE MACRO left_over(a) AS parse_it(a);\nCREATE OR REPLACE MACRO by_a_route() AS TABLE SELECT 1;",
   });
   expect(sql.unreached(scope, "rows('FROM outer_one(?)')").map((l) => [l.text, l.line])).toEqual([["left_over", 4], ["idle", 2]]);
+});
+
+test("a query that matches by pattern or reads a file whole is pointed at, a comment is not", async () => {
+  const scope = madeUp({ "db/a.sql": "-- LIKE 'x%' and read_text('f')\nSELECT 1 FROM read_text('f');\nSELECT 1 WHERE a LIKE 'x%';" });
+  expect([await sql.words_by_pattern(scope), await sql.whole_files(scope)].map((leads) => leads.map((l) => l.line))).toEqual([[3], [2]]);
 });
 
 test("offerLeads points at what the model is not told, and passes over tools only the view calls", () => {
@@ -66,4 +75,19 @@ test("what the routes use is not taken for left over", () => {
   const { paths, read } = branch("HEAD");
   const left = (sql.unreached_sql({ files: [], paths, read }) as Lead[]).map((l) => l.text);
   for (const used of ["web_fetch", "tasks_to_start", "rentable_homes", "key_unit"]) expect(left).not.toContain(used);
+});
+
+test("a line of SQL that is too long is broken where it reads best, and nothing but the breaks changes", () => {
+  const long = `SELECT ${Array.from({ length: 12 }, (_, i) => `column_${i} AS c${i}`).join(", ")} FROM some_table WHERE a = 'x  y' AND b BETWEEN 1 AND 2;  -- ${"why ".repeat(30)}`;
+  const now = format(`${long}\nSELECT 1;\n`);
+  expect(now.split("\n").every((line) => line.length <= WIDTH)).toBe(true);
+  expect(words(now)).toEqual(words(long + "\nSELECT 1;"));
+  expect(format(now)).toBe(now);
+  expect(words("SELECT 'ab'")).toEqual(words("SELECT 'a'\n  'b'"));
+  expect(words("SELECT 'a b'")).not.toEqual(words("SELECT 'a  b'"));
+});
+
+test("no line of the repository's SQL is over the width: npm run format breaks them", () => {
+  const found = sqlFiles().flatMap(([path, text]) => text.split("\n").flatMap((line, i) => (line.length > WIDTH ? [`${path}:${i + 1}`] : [])));
+  expect(found).toEqual([]);
 });
