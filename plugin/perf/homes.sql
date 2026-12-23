@@ -70,6 +70,15 @@ SELECT 'https://www.rentable.co/austin-tx?page=2', 200, '{}', concat('<html>', r
   '<div id="serp-item-property-id-', 9000 + n, '"><a class="prop-page-link" href="#"></a><div class="property-name "><a href="/austin-tx/b', n, '" class="x">The Perf ', n, '</a></div><div class="property-address"> ', 100 + n, ' Oak Street Austin, TX </div>',
   '<div class="rent-range-item"> $', 1000 + n, ' - $', 2000 + n, '</div><img src="https://images.rentable.co/', n, '.jpg"><span><svg></svg> </span> 1 - 3 BR <div class="property-tile-keyword"> Pet Friendly </div><div class="property-tile-keyword"> Garage </div></div>'), '' ORDER BY n), '</html>')
 FROM range(30) t(n);
+-- The page one of those buildings has of its own, with twelve floor plans.
+INSERT INTO made_up_pages
+SELECT 'https://www.rentable.co/austin-tx/b1', 200, '{}', concat('<html>', repeat('<script>var unrelated = 1;</script>', 8000),
+  '<script>{"mainEntity": [{"@type": "ApartmentComplex", "address": {"streetAddress": "101 Oak Street", "postalCode": "78704"}, ',
+  '"geo": {"latitude": "30.25", "longitude": "-97.76"}}]}</script><span>Year Built: </span> 1999 <span>Total Unit Count: </span> 240 ',
+  string_agg(concat('<section id="floorPlansAccordionSection', n, '"><div class="floor-plan-title">', 1 + n % 3, ' Bed, ', 1 + n % 2,
+    ' Bath</div> <div class="floor-plan-info-row"> $', 1500 + n, ' - $', 1900 + n, '</div> ', 700 + n, ' ft<sup>2</sup> 3 Available <</section>'), '' ORDER BY n),
+  '</html>')
+FROM range(12) t(n);
 COPY (SELECT concat('new', i) AS id, street, unit, city, state, zip_code AS zip, latitude AS lat, longitude AS lng, 'Single Family' AS property_type, bedrooms AS beds, 2 AS baths, 1500 AS sqft, 1990 AS year_built, true AS garage FROM perf_homes ORDER BY i LIMIT 20000)
   TO 'plugin/dist/perf/zip=78704.parquet' (FORMAT parquet);
 CHECKPOINT;

@@ -95,6 +95,8 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
       const [saved] = await data.rows<{ file: string }>("/fetch/page", { source: "rentable", url: page.url, city: page.city, state: page.state, kind: page.kind });
       await readPage(data, "rentable", "austin|TX|rent|rentable|{}", page, saved!.file, async () => undefined);
     });
+    const url = "https://www.rentable.co/austin-tx/b1";
+    await step("a building's own page lands", () => fetchWith(data)({ task: `detail|${url}`, source: "rentable", area: null, detail: { url } }, async () => undefined));
     await step("the home records of a ZIP code land", () => zip(data, "78704", "plugin/dist/perf", "data/records"));
     await step("addresses are placed", () => fetchWith(data)({ task: "locate|abc123", source: "census", area: null, detail: {} }, async () => undefined));
     await tool("after a landing", "homes_updates", { search: { ...AUSTIN, looking_to: "rent", marker: 0 }, shown: Object.fromEntries(ids.map((id) => [id, "old"])), ...WANTS });
