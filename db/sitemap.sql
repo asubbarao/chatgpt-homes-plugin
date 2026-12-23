@@ -16,3 +16,20 @@ CREATE OR REPLACE MACRO listed_as(page_url) AS regexp_replace(regexp_replace(pag
 
 -- The ZIP code an area page is for, or NULL. A site files a ZIP code under one town of its own choosing (11234 is Brooklyn, not New York).
 CREATE OR REPLACE MACRO listed_zip(page_url) AS nullif(regexp_extract(page_url, '(?:/zip-codes|/realestate/[a-z]{2}/[^/]+)/(\d{5})$', 1), '');
+
+---- the town a site files each ZIP code under (site_towns, db/sources/filters.sql)
+
+-- Where each site's pages for ZIP codes are listed: Rentable has one file of nothing else (6,644 pages, 66 KB), Xome an index of 21
+-- small files, of which the ones for homes and multi-family homes hold 39,817 of its 41,661 (the rest are land and shops).
+CREATE OR REPLACE VIEW town_sitemaps AS
+SELECT unnest([{'source': 'rentable', 'url': 'https://www.rentable.co/sitemaps/zip_codes.xml.gz', 'is_index': false},
+               {'source': 'xome', 'url': 'https://www.xome.com/sitemap/seo.xml', 'is_index': true}], recursive := true);
+-- Of the files a saved index names, the ones to read.
+CREATE OR REPLACE MACRO town_files(p_source, p_file) AS TABLE
+SELECT url FROM nested_sitemaps(p_file) WHERE CASE p_source WHEN 'xome' THEN regexp_matches(url, '/sitemap-seo-(HomesForSale|MultiFamilyForSale)\d+\.xml\.gz$') ELSE true END;
+-- The ZIP code pages of a saved sitemap file: town is the part of the address as the site writes it, never decoded or spelled again.
+CREATE OR REPLACE MACRO towns_listed(p_source, p_file) AS TABLE
+SELECT DISTINCT p_source AS source, listed_zip(listed_as(url)) AS zip_code,
+       regexp_extract(url, CASE p_source WHEN 'rentable' THEN '-([a-z]{2})/zip-codes/' ELSE '/realestate/([a-z]{2})/' END, 1) AS state,
+       regexp_extract(url, CASE p_source WHEN 'rentable' THEN '^https://[^/]+/([^/]+)-[a-z]{2}/zip-codes/' ELSE '/realestate/[a-z]{2}/([^/]+)/' END, 1) AS town
+FROM listed_pages(p_file) WHERE listed_zip(listed_as(url)) IS NOT NULL;
