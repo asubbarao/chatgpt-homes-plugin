@@ -20,7 +20,7 @@ The homes are made up by `plugin/perf/homes.sql`, always the same ones: 24,000 l
 
 ## Limits
 
-`plugin/perf/budgets.json`. `all` is what every query has to keep to: 100 ms and 50 MB for a route, 500,000 rows moved, 1 second for a tool, no fault in a plan, no broken rule. `known` names what was worse when it was measured, with the figure it had; that list is the work still to do, and it only gets shorter. Rows, faults and rules do not depend on the machine, so their limits are close. Times have room for a slow one (twice).
+`plugin/perf/budgets.json`. `all` is what every query has to keep to: 100 ms and 50 MB for a route, 500,000 rows moved, 1 second for a tool, no fault in a plan, no broken rule. For a statement that makes the map of the whole country: 10 seconds, 3 GB, 50 million rows. `known` names what was worse when it was measured, with the figure it had; that list is the work still to do, and it only gets shorter. Rows, faults and rules do not depend on the machine, so their limits are close. Times have room for a slow one (twice).
 
 When a run fails, change the query. `--accept` raises a limit to what was measured: a decision to live with it, to be explained in the pull request.
 
