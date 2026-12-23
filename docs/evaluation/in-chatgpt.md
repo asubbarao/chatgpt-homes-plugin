@@ -77,7 +77,7 @@ Seven of these conversations also run by themselves with [Playwright](https://pl
 
 ### A look at ChatGPT's page, 2026-12-23, after 22:00Z
 
-One search, to read what a program can hold on to: a 3-bedroom house to buy in Columbus under $400,000 near a park. The version was not checked. ChatGPT worked for 20 s, the card held 98 homes that fit and 2 more that may, and **Open map** opened the panel. One fault of ChatGPT's words: it wrote "I found 7 three-bedroom houses", counting those it was handed and not the 98 on the card.
+One search, to read what a program can hold on to: a 3-bedroom house to buy in Columbus under $400,000 near a park. The version was not checked. ChatGPT worked for 20 s, the card held 98 homes that fit and 2 more that may, and **Open map** opened the panel. One fault of ChatGPT's words: it wrote "I found 7 three-bedroom houses", counting those it was handed and not the 98 on the card. The tools now tell it to give no number while homes are still arriving, and that those shown are not all; to be seen in ChatGPT after the next deploy.
 
 ### Eighth run, 5d5f5a5: homes not for sale, the map and one home
 
