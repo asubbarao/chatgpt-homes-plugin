@@ -1,0 +1,37 @@
+# Once a month, or by hand (Actions > Map > Run workflow): the map of the country, made again from the newest public data. A map
+# that passes every check and question becomes the release "map", and an issue says that it can go live. One that fails changes
+# nothing, and loop.yml opens an issue about it. About an hour, so it stays far inside the 2,000 free minutes of a month.
+name: Map
+on:
+  schedule: [{ cron: "0 8 2 * *" }]
+  workflow_dispatch:
+permissions:
+  contents: write # the release
+  issues: write
+concurrency: map
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - name: Room for 13 GB of downloads and 10 GB of sorting
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h . && free -h
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo sh deploy/install_duckdb.sh
+      - run: python3 deploy/refresh_map.py
+      - name: Keep it, and say so
+        run: |
+          tar cf map.tar -C db/static/data ask us
+          gh release view map > /dev/null 2>&1 || gh release create map --target "$GITHUB_SHA" --title "The map of the country" --notes "" --latest=false
+          gh release upload map map.tar --clobber
+          gh release edit map --notes "Made on $(date -u +%F) by the SQL of $GITHUB_SHA. It passed every check and question."
+          cat > ready.md <<'IN'
+          Made on this run, and passed every check and question. To put it live, in a checkout of `main` where Railway is signed in:
+
+              gh release download map -p map.tar && tar xf map.tar -C db/static/data && sh deploy/railway.sh map
+          IN
+          bash .github/finding.sh "A newer map can go live" ready.md

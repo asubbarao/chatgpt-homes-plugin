@@ -2,7 +2,7 @@
 # What happens to an issue then: docs/internal/improvement-loop.md.
 name: Loop
 on:
-  workflow_run: { workflows: [CI, Evals], types: [completed], branches: [main] }
+  workflow_run: { workflows: [CI, Evals, Map], types: [completed], branches: [main] }
   schedule:
     - cron: "0 12 * * 1" # Mondays, an hour after Evals
   workflow_dispatch:
