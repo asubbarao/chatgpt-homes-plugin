@@ -230,9 +230,9 @@ test("every tool declares all three hints, and only show and compare draw the wi
   expect(forModel.map((t) => t.name).sort()).toEqual(["compare_homes", "find_areas", "get_home", "search_homes", "show_homes", "work_out_costs"]);
   expect(forModel.filter((t) => ui(t)?.resourceUri).map((t) => t.name).sort()).toEqual(["compare_homes", "show_homes"]);
   expect(ui(tools.find((t) => t.name === "homes_updates")!)?.visibility).toEqual(["app"]);
-  // Every tool that can end in a request to a listing site says so.
-  expect(tools.filter((t) => t.annotations?.openWorldHint).map((t) => t.name).sort()).toEqual(["compare_homes", "get_home", "home_details", "homes_updates", "search_homes", "show_homes", "work_out_costs"]);
-  expect(tools.filter((t) => !forModel.includes(t)).map((t) => t.name).sort()).toEqual(["home_details", "homes_updates", "map_places"]);
+  // Every tool that can end in a request to a listing site, or to the Census Bureau for an address, says so.
+  expect(tools.filter((t) => t.annotations?.openWorldHint).map((t) => t.name).sort()).toEqual(["compare_homes", "get_home", "home_details", "homes_on_map", "homes_updates", "search_homes", "show_homes", "work_out_costs"]);
+  expect(tools.filter((t) => !forModel.includes(t)).map((t) => t.name).sort()).toEqual(["home_details", "homes_on_map", "homes_updates", "map_places"]);
   const uri = ui(tools.find((t) => t.name === "show_homes")!)!.resourceUri!, { contents } = await client.readResource({ uri });
   expect(contents[0]!.mimeType).toBe("text/html;profile=mcp-app");
   // The address is made from the page, and a chat that still holds an older one gets today's page.
