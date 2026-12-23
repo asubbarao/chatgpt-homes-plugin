@@ -5,8 +5,8 @@ updates:
     directory: /plugin
     schedule: { interval: weekly }
     groups: { npm: { patterns: ["*"], update-types: [minor, patch] } } # a new major version comes alone, so that it holds up nothing else
-  - package-ecosystem: pip # the modal command
-    directory: /deploy
+  - package-ecosystem: pip # duckdb's own program
+    directory: /db
     schedule: { interval: weekly }
   - package-ecosystem: github-actions
     directory: /
