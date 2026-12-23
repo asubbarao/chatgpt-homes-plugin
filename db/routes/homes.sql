@@ -38,7 +38,7 @@ SELECT answered(quackapi_selfdispatch(concat('DROP TABLE IF EXISTS ', kept_table
 
 -- Does a merge hold every one of these homes? And if none does, which areas are they in?
 CREATE OR REPLACE ROUTE homes_holding POST '/holding' GROUP homes BODY TYPE '{"table":"VARCHAR","ids":["VARCHAR"]}' AS
-SELECT count(*) = len($body.ids) AS every FROM query_table($body.table) WHERE list_contains($body.ids, home_id);
+SELECT count(home_id) = len($body.ids) AS every FROM query_table($body.table) WHERE list_contains($body.ids, home_id);
 CREATE OR REPLACE ROUTE homes_areas_of POST '/areas_of' GROUP homes BODY TYPE '{"ids":["VARCHAR"]}' AS FROM areas_of($body.ids);
 
 -- Every home of a merge against what was asked, best first: the best most of them, and any already on screen. checks says of
@@ -61,8 +61,9 @@ streets AS (  -- the address as a key, if a street was asked for
   FROM homes_with_nearest($body.table, $body.squares) LEFT JOIN streets USING (address) LEFT JOIN zip_rents r USING (zip_code)
     WHERE coalesce(status = $body.status, true)
 ), verdicts AS (
-  SELECT home_id, count(*) FILTER (met) AS met, count(*) FILTER (must_have AND NOT met) AS failed, min(n) FILTER (must_have AND NOT met) AS first_failed,
-    count(*) FILTER (must_have AND met IS NULL) AS unknown
+  SELECT home_id, count(home_id) FILTER (met) AS met, count(home_id) FILTER (must_have AND NOT met) AS failed,
+    min(n) FILTER (must_have AND NOT met) AS first_failed,
+    count(home_id) FILTER (must_have AND met IS NULL) AS unknown
   FROM (SELECT home_id, n, must_have, home_meets(h, c) AS met FROM homes h CROSS JOIN criteria) GROUP BY home_id
 ), candidates AS MATERIALIZED (
   -- On the market first, a price that may not be the home's after the ones that are, then fewest unknowns, most wishes met, nearest.
@@ -92,8 +93,9 @@ streets AS (  -- the address as a key, if a street was asked for
 ), near_misses AS (  -- the places that fail one requirement only: what giving it up would add
   SELECT first_failed AS n, count(DISTINCT place_id) AS places FROM candidates ANTI JOIN matching USING (place_id) WHERE failures = 1 GROUP BY n
 )
-SELECT (SELECT count(DISTINCT place_id) FROM candidates)::INTEGER AS homes_in_area, (SELECT count(*) FROM matching)::INTEGER AS total_matches,
-       (SELECT count(*) FROM matching WHERE known)::INTEGER AS known_matches,  -- the others may fit: their listings leave out something that was required
+SELECT (SELECT count(DISTINCT place_id) FROM candidates)::INTEGER AS homes_in_area, (SELECT count(place_id) FROM matching)::INTEGER AS total_matches,
+       -- the others may fit: their listings leave out something that was required
+       (SELECT count(place_id) FROM matching WHERE known)::INTEGER AS known_matches,
        (SELECT coalesce(list({'criterion': n, 'homes': places::INTEGER} ORDER BY places DESC, n), []) FROM near_misses) AS one_away,
        (SELECT coalesce(list(f ORDER BY turn), []) FROM found f) AS found,
        (SELECT coalesce(list({'was': c.home_id, 'now': b.home_id} ORDER BY c.turn), []) FROM candidates c JOIN best b USING (place_id)
