@@ -38,6 +38,14 @@ export const price = (h: Home) => amount(h) + per(h);
 // A rent too low to be for the whole home. In full with its reason, and the few words that fit on a row.
 export const doubt = (h: Home) => capital((h.price_note ?? "").replace(/\$(\d+)/g, (_, n: string) => usd(Number(n))));
 export const doubtShort = (h: Home) => doubt(h).split(":")[0]!;
+// What owning a home for sale costs each month beside the mortgage, as is typical where it stands, with what is left out named.
+const COSTS = [["property_tax_usd", "property tax"], ["home_insurance_usd", "insurance"], ["electricity_usd", "electricity"]] as const;
+export function costs(h: Home): string {
+  const known = COSTS.filter(([key]) => typeof h.monthly_costs?.[key] === "number"), missing = COSTS.filter(([key]) => typeof h.monthly_costs?.[key] !== "number");
+  if (!h.monthly_costs || known.length === 0) return "";
+  const sum = known.reduce((total, [key]) => total + h.monthly_costs![key]!, 0);
+  return `About ${usd(sum)} a month in ${list(known.map(([, word]) => word))}, as is typical there${missing.length ? ` (${list(missing.map(([, word]) => word))} not known)` : ""}, before any mortgage`;
+}
 export const sold = (h: Home) => (h.last_sold_usd === null ? "" : `Last sold for ${usd(h.last_sold_usd)}${h.last_sold_date ? ` in ${h.last_sold_date.slice(0, 4)}` : ""}`);
 
 const room = (n: number) => (n === 0 ? "studio" : String(n));

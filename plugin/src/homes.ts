@@ -10,7 +10,7 @@ import type { Runner } from "./runner.js";
 
 // What people ask for by name. How listing sites word each is in db/7_criteria.sql (features_named).
 const FEATURES = ["pets_allowed", "in_unit_laundry", "laundry_in_building", "short_lease", "garage", "parking", "pool", "gym", "air_conditioning", "dishwasher", "balcony_or_patio", "hardwood_floors",
-  "walk_in_closet", "fireplace", "elevator", "furnished", "ev_charging", "yard"] as const;
+  "walk_in_closet", "fireplace", "elevator", "furnished", "ev_charging", "yard", "basement", "waterfront"] as const;
 // What was asked cannot be searched as it stands: an ordinary answer to the person, not a fault of the server.
 export class NoPlace extends Error {}
 export type Neighborhood = { name: string; city: string; zip_codes: string[]; outline: boolean };
@@ -112,6 +112,8 @@ export const home = z.object({
   price_kind: z.string().nullable(),
   price_includes_fees: z.boolean().nullable(),
   price_note: z.string().nullable().describe("Set when the price looks too low to be the whole home's: a rent that may be for one bedroom, or a sale price that may be an opening bid. Say it with the price, and never call the budget met."),
+  monthly_costs: z.object({ property_tax_usd: z.number().nullable(), home_insurance_usd: z.number().nullable(), electricity_usd: z.number().nullable() }).nullable()
+    .describe("Homes for sale only: what owning it typically costs each month beside the mortgage. Property tax is the rate owners pay in its ZIP code on this asking price; insurance and electricity are the middle bills of that ZIP code (Census Bureau). Typical for the area, not a quote for this home: say so. A part that is null is not known and is left out. Never add a mortgage payment unless the person gives a rate and a deposit."),
   last_sold_usd: z.number().nullable(),
   last_sold_date: z.string().nullable(),
   photo_url: z.string().nullable(),

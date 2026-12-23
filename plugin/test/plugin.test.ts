@@ -586,6 +586,9 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
   const has = async (feature: string, line: string) => (await load.query("SELECT list_contains(features_named(?), ?) AS met", [line, feature]))[0]!.met;
   expect(await Promise.all([has("pool", "Pool Table"), has("pool", "Swimming pool"), has("in_unit_laundry", "Washer and dryer in building"), has("in_unit_laundry", "Washer and dryer in unit"),
     has("garage", "Garage: None"), has("garage", "2-car garage"), has("pets_allowed", "Dogs allowed: no"), has("pets_allowed", "Dogs allowed")])).toEqual([false, true, false, true, false, true, false, true]);
+  // a home record's own words for a basement and for water at the door, and lines that only sound like them
+  expect(await Promise.all([has("basement", "Basement"), has("basement", "Finished walk-out basement"), has("basement", "Basement: None"), has("waterfront", "Waterfront"), has("waterfront", "Lakefront lot"),
+    has("waterfront", "Waterfront: No"), has("waterfront", "Storefront below"), has("waterfront", "Water included")])).toEqual([true, true, false, true, true, false, false, false]);
   expect(wantsShape.must_have.safeParse({ min_bedrooms: 2, max_bedrooms: 100000 }).success).toBe(false);
   // Rentable's lists stop at four bedrooms: never more than three of them are asked for, and "3 or more" says what is left out
   expect(await load.query(`SELECT len(rentable_asks(site_filters(NULL, NULL, NULL, 2, 100000, NULL)))::INTEGER AS lists,
@@ -724,4 +727,28 @@ test("each thing asked comes with the search that is left without it, wishes too
   expect(left["must garage"]).toEqual({ ...asked, must_have: { min_bedrooms: 2, features: ["pets_allowed"] } });
   expect(left["nice garage"]).toEqual({ ...asked, nice_to_have: {} });
   expect(left["nice quiet"]).toEqual({ ...asked, other_wishes: [] });
+});
+
+// Review of 2026-12-22, item 15: the map knows what owners pay in tax, insurance and power in most ZIP codes, and none of it reached a home.
+test("a home for sale says what owning it typically costs each month, names what is not known, and a rental says nothing", async () => {
+  const load = new Homes(await database());
+  // 00008: tax of $4,800 a year on a $400,000 home (1.2 percent), insurance $1,800 a year, power $150 a month. 00009: the tax bill is past what is counted, and no power bill.
+  await load.query("INSERT INTO zip_rents BY NAME SELECT '00008' AS zip_code, 1600 AS rent, 400000 AS home_value, {'tax_rate': 0.012, 'insurance': 1800, 'power': 150} AS owning");
+  await load.query("INSERT INTO zip_rents BY NAME SELECT '00009' AS zip_code, 1600 AS rent, 400000 AS home_value, {'tax_rate': NULL, 'insurance': 2400, 'power': NULL} AS owning");
+  const home = (id: string, zip_code: string, status: "for_rent" | "for_sale", price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'cost${id}' AS home_id, '${status === "for_rent" ? "rentable" : "xome"}' AS source,
+    'https://o/cost${id}' AS source_url, now() AS fetched_at, '${status}' AS status, 'unit' AS listing_level, '${id} Cost St' AS address, 'Costville' AS city, 'TX' AS state, '${zip_code}' AS zip_code, ${price} AS price_usd,
+    '${status === "for_rent" ? "rent_monthly" : "list"}' AS price_kind, 3 AS bedrooms`);
+  await home("1", "00008", "for_sale", 500000); await home("2", "00009", "for_sale", 500000); await home("3", "00008", "for_rent", 2000); await home("4", "00010", "for_sale", 500000);
+  const sale = (await load.search({ city: "Costville", state: "TX", looking_to: "buy" }, {}, 10)).homes, by = (id: string, homes: Home[]) => homes.find((h) => h.home_id === `cost${id}`)!;
+  // 1.2 percent of $500,000 is $6,000 a year: $500 a month, with $150 of insurance and $150 of power
+  expect(by("1", sale).monthly_costs).toEqual({ property_tax_usd: 500, home_insurance_usd: 150, electricity_usd: 150 });
+  expect(words.costs(by("1", sale))).toBe("About $800 a month in property tax, insurance and electricity, as is typical there, before any mortgage");
+  expect(by("2", sale).monthly_costs).toEqual({ property_tax_usd: null, home_insurance_usd: 200, electricity_usd: null });
+  expect(words.costs(by("2", sale))).toBe("About $200 a month in insurance, as is typical there (property tax and electricity not known), before any mortgage");
+  expect(by("4", sale).monthly_costs).toBeNull(); // a ZIP code the map has no figures for
+  expect(words.costs(by("4", sale))).toBe("");
+  const rent = (await load.search({ city: "Costville", state: "TX", looking_to: "rent" }, {}, 10)).homes;
+  expect(by("3", rent).monthly_costs).toBeNull();
+  // opened by id, the same figures
+  expect((await load.byIds(["cost1"]))[0]!.monthly_costs).toEqual({ property_tax_usd: 500, home_insurance_usd: 150, electricity_usd: 150 });
 });

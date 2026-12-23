@@ -41,12 +41,25 @@ QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY fetched_at DESC, lost, 
 DROP VIEW IF EXISTS typical_rents; DROP VIEW IF EXISTS typical_city_rents;  -- what they were called before, in a database made then
 -- fair: what the government takes as a fair rent there for a studio and for one to four bedrooms (HUD), in that order. A rent
 -- under half of it for its size is not the rent of a whole home on the open market.
+-- owning: what owners there pay beside the mortgage (Census Bureau). tax_rate is the middle tax bill of a year over the middle
+-- home's worth; the bill is counted up to 10,001 dollars, and a rate made from that would be too low, so there is none then.
+-- insurance is dollars a year (counted up to 4,000) and power dollars a month (counted up to 250).
 CREATE OR REPLACE TABLE zip_rents AS
 SELECT zip_code, living.rent::DOUBLE AS rent, nullif(living.home_value, 0)::DOUBLE AS home_value,
-       [market.fair_rent_studio, market.fair_rent_1_bedroom, market.fair_rent_2_bedrooms, market.fair_rent_3_bedrooms, market.fair_rent_4_bedrooms]::DOUBLE[] AS fair
+       [market.fair_rent_studio, market.fair_rent_1_bedroom, market.fair_rent_2_bedrooms, market.fair_rent_3_bedrooms, market.fair_rent_4_bedrooms]::DOUBLE[] AS fair,
+       {'tax_rate': CASE WHEN living.property_tax <= 10000 THEN living.property_tax / nullif(living.home_value, 0) END::DOUBLE,
+        'insurance': living.home_insurance::DOUBLE, 'power': living.electricity_bill::DOUBLE} AS owning
 FROM static_zips WHERE greatest(living.rent, living.home_value, market.fair_rent_2_bedrooms) > 0;
 -- The fair rent for a home of so many bedrooms: five or more count as four.
 CREATE OR REPLACE MACRO fair_rent(fair, bedrooms) AS fair[least(greatest(bedrooms, 0), 4)::INTEGER + 1];
+-- What owning a home for sale costs each month beside the mortgage, as is typical where it stands: tax by the rate there on its
+-- asking price, and the middle insurance and electricity bills of its ZIP code. A part nobody counted is NULL, and so is the tax
+-- on a price that may be an opening bid. NULL altogether for a rental or a home that is not for sale.
+CREATE OR REPLACE MACRO monthly_costs(h_status, h_price_kind, h_price_usd, h_price_note, owning) AS
+  CASE WHEN h_status = 'for_sale' AND h_price_kind = 'list' AND h_price_usd IS NOT NULL AND owning IS NOT NULL
+        AND coalesce(owning.tax_rate, owning.insurance, owning.power) IS NOT NULL
+       THEN {'property_tax_usd': CASE WHEN h_price_note IS NULL THEN round(owning.tax_rate * h_price_usd / 12) END::INTEGER,
+             'home_insurance_usd': round(owning.insurance / 12)::INTEGER, 'electricity_usd': round(owning.power)::INTEGER} END;
 -- The same for a city, for a listing whose ZIP code nobody gives. Of two towns with one name in a state, the bigger.
 CREATE OR REPLACE TABLE city_rents AS SELECT city_key, state, arg_max(living.rent, people)::DOUBLE AS rent FROM static_us WHERE kind IN ('city', 'town') AND living.rent > 0 GROUP BY city_key, state;
 

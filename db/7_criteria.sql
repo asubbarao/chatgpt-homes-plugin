@@ -23,7 +23,9 @@ CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line, '
   CASE WHEN regexp_matches(line, 'elevator', 'i') THEN 'elevator' END,
   CASE WHEN regexp_matches(line, '\bfurnished', 'i') THEN 'furnished' END,
   CASE WHEN regexp_matches(line, '\bev\b|electric (vehicle|car)', 'i') THEN 'ev_charging' END,
-  CASE WHEN regexp_matches(line, '\byard|backyard', 'i') THEN 'yard' END], lambda name: name IS NOT NULL) END;
+  CASE WHEN regexp_matches(line, '\byard|backyard', 'i') THEN 'yard' END,
+  CASE WHEN regexp_matches(line, 'basement', 'i') THEN 'basement' END,
+  CASE WHEN regexp_matches(line, '(water|lake|ocean|beach|river|bay)[- ]?front', 'i') THEN 'waterfront' END], lambda name: name IS NOT NULL) END;
 
 -- The homes of some areas as a search keeps them: with `has`, the features above. A line many homes share is read once: names is
 -- not filtered on, because DuckDB would move that filter, and the reading with it, below the DISTINCT.
