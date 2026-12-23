@@ -31,7 +31,7 @@ class Landing extends Homes {
     await new Promise((resume) => setTimeout(resume, this.mode === "slow" ? 600_000 : 500));
     if (this.mode === "broken") throw new Error("cut off");
     const all = await this.search(where, asked, 25), ids = await this.query<{ home_id: string }>(`SELECT home_id FROM listings WHERE page::INTEGER <= ${step}`);
-    const now = all.homes.filter((h) => this.mode !== "none" && ids.some((i) => i.home_id === h.home_id) && !(this.mode === "swap" && step >= 2 && h.home_id === "x:3")).slice(0, limit), done = step === 3;
+    const now = all.homes.filter((h) => h.status === "not_listed" || this.mode !== "none" && ids.some((i) => i.home_id === h.home_id) && !(this.mode === "swap" && step >= 2 && h.home_id === "x:3")).slice(0, limit), done = step === 3;
     const replaced: Record<string, string> = this.mode === "swap" && step >= 2 ? { "x:3": "x:4" } : {}; // a better listing of the third home
     return { replaced, homes: now.filter((h) => shown[h.home_id] !== versionOf(h)), order: now.map((h) => h.home_id).reverse(), total_matches: now.length, known_matches: now.filter((h) => h.criteria.every((c) => !c.must_have || c.result === "met")).length, marker: step, done,
       still_loading: done ? [] : this.mode === "partial" && step === 2 ? [`${NAMES[0]} (2 pages)`] : [`${NAMES[1]} (3 pages)`, ...(step < 2 ? [`${NAMES[0]} (2 pages)`] : [])], could_not_read: step >= 2 && ["partial", "nothing"].includes(this.mode) ? ["Rentable (1 page)"] : [], coverage: this.coverage(step) };
@@ -45,6 +45,12 @@ export async function serve(port = 3200) {
       'for_rent' AS status, CASE WHEN price_max_usd > price_usd THEN 'building' ELSE 'unit' END AS listing_level, 'Austin' AS city, 'TX' AS state, '78702' AS zip_code, 'rent_monthly' AS price_kind, now() AS fetched_at,
       {'listing': {'all_photos': [{'id': split_part(home_id, ':', 2)}, {'id': 'kitchen'}, {'id': 'garden'}, {'id': '../no'}]}}::JSON::VARIANT AS facts
     FROM (VALUES ${ROWS}) t(home_id, building_name, address, latitude, longitude, bedrooms, bedrooms_max, bathrooms, sqft, price_usd, price_max_usd, property_type, year_built, has_photo, features, step)`);
+  // What the switch above the list leads to: one home for sale, and one on record that no site lists.
+  await new Homes(instance).query(`INSERT INTO listings BY NAME SELECT 'x:9' AS home_id, '901 Chicon St' AS address, 30.2690 AS latitude, -97.7215 AS longitude, 3 AS bedrooms, 2.0 AS bathrooms, 1540 AS sqft, 589000 AS price_usd,
+      'single-family' AS property_type, 1961 AS year_built, ['Pets allowed', 'Yard'] AS features, '1' AS page, 'xome' AS source, 'https://www.xome.com/x9' AS source_url, 'for_sale' AS status, 'unit' AS listing_level, 'Austin' AS city, 'TX' AS state,
+      '78702' AS zip_code, 'list' AS price_kind, now() AS fetched_at`);
+  await new Homes(instance).query(`INSERT INTO records BY NAME SELECT 'r1' AS record_id, now() AS fetched_at, '1505 Garden St' AS street, 'Austin' AS city, 'TX' AS state, '78702' AS zip_code, 30.2560 AS latitude, -97.7270 AS longitude, 3 AS bedrooms,
+      2.0 AS bathrooms, 1320 AS sqft, 1938 AS year_built, 'single-family' AS property_type, [] AS features, 412000 AS last_sold_usd, DATE '2019-05-02' AS last_sold_date, '1505 garden st|78702' AS address_key, 'austin' AS city_key`);
   await new Homes(instance).query("CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE SELECT 30.2672 AS latitude, -97.7431 AS longitude, p_address AS matched"); // the Census Bureau is not asked
   const page = (await build({ entryPoints: ["test/view.host.ts"], bundle: true, format: "esm", target: "es2022", write: false })).outputFiles[0]!.text;
   const app = createMcpExpressApp({ host: "127.0.0.1" });

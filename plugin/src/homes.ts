@@ -5,7 +5,7 @@ import { z } from "zod";
 import { detailTasks, liveRunner } from "./fetch.js";
 import { log, reason } from "./log.js";
 import type { Local } from "./money.js";
-import { planAll, zipTasks, type Area, type Filters, type Plan, type Where } from "./plan.js";
+import { LOOKING_TO, onRecord, planAll, STATUS, zipTasks, type Area, type Filters, type Plan, type Where } from "./plan.js";
 import { Quack } from "./quack.js";
 import type { Runner } from "./runner.js";
 import * as words from "./words.js";
@@ -109,7 +109,7 @@ export const areaShape = {
   state: z.string().length(2).describe("Two-letter state code."),
   zip_code: z.string().regex(/^\d{5}$/).optional().describe("Only homes in this ZIP code."),
   zip_codes: z.array(z.string().regex(/^\d{5}$/)).min(1).max(12).optional().describe("The ZIP codes find_areas returned. Only these are fetched and searched; they may lie in more than one city or state."),
-  looking_to: z.enum(["rent", "buy", "any"]).describe("rent or buy: only homes a listing site shows for that today. any: every home on record in the area, listed or not; ones not on the market have no price."),
+  looking_to: z.enum(LOOKING_TO).describe("rent or buy: only homes a listing site shows for that today. off_market: only homes on record that no listing site shows, for 'not for sale' or 'off market'; they have no price, some have a last sale. any: all of these together."),
 };
 
 export const sameArea: typeof areaShape = unsaid(areaShape);
@@ -217,9 +217,9 @@ function requirementCriteria(asked: z.infer<typeof requirements> | undefined, mu
 }
 
 // What a listing site may be asked for: requirements only, never a preference. A budget for renting or buying says nothing
-// about the other, so with looking_to any no price is sent.
+// about the other, so where both are read no price is sent.
 export function filtersFor(where: Where, { must_have: must }: Wants): Filters {
-  const priced = where.looking_to !== "any";
+  const priced = !onRecord(where.looking_to);
   return {
     zip_code: where.zip_code,
     min_price: priced && must?.min_price_usd !== undefined ? Math.floor(must.min_price_usd) : undefined,
@@ -592,14 +592,14 @@ export class Homes {
   private async rank(areas: Area[], asked: Wants, limit: number, shown: string[] = []) {
     const criteria = criteriaFor(asked), asks = nearbyAsks(asked);
     // All the areas in one question, and for renting or buying without the homes that are not on the market.
-    const listed = areas[0]!.looking_to !== "any";
+    const listed = !onRecord(areas[0]!.looking_to);
     const began = performance.now();
     const table = await this.merged(areaRows(areas), listed);
     const made = performance.now();
     const squares = asks.length ? await this.withNearest(table, asks) : NO_SQUARES;
     const merged = performance.now(), near = spot(asked);
     const ranked = await this.ranked({
-      table, squares, status: listed ? (areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale") : null,
+      table, squares, status: STATUS[areas[0]!.looking_to],
       near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: asRows(criteria), most: limit, shown, sort: asked.sort ?? null,
     });
     const { homes_in_area, total_matches, known_matches, one_away, found, replaced } = ranked;
@@ -683,7 +683,7 @@ export class Homes {
     for (;;) {
       const landing = this.runner.next(planned.mine, signal); // listens before looking, so nothing lands unheard in between
       try {
-        const records = async () => (where.looking_to === "any" ? 0 : this.askRecords(areas, planned));
+        const records = async () => (onRecord(where.looking_to) ? 0 : this.askRecords(areas, planned));
         await records();
         const loading = await this.look(place, planned, addresses), answer = await enough(loading, areas, more);
         // A listing that landed since the records were asked for is in the answer: its ZIP code's records are asked for before
@@ -697,7 +697,7 @@ export class Homes {
 
   // The home records of each ZIP code where a listing has landed since last time.
   private async askRecords(areas: Area[], { zips, named }: Plan) {
-    const found = await this.quack.rows<{ zip_code: string }>("/homes/landed_zips", { areas: areaRows(areas), status: areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale", known: zips });
+    const found = await this.quack.rows<{ zip_code: string }>("/homes/landed_zips", { areas: areaRows(areas), status: STATUS[areas[0]!.looking_to], known: zips });
     const tasks = zipTasks(found.map((row) => row.zip_code));
     zips.push(...found.map((row) => row.zip_code));
     for (const { task } of tasks) named.add(task);
@@ -727,7 +727,8 @@ export class Homes {
       const musts = h0.map((c, i) => (c.must_have ? i : -1)).filter((i) => i >= 0), given = musts.some((i) => /bedrooms|bathrooms|sqft|year_built|property_type/.test(h0[i]!.what));
       const told = (h: Home) => !waiting || !given || musts.some((i) => h.criteria[i]!.result !== "not_known");
       const enough = found.homes.some((h) => (!placed || h.latitude !== null) && told(h)) || (first_round && found.homes_in_area > 0 && (found.homes.length === 0 || found.homes.some(told))) || done;
-      return enough ? { ...found, ...rest } : undefined;
+      // That no site lists a home can only be said once each has answered.
+      return enough && (where.looking_to !== "off_market" || first_round || done) ? { ...found, ...rest } : undefined;
     }, signal);
   }
 

@@ -330,6 +330,9 @@ test("records land whole, whatever fields a file has, and merge with the listing
   ]);
   const forSale = await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, {}, 10);
   expect(forSale.homes.map((h) => h.home_id)).toEqual(["s:1"]);
+  // Off the market: only what no site lists, so r1 is not among them though it is on record.
+  const offMarket = await load.search({ city: "Testville", state: "TX", looking_to: "off_market" }, {}, 10);
+  expect(offMarket.homes.map((h) => [h.home_id, h.status])).toEqual([["record:r2", "not_listed"]]);
   expect((await load.byIds(["record:r2", "s:1"])).map((h) => h.home_id)).toEqual(["record:r2", "s:1"]);
 });
 
