@@ -7,7 +7,7 @@ CREATE MACRO html_unescape(s) AS replace(replace(replace(replace(replace(s, '&lt
 CREATE MACRO html_extract_text(html, xpath) AS []::VARCHAR[];
 CREATE MACRO xml_extract_elements(html, xpath) AS []::VARCHAR[];
 CREATE MACRO parse_html(html) AS html;
-CREATE MACRO parse_uri(address) AS {'path': regexp_extract(address, '^[a-z]+://[^/?#]+([^?#]*)', 1)};
+CREATE MACRO parse_uri(address) AS {'path': concat('/', array_to_string(string_split(string_split(address, '?')[1], '/')[4:], '/'))};
 .read db/addresses.sql
 .read db/static/read.sql
 .read db/0_control.sql

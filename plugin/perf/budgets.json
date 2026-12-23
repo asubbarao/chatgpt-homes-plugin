@@ -38,7 +38,7 @@
       "db/routes/fetch.sql: join of everything": 2,
       "db/routes/fetch.sql: materialized": 1,
       "db/routes/fetch.sql: or": 1,
-      "db/routes/homes.sql: count(*)": 2,
+      "db/routes/homes.sql: count(*)": 1,
       "db/routes/homes.sql: join of everything": 2,
       "db/routes/homes.sql: materialized": 1,
       "db/routes/homes.sql: or": 1,
@@ -61,7 +61,7 @@
       "db/sources/records.sql: or": 1,
       "db/sources/rentable.sql: like": 1,
       "db/sources/rentable.sql: or": 1,
-      "db/sources/rentable.sql: regex": 18,
+      "db/sources/rentable.sql: regex": 16,
       "db/sources/xome.sql: regex": 6,
       "db/static/0_setup.sql: temporary table": 2,
       "db/static/2_land.sql: any_value": 5,
@@ -105,8 +105,7 @@
       "db/static/read.sql: like": 2,
       "db/static/read.sql: LIMIT 1 unordered": 1,
       "db/static/standardize.sql: regex": 3,
-      "db/web.sql: read_text": 1,
-      "plugin/perf/load.sql: regex": 1
+      "db/web.sql: read_text": 1
     }
   },
   "data": {
