@@ -328,6 +328,11 @@ test("a switch leads from homes for rent to those for sale and off the market, w
   await expect.poll(() => chat.onScreen()).not.toContain("takes the place of yours");
 });
 
+test("homes sorted by what they would bring say so, and how much", async ({ chat }) => {
+  await chat.open("scene=yield");
+  await expect(chat.rows().first()).toContainText(/About \d+(\.\d+)?% of the price a year if you let it, before costs/);
+});
+
 test("a list left while it was filling in takes no numbers from the next one", async ({ chat }) => {
   await chat.open("scene=list");
   await expect(chat.rows().first()).toBeVisible();
