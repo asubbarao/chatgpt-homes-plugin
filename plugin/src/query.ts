@@ -42,8 +42,36 @@ export class Places {
     return close.length ? ` Nearest in the dictionary: ${close.map(({ column: c }) => `${c.table_name}.${c.column_name}`).join(", ")}. Tables: ${tables}.` : ` Tables: ${tables}.`;
   }
 
+  // Whether the process still answers ChatGPT's questions, asked the way they are. `within` is longer than any question may take.
+  async check(within = 15_000): Promise<void> {
+    let late: NodeJS.Timeout | undefined;
+    const tooLate = new Promise<never>((_, fail) => { late = setTimeout(() => fail(new Error(`the map did not answer within ${within / 1000} seconds`)), within); });
+    try {
+      const [asked] = await Promise.race([this.rows<Asked>("/ask", { sql: "SELECT 1" }), tooLate]);
+      if (asked!.status !== 200) throw new Error(`the map cannot answer SELECT 1: ${detail(asked!.body)}`);
+    } finally { clearTimeout(late); }
+  }
+
+  // Questions under way, and whether one of them ran out of memory. Once none is left, a process that cannot answer even SELECT 1
+  // is ended, and the next question starts a new one.
+  private asking = 0;
+  private short = false;
+
   // One SELECT of ChatGPT's own.
   async ask(sql: string): Promise<Answer> {
+    this.asking++;
+    try { return await this.answer(sql); } catch (error) {
+      if (error instanceof BadQuery && error.message === TOO_MUCH) this.short = true;
+      throw error;
+    } finally {
+      if (--this.asking === 0 && this.short) {
+        this.short = false;
+        await this.check().catch(() => this.asking === 0 && this.close());
+      }
+    }
+  }
+
+  private async answer(sql: string): Promise<Answer> {
     const failed = (status: number, said: string) => new BadQuery(status === 504 ? TOO_LONG : status === 507 ? TOO_LARGE : said.startsWith("Out of Memory") ? TOO_MUCH : `${said.split("\n")[0]}${this.nearest(said)}`);
     try {
       const [asked] = await this.rows<Asked>("/ask", { sql });

@@ -55,7 +55,7 @@ npm run test:view  # the view in a real browser, on a computer and a phone
 
 ## How it is built
 
-One TypeScript server with DuckDB inside, on the official [MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk) and [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview). It runs no language model: ChatGPT does the understanding, the server supplies facts and a view to look at them.
+A TypeScript server on the official [MCP SDK](https://github.com/modelcontextprotocol/typescript-sdk) and [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) talks to ChatGPT. Fetching, merging, ranking and the map are SQL in DuckDB processes of their own, reached over HTTP, so that one heavy question cannot take the rest down ([how it holds up](docs/architecture-quack.md)). It runs no language model: ChatGPT does the understanding, the server supplies facts and a view to look at them.
 
 A search narrows the place on the map first and reads the listing sites last, only for the ZIP codes that can fit. The list appears with the first homes and fills in while more arrive.
 

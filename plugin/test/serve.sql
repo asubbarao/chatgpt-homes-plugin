@@ -3,6 +3,7 @@
 .bail on
 SET threads = 2;
 LOAD quackapi;
+.shell mkdir -p data/addresses
 -- html_unescape comes with DuckDB's inet extension, which is not installed everywhere: a stand-in for the few entities the made-up pages have.
 CREATE MACRO html_unescape(s) AS replace(replace(replace(replace(replace(s, '&lt;', '<'), '&gt;', '>'), '&quot;', '"'), '&#39;', ''''), '&amp;', '&');
 .read db/addresses.sql

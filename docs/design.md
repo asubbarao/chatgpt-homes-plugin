@@ -17,7 +17,7 @@ flowchart LR
   C -->|"about places"| M
   C -->|"about homes"| H
   C -->|"show it"| V[Areas, list, map, comparison<br/>drawn in the chat]
-  subgraph S["One server: TypeScript with DuckDB inside"]
+  subgraph S["One server: TypeScript, and DuckDB in processes of its own"]
     M[("The map<br/>a process of its own")]
     H["Search"] --> D[("Homes<br/>merged when asked")]
     H -->|"nearest school, park, station"| M
@@ -234,7 +234,7 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 | Aggregate ahead of time, at every level | ChatGPT asks simple questions of flat tables, and gets them right more often than long ones |
 | Tags as a list on each area | "All of", "any of" and "none of" are each one function, with no OR |
 | Let ChatGPT write SQL over the map | No form can hold every question about a place |
-| DuckDB inside the server, with no database service | **Not alok's decision, and being replaced** by a Quack API data server: see [stack.md](stack.md) |
+| DuckDB as a server of its own, behind Quack API routes | **alok, 12-22 and 12-23:** never call DuckDB directly, and use Quack API where it does what the rest cannot, inside a design that holds up as a whole. See [architecture-quack.md](architecture-quack.md) |
 | One adapter per site, joined by `UNION ALL` | A site that changes breaks one file, and a new one adds one |
 | Official TypeScript MCP SDK 2 and MCP Apps 2 | The standards ChatGPT implements; other MCP clients work too |
 
@@ -242,4 +242,4 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 
 - Distances are straight lines, not travel times.
 - Large listing sites that refuse automated reading are not read, and most of the five we do read forbid it in their terms. That is a choice for this demo; a public release would swap them for licensed feeds, which changes one adapter each.
-- It has not yet been run inside ChatGPT itself.
+- It has been run inside ChatGPT on a Free account in Chrome only: not on a phone, nor in dark mode ([the runs](evaluation/in-chatgpt.md)).
