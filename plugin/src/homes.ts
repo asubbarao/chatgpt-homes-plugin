@@ -309,7 +309,8 @@ export function judge(sites: Site[], records: Coverage["records"], addresses: nu
 export type Loading = { marker: number; still_loading: string[]; could_not_read: string[]; coverage: Coverage; done: boolean; first_round: boolean };
 export type SearchResult = Omit<Loading, "done" | "first_round"> & {
   homes: Home[];
-  total_matches: number;
+  total_matches: number;  // nothing known is against them
+  known_matches: number;  // and every requirement is known to be met
   homes_in_area: number;
   if_you_drop: { ask: string; homes: number }[];
 };
@@ -318,6 +319,7 @@ export type Update = Omit<Loading, "first_round"> & {
   order: string[];  // every home to show now, best first
   replaced: Record<string, string>; // home on screen to the better listing of the same place that takes its row
   total_matches: number;
+  known_matches: number;
 };
 // A short stamp of what a home says, so that a list on screen is only sent what changed.
 export const versionOf = (h: Home) => createHash("md5").update(JSON.stringify(h)).digest("base64url").slice(0, 8);
@@ -500,17 +502,17 @@ export class Homes {
     const made = performance.now();
     const squares = asks.length ? await this.withNearest(table, asks) : NO_SQUARES;
     const merged = performance.now(), near = spot(asked);
-    const [ranked] = await this.quack.rows<{ homes_in_area: number; total_matches: number; one_away: { criterion: number; homes: number }[]; found: Row[]; replaced: { was: string; now: string }[] }>("/homes/rank", {
+    const [ranked] = await this.quack.rows<{ homes_in_area: number; total_matches: number; known_matches: number; one_away: { criterion: number; homes: number }[]; found: Row[]; replaced: { was: string; now: string }[] }>("/homes/rank", {
       table, squares, status: listed ? (areas[0]!.looking_to === "rent" ? "for_rent" : "for_sale") : null,
       near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: asRows(criteria), most: limit, shown,
     });
-    const { homes_in_area, total_matches, one_away, found, replaced } = ranked!;
+    const { homes_in_area, total_matches, known_matches, one_away, found, replaced } = ranked!;
     // For whoever looks after the server: where a search's time went. Nothing in the search reads a clock to decide anything.
     log("search.rank", { areas: areas.length, merge_ms: Math.round(made - began), nearest_ms: Math.round(merged - made), rank_ms: Math.round(performance.now() - merged), homes: homes_in_area, matches: total_matches });
     return {
       homes: found.map((row) => this.toHome(row, criteria)),
       replaced: Object.fromEntries(replaced.map(({ was, now }) => [was, now])),
-      total_matches, homes_in_area,
+      total_matches, known_matches, homes_in_area,
       if_you_drop: total_matches > 0 ? [] : one_away.map(({ criterion, homes }) => ({ ask: criteria[criterion - 1]!.ask, homes })),
     };
   }
@@ -603,8 +605,8 @@ export class Homes {
     const asked = await this.settle(wants);
     return this.follow(where, asked, async ({ first_round: _, ...loading }, areas) => {
       if (loading.marker <= marker && !loading.done) return undefined;
-      const { homes, total_matches, replaced } = await this.rank(areas, asked, limit, Object.keys(shown));
-      return { ...loading, total_matches, replaced, order: homes.map((h) => h.home_id), homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
+      const { homes, total_matches, known_matches, replaced } = await this.rank(areas, asked, limit, Object.keys(shown));
+      return { ...loading, total_matches, known_matches, replaced, order: homes.map((h) => h.home_id), homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
     }, signal);
   }
 
