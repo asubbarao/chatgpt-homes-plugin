@@ -71,7 +71,13 @@ Asked: a 3-bedroom house with a garage to buy in Houston under $350,000.
 | One home's page | Pass | Price per sq ft against the list, year, land; $1,871 a month with loan, tax and insurance; the arrows lead to the next home |
 | The large map in the full window | Pass, with a fault | 46 homes, none under the message box or the credits. In the side panel one lay half under the zoom buttons |
 
-The faults are fixed, with tests for the photo and the numbers: homes not for sale now carry a small house, because they have no row on the list. On 74f4528 the houses and the room beside the buttons were seen in ChatGPT. The photo goes as soon as the pointer moves inside the view, but still stayed after a jump into the chat: the pointer there is moved by a program, which may not tell the view that it left, and a hand on the mouse was not tried.
+The faults are fixed, with tests for the photo and the numbers: homes not for sale now carry a small house, because they have no row on the list. On 74f4528 the houses and the room beside the buttons were seen in ChatGPT. The photo goes as soon as the pointer moves inside the view, but still stayed after a jump into the chat: the pointer there is moved by a program that does not tell the view that it left. With a real pointer, in Chromium with the view on another site's page as in ChatGPT, the photo goes, both for a jump and for a slow way out; the program's pointer leaves it there in that setting too.
+
+Dark mode, step 15, 08:44Z on 74f4528: pass, on the search in Austin. The card, the large map, the list and one home with its monthly cost can all be read, streets and place names too. ChatGPT's setting was put back after it.
+
+At a phone's width, 08:33Z on 74f4528: ChatGPT's column and its panel were narrowed to 390 pixels on the page, not on a phone. The list, the large map, one home and its monthly cost work. Two things were cut off, the last word of "Best fit first" and the map's credits under the zoom buttons; both are fixed.
+
+The plugin's icon in a sent message is broken by ChatGPT: the page asks for `data:image/svg+xml;utf8,connectors://…`, which is not a picture. Nothing the server sends changes that.
 
 ### A look at the calmer view, 8de5186
 
