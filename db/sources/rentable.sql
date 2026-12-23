@@ -36,7 +36,7 @@ WITH pages AS (
   SELECT * EXCLUDE (n), n.path, plain_text(n.name) AS name, words[-city_words:] AS city_part, words[:-city_words - 1] AS street_part,
          city_key(array_to_string(city_part, ' ')) = city_key(asked_city) AS in_asked_city, in_asked_city AND len(words) = city_words AS no_street,
          no_street AND regexp_matches(name, '^\d+(-\d+)?[A-Za-z]?\s+\S') AS name_is_street,
-         rent_per_room OR is_room(name) AS per_room
+         rent_per_room OR is_room(concat_ws(' ', name, replace(n.path, '-', ' '))) AS per_room
   FROM (SELECT *, regexp_extract(full_address, ', ([A-Z]{2})$', 1) AS st, string_split(regexp_replace(full_address, ', [A-Z]{2}$', ''), ' ') AS words,
                -- as many last words as make the city, however it is spelled: asked for 'New York City' the card says 'New York', for 'Winston Salem'
                -- 'Winston-Salem'

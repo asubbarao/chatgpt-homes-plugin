@@ -23,13 +23,17 @@ CREATE OR REPLACE MACRO plans_sized(plans, low, high) AS
   list_filter(plans, lambda plan: coalesce(plan.bedrooms >= low, true) AND coalesce(plan.bedrooms <= coalesce(high, low), true));
 CREATE OR REPLACE MACRO plans_of(plans, low, high) AS CASE WHEN len(list_filter(plans_sized(plans, low, high), lambda plan: plan.available > 0)) > 0
   THEN list_filter(plans_sized(plans, low, high), lambda plan: plan.available > 0) ELSE plans_sized(plans, low, high) END;
+-- A site's words for a street the seller keeps to themselves are not an address: two such homes in a ZIP code are not one home.
+CREATE OR REPLACE MACRO said_address(address) AS CASE WHEN lower(trim(address)) NOT
+  IN ('address withheld by seller', 'address not provided', 'address not available',
+  'undisclosed address') THEN address END;
 CREATE OR REPLACE MACRO listings_among(p_areas) AS TABLE
 WITH asked AS MATERIALIZED (FROM areas_asked(p_areas)),
 read_lately AS MATERIALIZED (  -- of the states asked for, placed by its address: a listing's ZIP code may be known only from there
   -- and with what its own page adds, if that has been read (details): the site's own place for it before anyone else's
   SELECT l.* EXCLUDE (facts, from_nearby) REPLACE (coalesce(l.zip_code, d.zip_code, g.zip_code) AS zip_code,
     coalesce(l.latitude, d.latitude, g.latitude) AS latitude, coalesce(l.longitude, d.longitude, g.longitude) AS longitude,
-    coalesce(l.address, d.address) AS address, coalesce(l.year_built, d.year_built) AS year_built,
+    coalesce(said_address(l.address), d.address) AS address, coalesce(l.year_built, d.year_built) AS year_built,
     -- its own unit on that page, if the page names it; else the floor plans of its size
     coalesce(l.property_type, d.home.property_type) AS property_type, coalesce(l.bedrooms, d.home.bedrooms) AS bedrooms,
     coalesce(l.lot_sqft, d.home.lot_sqft) AS lot_sqft,
