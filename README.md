@@ -2,7 +2,7 @@
 
 A ChatGPT plugin that finds US homes by whatever matters to you, and tells you what is outside each door.
 
-> "A 2-bedroom under $2,400 that takes dogs, walkable, by a train, near a lake."
+> "A 3-bedroom house under $450,000, near a public elementary school and a park."
 
 ![A list of homes in ChatGPT, with a map and, under each home, what is within a mile of its door](docs/images/homes-in-the-chat.png)
 
@@ -27,9 +27,9 @@ More examples, and what each one does, are in [docs/design.md](docs/design.md).
 
 Good first messages:
 
-- Find a 2 bedroom rental in Austin under $2,500 that allows pets
+- Find a 3 bedroom house in Austin under $450,000 near a public elementary school and a park
 - Where in Denver should I live, near a train and a park, with rent under $2,000?
-- Show homes in 78704 with 3+ bedrooms built after 2000, near a school
+- Find a 2 bedroom rental in Austin under $2,500 that allows pets
 
 OpenAI's [help page](https://help.openai.com/articles/12584461) names Business, Enterprise and Edu for this, and Pro for servers that only read, as this one does. A Free account could add it in our own tests, on the web.
 

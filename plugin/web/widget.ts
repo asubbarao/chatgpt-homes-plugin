@@ -297,7 +297,7 @@ function openForm(said = "", from: { place?: string } = {}) {
   const text = (key: string, value: string, hint: string, mode = "text") => { const i = keyed(key, el("input")); i.type = "text"; i.inputMode = mode; i.value = value; i.placeholder = hint; i.autocomplete = "off"; i.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) go(); }); return i; };
   const place = text("place", from.place ?? placeName(search), "Boise, ID"), price = text("price", "", "Any", "numeric"), other = text("other", "", "a yard, near a train, quiet street"), beds = keyed("beds", el("select"));
   for (const n of [0, 1, 2, 3, 4, 5]) { const o = el("option", "", n ? `${n} or more` : "Any"); o.value = String(n); beds.append(o); }
-  let buy = search?.looking_to === "buy";
+  let buy = search?.looking_to !== "rent";
   const kinds = [false, true].map((b) => keyed(b ? "buy" : "rent", button("layer", () => { buy = b; press(); }, b ? "Buy" : "Rent"))), press = () => kinds.forEach((k, i) => { k.classList.toggle("on", Boolean(i) === buy); k.setAttribute("aria-pressed", String(Boolean(i) === buy)); });
   press();
   const same = el("input"); same.type = "checkbox";

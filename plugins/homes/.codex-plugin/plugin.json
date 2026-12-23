@@ -25,13 +25,16 @@
     "longDescription": "Search homes anywhere in the US by price, bedrooms, size, year built, features and what is nearby, such as schools, train stations, parks and groceries. Results come from public home records and live listings, merged so each home appears once, and every requirement is marked met, missed or not known.",
     "developerName": "alok",
     "category": "Other",
+    "websiteURL": "https://homes-production-4ce59832.up.railway.app/",
+    "privacyPolicyURL": "https://homes-production-4ce59832.up.railway.app/privacy",
+    "termsOfServiceURL": "https://homes-production-4ce59832.up.railway.app/terms",
     "capabilities": [
       "Interactive",
       "Read"
     ],
     "defaultPrompt": [
+      "Find a 3 bedroom house in Austin under $450,000 near a public elementary school and a park",
       "Find a 2 bedroom rental in Austin under $2,500 that allows pets",
-      "Show homes in 78704 with 3+ bedrooms built after 2000, near a school",
       "Where in Denver should I live, near a train and a park, with rent under $2,000?"
     ],
     "brandColor": "#1F6F5C",
