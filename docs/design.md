@@ -17,7 +17,7 @@ flowchart LR
   C -->|"about places"| M
   C -->|"about homes"| H
   C -->|"show it"| V[Areas, list, map, comparison<br/>drawn in the chat]
-  subgraph S["One server: TypeScript with DuckDB inside"]
+  subgraph S["One server: TypeScript, and DuckDB in processes of its own"]
     M[("The map<br/>a process of its own")]
     H["Search"] --> D[("Homes<br/>merged when asked")]
     H -->|"nearest school, park, station"| M
@@ -242,4 +242,4 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 
 - Distances are straight lines, not travel times.
 - Large listing sites that refuse automated reading are not read, and most of the five we do read forbid it in their terms. That is a choice for this demo; a public release would swap them for licensed feeds, which changes one adapter each.
-- It has not yet been run inside ChatGPT itself.
+- It has been run inside ChatGPT on a Free account in Chrome only: not on a phone, nor in dark mode ([the runs](evaluation/in-chatgpt.md)).
