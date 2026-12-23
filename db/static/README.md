@@ -148,7 +148,8 @@ most of the rows, so always filter `static_points` by `kind`.
 
 ## Rebuild it
 
-Run from the repo folder. It starts from nothing: every file it reads is downloaded by step 1 or read over the network. Step 3
+`python3 deploy/refresh_map.py` runs all of this and stops at the first thing that is off; GitHub does so once a month
+(`.github/workflows/map.yml`). By hand, from the repo folder. It starts from nothing: every file it reads is downloaded by step 1 or read over the network. Step 3
 takes Overture's newest release, and the crimes are of the year in the FBI's title. The other years stand in step 1.
 
 ```bash

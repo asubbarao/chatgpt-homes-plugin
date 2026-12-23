@@ -83,8 +83,8 @@ fetch school_teachers.zip  $NCES/ccd/Data/zip/ccd_sch_059_2526_l_1a_072926.zip
 # Environmental Protection Agency: the walkability index with jobs in reach, and the Superfund sites
 fetch walkability.csv      https://edg.epa.gov/EPADataCommons/public/OA/EPA_SmartLocationDatabase_V3_Jan_2021_Final.csv
 layer superfund_sites "https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/Superfund_National_Priorities_List_(NPL)_Sites_with_Status_Information/FeatureServer/0" Site_Name,Status,Longitude,Latitude json ObjectId2 & pids+=($!)
-# FEMA: natural hazards by tract (its site refuses cloud machines: deploy/refresh_map.py keeps a copy), and the flood zones of the country (2.5 GB, put into one file by the boettiger lab)
-fetch risk_index.zip       https://www.fema.gov/about/reports-and-data/openfema/nri/v120/NRI_Table_CensusTracts.zip
+# FEMA: the flood zones of the country (2.5 GB, put into one file by the boettiger lab). Its hazards by tract are in db/static/risk_index.parquet,
+# the ten columns that are read of version 1.20: https://www.fema.gov/about/reports-and-data/openfema/nri/v120/NRI_Table_CensusTracts.zip (refuses scripts from a cloud)
 fetch flood_zones.parquet  https://s3-west.nrp-nautilus.io/public-hazard/flood-hazard.parquet
 # FBI: crimes the city police (table 8) and the county police (table 10) reported. The address gives a link that works for a
 # few minutes, and always the newest year, which 2_land.sql reads from the title.
