@@ -10,9 +10,11 @@ trap 'rm -rf "$OUT"' EXIT
 link() { railway link --project 64115d3b-8081-4640-a9cc-b088f7446726 --environment production --service f171eb01-10d2-414c-a769-f947433dea6c > /dev/null; }
 sum() { find ask us -type f | LC_ALL=C sort | xargs "$@" | "$@" | cut -d' ' -f1; }
 
+send() { for _ in 1 2 3; do railway up --ci > up.log 2>&1 && return; echo "Sent again: $(tail -n 1 up.log)"; done; return 1; } # an upload can break off
+
 part() { # what is in $OUT/part goes to the volume
   n=$((n + 1)) && echo "$n" > part/number && echo "Part $n, $(du -sm part | cut -f1) MB"
-  railway up --ci > up.log 2>&1 || { tail up.log; exit 1; }
+  send || { tail up.log; exit 1; }
   for _ in $(seq 60); do railway logs --deployment --lines 20 2> /dev/null | grep "^PART $n " > done.log && break; sleep 5; done
   [ -s done.log ] || { echo "Part $n did not arrive"; exit 1; }
   rm -rf part && mkdir -p part/ask part/us
@@ -37,7 +39,7 @@ fi
 git archive HEAD Dockerfile .dockerignore .railwayignore db plugin deploy/install_duckdb.sh ':!db/static/data' | tar x -C "$OUT" # the commit, not what lies in the folder
 cd "$OUT" && rm -rf part copy.sh && link
 railway variables --set "SERVICE_VERSION=$VERSION" --skip-deploys > /dev/null
-railway up --ci
+send || { tail up.log; exit 1; }
 for _ in $(seq 60); do
   curl -sf -m 10 "https://$HOST/health" | grep -q "$VERSION" && echo "Live: $VERSION at https://$HOST/mcp" && exit 0
   sleep 5
