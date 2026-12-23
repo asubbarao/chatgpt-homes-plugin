@@ -210,7 +210,7 @@ S7 (past 40 pages), S8 (shared merging), S9 (one map), U9 (built: the list is dr
 
 The plan tests are marked as expected to fail, so the build stays green. When an item is built its test starts passing, the build goes red, and whoever built it changes `todo` to `test` on that line. An item can't be finished without its test being switched on.
 
-## Decisions for alok
+## Decisions still open
 
 1. **When is the first list good enough to show?** I recommend once every site's first page has answered. Waiting longer is slower; showing the first site alone means the best homes move in later.
 2. **May the last day of homes be kept while the server sleeps?** I recommend yes, on a small volume, and nothing nationwide.
