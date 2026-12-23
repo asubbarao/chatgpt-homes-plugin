@@ -23,6 +23,8 @@ test("health asks the databases and names the version; a taken port ends the sec
   await expect.poll(health, { timeout: 30_000 }).toEqual({ status: "ok", "service.version": "abc1234" });
   expect(await start().ended).toBe(1);
   expect(await health()).toEqual({ status: "ok", "service.version": "abc1234" }); // the first is untouched
+  for (const [path, says] of [["/", "Doorstep Homes"], ["/privacy", "What reaches us"], ["/terms", "as it is"]] as const) expect(await fetch(`http://127.0.0.1:${PORT}${path}`).then((r) => r.text())).toContain(says);
+  expect((await fetch(`http://127.0.0.1:${PORT}/icon.png`)).headers.get("content-type")).toBe("image/png");
   const maps = existsSync("/proc") ? childrenOf(first.child.pid!) : [];
   if (existsSync("/proc")) expect(maps.length).toBeGreaterThan(2);
   first.child.kill("SIGTERM");

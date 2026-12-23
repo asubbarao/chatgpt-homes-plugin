@@ -7,6 +7,7 @@ import { z } from "zod";
 import { areasOf, type Area } from "./areas.js";
 import { boxOf, box, placesIn } from "./places.js";
 import { noteThrows } from "./log.js";
+import { ICON } from "./pages.js";
 import * as words from "./words.js";
 import { NoPlace, areaFound, areaShape, coverageShape, factAsk, home, homeKnown, needsOf, onlyKnown, placeAsk, sameArea, sameWants, versionOf, wantsShape, without, type Home, type Homes, type Wants } from "./homes.js";
 import { BadQuery, MOST_ROWS, type Places } from "./query.js";
@@ -146,7 +147,7 @@ const lines = (homes: Home[], outside: Record<string, Step[]>) => homes.map((h, 
 });
 
 export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>[1], places?: Places, door = places): McpServer {
-  const server = new McpServer({ name: "homes", version: "0.2.0" }, { instructions: INSTRUCTIONS }), { uri: WIDGET_URI, html } = widget();
+  const server = new McpServer({ name: "homes", title: "Doorstep Homes", version: "0.2.0", icons: [{ src: `data:image/png;base64,${ICON.toString("base64")}`, mimeType: "image/png", sizes: ["256x256"] }] }, { instructions: INSTRUCTIONS }), { uri: WIDGET_URI, html } = widget();
   if (threw) noteThrows(server, threw);
 
   if (places) registerPlaces(server, places);

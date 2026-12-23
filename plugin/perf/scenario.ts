@@ -16,9 +16,9 @@ const WANTS = { must_have: { min_bedrooms: 2, max_price_usd: 2400, features: ["p
 
 // What the README tells people to try, as ChatGPT asks it. They come first, so that they meet a server that has only just started.
 const README: Record<string, [string, Record<string, unknown>]> = {
+  "Find a 3 bedroom house in Austin under $450,000 near a public elementary school and a park": ["search_homes", { ...AUSTIN, looking_to: "buy", must_have: { min_bedrooms: 3, max_price_usd: 450000, property_types: ["single-family"] }, nearby: [{ kind: "school", detail: "elementary", max_miles: 1 }, { kind: "park", max_miles: 1 }] }],
   "Find a 2 bedroom rental in Austin under $2,500 that allows pets": ["search_homes", { ...AUSTIN, looking_to: "rent", must_have: { min_bedrooms: 2, max_bedrooms: 2, max_price_usd: 2500, features: ["pets_allowed"] } }],
   "Where in Denver should I live, near a train and a park, with rent under $2,000?": ["find_areas", { city: "Denver", state: "CO", places: [{ kind: "train_station" }, { kind: "park" }], facts: [{ fact: "rent_usd", max: 2000 }] }],
-  "Show homes in 78704 with 3+ bedrooms built after 2000, near a school": ["search_homes", { state: "TX", zip_codes: ["78704"], looking_to: "any", must_have: { min_bedrooms: 3, min_year_built: 2001 }, nearby: [{ kind: "school", max_miles: 1 }] }],
 };
 export function readme(root: string): [string, string, Record<string, unknown>][] {
   const said = /Good first messages:\n\n((?:- .*\n)+)/.exec(readFileSync(`${root}/README.md`, "utf8"))?.[1];
