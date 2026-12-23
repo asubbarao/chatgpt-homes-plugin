@@ -41,7 +41,7 @@ export function placeIn(text: string, state?: string): Pick<Search, "city" | "st
 }
 // The three kinds of home a list can be of, as the switch above it names them, and the same search for another of them. A price
 // to buy says nothing of a rent, and a home off the market has none.
-export const SIDES = [["buy", "For sale"], ["rent", "For rent"], ["off_market", "Off market"]] as const;
+export const SIDES = [["buy", "For sale"], ["rent", "For rent"], ["off_market", "Not for sale"]] as const;
 export type Side = (typeof SIDES)[number][0];
 export function turned({ search, wants }: Question, looking_to: Side): Question {
   const { min_price_usd: _, max_price_usd: __, max_hoa_usd_month: ___, ...must_have } = wants.must_have ?? {}, { min_price_usd: ____, max_price_usd: _____, max_hoa_usd_month: ______, ...nice_to_have } = wants.nice_to_have ?? {};
@@ -50,7 +50,7 @@ export function turned({ search, wants }: Question, looking_to: Side): Question 
 }
 export const placeName = (s: Search | undefined) => (s?.zip_code ?? (s?.city ? [s.city, s.state].filter(Boolean).join(", ") : ""));
 
-const CALLED = { buy: "Buy", rent: "Rent", off_market: "Off market", any: "Any home" };
+const CALLED = { buy: "Buy", rent: "Rent", off_market: "Not for sale", any: "Any home" };
 // How a search is called in the list of searches: "Rent in Austin, TX".
 export const titleOf = (s: Search) => `${CALLED[s.looking_to ?? "rent"]} in ${placeName(s) || (s.zip_codes?.length ? (s.zip_codes.length > 2 ? words.count(s.zip_codes.length, "ZIP code") : words.list(s.zip_codes)) : s.state ?? "")}`;
 export function ago(at: number, now = Date.now()) {

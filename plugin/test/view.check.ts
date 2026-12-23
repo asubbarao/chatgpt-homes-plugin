@@ -312,20 +312,79 @@ test("a switch leads from homes for rent to those for sale and off the market, w
   await chat.landed();
   await expect(chat.button("For rent")).toHaveAttribute("aria-pressed", "true");
   await chat.button("Save Larkspur Flats").click();
-  await chat.button("For sale").click();
+  await chat.button(/^For sale$/).click();
   await expect(chat.rows()).toHaveCount(1);
   await expect(chat.rows().first()).toContainText("$589,000");
-  await expect(chat.button("For sale")).toHaveAttribute("aria-pressed", "true");
+  await expect(chat.button(/^For sale$/)).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => chat.onScreen()).toMatch(/takes the place of yours.*"looking_to":"buy"/);
   await expect.poll(() => chat.onScreen()).not.toContain("max_price_usd"); // $2,400 was a rent
   await expect.poll(() => chat.onScreen()).toContain("pets_allowed");
-  await chat.button("Off market").click();
+  await chat.button(/^Not for sale$/).click();
   await expect(chat.rows().first()).toContainText("Not on the market");
+  await expect(chat.view.getByText("Around the homes you were looking at: ZIP code 78702.")).toBeVisible(); // a whole big city would take too long
   await expect(chat.rows().first()).toContainText("1505 Garden St");
   await expect(chat.button(/^Back to the search before/)).toHaveCount(0); // the switch is the way back
   await chat.button("For rent").click();
   await expect(chat.button("Save Larkspur Flats")).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => chat.onScreen()).not.toContain("takes the place of yours");
+});
+
+test("homes that are not for sale are put on the map beside the ones on the list, and taken off again", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  const rows = await chat.rows().count();
+  await chat.button(/^Homes not for sale$/).click();
+  const hollow = chat.view.locator(".pin.hollow");
+  await expect(hollow).toHaveCount(1);
+  await expect(hollow).toContainText("1505 Garden St");
+  await expect(chat.rows()).toHaveCount(rows); // the list stays what it was
+  await expect(chat.view.locator(".beside-says")).toBeVisible();
+  await expect.poll(() => chat.onScreen()).toMatch(/not for sale or for rent.*\n.*1505 Garden St/);
+  await hollow.click();
+  await expect(chat.view.locator(".detail")).toContainText("Not on the market");
+  await expect(chat.view.locator(".detail")).toContainText("Last sold");
+  await chat.button("All homes").click();
+  await chat.button(/^Homes not for sale$/).click();
+  await expect(hollow).toHaveCount(0);
+  await expect.poll(() => chat.onScreen()).not.toContain("1505 Garden St");
+});
+
+test("the end of the list leads to homes that are not for sale", async ({ chat }) => {
+  await chat.open("scene=yield");
+  await chat.button("Show homes not for sale").click();
+  await expect(chat.rows().first()).toContainText("1505 Garden St");
+  await expect(chat.button(/^Not for sale$/)).toHaveAttribute("aria-pressed", "true");
+  await expect(chat.button("Show homes not for sale")).toHaveCount(0);
+});
+
+test("a home for sale says what it costs each month, and the loan is the person's to change", async ({ chat }) => {
+  await chat.open("scene=yield&full=1");
+  await chat.view.getByRole("button", { name: "901 Chicon St", exact: true }).click();
+  const monthly = chat.view.locator(".monthly"), dollars = async () => Number((await monthly.textContent())!.replace(/\D/g, ""));
+  await expect(chat.view.locator(".detail")).toContainText("$382"); // 589,000 for 1,540 sq ft
+  await expect(chat.view.locator(".parts")).toContainText("$3,183"); // 471,200 over 30 years at 7.15%
+  const before = await dollars();
+  await chat.view.getByLabel("Loan rate, % a year").fill("6");
+  await chat.view.getByLabel("Loan rate, % a year").press("Enter");
+  await expect(chat.view.locator(".parts")).toContainText("$2,825");
+  expect(await dollars()).toBeLessThan(before);
+  await chat.view.getByLabel("You pay down").selectOption("100");
+  await expect(chat.view.locator(".parts")).not.toContainText("Loan");
+});
+
+test("a pin gives a look at its home, and the arrows lead from one home to the next", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  await chat.view.locator(".pin", { hasText: "Home 2, 1912 Holly St" }).hover();
+  await expect(chat.view.locator(".peek")).toContainText("$2,195");
+  await chat.rows().first().hover();
+  await expect(chat.view.locator(".peek")).toHaveCount(0);
+  await chat.view.getByRole("button", { name: "Larkspur Flats", exact: true }).click();
+  await expect(chat.button("Home before")).toBeDisabled();
+  await chat.button("Next home").click();
+  await expect(chat.heading("2. 1912 Holly St")).toBeVisible();
+  await chat.button("Home before").click();
+  await expect(chat.heading("1. Larkspur Flats")).toBeVisible();
 });
 
 test("homes sorted by what they would bring say so, and how much", async ({ chat }) => {
@@ -336,7 +395,7 @@ test("homes sorted by what they would bring say so, and how much", async ({ chat
 test("a list left while it was filling in takes no numbers from the next one", async ({ chat }) => {
   await chat.open("scene=list");
   await expect(chat.rows().first()).toBeVisible();
-  await chat.button("Off market").click(); // homes for rent are still on their way
+  await chat.button(/^Not for sale$/).click(); // homes for rent are still on their way
   await expect(chat.rows().first()).toContainText("1505 Garden St");
   await expect(chat.rows().locator(".num").first()).toHaveText("Home 1");
   await chat.button("For rent").click();
@@ -348,7 +407,7 @@ test("a new search can be for homes off the market, which have no price to ask f
   await chat.open("scene=list&full=1");
   await chat.landed();
   await chat.button("New search").click();
-  await chat.button("Off market").click();
+  await chat.button(/^Not for sale$/).click();
   await expect(chat.view.getByLabel("Up to, in dollars")).toBeHidden();
   await chat.button("Search").click();
   await expect(chat.rows().first()).toContainText("1505 Garden St");
@@ -391,7 +450,7 @@ test("words of one's own in a new search go to ChatGPT with the rest of it", asy
   await chat.open("scene=list");
   await chat.landed();
   await chat.button("New search").click();
-  await chat.button("For sale").click();
+  await chat.button(/^For sale$/).click();
   await chat.view.getByLabel("City and state, or ZIP code").fill("boise idaho");
   await chat.view.getByLabel("Up to, in dollars").fill("450,000");
   await chat.view.getByRole("checkbox").check();
@@ -440,8 +499,8 @@ test("two homes for sale side by side also show what a buyer weighs, and a bill 
 test("an open home for sale says what its own page says, and what it would let for", async ({ chat }) => {
   await chat.open("scene=compare&full=1&sale");
   await chat.view.getByRole("button", { name: "Larkspur Flats", exact: true }).click();
-  await expect(chat.view.locator(".detail")).toContainText("HOA fee $40 a month");
-  await expect(chat.view.locator(".detail")).toContainText("12 days on the market");
+  await expect(chat.view.locator(".detail")).toContainText("$40 a month");
+  await expect(chat.view.locator(".detail")).toContainText("12 days");
   await expect(chat.view.locator(".detail")).toContainText("rents for about $1,840 a month");
 });
 

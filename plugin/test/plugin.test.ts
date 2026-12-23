@@ -799,6 +799,15 @@ test("a home for sale says what owning it typically costs each month, names what
   // Its own page says $13,200 of tax a year: $1,100 a month takes the place of the area's $500.
   expect(words.costs({ ...by("1", sale), sale: { tax_usd_year: 13200 } as Home["sale"] })).toBe("About $1,400 a month in property tax, insurance and electricity, with its own tax and the rest as is typical there, before any mortgage");
   expect(words.monthly({ ...by("1", sale), sale: { tax_usd_year: 13200 } as Home["sale"] })).toBeCloseTo(1400);
+  // The open home's own sum: $400,000 at 7.15% over 30 years is $2,701.63, by any loan table. The same as work_out_costs gives.
+  const month = words.byTheMonth(by("1", sale), 0.2, 7.15)!;
+  expect([Math.round(month.parts[0]!.usd!), Math.round(month.total), month.whole, month.cash]).toEqual([2702, 3352, true, 115_000]);
+  expect(words.byTheMonth(by("2", sale), 0.2, 7.15)!.whole).toBe(false); // no tax known: said to be at least that
+  expect(words.byTheMonth({ ...by("1", sale), property_type: "condo" }, 0.2, 7.15)!.parts.at(-1)).toEqual({ name: "HOA fee", usd: null }); // a condo nearly always has one
+  const sized = [1000, 1250, 2000, 2500, 5000].map((sqft) => ({ ...by("1", sale), sqft }));
+  expect(words.sheet(sized[0]!, sized)[0]).toEqual({ name: "Price per sq ft", text: "$500", note: "100% over the middle of this list" });
+  expect(words.sheet(sized[2]!, sized)[0]!.note).toBe("about the middle of this list");
+  expect(words.sheet(sized[0]!, sized.slice(0, 3))[0]!.note).toBeUndefined(); // three homes have no middle worth naming
   expect(by("2", sale).monthly_costs).toEqual({ property_tax_usd: null, home_insurance_usd: 200, electricity_usd: null });
   expect(words.costs(by("2", sale))).toBe("About $200 a month in insurance, as is typical there (property tax and electricity not known), before any mortgage");
   expect(by("4", sale).monthly_costs).toBeNull(); // a ZIP code the map has no figures for

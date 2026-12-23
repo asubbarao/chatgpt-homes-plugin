@@ -1,6 +1,7 @@
 // The sums of src/money.ts, against figures worked out apart from it.
 import { expect, test } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Home } from "../src/homes.js";
 import { moneyShape, workOut, workOutHighest, type Local, type MoneyAsk } from "../src/money.js";
 import { createServer } from "../src/server.js";
 import { z } from "zod";
@@ -19,6 +20,12 @@ test("a payment is the loan, tax, insurance and dues; what nobody knows is named
   const bare = one(400_000, { hoa_usd_month: 0 }, 3, false, { ...local, tax_rate: null, insurance: null });
   expect([bare.monthly.total_usd, bare.monthly.property_tax_usd, bare.not_known]).toEqual([1919, null, ["property tax", "home insurance"]]);
   expect(one(360_000, { rate_percent: 0, down_percent: 0, loan: "va" }).monthly.loan_usd).toBe(1022); // no interest: $367,740 over 360 months
+});
+
+test("the tax and the dues on a home's own page take the place of what is typical there", () => {
+  const home = { home_id: "a", address: "1 Own St", sale: { tax_usd_year: 12_000, hoa_usd_month: 50 } } as unknown as Home, of = (more: Partial<MoneyAsk>) => workOut([{ home, price: 400_000, bedrooms: 3, local: { ...local, at_least: ["tax"] } }], ask(more)).sums[0]!;
+  expect(of({}).monthly).toMatchObject({ property_tax_usd: 1000, hoa_usd: 50, total_usd: 3119, is_at_least: false });
+  expect(of({ hoa_usd_month: 80 }).monthly.hoa_usd).toBe(80); // what the person says stands
 });
 
 test("each kind of loan has its own least payment down, its fee and its insurance", () => {

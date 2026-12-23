@@ -1,6 +1,7 @@
 // How a home is put into words. Shared by the server, which tells ChatGPT, and the view, which shows the person.
 import type { Area } from "./areas.js";
 import type { Home, Wants } from "./homes.js";
+import { loanOn } from "./loan.js";
 import type { Step } from "./walk.js";
 
 export type Check = Home["criteria"][number];
@@ -69,6 +70,30 @@ export const sale = (h: Home) => (!h.sale ? "" : [
   h.sale.days_on_market !== null ? `${h.sale.days_on_market} days on the market` : null,
 ].filter((part) => part !== null).join(", "));
 export const sold = (h: Home) => (h.last_sold_usd === null ? "" : `Last sold for ${usd(h.last_sold_usd)}${h.last_sold_date ? ` in ${h.last_sold_date.slice(0, 4)}` : ""}`);
+
+// What there is to weigh about a home, as names and figures: the nearest thing to what an agent's sheet says. Its price for the size is
+// held against the middle one of the list, where enough of them can be.
+const perFoot = (h: Home) => (h.price_usd !== null && h.sqft && h.status === "for_sale" && !h.price_note && (h.price_max_usd ?? h.price_usd) === h.price_usd && (h.sqft_max ?? h.sqft) === h.sqft ? Math.round(h.price_usd / h.sqft) : null);
+export function sheet(h: Home, among: Home[] = []): { name: string; text: string; note?: string }[] {
+  const mine = perFoot(h), all = among.flatMap((o) => perFoot(o) ?? []).sort((a, b) => a - b), middle = all.length >= 5 ? all[Math.floor(all.length / 2)]! : null, s = h.sale, days = s?.days_on_market ?? null;
+  const off = mine === null || middle === null ? 0 : Math.round((mine / middle - 1) * 100);
+  const rows: [string, string | null, string?][] = [
+    ["Price per sq ft", mine === null ? null : usd(mine), middle === null || mine === null ? undefined : Math.abs(off) < 3 ? "about the middle of this list" : `${Math.abs(off)}% ${off < 0 ? "under" : "over"} the middle of this list`],
+    ["On the market", days === null ? null : days === 0 ? "New today" : count(days, "day")], ["Status", s?.sale_status && s.sale_status !== "active" ? capital(s.sale_status) : null],
+    ["Built", h.year_built === null ? null : String(h.year_built)], ["Land", h.lot_sqft ? land(h.lot_sqft) : null], ["Garage", s?.garage_spaces ? count(s.garage_spaces, "car") : null], ["Stories", s?.stories ? String(s.stories) : null],
+    ["HOA fee", (s?.hoa_usd_month ?? null) === null ? null : `${usd(s!.hoa_usd_month!)} a month`], ["Property tax", s?.tax_usd_year ? `${usd(s.tax_usd_year)} a year` : null],
+    ["Last sold", h.last_sold_usd === null ? null : usd(h.last_sold_usd), h.last_sold_date ? `in ${h.last_sold_date.slice(0, 4)}` : undefined],
+  ];
+  return rows.flatMap(([name, text, note]) => (text === null ? [] : [{ name, text, ...(note ? { note } : {}) }]));
+}
+// A home for sale by the month: the loan, its own tax and fee or what is typical there, and what of that nobody says.
+export function byTheMonth(h: Home, down: number, percent: number) {
+  if (h.status !== "for_sale" || h.price_usd === null || h.price_note || (h.price_max_usd ?? h.price_usd) !== h.price_usd) return null;
+  const { loan, insurance, cash } = loanOn(h.price_usd, down, percent), [tax, cover] = bills(h), hoa = h.sale?.hoa_usd_month ?? null, dues = hoa === null && ["condo", "townhouse"].includes(h.property_type ?? "");
+  const parts = [["Loan", loan], ["Property tax", tax!.usd], ["Home insurance", cover!.usd], ["Loan insurance", insurance || undefined], ["HOA fee", hoa ?? (dues ? null : undefined)]] as const;
+  const known = parts.flatMap(([name, dollars]) => (dollars === undefined || (name === "Loan" && !dollars) ? [] : [{ name, usd: dollars }]));
+  return { parts: known, total: known.reduce((sum, p) => sum + (p.usd ?? 0), 0), whole: known.every((p) => p.usd !== null), cash };
+}
 
 const room = (n: number) => (n === 0 ? "studio" : String(n));
 export const beds = (h: Home) => (h.bedrooms === null ? null
