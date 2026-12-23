@@ -58,6 +58,20 @@ WHERE EXISTS (FROM asks a WHERE answers_ask(p, a))
 QUALIFY row_number() OVER (PARTITION BY kind ORDER BY static_miles(latitude, longitude, ($body.south + $body.north) / 2, ($body.west + $body.east) / 2),
   name) <= 30;
 
+-- Places called something, inside the edges of a box: "santa clara univ", "zilker". One called just that comes first, then the nearest
+-- to the middle. Bus stops are left out: they are called after the streets and places they stand by.
+CREATE OR REPLACE ROUTE map_called POST '/called' GROUP map
+  BODY TYPE '{"south":"DOUBLE","west":"DOUBLE","north":"DOUBLE","east":"DOUBLE","words":"VARCHAR"}' AS
+WITH seen AS (
+  SELECT kind, name, latitude, longitude FROM places
+  WHERE latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east AND kind <> 'bus_stop'
+    AND contains(lower(name), lower($body.words))
+)
+SELECT kind, name, latitude, longitude FROM seen
+QUALIFY row_number() OVER (PARTITION BY lower(name), round(latitude, 2), round(longitude, 2) ORDER BY kind) = 1
+ORDER BY lower(name) <> lower($body.words),
+  static_miles(latitude, longitude, ($body.south + $body.north) / 2, ($body.west + $body.east) / 2), kind LIMIT 6;
+
 -- What is outside each door: the nearest place of each kind within a mile, nearest first. door in the answer counts from 0.
 CREATE OR REPLACE ROUTE map_walks POST '/walks' GROUP map BODY TYPE '{"doors":[{"latitude":"DOUBLE","longitude":"DOUBLE"}],"kinds":["VARCHAR"]}' AS
 WITH doors AS MATERIALIZED (

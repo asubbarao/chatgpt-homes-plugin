@@ -234,11 +234,14 @@ places AS (  -- the union of what every site says about a place
          min(sale.listed_on) AS listed_on,
          min(sale.sale_status) AS sale_status
   FROM placed GROUP BY place_id
-), sites AS (
-  SELECT place_id, list({'source': source, 'url': source_url, 'price_usd': price_usd, 'price_max_usd': price_max_usd, 'as_of': as_of}
-    ORDER BY source) AS listed_on
+), sites AS (  -- a size or a number of rooms only where the site gives one for the whole home, so that two sites can be held against each other
+  SELECT place_id, list({'source': source, 'url': source_url, 'price_usd': price_usd, 'price_max_usd': price_max_usd, 'bedrooms': bedrooms,
+    'bathrooms': bathrooms, 'sqft': sqft, 'as_of': as_of} ORDER BY source) AS listed_on
   FROM (SELECT place_id, source, first(source_url ORDER BY price_usd NULLS LAST, source_url) AS source_url, min(price_usd) AS price_usd,
-               max(coalesce(price_max_usd, price_usd)) AS price_max_usd, strftime(max(fetched_at), '%Y-%m-%d') AS as_of
+               max(coalesce(price_max_usd, price_usd)) AS price_max_usd, strftime(max(fetched_at), '%Y-%m-%d') AS as_of,
+               bool_and(listing_level = 'unit') AND count(DISTINCT home_id) = 1 AS one_home,
+               CASE WHEN one_home THEN min(bedrooms) END AS bedrooms, CASE WHEN one_home THEN min(bathrooms) END AS bathrooms,
+               CASE WHEN one_home THEN min(sqft) END AS sqft
         FROM placed GROUP BY place_id, source)
   GROUP BY place_id
 ), around_here AS MATERIALIZED (  -- the records of these ZIP codes; asked for by ZIP code, the scan skips the rest of the country

@@ -4,6 +4,7 @@ import type { Map as StreetMap, StyleSpecification } from "maplibre-gl";
 import type { Part } from "../src/areas.js";
 import type { Box, MapPlace } from "../src/places.js";
 import type { Streets } from "./streets.js";
+import { shortUsd } from "../src/words.js";
 import { button, dot, el, hidden, icon, iconOf, label } from "./dom.js";
 
 const library = () => (globalThis as { streets?: Streets }).streets;
@@ -11,6 +12,10 @@ export type Pin = { id: string; number: string; price: string; name: string; lat
 // An area as the circles of its pieces, run together. Not its outline, which the map does not have. Without a label it is only ground.
 export type Ground = Spot & { id: string; label: string | null; name: string; parts: Part[] };
 type Spot = { latitude: number; longitude: number };
+// Homes that fit and have no mark of their own, by where they are. Drawn together where they are close: the map never leaves one out.
+export type Rest = Spot & { homes: number; price: number | null; ids: string[] };
+type Bunch = { spots: Rest[]; homes: number; price: number | null; at: Spot };
+const APART = 48, SAME = 0.03; // pixels between two bunches at least; miles within which homes cannot be told apart, however close the map is
 export type Walk = { from: Spot; steps: (Spot & { kind: string; name: string })[] };
 const RINGS = [{ miles: 0.25, text: "¼ mi" }, { miles: 0.5, text: "½ mi" }, { miles: 1, text: "1 mi" }], DEGREE = 69; // miles in a degree of latitude
 const FAR = 110; // pixels to a mile, under which places are only dots
@@ -37,6 +42,9 @@ export class HomesMap {
   private view: Box = { south: 24, west: -125, north: 49.5, east: -66 }; // the plain ground's own view; the whole country until told
   private pins: Pin[] = [];
   private places: MapPlace[] = [];
+  private rest: Rest[] = [];
+  private bunches: { bunch: Bunch; node: HTMLElement }[] = [];
+  private bunched = "";
   private spot: (Spot & { label: string }) | null = null;
   private chosen: string | null = null;
   private drawn = new Map<string, { node: HTMLElement; at: Spot }>();
@@ -46,7 +54,7 @@ export class HomesMap {
   private waits = false; // for its size
   private theme: "light" | "dark" = "light";
 
-  constructor(private readonly on: { pick: (id: string) => void; over: (id: string | null) => void; moved: (box: Box) => void; link: (url: string) => void }) {
+  constructor(private readonly on: { pick: (id: string) => void; over: (id: string | null) => void; place: (place: MapPlace) => void; rest: (ids: string[]) => void; larger: () => void; moved: (box: Box) => void; link: (url: string) => void }) {
     label(this.element, "Map of the homes").setAttribute("role", "group");
     this.shapes.setAttribute("class", "shapes");
     this.shapes.setAttribute("aria-hidden", "true");
@@ -119,7 +127,10 @@ export class HomesMap {
     for (const handler of ["dragPan", "scrollZoom", "doubleClickZoom", "touchZoomRotate", "keyboard", "boxZoom"] as const) this.streets?.[handler][on ? "enable" : "disable"]();
     this.element.classList.toggle("still", !on);
     if (!on) this.touched = false;
+    this.reachable();
   }
+  // In the chat a place cannot be pressed, so the keyboard passes it by.
+  private reachable() { const still = this.element.classList.contains("still"); for (const node of this.marks.querySelectorAll<HTMLButtonElement>("button.spot")) node.disabled = still; }
   bounds(): Box {
     const b = this.streets?.getBounds();
     return b ? { south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() } : this.view;
@@ -141,7 +152,7 @@ export class HomesMap {
     if (this.element.isConnected && !this.waits) { this.waits = true; requestAnimationFrame(() => { this.waits = false; if (this.sized()) this.again(); }); }
     return false;
   }
-  private frame() {
+  private frame(maxZoom = 15) {
     if (!this.sized()) return;
     // What ChatGPT lays over the view, its message box in the full window, covers the foot of a map that is beside the list.
     const covered = innerWidth < 720 ? 0 : Math.min(this.element.clientHeight / 3, parseFloat(document.documentElement.style.getPropertyValue("--covered")) || 0);
@@ -150,7 +161,7 @@ export class HomesMap {
     // large, so in the chat they may run under the button: drawn smaller, they would hardly be seen.
     const { south, west, north, east } = this.view, still = this.element.classList.contains("still");
     this.streets?.resize();
-    this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? (this.areas.length ? 12 : 32) : 72, bottom: still ? (this.areas.length ? 12 : 60) : 56 + covered, left: 48, right: still ? 48 : 84 }, animate: false, maxZoom: 15 });
+    this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? (this.areas.length ? 12 : 32) : 72, bottom: still ? (this.areas.length ? 12 : 60) : 56 + covered, left: 48, right: still ? 48 : 84 }, animate: false, maxZoom });
   }
   // To one spot, near enough to see the others given around it.
   goTo(spot: Spot, others: Spot[] = []) {
@@ -166,8 +177,9 @@ export class HomesMap {
     this.on.moved(this.view);
   }
 
-  show({ pins, places, spot, chosen, walk = null, areas = [] }: { areas?: Ground[]; walk?: Walk | null; pins?: Pin[]; places?: MapPlace[]; spot?: (Spot & { label: string }) | null; chosen?: string | null }) {
+  show({ pins, places, rest = [], reach = null, spot, chosen, walk = null, areas = [] }: { rest?: Rest[]; reach?: number | null; areas?: Ground[]; walk?: Walk | null; pins?: Pin[]; places?: MapPlace[]; spot?: (Spot & { label: string }) | null; chosen?: string | null }) {
     this.pins = pins ?? this.pins; this.places = places ?? this.places;
+    if (rest !== this.rest) { this.rest = rest; this.bunched = ""; }
     if (spot !== undefined && Boolean(spot) !== Boolean(this.spot)) { this.spot = spot; this.cities(); }
     if (spot !== undefined) this.spot = spot;
     if (chosen !== undefined) this.chosen = chosen;
@@ -180,10 +192,13 @@ export class HomesMap {
     const keep = (key: string, at: Spot, make: () => HTMLElement) => { const node = this.drawn.get(key)?.node ?? make(); now.set(key, { node, at }); return node; };
     if (walk) for (const { miles, text } of RINGS) keep(`ring ${miles} ${walk.from.latitude} ${walk.from.longitude}`, walk.from, () => { const node = el("div", "ring", el("span", "", text)); node.dataset.miles = String(miles); return node; });
     for (const p of this.places) keep(`place ${p.kind} ${p.latitude} ${p.longitude}`, p, () => {
-      const node = el("div", `spot ${iconOf(p.kind)}`, icon(iconOf(p.kind), 12), p.name ? el("span", "", p.name) : null);
-      node.title = p.name ?? p.kind.replaceAll("_", " ");
+      const node = button(`spot ${iconOf(p.kind)}`, () => this.on.place(p), icon(iconOf(p.kind), 12), p.name ? el("span", "", p.name) : null), called = p.name ?? p.kind.replaceAll("_", " ");
+      node.title = called;
+      label(node, `Homes near ${called}`);
       return node;
     });
+    // How far from the place homes may be. One home's own rings take its place while that home is open.
+    if (reach && this.spot && !walk) { const { latitude, longitude } = this.spot; keep(`ring ${reach} ${latitude} ${longitude} reach`, this.spot, () => { const node = el("div", "ring reach", el("span", "", `${reach} mi`)); node.dataset.miles = String(reach); return node; }); }
     // Last on, first to have room: the nearest is put on last.
     if (walk) for (const s of walk.steps.toReversed()) keep(`place step ${s.kind} ${s.latitude} ${s.longitude}`, s, () => el("div", "spot step", dot(s.kind), el("span", "", s.name)));
     if (this.spot) { const { label: text } = this.spot; keep(`near ${text}`, this.spot, () => el("div", "target", el("span", "", text))); }
@@ -213,6 +228,7 @@ export class HomesMap {
     for (const [key, { node }] of this.drawn) if (!now.has(key)) node.remove();
     for (const [key, { node }] of now) if (!this.drawn.has(key)) this.marks.append(node);
     this.drawn = now;
+    this.reachable();
     this.place();
   }
   // A few words beside a home's mark, until told otherwise.
@@ -232,6 +248,55 @@ export class HomesMap {
     if (rest && Math.hypot(this.pointer!.x - rest.left - x, this.pointer!.y - rest.top - y) > 60) return this.over(null);
     const { offsetWidth: wide, offsetHeight: tall } = g.node, above = y - tall - 22;
     g.node.style.transform = `translate(${Math.round(Math.max(8, Math.min(w - wide - 8, x - wide / 2)))}px, ${Math.round(above > 8 ? above : y + 22)}px)`;
+  }
+  // The rest of the homes that fit, in bunches of those that would lie over each other at this scale. The squares they are gathered by stay
+  // where they are on the ground, so that nothing regroups while the map is dragged.
+  private bunch(at: (s: Spot) => { x: number; y: number }) {
+    const { latitude, longitude } = this.rest[0]!, wide = at({ latitude, longitude: longitude + 1 }).x - at({ latitude, longitude }).x, step = 2 ** Math.ceil(Math.log2(APART / wide)), key = `${step} ${this.rest.length}`;
+    if (key === this.bunched) return;
+    this.bunched = key;
+    const squares = Map.groupBy(this.rest, (s) => `${Math.floor(s.longitude / step)} ${Math.floor((mercator(s.latitude) * 180) / Math.PI / step)}`);
+    const made: Bunch[] = [], join = (spots: Rest[]): Bunch => {
+      const homes = spots.reduce((n, s) => n + s.homes, 0), mean = (of: (s: Rest) => number) => spots.reduce((sum, s) => sum + of(s) * s.homes, 0) / homes, prices = spots.flatMap((s) => s.price ?? []);
+      return { spots, homes, price: prices.length ? Math.min(...prices) : null, at: { latitude: mean((s) => s.latitude), longitude: mean((s) => s.longitude) } };
+    };
+    for (const one of [...squares.values()].map(join).sort((a, b) => b.homes - a.homes)) {
+      const p = at(one.at), close = made.findIndex((o) => { const q = at(o.at); return Math.hypot(p.x - q.x, p.y - q.y) < APART; });
+      if (close < 0) made.push(one); else made[close] = join([...made[close]!.spots, ...one.spots]);
+    }
+    for (const { node } of this.bunches) node.remove();
+    this.bunches = made.map((bunch) => {
+      const from = bunch.price === null ? "" : shortUsd(bunch.price), node = button(`bunch${bunch.homes > 1 ? " many" : ""}`, () => this.into(bunch), el("span", "", bunch.homes > 1 ? `+${bunch.homes.toLocaleString("en-US")}` : from || icon("home", 12)));
+      node.title = bunch.homes > 1 ? `${bunch.homes.toLocaleString("en-US")} more homes that fit${from && `, from ${from}`}` : `One more home that fits${from && `, ${from}`}`;
+      label(node, node.title);
+      return { bunch, node };
+    });
+    this.marks.prepend(...this.bunches.map((b) => b.node));
+  }
+  // Closer, until its homes stand apart; those that never will, as in one building, are put on the list.
+  private into({ spots }: Bunch) {
+    if (this.element.classList.contains("still")) return this.on.larger();
+    const box = around(spots)!;
+    if (Math.max(box.north - box.south, (box.east - box.west) * Math.cos((box.north * Math.PI) / 180)) * DEGREE < SAME) return this.on.rest(spots.flatMap((s) => s.ids));
+    this.touched = true; this.view = box;
+    this.frame(17);
+    this.place();
+  }
+  private placeRest(at: (s: Spot) => { x: number; y: number }, w: number, h: number, pins: { x: number; y: number }[], taken: [number, number, number, number][]) {
+    if (!this.rest.length) { for (const { node } of this.bunches) node.remove(); this.bunches = []; return; }
+    this.bunch(at);
+    for (const { bunch, node } of this.bunches) {
+      let { x, y } = at(bunch.at);
+      const out = x < -20 || y < -20 || x > w + 20 || y > h + 20;
+      node.style.visibility = out ? "hidden" : "";
+      if (out) continue;
+      // Beside a numbered home, never under it.
+      const over = pins.find((p) => Math.hypot(p.x - x, p.y - y) < 30);
+      if (over) { const turn = Math.atan2(y - over.y, x - over.x || 0.01); x = over.x + 30 * Math.cos(turn); y = over.y + 30 * Math.sin(turn); }
+      node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+      const half = 8 + node.textContent!.length * 3.6;
+      taken.push([x - half, y - 14, x + half, y + 14]);
+    }
   }
   // The home whose row is under the pointer.
   light(id: string | null) { for (const p of this.pins) this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("lit", p.id === id); }
@@ -271,6 +336,7 @@ export class HomesMap {
       this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("wide", wide);
       if (wide) taken.push([p.x - p.half, p.y - 14, p.x + p.half, p.y + 14]);
     }
+    this.placeRest(at, w, h, whole, taken);
     // Seen from far off, a place is a dot in its colour: whole neighborhoods of names say nothing about one home.
     const middle = { latitude: (this.bounds().south + this.bounds().north) / 2, longitude: (this.bounds().west + this.bounds().east) / 2 }, far = Math.abs(at(middle).y - at({ ...middle, latitude: middle.latitude + 1 / DEGREE }).y) < FAR;
     this.marks.classList.toggle("far", far);

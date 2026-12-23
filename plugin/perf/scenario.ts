@@ -74,6 +74,8 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
     await tool("around a spot", "find_areas", { around: { label: "the Capitol", latitude: 30.2747, longitude: -97.7404, within_miles: 15 }, places: [{ kind: "grocery" }] });
     await tool("inside the edges of a map", "map_places", { box: { south: 30.2, west: -97.85, north: 30.4, east: -97.65 }, kinds: ["school", "park", "grocery", "train_station"] });
 
+    await tool("places of a name", "map_places", { box: { south: 30.2, west: -97.85, north: 30.4, east: -97.65 }, kinds: [], called: "austin" });
+
     // the homes
     const rent = await tool("a city to rent, first time", "search_homes", { ...AUSTIN, looking_to: "rent" });
     const found = await tool("the same with 3 wishes and 2 places", "search_homes", { ...AUSTIN, looking_to: "rent", ...WANTS });
@@ -87,6 +89,8 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
     const ids = (found.homes as { home_id: string }[]).map((h) => h.home_id);
     if (ids.length < 12 || rent.homes_in_area < 1000) throw new Error(`the made-up homes no longer fill a search: ${rent.homes_in_area} homes, ${ids.length} fit`);
     await tool("twelve with their search", "show_homes", { home_ids: ids, search: { ...AUSTIN, looking_to: "rent", marker: 0 }, ...WANTS });
+    await tool("every one that fits", "homes_on_map", { search: { ...AUSTIN, looking_to: "rent" }, shown: ids, ...WANTS });
+    await tool("every home to rent in a city", "homes_on_map", { search: { ...AUSTIN, looking_to: "rent" }, shown: [] });
     await tool("three", "compare_homes", { home_ids: ids.slice(0, 3), ...WANTS });
     await tool("one", "get_home", { home_id: ids[0]! });
     await tool("twelve in full", "home_details", { home_ids: ids, ...WANTS });

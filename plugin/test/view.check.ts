@@ -333,7 +333,7 @@ test("homes that are not for sale are put on the map beside the ones on the list
   await chat.open("scene=list&full=1");
   await chat.landed();
   const rows = await chat.rows().count();
-  await chat.view.getByText("Show on map").click();
+  await chat.view.getByText("Near a place").click();
   await chat.button(/^Homes not for sale$/).click();
   const hollow = chat.view.locator(".pin.hollow");
   await expect(hollow).toHaveCount(1);
@@ -345,7 +345,7 @@ test("homes that are not for sale are put on the map beside the ones on the list
   await expect(chat.view.locator(".detail")).toContainText("Not on the market");
   await expect(chat.view.locator(".detail")).toContainText("Last sold");
   await chat.button("All homes").click();
-  await chat.view.getByText("Show on map").click(); // the press on the home had put it away
+  await chat.view.getByText("Near a place").click(); // the press on the home had put it away
   await chat.button(/^Homes not for sale$/).click();
   await expect(hollow).toHaveCount(0);
   await expect.poll(() => chat.onScreen()).not.toContain("1505 Garden St");
@@ -579,7 +579,7 @@ test("what the map shows is chosen from one button, which a press on the map put
   await chat.landed();
   const parks = chat.button("Parks");
   await expect(parks).toBeHidden();
-  await chat.view.getByText("Show on map").click();
+  await chat.view.getByText("Near a place").click();
   await expect(chat.button("Public elementary schools")).toHaveAttribute("aria-pressed", "true");
   await expect(chat.view.locator(".spot.park").first()).toBeAttached();
   await parks.click();
@@ -693,3 +693,82 @@ for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`)).toEqual([]);
     expect(await chat.view.locator("html").evaluate((html) => html.scrollWidth - html.clientWidth), "wider than the screen").toBeLessThanOrEqual(0);
   });
+
+// ?scene=many: 174 homes fit and the list holds twelve.
+const others = (chat: Chat) => chat.view.locator(".bunch").evaluateAll((marks) => marks.reduce((n, m) => n + Number(/^([\d,]+) more/.exec((m as HTMLElement).title)?.[1]?.replace(",", "") ?? 1), 0));
+test("every home that fits is on the map: numbered, or in a bunch that comes apart up close, down to a list of those in one building", async ({ chat }) => {
+  await chat.open("scene=many&full=1");
+  await expect(chat.heading("174 homes fit")).toBeVisible();
+  const listed = await chat.rows().count();
+  await expect.poll(() => others(chat)).toBe(174 - listed);
+  for (let i = 0; i < 3; i++) await chat.button("Zoom out").click();
+  expect(await others(chat)).toBe(174 - listed);
+  const bunches = await chat.view.locator(".bunch").count();
+  expect(bunches).toBeLessThan(20);
+  await chat.view.locator(".bunch.many:visible").first().click();
+  await expect.poll(() => chat.view.locator(".bunch").count()).toBeGreaterThan(bunches);
+  expect(await others(chat)).toBe(174 - listed);
+  await chat.button(/^Show 12 more/).click();
+  await expect(chat.rows()).toHaveCount(listed + 12);
+  await expect.poll(() => others(chat)).toBe(174 - listed - 12);
+});
+
+test("a home pressed on the map that was not on the list joins it and opens", async ({ chat }) => {
+  await chat.open("scene=many&full=1");
+  await expect(chat.view.locator(".bunch").first()).toBeAttached();
+  const listed = await chat.rows().count();
+  await chat.view.locator(".bunch:not(.many)").first().dispatchEvent("click");
+  await expect(chat.view.locator(".detail")).toBeVisible();
+  await chat.button("All homes").click();
+  await expect(chat.rows()).toHaveCount(listed + 1);
+});
+
+test("a place pressed on the map draws a circle and lists the homes in it, at the distance chosen, and the whole list is a tap away", async ({ chat }) => {
+  await chat.open("scene=many");
+  await chat.button("Near a place").click();
+  await expect(chat.view.getByRole("textbox", { name: "A place to be near" })).toBeVisible();
+  const place = chat.view.locator("button.spot.school").first(), name = (await place.getAttribute("aria-label"))!.replace("Homes near ", "");
+  await place.dispatchEvent("click");
+  await expect(chat.view.locator(".circle")).toContainText(name);
+  await expect(chat.view.locator(".ring.reach")).toContainText("1 mi");
+  const fit = async () => Number(/^\d+/.exec((await chat.heading(/^\d+ homes? fits?/).textContent())!)![0]);
+  await expect.poll(fit).toBeLessThan(174);
+  const wide = await fit();
+  await chat.view.getByRole("combobox", { name: `How far from ${name}` }).selectOption("0.5");
+  await expect(chat.view.locator(".ring.reach")).toContainText("0.5 mi");
+  await expect.poll(fit).toBeLessThan(wide);
+  await expect.poll(() => chat.onScreen()).toContain(name);
+  await chat.button(`Leave ${name} and go back to the whole list`).click();
+  await expect(chat.heading("174 homes fit")).toBeVisible();
+  await expect(chat.view.locator(".circle, .ring.reach")).toHaveCount(0);
+});
+
+test("a place can be written down: by its name, or as an address", async ({ chat }) => {
+  await chat.open("scene=many");
+  await chat.button("Near a place").click();
+  const box = chat.view.getByRole("textbox", { name: "A place to be near" });
+  await box.fill("park");
+  await box.press("Enter");
+  await chat.view.locator("[data-key^=hit]").first().click();
+  await expect(chat.view.locator(".circle")).toContainText(/park/i);
+  await chat.button(/^Leave /).click();
+  await chat.view.locator("summary", { hasText: "Near a place" }).click();
+  await box.fill("100 Main St");
+  await chat.button("Find it").click();
+  await expect(chat.view.locator(".circle")).toContainText("100 Main St");
+  await expect(chat.view.locator(".target")).toContainText("100 Main St");
+});
+
+test("when far more fit than fit on a list, one more wish leaves as many as it says", async ({ chat }) => {
+  await chat.open("scene=many&full=1");
+  const wish = chat.button(/^Up to \$[\d,]+: \d+ homes$/), left = Number(/: (\d+)/.exec((await wish.textContent())!)![1]);
+  await wish.click();
+  await expect(chat.heading(`${left} homes fit`)).toBeVisible();
+});
+
+test("a home that two sites list says where they differ", async ({ chat }) => {
+  await chat.open("scene=many&full=1");
+  await chat.rows().first().locator(".name").click();
+  await expect(chat.view.getByText("Coldwell Banker says 1,350 sq ft and Xome says 1,100 sq ft.")).toBeVisible();
+  await expect(chat.view.getByText(/Coldwell Banker says 3 bedrooms and Xome says 2 bedrooms/)).toBeVisible();
+});

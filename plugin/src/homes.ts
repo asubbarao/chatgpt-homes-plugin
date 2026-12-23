@@ -5,7 +5,7 @@ import { z } from "zod";
 import { detailTasks, liveRunner } from "./fetch.js";
 import { log, reason } from "./log.js";
 import type { Local } from "./money.js";
-import { LOOKING_TO, onRecord, planAll, STATUS, unread, zipTasks, type Area, type Filters, type Plan, type Where } from "./plan.js";
+import { LOOKING_TO, onRecord, planAll, STATUS, unread, zipTasks, type Area, type Filters, type LookingTo, type Plan, type Where } from "./plan.js";
 import { Quack } from "./quack.js";
 import type { Runner } from "./runner.js";
 import * as words from "./words.js";
@@ -161,7 +161,8 @@ export const home = z.object({
   features: z.array(z.string()),
   miles_away: z.number().nullable(),
   nearby: z.array(z.object({ kind: z.string(), name: z.string().nullable(), miles: z.number() })),
-  listed_on: z.array(z.object({ source: z.string(), url: z.string(), price_usd: z.number().nullable(), price_max_usd: z.number().nullable(), as_of: z.string() })),
+  listed_on: z.array(z.object({ source: z.string(), url: z.string(), price_usd: z.number().nullable(), price_max_usd: z.number().nullable(),
+    bedrooms: z.number().nullable(), bathrooms: z.number().nullable(), sqft: z.number().nullable(), as_of: z.string() })),
   criteria: z.array(criterionResult),
 });
 export type Told = { photos: string[] | null; photos_there: number | null; days_listed: number | null; tour: string | null };
@@ -403,6 +404,22 @@ export type Update = Omit<Loading, "first_round" | "lists_landing"> & {
   total_matches: number;
   known_matches: number;
 };
+// Every home that fits and is not on the list, for its map (db/routes/on_map.sql). `narrower`: one more thing to ask for, and how many homes that leaves.
+export type OnMap = { total: number; unplaced: number; spots: { latitude: number; longitude: number; homes: number; price: number | null; ids: string[] }[]; narrower: { ask: string; homes: number; wants: Wants }[] };
+// What a person most often adds when too much fits, in steps: of each kind the step that leaves nearest to a third is offered.
+type Must = NonNullable<Wants["must_have"]>;
+const PRICES = { buy: [150, 200, 250, 300, 350, 400, 450, 500, 600, 700, 800, 1000, 1250, 1500, 2000, 3000, 5000].map((k) => k * 1000), rent: [800, 1000, 1250, 1500, 1750, 2000, 2250, 2500, 3000, 3500, 4000, 5000, 7000] };
+function triesFor({ must_have: must = {} }: Wants, looking_to: LookingTo): Must[][] {
+  const prices = looking_to === "buy" || looking_to === "rent" ? PRICES[looking_to].filter((n) => n < (must.max_price_usd ?? Infinity) && n > (must.min_price_usd ?? 0)) : [];
+  return [
+    prices.map((max_price_usd) => ({ max_price_usd })),
+    [2, 3, 4, 5].filter((n) => n > (must.min_bedrooms ?? 0) && n <= (must.max_bedrooms ?? Infinity)).map((min_bedrooms) => ({ min_bedrooms })),
+    must.property_types?.length ? [] : (["single-family", "townhouse", "condo", "apartment"] as const).map((type) => ({ property_types: [type] })),
+    [1000, 1500, 2000, 2500, 3000].filter((n) => n > (must.min_sqft ?? 0) && n < (must.max_sqft ?? Infinity)).map((min_sqft) => ({ min_sqft })),
+  ];
+}
+const NARROWER = 3; // that many are offered
+
 // A short stamp of what a home says, so that a list on screen is only sent what changed.
 export const versionOf = (h: Home) => createHash("md5").update(JSON.stringify(h)).digest("base64url").slice(0, 8);
 
@@ -597,7 +614,7 @@ export class Homes {
       // A neighborhood is searched by the ZIP codes it stands in; one name in several cities is a question for the person.
       if (place?.kind === "neighborhood") {
         if (place.found.length > 1) throw new NoPlace(`${city} is a neighborhood of several cities in ${where.state}: ${place.found.map((n) => n.city).join(", ")}. Ask which one, then search with that city's name and the neighborhood's ZIP codes: ${place.found.map((n) => `${n.city} ${n.zip_codes.join(" ")}`).join("; ")}.`, `${city} is in several cities: ${place.found.map((n) => n.city).join(", ")}. Name the city, or give a ZIP code.`);
-        zip_codes = place.found[0]!.zip_codes.slice(0, 12);
+        zip_codes = [...new Set([...await this.zipsNear(asked), ...place.found[0]!.zip_codes])].slice(0, 12); // near a spot, the ZIP codes around it too
       } else {
         // Near a spot: the city as it was named, and the ZIP codes around the spot, whose homes may give another city's name.
         const zips = await this.zipsNear(asked);
@@ -667,6 +684,25 @@ export class Homes {
       total_matches, known_matches, homes_in_area,
       if_you_drop: total_matches > 0 ? [] : one_away.map(({ criterion, homes }) => ({ ask: criteria[criterion - 1]!.ask, homes })),
     };
+  }
+
+  // Every home that fits among what has been read, for the map of a list that shows only the best. Asks no site for anything.
+  async onMap(where: Where, wants: Wants, shown: string[]): Promise<OnMap> {
+    const asked = await this.settle(wants), near = spot(asked), asks = nearbyAsks(asked), groups = triesFor(asked, where.looking_to);
+    const areas = this.runner ? (await this.planned(where, asked)).areas : await this.areas(where, asked), tries = groups.flat().map((must) => ({ ...asked, must_have: { ...asked.must_have, ...must } }));
+    const added = groups.flat().map((must) => requirementCriteria({ ...(must.max_price_usd ? { min_bedrooms: asked.must_have?.min_bedrooms, max_bedrooms: asked.must_have?.max_bedrooms } : {}), ...must }, true)[0]!);
+    const { left_by, ...found } = await this.merged(areaRows(areas), !onRecord(where.looking_to), async (table) => (await this.quack.rows<Omit<OnMap, "narrower"> & { left_by: { criterion: number; homes: number }[] }>("/homes/on_map", {
+      table, squares: asks.length ? await this.withNearest(table, asks) : NO_SQUARES, status: STATUS[where.looking_to], near: near ? { latitude: near.latitude, longitude: near.longitude } : null,
+      criteria: asRows(criteriaFor(asked)), tries: asRows(added), shown,
+    }))[0]!);
+    const homes = new Map(left_by.map((l) => [l.criterion - 1, l.homes])), off = (i: number) => Math.abs(homes.get(i)! - found.total / 3);
+    let from = 0;
+    const narrower = groups.flatMap((group) => {
+      const mine = group.map((_, i) => from + i).filter((i) => (homes.get(i) ?? 0) > 0 && homes.get(i)! <= found.total * 0.75).toSorted((a, b) => off(a) - off(b));
+      from += group.length;
+      return mine.slice(0, 1).map((i) => ({ ask: added[i]!.ask, homes: homes.get(i)!, wants: tries[i]! }));
+    });
+    return { ...found, narrower: narrower.slice(0, NARROWER) };
   }
 
   // How the question's tasks stand, and how much of what there is they have brought.

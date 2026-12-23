@@ -6,7 +6,7 @@ import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@model
 import { z } from "zod";
 import { areasOf, type Area } from "./areas.js";
 import { NoSum, moneyAnswer, moneyShape, said as sumsSaid, workOut, workOutHighest } from "./money.js";
-import { boxOf, box, placesIn } from "./places.js";
+import { boxOf, box, placesCalled, placesIn } from "./places.js";
 import { noteThrows } from "./log.js";
 import { ICON } from "./pages.js";
 import * as words from "./words.js";
@@ -36,6 +36,7 @@ const homeIds = (min: number, max: number) => z.array(z.string()).min(min).max(m
 
 // For a tool that names homes by id: the search they came from, should the server have forgotten them since.
 const from = z.object(sameArea).optional().describe("The area and looking_to of the search these homes came from, as you passed them to search_homes. Always pass it: if the server has slept since, it finds the homes again with it.");
+const MOST_LISTED = 200; // a person can have the list go on, twelve homes at a time
 const NOT_ON_FILE = "If the ids came from search_homes, they are no longer listed, or this call was made without its search: pass search and the same requirements, or search again.";
 
 const loadingShape = {
@@ -206,7 +207,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       result.could_not_read.length ? `Could not read: ${result.could_not_read.join("; ")}.` : "",
       "Home records: RealEstateDataset.com, CC BY-NC 4.0.",
       asked.nearby?.length ? "Nearby places: © OpenStreetMap contributors, Overture Maps Foundation, and US public data." : ""].filter(Boolean).join(" ");
-    return { structuredContent: { ...result, homes: result.homes.map(onlyKnown) }, _meta: { homes: result.homes, needs: needsOf(asked), if_you_drop: drops(result.if_you_drop, asked), walks: await walks(door, result.homes) }, content: [{ type: "text", text }] };
+    return { structuredContent: { ...result, homes: result.homes.map(onlyKnown) }, _meta: { homes: result.homes, near: spotOf(asked), needs: needsOf(asked), if_you_drop: drops(result.if_you_drop, asked), walks: await walks(door, result.homes) }, content: [{ type: "text", text }] };
   }));
 
   server.registerTool("find_areas", {
@@ -331,14 +332,26 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   registerAppTool(server, "map_places", {
     title: "Places on the map",
     description: "Used by the map on screen for the schools, stations, parks and shops inside its edges.",
-    inputSchema: z.object({ box, kinds: z.array(placeAsk.shape.kind).min(1).max(8), nearby: wantsShape.nearby }),
+    inputSchema: z.object({ box, kinds: z.array(placeAsk.shape.kind).max(12), nearby: wantsShape.nearby, called: z.string().min(2).max(80).optional().describe("In place of kinds: words the place's name holds.") }),
     outputSchema: z.object({ found: z.number() }),
     annotations: readOnly,
     _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
-  }, async ({ box, kinds, nearby }) => {
-    const places = door ? await placesIn(door, box, kinds, nearby) : [];
+  }, async ({ box, kinds, nearby, called }) => {
+    const places = !door ? [] : called ? await placesCalled(door, box, called) : kinds.length ? await placesIn(door, box, kinds, nearby) : [];
     return { structuredContent: { found: places.length }, _meta: { places }, content: [{ type: "text", text: `${places.length} places.` }] };
   });
+
+  registerAppTool(server, "homes_on_map", {
+    title: "Every home on the map",
+    description: "Used by the map on screen for every home that fits, also those that are not on the list.",
+    inputSchema: z.object({ ...sameWants, search: z.object(sameArea), shown: z.array(z.string()).max(400) }),
+    outputSchema: z.object({ total: z.number() }),
+    annotations: { ...readOnly, openWorldHint: true }, // an address to be near is looked up at the Census Bureau
+    _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
+  }, somewhere(async ({ search, shown, ...asked }) => {
+    const found = await homes.onMap(search, asked, shown);
+    return { structuredContent: { total: found.total }, _meta: { on_map: found }, content: [{ type: "text", text: `${words.count(found.total, "home")} fit.` }] };
+  }));
 
   // It is answered at the next landing, however long that takes, so the list
   // asks again as soon as it has an answer and never polls.
@@ -347,7 +360,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     description: "Used by the list on screen to add homes as they load.",
     inputSchema: z.object({
       ...sameWants, search: z.object({ ...sameArea, marker: z.number() }),
-      shown: z.record(z.string(), z.string()).describe("home_id to version, for every home on screen."), limit: z.number().int().min(1).max(25).default(12), round: z.number().int().min(1).max(9).default(1),
+      shown: z.record(z.string(), z.string()).describe("home_id to version, for every home on screen."), limit: z.number().int().min(1).max(MOST_LISTED).default(12), round: z.number().int().min(1).max(9).default(1),
     }),
     outputSchema: z.object({ homes: z.array(home), order: z.array(z.string()), replaced: z.record(z.string(), z.string()), total_matches: z.number(), known_matches: z.number(), done: z.boolean(), ...loadingShape }),
     annotations: { ...readOnly, openWorldHint: true },

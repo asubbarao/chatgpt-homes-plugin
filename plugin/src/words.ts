@@ -38,7 +38,8 @@ export const street = (h: Home) => [h.address, h.unit].filter(Boolean).join(", "
 export const name = (h: Home) => h.building_name?.replaceAll("*", "").trim() || street(h); // some owners write **like this**
 export const amount = (h: Home) => (h.status === "not_listed" ? "Not on the market" : h.price_usd === null ? "Price not given" : range(h.price_usd, h.price_max_usd, usd));
 // A price in the few letters there is room for on a map.
-export const pinPrice = (h: Home) => { const low = h.status === "not_listed" ? null : h.price_usd; return low === null ? "" : `${low >= 1e6 ? `$${(low / 1e6).toFixed(low >= 1e7 ? 0 : 2).replace(/\.?0+$/, "")}M` : low >= 1e5 ? `$${Math.round(low / 1000)}k` : usd(low)}${(h.price_max_usd ?? low) > low ? "+" : ""}`; };
+export const shortUsd = (n: number) => (n >= 1e6 ? `$${(n / 1e6).toFixed(n >= 1e7 ? 0 : 2).replace(/\.?0+$/, "")}M` : n >= 1e5 ? `$${Math.round(n / 1000)}k` : usd(n));
+export const pinPrice = (h: Home) => { const low = h.status === "not_listed" ? null : h.price_usd; return low === null ? "" : `${shortUsd(low)}${(h.price_max_usd ?? low) > low ? "+" : ""}`; };
 // A rent its site says leaves out fees is said to: nobody should take it for what they will pay.
 export const per = (h: Home) => (h.status !== "not_listed" && h.price_usd !== null && h.price_kind === "rent_monthly" ? ` a month${h.price_includes_fees === false ? " before fees" : ""}` : "");
 export const price = (h: Home) => amount(h) + per(h);
@@ -103,6 +104,16 @@ export const size = (h: Home) => (h.sqft === null ? null : `${range(h.sqft, h.sq
 export const type = (h: Home) => (h.property_type === null ? null : TYPE[h.property_type] ?? capital(h.property_type));
 export const facts = (h: Home) => [beds(h), baths(h), size(h)].filter(Boolean).join(", ");
 export const sites = (h: Home) => h.listed_on.map((l) => SITES[l.source] ?? l.source);
+
+// Where the sites that list a home give it other rooms or another size: each said, since nobody here can know which is right. A size within
+// a fiftieth of another is the same one measured or rounded otherwise.
+export function disagree(h: Home): string[] {
+  const told = (of: "bedrooms" | "bathrooms" | "sqft", say: string, near = 0) => {
+    const said = h.listed_on.flatMap((l) => (l[of] === null ? [] : [{ site: SITES[l.source] ?? l.source, n: l[of]! }])), all = said.map((s) => s.n);
+    return said.length > 1 && Math.max(...all) > Math.min(...all) * (1 + near) ? [`${capital(list(said.map((s) => `${s.site} says ${number(s.n)} ${say}`)))}.`] : [];
+  };
+  return [...told("bedrooms", "bedrooms"), ...told("bathrooms", "bathrooms"), ...told("sqft", "sq ft", 0.02)];
+}
 
 // The everyday places a walk is told by.
 export const WALK_KINDS = ["restaurant", "coffee_shop", "park", "playground", "train_station", "grocery", "farmers_market", "library", "school", "museum", "movie_theater", "live_venue", "pharmacy"];
