@@ -1,6 +1,6 @@
 # What people who shipped ChatGPT plugins and MCP Apps say, against our code
 
-Read 2026-12-22. Code: `greybeam-founding-takehome` at `2458cc4`. New sources only; the ones used earlier (sunpeak "What I wish I knew", OpenAI/Alpic "15 lessons", Flavio Copes, forum topics 1393276, 1387574, 1388910, 1388460, 1396512) are left out except for a check for updates.
+Read 2026-12-22. Code: `chatgpt-homes-plugin` at `2458cc4`. New sources only; the ones used earlier (sunpeak "What I wish I knew", OpenAI/Alpic "15 lessons", Flavio Copes, forum topics 1393276, 1387574, 1388910, 1388460, 1396512) are left out except for a check for updates.
 
 How far to trust this: pages were read through WebFetch, where a small model summarises the page, and many were stored copies weeks old. Quotes should be checked on the page before they are reused. "Measured" marks numbers I took from our own code by calling the server in memory. Tokens are characters divided by 4, so rough.
 

@@ -4,12 +4,12 @@ HiringCafe calls the job search it is building ["fast, comprehensive, honest, an
 
 | | What it does | Measured | Where it falls short |
 |---|---|---|---|
-| **Fast** | The list appears with the first homes that fit and fills in while the rest arrive | First homes to buy in a city nobody had asked for, on the live server: 2.8 s in Tampa, 3.4 s in Houston, 3.6 s in Boise, 4.2 s in Raleigh and 9.7 s in Columbus with a yard. All that is read at first was in after 18 to 23 s | A big city is read in part first, 3 of 376 pages of one site in Houston, and further when somebody asks for more. The answer says how much was read. In ChatGPT, which thinks before and after, an answer to a search takes 20 to 46 s |
+| **Fast** | The list appears with the first homes that fit and fills in while the rest arrive | First homes to buy in a city nobody had asked for, on the live server: 2.8 s in Tampa, 3.4 s in Houston, 3.6 s in Boise, 4.2 s in Raleigh and 9.7 s in Columbus with a yard. All that is read at first was in after 18 to 23 s. On the version that is live now, asked by another tester one after another: 6.8 s in Tampa, 6.7 s in Raleigh, 7.2 s in Columbus, and 5.9 s for a rental in Nashville | A big city is read in part first, 3 of 376 pages of one site in Houston, and further when somebody asks for more. The answer says how much was read. In ChatGPT, which thinks before and after, an answer to a search takes 20 to 46 s |
 | **Comprehensive** | Reads five listing sites and a public record of homes when asked, and joins them to a map of 2.7 million places | Searches in all 50 states and DC gave homes. The map answers 90 of 96 [test questions](../db/static/questions.sql) about places | The largest sites refuse automatic reading, so they are left out. Five sites are not the whole market |
 | **Honest** | Marks every wish met, missed or not known, and says how many homes each site has and how many of them were read | Told whether two addresses are one home, it is right for 95 of 98 [labelled pairs](../evals/golden/same_home.jsonl); the 3 misses are marked in the file | What a seller writes in a description is not read, so "quiet street" is always not known |
 | **Useful** | Stays in the conversation: compare, "cheaper, with a garage", more like this one, what it costs each month. A switch leads from homes for sale to those for rent or not for sale | [14 of 16 steps](evaluation/in-chatgpt.md) passed in real ChatGPT on 2026-12-23, 2 in part | Tried at a phone's width, not on a phone |
 
-The times are from single runs on 2026-12-23, one search at a time, version `1d43a2c`, on a free server with 1 GB of memory.
+The times are from single runs on 2026-12-23, one search at a time, versions `1d43a2c` and then `74f4528`, on a free server with 1 GB of memory.
 
 ## Honest, in practice
 
