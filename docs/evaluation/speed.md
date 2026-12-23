@@ -26,6 +26,6 @@ When a run fails, change the query. `--accept` raises a limit to what was measur
 
 ## Where it runs
 
-On every push, as five jobs side by side (`speed` in `ci.yml`); each prints its table on the run's page and keeps the profiles' figures. A breach on `main` becomes one issue per query, closed again when the query is fast ([the loop](../improvement-loop.md)). Every day the README's prompts are asked of the live server, once cold and once more: over 10 seconds, or 3 the second time, is an issue too.
+On every push, as four jobs side by side (`speed` in `ci.yml`); each prints its table on the run's page and keeps the profiles' figures. A breach on `main` becomes one issue per query, closed again when the query is fast ([the loop](../improvement-loop.md)). Every day the README's prompts are asked of the live server, once cold and once more: over 10 seconds, or 3 the second time, is an issue too.
 
 `plugin/test/perf.test.ts` makes each fault on purpose, to show that it is found.
