@@ -887,3 +887,19 @@ test("a home two sites list has its fullest address, and each thing said of it o
   const [opened] = await load.byIds([found.homes[0]!.home_id]);
   expect(opened!.features).toEqual(found.homes[0]!.features);
 });
+
+// In ChatGPT, 2026-12-23: "best return" in Indianapolis led with a vacant lot shown as "4 bed, 1,527 sq ft", and in Cleveland with a
+// $15,000 house at "85.6%".
+test("land is not a home, and a price a year's fair rent is over a quarter of is doubted and comes after the rest", async () => {
+  const load = new Homes(await database());
+  await load.query("CREATE OR REPLACE TABLE zip_rents AS SELECT * REPLACE ('00023' AS zip_code) FROM zip_rents LIMIT 1");
+  const rent = (await load.query<{ rent: number }>("SELECT fair_rent(fair, 3)::INTEGER AS rent FROM zip_rents"))[0]!.rent;
+  const home = (id: string, price: number, type: string) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'xome:r${id}' AS home_id, 'xome' AS source, 'https://o/r${id}' AS source_url,
+    now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, '${id} Rent Rd' AS address, 'Yieldville' AS city, 'TX' AS state, '00023' AS zip_code, ${price} AS price_usd, 'list' AS price_kind,
+    3 AS bedrooms, '${type}' AS property_type`);
+  await home("1", rent * 12 * 2, "single-family"); await home("2", rent * 12 * 20, "single-family"); await home("3", rent * 12 * 10, "single-family"); await home("4", rent * 12 * 2, "land");
+  const found = await load.search({ city: "Yieldville", state: "TX", looking_to: "buy" }, { sort: "highest_yield" }, 10);
+  expect(found.homes.map((h) => [h.home_id, h.as_rental?.yield_percent ?? null, h.price_note?.slice(0, 40) ?? null])).toEqual([
+    ["xome:r3", 10, null], ["xome:r2", 5, null], ["xome:r1", null, "priced far below what it could rent for:"]]);
+  expect(found.homes[2]!.price_note).toBe(`priced far below what it could rent for: $${rent * 24}, where a fair rent for its size is $${rent} a month. It may need major repairs, or not be what it seems`);
+});
