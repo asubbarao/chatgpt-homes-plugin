@@ -71,6 +71,23 @@ test("a building with several units, or on two sites, is one result", async () =
   expect(found.homes).toHaveLength(5);
 });
 
+// ChatGPT once wrote "I found 7 houses" beside a card that had counted on to 98.
+test("while homes are still arriving, ChatGPT is told to give no number of homes found, and never that those shown are all", async () => {
+  const early = Object.assign(Object.create(homes) as Homes, { search: async (...asked: Parameters<Homes["search"]>) => ({ ...await homes.search(...asked), still_loading: ["Rentable (1 page)"] }) });
+  const [near, far] = InMemoryTransport.createLinkedPair(), asking = new Client({ name: "test", version: "0" });
+  await createServer(early).connect(far);
+  await asking.connect(near);
+  const said = async (from: Client, name: string, args: Record<string, unknown>) => ((await from.callTool({ name, arguments: args })).content as { text: string }[])[0]!.text;
+  const where = { city: "testville", state: "tx", looking_to: "rent" }, warning = "give no number of homes found";
+  const soFar = await said(asking, "search_homes", where), whole = await said(client, "search_homes", where);
+  await asking.close();
+  expect(soFar).toMatch(/^5 homes fit so far, of the 5 places read/);
+  expect(soFar).toContain(warning);
+  expect(whole).toMatch(/^5 homes fit, of the 5 places read/);
+  expect(whole).not.toContain(warning);
+  expect(await said(client, "show_homes", { home_ids: ["a:1", "a:3"], search: { ...where, marker: 0 } })).toMatch(/^Showing 2 homes, .*never say that this many were found/);
+});
+
 test("nice-to-haves change the order and remove nothing", async () => {
   const found = await search({ nice_to_have: { min_year_built: 2012 } });
   expect(found.total_matches).toBe(5);
