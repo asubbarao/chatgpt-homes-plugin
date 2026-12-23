@@ -40,7 +40,7 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 | 20 | Async, lazy, everything concurrent; no page-at-a-time reading, fixed pauses, shared queue, forced waits or clock in a search | Done | `plugin/src/runner.ts` |
 | 21 | A control table of small tasks, and a cache reused by overlapping searches | Done | `db/0_control.sql`, `db/5_coverage.sql` |
 | 22 | The order of a search: place first on the map, homes only for the ZIP codes that fit, exact distance last | Done | `db/6_areas.sql`, `plugin/src/plan.ts` |
-| 23 | "Why is it slow", and make it fast | Partial: on the Mac Austin shows its first homes after 1.0 s and is done after 16.3 s, from 3.3 and 33.1. On Modal, from a cold start: Dallas 11 and 41 s, Phoenix 7 and 30 s, Austin near an address 17 and 106 s; a city already read, about 2 s. Left: planning in one question (S4), shorter answers (S5) | [plan.md](../plan.md) |
+| 23 | "Why is it slow", and make it fast | Partial: on the Mac Austin shows its first homes after 1.0 s and is done after 16.3 s, from 3.3 and 33.1. On Modal, from a cold start: Dallas 11 and 41 s, Phoenix 7 and 30 s, Austin near an address 17 and 106 s; a city already read, about 2 s. Left: planning in one question (S4) | [plan.md](../plan.md) |
 | 24 | Stop when a site says no | Done | `plugin/src/fetch.ts` |
 
 ## In ChatGPT
@@ -54,7 +54,7 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 | 29 | "More like this", and what an area is like | Done | `plugin/web/widget.ts`, `query_places` |
 | 30 | Installed and tested in real ChatGPT | Done: four runs. The last, on `df5d782`, passed every step it tried again, comparing without naming Homes among them | [in-chatgpt.md](../evaluation/in-chatgpt.md) |
 | 31 | A free cloud host | Partial: Modal, live since 2026-12-22. Modal disabled the workspace on 2026-12-23 at 00:12 UTC, and the reason is not known yet | `deploy/modal_app.py` |
-| 32 | What it can and can't do, strengths first, and build what it can't | Partial: written, and 14 more items built on 2026-12-22. Left with a test: S4, S5. U3 is not needed, as ChatGPT passes on the view's calls. Without a test: S7, S9, B8 | [plan.md](../plan.md) |
+| 32 | What it can and can't do, strengths first, and build what it can't | Partial: written, and 14 more items built on 2026-12-22. Left with a test: S4. U3 is not needed, as ChatGPT passes on the view's calls. Without a test: S7, S9, B8 | [plan.md](../plan.md) |
 
 ## Quality
 

@@ -12,7 +12,7 @@
     "test": "node build.mjs && vitest run",
     "test:view": "node build.mjs && playwright test",
     "view": "node build.mjs && tsx test/view.mts",
-    "review": "tsx review/run.ts",
+    "review": "node build.mjs && tsx review/run.ts",
     "eval:ci": "tsx evals/places.ts",
     "extensions": "cd .. && ${DUCKDB:-duckdb} -no-agent -c \".read db/extensions.sql\"",
     "start": "node build.mjs && tsx src/index.ts"
