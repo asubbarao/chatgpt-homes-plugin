@@ -452,6 +452,27 @@ test("a place nobody can find is said in the form, with what was typed still the
   await expect(chat.rows().first()).toBeVisible();
 });
 
+test("a search the server turns down says why, and what was given up can be put back", async ({ chat }) => {
+  await chat.open("scene=busy");
+  await chat.landed();
+  await chat.button(/^\d+ filters$/).click();
+  await chat.button(/^Up to \$2,400: give it up/).click();
+  await expect(chat.view.locator(".warn", { hasText: "Many people are searching new cities right now." })).toBeVisible();
+  await expect(chat.view.getByText("Looking for homes")).toHaveCount(0);
+  await expect(chat.button(/put it back and search again$/)).toBeVisible();
+});
+
+test("a new search that keeps the rest names all of it, the kind of home too", async ({ chat }) => {
+  await chat.open("scene=crowd");
+  await chat.landed();
+  await chat.button("New search").click();
+  await expect(chat.view.locator(".keepit")).toContainText("house, near a public elementary school and near a park");
+  await chat.view.getByRole("checkbox").check();
+  await chat.view.getByLabel("Anything else, in your own words").fill("quiet street");
+  await chat.button("Search").click();
+  await expect.poll(async () => (await chat.seen()).messages.at(-1)?.content[0]?.text).toContain("house, near a public elementary school");
+});
+
 test("words of one's own in a new search go to ChatGPT with the rest of it", async ({ chat }) => {
   await chat.open("scene=list");
   await chat.landed();

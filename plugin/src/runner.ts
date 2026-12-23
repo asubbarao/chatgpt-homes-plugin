@@ -41,22 +41,24 @@ export function taskRunner(quack: Quack, work: Work) {
 
   const broke = (error: unknown) => log("control_table", { error: reason(error) }, "ERROR");
 
+  const unwritten = (failure: unknown) => { broke(failure); return []; };
+
   const end = async (task: string, source: string, error?: unknown) => {
     // A task must never stay 'running' once its work has ended, or every search that asked for it waits for good. If the
     // bookkeeping itself fails, the task is put down as failed in the plainest way there is, and may be asked for again at once.
     const ended: (Landed & Partial<Ended>)[] = await write<Ended>("/end", { task, source, error: error === undefined ? null : message(error) }).catch(async (failure: unknown) => {
       broke(failure);
-      return write<Landed>("/give_up", { task, error: `its ending could not be written: ${message(failure)}` });
+      return write<Landed>("/give_up", { task, error: `its ending could not be written: ${message(failure)}` }).catch(unwritten);
     });
     const { state, waited_ms, duration_ms } = ended[0] ?? { state: "failed" };
     if (error instanceof Refused) {
       const until = error.until.toISOString(), refusal = { source, until, why: `not asked: ${error.message}, closed to us until ${until}` };
-      await write("/close", refusal);
-      ended.push(...await write<Landed>("/refuse", refusal));
+      // Not written down, the site is asked once more and says no again: whoever waits for this task hears of it all the same.
+      ended.push(...await write("/close", refusal).then(() => write<Landed>("/refuse", refusal)).catch(unwritten));
     }
     // Every page asks for the places of its homes, and one lookup takes the addresses of all of them. Once none is left, the lookups
     // still in line have nothing to do: they end here together, and not one by one with a search made again after each.
-    if (task.startsWith("locate|")) ended.push(...await write<Landed>("/none_lost").catch((failure: unknown) => { broke(failure); return []; }));
+    if (task.startsWith("locate|")) ended.push(...await write<Landed>("/none_lost").catch(unwritten));
     tell(ended);
     start();
     // Written after everyone waiting has been told. The task's name holds what was asked for, so the line leaves it out; fetch_tasks has it, with the whole error.
@@ -65,8 +67,9 @@ export function taskRunner(quack: Quack, work: Work) {
 
   // One statement both picks and claims, so nothing is ever started twice. One still in line will see all that was asked for or ended
   // before its turn, so nobody needs to line up another behind it.
+  // A look that fails, as when the database ended under it, is made again: with nothing running, no ending would bring the next one.
   let inLine = false;
-  const start = () => {
+  const start = (tries = 3) => {
     if (inLine) return;
     inLine = true;
     void turn.then(() => { inLine = false; });
@@ -75,7 +78,7 @@ export function taskRunner(quack: Quack, work: Work) {
         void work({ ...task, detail: JSON.parse(detail) }, ask).then(() => end(task.task, task.source), (error) => end(task.task, task.source, error ?? "failed"))
           .catch(broke);
       }
-    }).catch(broke);
+    }).catch((error: unknown) => { broke(error); if (tries > 1) start(tries - 1); });
   };
 
   // Listens, from the moment it is called, for the next task to land that `mine` wants to hear about.
@@ -91,6 +94,6 @@ export function taskRunner(quack: Quack, work: Work) {
     heard.catch(() => undefined); // the one who called may have stopped listening
     return { heard, stop };
   };
-  return { ask, start, next };
+  return { ask, start: () => start(), next };
 }
 export type Runner = ReturnType<typeof taskRunner>;
