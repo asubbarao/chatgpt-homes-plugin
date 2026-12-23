@@ -15,13 +15,26 @@ SELECT DISTINCT upper(a.state) AS state, a.zip_code, CASE WHEN a.zip_code IS NUL
 
 -- The listings of some areas, the newest reading of each, placed on the map where its site did not say. A page is read
 -- again after a day, so a listing older than two is no longer shown.
+-- The floor plans of a building's own page that a listing of it is about: those with as many bedrooms as the listing says (all of
+-- them if it says none), and of those the ones with a home free now, if any is.
+CREATE OR REPLACE MACRO plans_sized(plans, low, high) AS
+  list_filter(plans, lambda plan: coalesce(plan.bedrooms >= low, true) AND coalesce(plan.bedrooms <= coalesce(high, low), true));
+CREATE OR REPLACE MACRO plans_of(plans, low, high) AS CASE WHEN len(list_filter(plans_sized(plans, low, high), lambda plan: plan.available > 0)) > 0
+  THEN list_filter(plans_sized(plans, low, high), lambda plan: plan.available > 0) ELSE plans_sized(plans, low, high) END;
 CREATE OR REPLACE MACRO listings_among(p_areas) AS TABLE
 WITH asked AS MATERIALIZED (FROM areas_asked(p_areas)),
 read_lately AS MATERIALIZED (  -- of the states asked for, placed by its address: a listing's ZIP code may be known only from there
-  SELECT l.* EXCLUDE (facts, from_nearby) REPLACE (coalesce(l.zip_code, g.zip_code) AS zip_code, coalesce(l.latitude, g.latitude) AS latitude,
-    coalesce(l.longitude, g.longitude) AS longitude),
+  -- and with what its own page adds, if that has been read (details): the site's own place for it before anyone else's
+  SELECT l.* EXCLUDE (facts, from_nearby) REPLACE (coalesce(l.zip_code, d.zip_code, g.zip_code) AS zip_code,
+    coalesce(l.latitude, d.latitude, g.latitude) AS latitude, coalesce(l.longitude, d.longitude, g.longitude) AS longitude,
+    coalesce(l.address, d.address) AS address, coalesce(l.year_built, d.year_built) AS year_built,
+    coalesce(l.bathrooms, list_min([plan.bathrooms FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS bathrooms,
+    coalesce(l.bathrooms_max, l.bathrooms, list_max([plan.bathrooms FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS bathrooms_max,
+    coalesce(l.sqft, list_min([plan.sqft FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS sqft,
+    coalesce(l.sqft_max, l.sqft, list_max([plan.sqft_max FOR plan IN plans_of(d.plans, l.bedrooms, l.bedrooms_max)])) AS sqft_max,
+    CASE WHEN d.features IS NULL THEN l.features ELSE list_distinct(list_concat(coalesce(l.features, []), d.features)) END AS features),
          g.latitude IS NULL AS lost, g.placed_by IS NOT DISTINCT FROM 'records' AS by_record
-  FROM listings l SEMI JOIN asked USING (state) LEFT JOIN geocodes g ON g.asked = CASE WHEN l.address IS NOT NULL
+  FROM listings l SEMI JOIN asked USING (state) LEFT JOIN details d USING (source_url) LEFT JOIN geocodes g ON g.asked = CASE WHEN l.address IS NOT NULL
     THEN geocode_key(l.address, l.city, l.state, l.zip_code) END
   WHERE l.fetched_at > now() - INTERVAL 2 DAYS
 ), cities AS (SELECT city, city_key(city) AS city_key FROM (SELECT DISTINCT city FROM read_lately)
@@ -316,8 +329,9 @@ WHERE z.zip_code IS NULL OR static_miles(p.latitude, p.longitude, z.latitude, z.
 -- For each ZIP code of some areas ('' for homes without one), a text that changes whenever its homes would come out differently: a
 -- listing or a record there landed, changed or was placed. plugin/src/homes.ts merges again only the ZIP codes whose text moved.
 CREATE OR REPLACE MACRO merge_stamps(p_areas) AS TABLE
-WITH l AS MATERIALIZED (SELECT home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code FROM listings_among(p_areas)),
-listed AS (SELECT coalesce(zip_code, '') AS part, concat_ws(' ', count(*), bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude))) AS stamp
+WITH l AS MATERIALIZED (SELECT home_id, fetched_at, price_usd, price_max_usd, latitude, zip_code, bathrooms, sqft FROM listings_among(p_areas)),
+listed AS (SELECT coalesce(zip_code, '') AS part,
+  concat_ws(' ', count(*), bit_xor(hash(home_id, fetched_at, price_usd, price_max_usd, latitude, bathrooms, sqft))) AS stamp
   FROM l GROUP BY part),
 recorded AS (
   SELECT zip_code AS part, concat_ws(' ', count(*), max(fetched_at)) AS stamp FROM (
