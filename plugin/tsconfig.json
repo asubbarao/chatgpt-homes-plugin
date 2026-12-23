@@ -6,5 +6,5 @@
     "noUnusedLocals": true, "noUnusedParameters": true, "allowUnreachableCode": false, "allowUnusedLabels": false, "noUncheckedSideEffectImports": true,
     "skipLibCheck": true, "noEmit": true
   },
-  "include": ["src", "web", "test", "review", "evals"]
+  "include": ["src", "web", "test", "review", "evals", "perf"]
 }
