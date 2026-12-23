@@ -589,6 +589,9 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
   // a home record's own words for a basement and for water at the door, and lines that only sound like them
   expect(await Promise.all([has("basement", "Basement"), has("basement", "Finished walk-out basement"), has("basement", "Basement: None"), has("waterfront", "Waterfront"), has("waterfront", "Lakefront lot"),
     has("waterfront", "Waterfront: No"), has("waterfront", "Storefront below"), has("waterfront", "Water included")])).toEqual([true, true, false, true, true, false, false, false]);
+  // which animal: a line that names it says so, "pet friendly" does not, and neither does a refusal
+  expect(await Promise.all([has("dogs_allowed", "Dogs allowed"), has("dogs_allowed", "Dog park"), has("dogs_allowed", "Pet friendly"), has("dogs_allowed", "No dogs allowed"), has("cats_allowed", "Cat friendly"),
+    has("cats_allowed", "Cats Allowed: No"), has("cats_allowed", "Dogs allowed"), has("pets_allowed", "Cats allowed")])).toEqual([true, true, false, false, true, false, false, true]);
   expect(wantsShape.must_have.safeParse({ min_bedrooms: 2, max_bedrooms: 100000 }).success).toBe(false);
   // Rentable's lists stop at four bedrooms: never more than three of them are asked for, and "3 or more" says what is left out
   expect(await load.query(`SELECT len(rentable_asks(site_filters(NULL, NULL, NULL, 2, 100000, NULL)))::INTEGER AS lists,

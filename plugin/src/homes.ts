@@ -10,7 +10,7 @@ import type { Runner } from "./runner.js";
 
 // What people ask for by name. How listing sites word each is in db/7_criteria.sql (features_named).
 const FEATURES = ["pets_allowed", "in_unit_laundry", "laundry_in_building", "short_lease", "garage", "parking", "pool", "gym", "air_conditioning", "dishwasher", "balcony_or_patio", "hardwood_floors",
-  "walk_in_closet", "fireplace", "elevator", "furnished", "ev_charging", "yard", "basement", "waterfront"] as const;
+  "walk_in_closet", "fireplace", "elevator", "furnished", "ev_charging", "yard", "basement", "waterfront", "dogs_allowed", "cats_allowed"] as const;
 // What was asked cannot be searched as it stands: an ordinary answer to the person, not a fault of the server.
 export class NoPlace extends Error {}
 export type Neighborhood = { name: string; city: string; zip_codes: string[]; outline: boolean };
@@ -35,7 +35,7 @@ export const criteriaShape = {
   max_year_built: z.number().int().min(1600).max(2100).optional().describe("'Built in the 1960s' is min_year_built 1960 and max_year_built 1969; 'prewar' is max_year_built 1939."),
   street: z.string().regex(/[a-z0-9]/i).optional().describe("The street the home must be on, with the house number if they gave one, e.g. 'Lake Shore Drive' or '400 Elm'. Spelled either way: Drive or Dr."),
   property_types: z.array(z.enum(["single-family", "condo", "townhouse", "multi-family", "apartment"])).optional(),
-  features: z.array(z.enum(FEATURES)).optional().describe("Every one of these. Put anything not in this list in other_wishes."),
+  features: z.array(z.enum(FEATURES)).optional().describe("Every one of these. Put anything not in this list in other_wishes. 'Has a dog' is dogs_allowed, 'a cat' cats_allowed: met only when a listing names the animal, since many say only that pets are welcome, which is pets_allowed."),
   any_features: z.array(z.enum(FEATURES)).min(2).optional().describe("At least one of these: 'a pool or a gym, either one'."),
   min_lot_sqft: z.number().positive().max(1e9).optional().describe("The land the home stands on. An acre is 43,560 sq ft."),
   max_lot_sqft: z.number().positive().max(1e9).optional(),
