@@ -319,7 +319,7 @@ test("a switch leads from homes for rent to those for sale and off the market, w
   await expect.poll(() => chat.onScreen()).toMatch(/takes the place of yours.*"looking_to":"buy"/);
   await expect.poll(() => chat.onScreen()).not.toContain("max_price_usd"); // $2,400 was a rent
   await expect.poll(() => chat.onScreen()).toContain("pets_allowed");
-  await chat.button("Off market").click();
+  await chat.button("Not for sale").click();
   await expect(chat.rows().first()).toContainText("Not on the market");
   await expect(chat.rows().first()).toContainText("1505 Garden St");
   await expect(chat.button(/^Back to the search before/)).toHaveCount(0); // the switch is the way back
@@ -336,7 +336,7 @@ test("homes sorted by what they would bring say so, and how much", async ({ chat
 test("a list left while it was filling in takes no numbers from the next one", async ({ chat }) => {
   await chat.open("scene=list");
   await expect(chat.rows().first()).toBeVisible();
-  await chat.button("Off market").click(); // homes for rent are still on their way
+  await chat.button("Not for sale").click(); // homes for rent are still on their way
   await expect(chat.rows().first()).toContainText("1505 Garden St");
   await expect(chat.rows().locator(".num").first()).toHaveText("Home 1");
   await chat.button("For rent").click();
@@ -348,7 +348,7 @@ test("a new search can be for homes off the market, which have no price to ask f
   await chat.open("scene=list&full=1");
   await chat.landed();
   await chat.button("New search").click();
-  await chat.button("Off market").click();
+  await chat.button("Not for sale").click();
   await expect(chat.view.getByLabel("Up to, in dollars")).toBeHidden();
   await chat.button("Search").click();
   await expect(chat.rows().first()).toContainText("1505 Garden St");
