@@ -51,9 +51,12 @@ export class Quack {
     const port = await free(), key = randomUUID(), folder = this.root;
     const limits = megabytes ? `ulimit -v ${megabytes * 1000} 2>/dev/null; echo 1000 2>/dev/null >/proc/$$/oom_score_adj; ` : "";
     if (database !== ":memory:") mkdirSync(dirname(resolve(folder, database)), { recursive: true });
+    // DuckDB's allocator keeps the addresses of memory it has given back, and the limit counts addresses: after a few heavy questions
+    // at once the process stood at 3,000 MB with 115 MB in use, and SELECT 1 failed. retain:false gives the addresses back too.
+    const allocator: Record<string, string> = megabytes ? { DUCKDB_JE_MALLOC_CONF: "retain:false" } : {};
     // Its input stays open for as long as this process lives, and it ends when that closes: none is ever left behind.
     const child = spawn("/bin/sh", ["-c", `${limits}exec "$0" -no-agent -batch -noheader -list "$1"`, process.env.DUCKDB ?? "duckdb", database],
-      { cwd: folder, stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, ...env, QUACK_PORT: String(port), QUACK_KEY: key, QUACK_FOLDER: folder, MALLOC_ARENA_MAX: "2" } });
+      { cwd: folder, stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, ...allocator, ...env, QUACK_PORT: String(port), QUACK_KEY: key, QUACK_FOLDER: folder, MALLOC_ARENA_MAX: "2" } });
     let said = "", ended = false;
     child.stderr!.on("data", (text: Buffer) => { said = (said + text.toString()).slice(-2000); });
     child.stdin!.on("error", () => {}); // it ended first

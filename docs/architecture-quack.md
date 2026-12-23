@@ -29,7 +29,8 @@ DuckDB is a library, not a server, and Node never opens it. Called from inside N
 | A site refuses, or asks for proof of a browser | It is asked nothing more until the time it names. The answer says which site is missing |
 | A site or the Census Bureau does not answer | That one task fails after 30 seconds and may be asked for again ten minutes later. The other sites carry on |
 | A site changes its pages | The number of homes it says it has is kept beside the number read, and the answer says when they do not match |
-| A question asks for too much | It ends at its time, size or memory limit. The process goes on |
+| A question asks for too much | It ends at its time, size or memory limit. The process goes on, and takes back the room it used |
+| The map's process is stuck | `/health` asks both copies a question and says 503. One that cannot answer `SELECT 1` after running out of memory is ended and started again |
 | A database process ends | It is started again at the next request. Tasks that were half done go back in the list |
 | Two people search the same city | They share the pages, the merged homes and the ranking |
 | The server stops half way | What had landed is in the database file, and the rest is asked for again |
