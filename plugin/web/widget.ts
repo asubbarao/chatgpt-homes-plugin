@@ -1,7 +1,7 @@
 // The view ChatGPT draws in the chat: a list with a map, a comparison, and in full screen the map beside the list or one home.
 import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import type { Area } from "../src/areas.js";
-import type { Coverage, Home, SearchResult, Update, Wants } from "../src/homes.js";
+import type { Coverage, Home, SearchResult, Told, Update, Wants } from "../src/homes.js";
 import type { Box, MapPlace } from "../src/places.js";
 import type { Step } from "../src/walk.js";
 import * as words from "../src/words.js";
@@ -18,7 +18,7 @@ type Input = Asked & { home_ids?: string[]; search?: Search; areas?: string[]; t
 type Listing = { ids: string[]; total: number | null; known: number; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; broken: boolean; best: string[]; first: Set<string>; like?: string; homes: Map<string, Home>; versions: Map<string, string> };
 type Drop = { ask: string; homes: number; wants?: Asked }; // wants: the search again without that ask
 type Need = { ask: string; must_have: boolean; wants?: Asked };
-type Extra = { near?: { latitude?: number; longitude?: number } | null; needs?: Need[]; homes?: Home[]; versions?: Record<string, string>; box?: Box | null; if_you_drop?: Drop[]; walks?: Record<string, Step[]>; areas?: Area[]; tags?: string[] };
+type Extra = { told?: Record<string, Told>; near?: { latitude?: number; longitude?: number } | null; needs?: Need[]; homes?: Home[]; versions?: Record<string, string>; box?: Box | null; if_you_drop?: Drop[]; walks?: Record<string, Step[]>; areas?: Area[]; tags?: string[] };
 
 const LIMIT = 12, TRIES = 3;
 const LAYERS: Record<string, string> = { train_station: "Trains", park: "Parks", grocery: "Groceries", school: "Schools" };
@@ -39,8 +39,8 @@ let all = false;                    // the card shows every home, not only the f
 let full = false, hostFull = false; // full: our map-and-list layout. hostFull: ChatGPT gave it the whole screen
 let chosen: string | null = null, open = false;
 let alive = true, host: McpUiHostContext = {};
-const numbers = new Map<string, number>(), detailed = new Map<string, Home["nearby"]>(), walks = new Map<string, Step[]>();
-const learn = (from: Extra) => { for (const [id, steps] of Object.entries(from.walks ?? {})) walks.set(id, steps); };
+const numbers = new Map<string, number>(), detailed = new Map<string, Home["nearby"]>(), walks = new Map<string, Step[]>(), told = new Map<string, Told>();
+const learn = (from: Extra) => { for (const [id, steps] of Object.entries(from.walks ?? {})) walks.set(id, steps); for (const [url, more] of Object.entries(from.told ?? {})) told.set(url, more); };
 let comparison: { ids: string[]; homes: Home[] | null; failed: boolean } | null = null; // the saved homes side by side, in full screen
 // What stands for a home on screen: its number in the list, or a letter in a comparison ChatGPT drew, so that no home gets two numbers.
 const tag = (id: string) => (shown === "compare" ? words.letter(numbers.get(id)! - 1) : String(numbers.get(id)));
@@ -180,12 +180,14 @@ async function say(text: string) {
   await app.sendMessage({ role: "user", content: [{ type: "text", text }] }).catch(() => { trouble = `ChatGPT did not take the message. You can type it: ${text}`; draw(); });
 }
 
+const looked = new Set<string>(); // homes whose listing was asked for all it says
 async function lookCloser(id: string) {
-  if (detailed.has(id)) return;
+  if (looked.has(id)) return;
+  looked.add(id);
   try {
     const { extra } = await call("home_details", { ...asked(), ...from(), home_ids: [id] });
     for (const h of extra.homes ?? []) detailed.set(h.home_id, h.nearby);
-  } catch { return; }
+  } catch { looked.delete(id); return; }
   if (open && chosen === id) draw();
 }
 
@@ -408,6 +410,30 @@ function photo(h: Home, slot: string) {
   }
   return photos.get(key);
 }
+// The photos of the open home in a row, to swipe through or step through with the buttons. The first is there at once; the others
+// come with the rest of what its listing says, and one that does not load leaves the row.
+const pictures = new Map<string, HTMLImageElement>(), swiped = new Map<string, number>();
+function gallery(h: Home) {
+  const first = photo(h, "wide"), others = [...new Set(h.listed_on.flatMap((l) => told.get(l.url)?.photos ?? []))].filter((url) => url !== h.photo_url && url.startsWith("https://"));
+  if (!first || !others.length) return first;
+  const strip = el("div", "strip", first, ...others.map((url, i) => {
+    let made = pictures.get(url);
+    if (!made) {
+      made = el("img", "photo wide");
+      Object.assign(made, { loading: "lazy", alt: `Photo ${i + 2} of ${words.name(h)}` });
+      made.addEventListener("error", () => made!.remove());
+      made.src = url;
+      pictures.set(url, made);
+    }
+    return made;
+  }));
+  label(strip, `Photos of ${words.name(h)}`).setAttribute("role", "group");
+  strip.tabIndex = 0;
+  strip.addEventListener("scroll", () => { if (strip.isConnected) swiped.set(h.home_id, strip.scrollLeft); }, { passive: true });
+  const step = (by: 1 | -1) => strip.scrollBy({ left: by * strip.clientWidth, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  requestAnimationFrame(() => { strip.scrollLeft = swiped.get(h.home_id) ?? 0; }); // the page is drawn again as homes land
+  return el("div", "gallery", strip, el("span", "howmany", `${others.length + 1} photos`), keyed("photo back", label(button("round", () => step(-1), icon("back", 20)), "Photo before")), keyed("photo next", label(button("round", () => step(1), icon("next", 20)), "Next photo")));
+}
 const checkLine = (c: words.Check, h: Home) => el("span", "check", mark(c.result), el("span", "", hidden(`${words.SAID[c.result]}: `), words.said(c, h), c.result === "missed" && !c.must_have && el("span", "s", " (nice to have)")));
 const num = (h: Home) => el("span", "num", hidden("Home "), tag(h.home_id));
 const nameButton = (h: Home, go: () => void) => { const b = button("name", go, words.name(h)); b.dataset.key = `name ${h.home_id}`; return b; };
@@ -467,7 +493,7 @@ function sideRow(h: Home, leaveOut: string[], list: Home[]) {
 // Sorting, what was asked with a way to give each thing up, and word of better homes that landed below: all without a chat message.
 function controls(l: Listing): Child[] {
   const select = el("select"), late = l.done && sortBy === "best" ? better(l) : null, last = undo;
-  for (const [key, text] of [["best", "Best fit first"], ...orders(l).map((o) => [o.key, o.text] as const)] as const) { const option = el("option", "", text); option.value = key; option.selected = key === sortBy; select.append(option); }
+  for (const [key, text] of [["best", input.sort === "lowest_price" ? "Cheapest fit first" : input.sort === "newest_built" ? "Newest fit first" : "Best fit first"], ...orders(l).map((o) => [o.key, o.text] as const)] as const) { const option = el("option", "", text); option.value = key; option.selected = key === sortBy; select.append(option); }
   select.addEventListener("change", () => { sortBy = select.value; draw(); void tell(); });
   const canDrop = l === main && Boolean(input.search);
   return [
@@ -572,10 +598,11 @@ function side(): Child[] {
     el("div", "sidenotes", sitesLine(l), ...notes(l, unsaid), ...(list.length ? controls(l) : [])), el("ol", "rows", ...list.map((h) => sideRow(h, unsaid, list)), ...(l.done ? [] : bones(1))), el("div", "sidenotes under", ...footnotes(l, unsaid)),
   ];
 }
-function go(l: Home["listed_on"][number], className: string, text = `See it on ${words.SITES[l.source] ?? l.source}`) {
+function go(l: Home["listed_on"][number] | string, className: string, text = typeof l === "string" ? l : `See it on ${words.SITES[l.source] ?? l.source}`) {
+  const url = typeof l === "string" ? l : l.url;
   const a = el("a", className, text);
-  a.href = l.url;
-  a.addEventListener("click", (e) => { e.preventDefault(); void app.openLink({ url: l.url }); });
+  a.href = url;
+  a.addEventListener("click", (e) => { e.preventDefault(); void app.openLink({ url }); });
   return a;
 }
 function detail(h: Home): Child[] {
@@ -583,15 +610,17 @@ function detail(h: Home): Child[] {
   // One place can answer two asks, "high school" and "school": it is listed once.
   const steps = walks.get(h.home_id) ?? [];
   const near = [...new Map((detailed.get(h.home_id) ?? h.nearby).filter((n) => !steps.some((s) => s.kind === n.kind)).map((n) => [`${n.kind} ${n.name} ${n.miles}`, n])).values()], rank = (kind: string) => { const at = [...wants, ...NEARBY_FIRST].indexOf(kind); return at < 0 ? 99 : at; };
-  const prices = h.listed_on.filter((l) => l.price_usd !== null);
+  const prices = h.listed_on.filter((l) => l.price_usd !== null), more = links.flatMap((l) => { const says = told.get(l.url); return says ? [{ ...says, site: words.SITES[l.source] ?? l.source }] : []; });
+  const days = more.find((m) => m.days_listed !== null), tour = more.find((m) => m.tour)?.tour, album = more.find((m) => (m.photos_there ?? 0) > 1);
   return [el("div", "detail",
     keyed("back", button("quiet back", () => { open = false; draw(); void tell(); }, icon("back"), comparison ? "Comparison" : "All homes")),
-    photo(h, "wide") ?? el("p", "s", unloaded.has(h.home_id) ? "The photo could not be loaded." : h.listed_on.length ? "The listing has no photo." : ""),
+    gallery(h) ?? el("p", "s", unloaded.has(h.home_id) ? "The photo could not be loaded." : h.listed_on.length ? "The listing has no photo." : ""),
     el("div", "bigline", el("p", "big", words.amount(h), words.per(h) && el("span", "per", words.per(h))), heart(h)), h.price_note && el("p", "s", `${words.doubt(h)}. Ask before you count on it.`), words.smallest(h) && el("p", "s", `${words.smallest(h)}.`),
     el("h2", "", `${tag(h.home_id)}. ${words.name(h)}`), el("p", "s", [h.building_name && words.street(h), h.city, h.state, h.zip_code].filter(Boolean).join(", ")),
     el("p", "s", [words.facts(h), words.type(h), h.year_built && `built ${h.year_built}`].filter(Boolean).join(", ")), words.sold(h) && el("p", "s", words.sold(h)),
+    days && el("p", "s", days.days_listed ? `On the market for ${words.count(days.days_listed, "day")}.` : "New on the market today."),
     new Set(prices.map((l) => `${l.price_usd} ${l.price_max_usd}`)).size > 1 && el("p", "s", words.list(prices.map((l) => `${words.SITES[l.source] ?? l.source} says ${words.range(l.price_usd!, l.price_max_usd, words.usd)}`))),
-    el("div", "acts", links[0] && go(links[0], "pri"), h.listed_on.length > 0 && button("sec", () => void say(`Write a message asking about ${words.name(h)}${unknown.length ? `, covering what the listing leaves out: ${words.list(unknown)}` : ""}`), "Write a message"),
+    el("div", "acts", links[0] && go(links[0], "pri", album && album.site === (words.SITES[links[0].source] ?? links[0].source) ? `See all ${album.photos_there} photos on ${album.site}` : undefined), tour && go(tour, "sec", "Take the virtual tour"), h.listed_on.length > 0 && button("sec", () => void say(`Write a message asking about ${words.name(h)}${unknown.length ? `, covering what the listing leaves out: ${words.list(unknown)}` : ""}`), "Write a message"),
       button("sec", () => void moreLike(h), "More like this"), ...links.slice(1).map((l) => go(l, "sec"))),
     steps.length > 0 && el("h3", "", "Outside the door"), steps.length > 0 && el("p", "lead", words.outside(steps)), steps.length > 0 && el("div", "rings", ...rings(steps)),
     h.criteria.length > 0 && el("h3", "", "What you asked for"),

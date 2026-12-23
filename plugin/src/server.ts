@@ -289,7 +289,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
   }, somewhere(async ({ home_ids, search, ...asked }, ctx) => {
     const found = await homes.recall(home_ids, asked, search, ctx.mcpReq.signal);
-    return { structuredContent: { found: found.length }, _meta: { homes: found, ...(await beside(door, found)) }, content: [{ type: "text", text: `${found.length} homes.` }] };
+    return { structuredContent: { found: found.length }, _meta: { homes: found, told: await homes.told(found), ...(await beside(door, found)) }, content: [{ type: "text", text: `${found.length} homes.` }] };
   }));
 
   registerAppTool(server, "map_places", {

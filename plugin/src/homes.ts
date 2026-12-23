@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { liveRunner } from "./fetch.js";
-import { log } from "./log.js";
+import { log, reason } from "./log.js";
 import { planAll, zipTasks, type Area, type Filters, type Plan, type Where } from "./plan.js";
 import { Quack } from "./quack.js";
 import type { Runner } from "./runner.js";
@@ -146,6 +146,7 @@ export const home = z.object({
   listed_on: z.array(z.object({ source: z.string(), url: z.string(), price_usd: z.number().nullable(), price_max_usd: z.number().nullable(), as_of: z.string() })),
   criteria: z.array(criterionResult),
 });
+export type Told = { photos: string[] | null; photos_there: number | null; days_listed: number | null; tour: string | null };
 export type Home = z.infer<typeof home>;
 
 // A home as ChatGPT reads it: what is not known is left out rather than sent as null, and the other sites only when there are any.
@@ -363,7 +364,7 @@ const areaRows = (areas: Pick<Area, "city" | "state" | "zip_code">[]) => areas.m
 type AreaRows = ReturnType<typeof areaRows>;
 
 // The merged homes kept in the memory of one Quack API process (Homes.merged). A process started again has none.
-type Store = { kept: Map<string, { areas: AreaRows; listed: boolean; until: number; stamps: Map<string, string>; table: Promise<string> }>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; ranked: Map<string, Promise<Ranked>>; tables: number };
+type Store = { kept: Map<string, { areas: AreaRows; listed: boolean; whole: number; stamps: Map<string, string>; table: Promise<string> }>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; ranked: Map<string, Promise<Ranked>>; tables: number };
 type Ranked = { homes_in_area: number; total_matches: number; known_matches: number; one_away: { criterion: number; homes: number }[]; found: Row[]; replaced: { was: string; now: string }[] };
 const STORES = new WeakMap<object, Store>();
 const NO_SQUARES = "merged.no_squares";
@@ -394,18 +395,18 @@ export class Homes {
   // seconds and gigabytes; everybody who looks at the same areas meanwhile shares one merge, and afterwards reads the table.
   private async merged(areas: AreaRows, listed: boolean): Promise<string> {
     const store = await this.store(), { kept } = store;
-    // What the homes of each ZIP code are made from (merge_stamps): a landing elsewhere does not move it. Ten minutes at most, since a listing also grows too old to show.
+    // What the homes of each ZIP code are made from (merge_stamps): a landing elsewhere does not move it. All of it is made again ten minutes after it last was, since a listing also grows too old to show.
     const stamps = new Map((await this.quack.rows<{ part: string; stamp: string }>("/homes/stamps", { areas })).map((zip) => [zip.part, zip.stamp]));
-    const key = `${JSON.stringify(areas)}|${listed}`, until = Math.floor(Date.now() / 600_000);
+    const key = `${JSON.stringify(areas)}|${listed}`;
     const held = kept.get(key);
-    const changed = held?.until === until ? [...new Set([...stamps.keys(), ...held.stamps.keys()])].filter((zip) => stamps.get(zip) !== held.stamps.get(zip)) : null;
+    const changed = held && Date.now() - held.whole < 600_000 ? [...new Set([...stamps.keys(), ...held.stamps.keys()])].filter((zip) => stamps.get(zip) !== held.stamps.get(zip)) : null;
     if (held && changed?.length === 0) return held.table;
     const name = `merged.homes_${++store.tables}`;
     // Only the ZIP codes that something landed in are merged again; the others are taken from the merge before, if there is one.
     const was = changed ? held!.table.catch(() => null) : Promise.resolve(null);
     const table = was.then((was) => this.quack.rows("/homes/merge", { table: name, areas, listed, was, changed: was && changed })).then(() => name);
     kept.delete(key); // so that the newest is last
-    kept.set(key, { areas, listed, until, stamps, table });
+    kept.set(key, { areas, listed, whole: changed ? held!.whole : Date.now(), stamps, table });
     table.catch(() => { if (kept.get(key)?.table === table) kept.delete(key); });
     // The table it replaces, and the oldest beyond a few areas, go once nobody can still be reading them.
     const old = [...(held ? [held.table] : []), ...[...kept.entries()].slice(0, -12).map(([k, v]) => (kept.delete(k), v.table))];
@@ -706,6 +707,14 @@ export class Homes {
       zip_codes_fitting: found[0]?.fitting ?? 0, zip_codes_looked_at: looked_at,
       areas: found.map(({ fitting: _, looked_at: __, why, ...area }) => area_.parse({ ...area, why: why.map(({ ask, ...w }) => ({ ...w, ask: said(places[ask - 1]!) })) })),
     };
+  }
+
+  // What the listings of some homes say beyond the rest, by the listing's address. An extra: without it the home still opens.
+  async told(homes: Home[]): Promise<Record<string, Told>> {
+    try {
+      const rows = await this.quack.rows<Told & { url: string }>("/homes/told", { urls: homes.flatMap((h) => h.listed_on.map((l) => l.url)) });
+      return Object.fromEntries(rows.map(({ url, ...told }) => [url, told]));
+    } catch (error) { log("homes.told", { outcome: "error", "error.type": reason(error) }, "WARN"); return {}; }
   }
 
   // The homes asked for, in the order asked. An id we do not hold is simply absent.
