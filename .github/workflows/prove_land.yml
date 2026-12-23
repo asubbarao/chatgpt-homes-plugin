@@ -8,14 +8,17 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift; sudo docker image prune -af >/dev/null 2>&1; df -h / /mnt
       - run: sudo sh deploy/install_duckdb.sh; pip install -q duckdb==2.0.1 || pip install -q duckdb; df -h . ; nproc; free -g
       - run: git fetch -q --depth 1 origin main && mkdir -p /tmp/main && git archive FETCH_HEAD db | tar -x -C /tmp/main
       - name: Download
         run: |
           time bash db/static/1_download.sh > /tmp/new.log 2>&1 || echo "::warning::something could not be fetched"
           tail -5 /tmp/new.log; grep FAILED /tmp/new.log || true; ls data/static/raw/*.ndjson | wc -l
-          sed 's/^cp .*radon.*//' /tmp/main/db/static/1_download.sh > /tmp/old.sh
-          bash /tmp/old.sh > /tmp/old.log 2>&1 || true; grep FAILED /tmp/old.log || true
+          rm -f data/static/raw/*.zip data/static/raw/*.tar.gz.part; df -h .
+          # what main keeps differently: the map layers as whole pages
+          { echo 'pids=(); cd data/static/raw'; sed -n '/^layer() {/,/^}/p' /tmp/main/db/static/1_download.sh; grep -E '^layer |^NPS=|superfund.json \]' /tmp/main/db/static/1_download.sh; echo wait; } > /tmp/old.sh
+          bash /tmp/old.sh 2>&1 | tail -5
           du -sh data/static/raw; df -h .
       - name: Main
         run: |
