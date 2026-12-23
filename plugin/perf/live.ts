@@ -1,7 +1,7 @@
 // How long the live server takes over what the README tells people to try: asked once, as whoever comes first, and once more. The
 // homes come from the listing sites here, so the limits are a person's patience and not a query's.
 //   MCP_URL=https://... npm run perf:live
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { connect } from "../test/follow.mjs";
 import { readme } from "./scenario.js";
 
@@ -13,12 +13,7 @@ for (const [prompt, name, args] of readme("..")) for (const [time, limit] of LIM
   rows.push({ prompt, time, ms: Math.round(performance.now() - began), limit });
 }
 await client.close();
-const line = (r: (typeof rows)[number]) => `| ${r.prompt} | ${r.time} | ${r.ms} ms | ${r.limit} ms |`, head = "| Prompt | Asked | Took | Limit |\n|---|---|---:|---:|";
-const text = [head, ...rows.map(line)].join("\n"), over = rows.filter((r) => r.ms > r.limit);
+const text = ["| Prompt | Asked | Took | Limit |\n|---|---|---:|---:|", ...rows.map((r) => `| ${r.prompt} | ${r.time} | ${r.ms} ms | ${r.limit} ms |`)].join("\n"), over = rows.filter((r) => r.ms > r.limit);
 console.log(text);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
-mkdirSync("dist/perf", { recursive: true });
-writeFileSync("dist/perf/breaches-live.json", JSON.stringify(over.map((r) => ({
-  title: `Slow on the live server: ${r.prompt} (${r.time})`,
-  body: `${head}\n${line(r)}\n\nThe log lines search.plan, search.rank and fetch.task of that minute say which part took the time.`,
-}))));
+if (over.length) { console.log(`${over.length} slower than a person waits. The log lines search.plan, search.rank and fetch.task of that minute say which part took the time.`); process.exit(1); }

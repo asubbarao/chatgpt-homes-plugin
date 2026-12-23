@@ -83,8 +83,6 @@ const report = [`## Speed: ${over.length ? `${over.length} over the limit` : `al
   ...Object.entries(Object.groupBy(rows, (r) => r.budget)).map(([budget, some]) => `<details><summary>${budget}: the most first</summary>\n\n${table(some!.sort((a, b) => b.amount - a.amount).slice(0, 30))}\n</details>`)].join("\n\n");
 writeFileSync(`${OUT}/report-${parts.join("-")}.md`, `${report}\n`);
 writeFileSync(`${OUT}/measures-${parts.join("-")}.json`, JSON.stringify(rows));
-// For .github/breaches.sh, which keeps one issue open for each.
-writeFileSync(`${OUT}/breaches-${parts.join("-")}.json`, JSON.stringify(over.map((r) => ({ title: `Slow query: ${r.subject} (${r.budget})`, body: `${table([r])}\n\n\`cd plugin && npm run perf -- ${parts.join(" ")}\` shows it. The query is what has to change, not the limit in plugin/perf/budgets.json.` }))));
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${report}\n`);
 say(report);
 if (over.length) say(`\nEach of these is a query to rewrite, not a limit to raise. If it cannot be better, these are the limits that would hold:\n${limits(true).split("\n").filter((line) => over.some((r) => line.includes(JSON.stringify(r.subject)))).join("\n")}`);

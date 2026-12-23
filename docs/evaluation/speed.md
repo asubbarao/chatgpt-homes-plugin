@@ -1,6 +1,6 @@
 # Speed tests
 
-A slow query fails the build. Nobody has to go and look for one.
+A slow query fails `npm run verify`, which runs before every merge. Nobody has to go and look for one.
 
 ```sh
 cd plugin
@@ -26,6 +26,8 @@ When a run fails, change the query. `--accept` raises a limit to what was measur
 
 ## Where it runs
 
-On every push, as four jobs side by side (`speed` in `ci.yml`); each prints its table on the run's page and keeps the profiles' figures. A breach on `main` becomes one issue per query, closed again when the query is fast ([the loop](../improvement-loop.md)). Every day the README's prompts are asked of the live server, once cold and once more: over 10 seconds, or 3 the second time, is an issue too.
+`sql`, `plans` and `times` are part of `npm run verify`: about a minute, and none of them needs DuckDB's extensions to be downloaded. `data` needs dqtest and `map` needs spatial and some four minutes: run them after a change in `plugin/perf/homes.sql`, in `db/3_homes.sql` or in `db/static`. Nothing here runs on GitHub at every push, whose free minutes are few.
+
+`MCP_URL=https://... npm run perf:live` asks a live server the README's prompts, once cold and once more, and fails over 10 seconds, or 3 the second time.
 
 `plugin/test/perf.test.ts` makes each fault on purpose, to show that it is found.

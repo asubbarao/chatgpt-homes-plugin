@@ -2,7 +2,7 @@
 // the SQL behind it. The plan is taken from the very statement the route runs, with the values of the request, just before it runs.
 import { readdirSync, readFileSync } from "node:fs";
 import { quoted } from "../evals/duckdb.js";
-import { Quack } from "../src/quack.js";
+import { Quack, RouteError } from "../src/quack.js";
 import { statements } from "./texts.js";
 
 export type Call = { step: string; path: string; ms: number };
@@ -29,7 +29,15 @@ export class Watched extends Quack {
   constructor(private readonly plans: boolean, private readonly types: Map<string, string>, ...given: ConstructorParameters<typeof Quack>) { super(...given); }
 
   async routes(): Promise<Map<string, string>> {
-    return this.handlers ??= new Map((await super.rows<{ path: string; handler: string }>("/test/routes")).map((r) => [r.path, r.handler]));
+    // The map's server answers before it has read this route, which comes last (serve_map.sql).
+    const read = async (tries: number): Promise<{ path: string; handler: string }[]> => {
+      try { return await super.rows("/test/routes"); } catch (error) {
+        if (!(error instanceof RouteError && error.status === 404) || !tries) throw error;
+        await new Promise((go) => setTimeout(go, 50));
+        return read(tries - 1);
+      }
+    };
+    return this.handlers ??= new Map((await read(100)).map((r) => [r.path, r.handler]));
   }
 
   override rows<Row>(path: string, body?: unknown): Promise<Row[]> {
