@@ -15,7 +15,7 @@ type Asked = Partial<Wants>;
 type Input = Asked & { home_ids?: string[]; search?: Search; areas?: string[]; tags?: string[]; looking_to?: "rent" | "buy" };
 // One list of homes and how far along it is. `like` names the home that the list was made to resemble. Each list keeps its own
 // copy of a home, because the marks on it answer what that list was searched for.
-type Listing = { ids: string[]; total: number | null; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; broken: boolean; best: string[]; first: Set<string>; like?: string; homes: Map<string, Home>; versions: Map<string, string> };
+type Listing = { ids: string[]; total: number | null; known: number; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; broken: boolean; best: string[]; first: Set<string>; like?: string; homes: Map<string, Home>; versions: Map<string, string> };
 type Drop = { ask: string; homes: number; wants?: Asked }; // wants: the search again without that ask
 type Need = { ask: string; must_have: boolean; wants?: Asked };
 type Extra = { near?: { latitude?: number; longitude?: number } | null; needs?: Need[]; homes?: Home[]; versions?: Record<string, string>; box?: Box | null; if_you_drop?: Drop[]; walks?: Record<string, Step[]>; areas?: Area[]; tags?: string[] };
@@ -23,7 +23,7 @@ type Extra = { near?: { latitude?: number; longitude?: number } | null; needs?: 
 const LIMIT = 12, TRIES = 3;
 const LAYERS: Record<string, string> = { train_station: "Trains", park: "Parks", grocery: "Groceries", school: "Schools" };
 const NEARBY_FIRST = ["train_station", "park", "grocery", "school", "pharmacy", "library", "hospital", "bus_stop"];
-const listing = (more: Partial<Listing> = {}): Listing => ({ ids: [], total: null, loading: [], sites: [], failed: [], short: null, done: true, broken: false, best: [], first: new Set(), homes: new Map(), versions: new Map(), ...more });
+const listing = (more: Partial<Listing> = {}): Listing => ({ ids: [], total: null, known: 0, loading: [], sites: [], failed: [], short: null, done: true, broken: false, best: [], first: new Set(), homes: new Map(), versions: new Map(), ...more });
 
 const app = new App({ name: "homes", version: "0.2.0" }, { availableDisplayModes: ["inline", "fullscreen"] });
 const view = document.getElementById("view")!, live = document.getElementById("live")!;
@@ -111,8 +111,8 @@ function swap(to: Listing, replaced: Record<string, string>) {
     if (comparison?.ids.includes(was)) comparison = { ...comparison, ids: comparison.ids.map((id) => (id === was ? now : id)) };
   }
 }
-function progress(to: Listing, from: Pick<Update, "total_matches" | "still_loading" | "could_not_read" | "coverage">, done: boolean) {
-  Object.assign(to, { total: from.total_matches, loading: from.still_loading, failed: from.could_not_read, sites: from.coverage.sites, short: from.coverage.partial ? from.coverage.summary : null, done });
+function progress(to: Listing, from: Pick<Update, "total_matches" | "known_matches" | "still_loading" | "could_not_read" | "coverage">, done: boolean) {
+  Object.assign(to, { total: from.total_matches, known: from.known_matches, loading: from.still_loading, failed: from.could_not_read, sites: from.coverage.sites, short: from.coverage.partial ? from.coverage.summary : null, done });
 }
 async function call<T>(name: string, args: Record<string, unknown>): Promise<{ data: T; extra: Extra }> {
   const result = await app.callServerTool({ name, arguments: args });
@@ -158,7 +158,7 @@ function tell() {
     area ? `In the view the person asked for the homes in ${words.areaName(area)}, out of the areas you showed.` : "",
     shown === "list" && list.ids.length > 1 ? "To compare some of these, call compare_homes with their ids; do not search the web." : "",
     gaveUp.length ? `In the view the person gave up: ${gaveUp.join("; ")}. Leave ${gaveUp.length > 1 ? "them" : "it"} out of any later search.` : "",
-    `${list.like ? `The person asked the view for homes like ${words.name(home(list.like)!)}. ` : ""}On screen now, by the ${shown === "compare" ? "letter" : "number"} the person sees: ${list.total === null ? "" : `${list.total} homes fit${list.done ? "" : " so far"}.`}${list.done && list.short ? ` This is not everything there is, so tell the person: ${list.short}` : ""}`,
+    `${list.like ? `The person asked the view for homes like ${words.name(home(list.like)!)}. ` : ""}On screen now, by the ${shown === "compare" ? "letter" : "number"} the person sees: ${list.total === null ? "" : `${words.fitting(list.known, list.total)}${list.done ? "" : " so far"}.`}${list.done && list.short ? ` This is not everything there is, so tell the person: ${list.short}` : ""}`,
     ...get(inOrder(list)).map(line),
     open && chosen ? `They are looking at home ${tag(chosen)}.` : "",
     comparison ? `They are looking at these side by side: ${words.list(get(comparison.ids).map((h) => tag(h.home_id)))}.` : picked.size ? `They ticked these to compare: ${get([...picked]).map((h) => `${tag(h.home_id)} (${h.home_id})`).join(", ")}.` : "",
@@ -463,7 +463,7 @@ function headline(l: Listing) {
   if (anchor) return l.ids.length ? `${words.count(l.ids.length, "home")} like ${words.name(anchor)}` : l.done ? `No others like ${words.name(anchor)} nearby` : `Looking for homes like ${words.name(anchor)}`;
   if (!l.ids.length) return l.done ? "No homes to show" : `Looking for homes${place ? ` in ${place}` : ""}`;
   if (l.total === null) return words.count(l.ids.length, "home");
-  return `${words.count(l.total, "home fits", "homes fit")}${l.done ? "" : " so far"}`;
+  return `${words.fitting(l.known, l.total)}${l.done ? "" : " so far"}`;
 }
 function sitesLine(l: Listing) {
   if (l.done) return null;
