@@ -18,6 +18,8 @@ export const TYPE: Record<string, string> = { "single-family": "House", condo: "
 export const number = (n: number) => n.toLocaleString("en-US");
 export const usd = (n: number) => `$${number(Math.round(n))}`;
 export const count = (n: number, one: string, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
+// "elementary school", also when the asker's own words already end in "school".
+export const sort = (detail: string | undefined, kind: string) => { const noun = kind.replaceAll("_", " "); return detail?.toLowerCase().endsWith(noun) ? detail : [detail, noun].filter(Boolean).join(" "); };
 export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const tidy = (s: string) => s.replace(/^in unit /, "in-unit ").replace(/^walk in /, "walk-in ").replace(/^ev /, "EV ");
 export const asked = (s: string) => capital(tidy(s));
@@ -50,6 +52,9 @@ export function costs(h: Home): string {
   const sum = known.reduce((total, [key]) => total + h.monthly_costs![key]!, 0);
   return `About ${usd(sum)} a month in ${list(known.map(([, word]) => word))}, as is typical there${missing.length ? ` (${list(missing.map(([, word]) => word))} not known)` : ""}, before any mortgage`;
 }
+// The same as one figure, only when no part of it is missing: a sum that leaves the tax out would look cheap.
+export const monthly = (h: Home) => { const parts = COSTS.map(([key]) => h.monthly_costs?.[key]); return parts.every((n) => typeof n === "number") ? parts.reduce((a, b) => a + b, 0) : null; };
+export const land = (sqft: number) => (sqft >= 21_780 ? `${Math.round((sqft / 43_560) * 10) / 10} acres` : `${number(sqft)} sq ft`);
 // What a home for sale would let for, for someone buying to let.
 export const letting = (h: Home) => (h.as_rental ? `A home this size rents for about ${usd(h.as_rental.fair_rent_usd)} a month there with utilities (HUD's fair rent for the area, not this home's): ${h.as_rental.yield_percent}% of the price a year, before costs` : "");
 // What the home's own page says of a home for sale: its own fee and tax, not the area's.
@@ -107,6 +112,8 @@ export function unsaid(homes: Home[]): string[] {
   if (homes.length < 2) return [];
   return homes[0]!.criteria.filter((c) => !isBudget(c) && homes.every((h) => h.criteria.find((o) => o.ask === c.ask)?.result === "not_known")).map((c) => c.ask);
 }
+// A wish in ChatGPT's own words may start like a sentence, and stands in the middle of ours.
+export const inside = (ask: string) => (/^[A-Z][^A-Z]*$/.test(ask) ? ask.charAt(0).toLowerCase() + ask.slice(1) : ask);
 // A price limit that nothing here could be held against: every home shown leaves its price out.
 export function unpriced(homes: Home[]): string {
   const limits = (homes[0]?.criteria ?? []).filter(isBudget).map((c) => c.ask);

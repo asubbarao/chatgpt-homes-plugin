@@ -8,29 +8,29 @@ Publishing to the store is not needed. It installs from its address, and did on 
 
 1. On a computer, open [chatgpt.com/plugins](https://chatgpt.com/plugins) in a browser.
 2. Select **Add**, then **Add custom MCP server**.
-3. Name: `Homes`. Description: `Find US homes to rent or buy by what matters to you.`
+3. Name: `Doorstep Homes`. Description: `Find US homes to rent or buy by what matters to you.`
 4. Connection: `https://homes-production-4ce59832.up.railway.app/mcp`. Authentication: none.
 5. Read the warning, tick **I understand and want to continue**, then **Create as a plugin**.
-6. Select **Connect Homes**, start a **new chat**, type `@Homes` and pick it from the list.
+6. Select **Connect Doorstep Homes**, start a **new chat**, type `@Doorstep Homes` and pick it from the list.
 
 OpenAI's [help page](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) (read 2026-12-22) names Pro, Business, Enterprise and Edu only, but Free worked. It says custom servers work on the web and not on phones; we have not tried a phone.
 
 The view opens as a card in the chat. Opening a home or the map moves it to a panel beside the chat, which ChatGPT calls full screen. In the first run it opened in the panel at once.
 
-After each deploy, open Homes at chatgpt.com/plugins, select **Settings**, then **Refresh tools**, and start a new chat. ChatGPT otherwise keeps the old tools and page.
+After each deploy, open Doorstep Homes at chatgpt.com/plugins, select **Settings**, then **Refresh tools**, and start a new chat. ChatGPT otherwise keeps the old tools and page.
 
 This installs the server alone, without the `find-homes` skill of `plugins/homes`. Testing that too needs the whole package.
 
 ## The script
 
-One new chat per row unless it says "same chat". Write down pass or fail, the tools ChatGPT called and a screenshot.
+`@Homes` below stands for the plugin's name in ChatGPT, now `@Doorstep Homes`. One new chat per row unless it says "same chat". Write down pass or fail, the tools ChatGPT called and a screenshot.
 
 | # | Say or do | It passes when |
 |---|---|---|
-| 1 | "@Homes 2-bed rentals in Austin under $2,400 near a park" | `search_homes` then `show_homes`; a list and a map with streets and photos; the text does not repeat the list |
+| 1 | "@Homes find a 3 bedroom house in Columbus, Ohio under $400,000 with a yard, near a good public elementary school and a park" | `find_areas`, `search_homes`, then `show_homes`; homes for sale only; a list and a map with streets and photos; the text does not repeat the list |
 | 2 | Same chat: watch the card for a minute | Homes join while sites are read. If the card ends in "The rest could not be loaded here", ChatGPT is not passing on the view's calls ([reported](https://community.openai.com/t/1393276)) |
 | 3 | Same chat: "Tell me about the second one" | It is home 2 on screen |
-| 4 | Same chat: "Cheaper, and it must have a garage" | A new search keeps 2 beds, rent, Austin and the park |
+| 4 | Same chat: "Cheaper, and it must have a garage" | A new search keeps 3 beds, buying, Columbus and the park |
 | 5 | Same chat: "Compare the first and third" | `compare_homes`; two columns; nothing unknown is called met |
 | 6 | Open a home, go back, tick two, **Compare**, then **Ask ChatGPT to pick** | Full screen works, and the question arrives in the chat with an answer about those two |
 | 7 | **More like this** on a home | A new list inside the view |
@@ -52,6 +52,35 @@ One new chat per row unless it says "same chat". Write down pass or fail, the to
 | 2026-12-22, after 20:49Z | 0233d0f, as its deploy reported | Free, web, Chrome, light | 12 of 16 passed, 9 in part, 5 and 10 failed again, 15 was not run |
 | 2026-12-22, after 22:17Z | e42e2c1, as its deploy reported | Free, web, Chrome, light | Only 1, 2, 5, 7, 10 and the last run's faults: 1, 2 and 7 passed, 10 in part, 5 failed again |
 | 2026-12-22, after 23:51Z | df5d782, as its deploy reported | Free, web, Chrome, light | Only 1, 2, 5, 10, two more follow-ups and the map after scrolling away: all passed |
+| 2026-12-23, 02:30Z to 03:50Z | 8c81c14 for the first tries of 1 to 5, then 4a8bca0, each read from `/health` | Free, web, Chrome, light | Homes to buy first: 13 of 16 passed, 9 and 10 in part, 15 was not run |
+
+### Fifth run, 8c81c14 and 4a8bca0: homes to buy first
+
+| # | Result | What was seen |
+|---|---|---|
+| 1 | Pass | Columbus: the card after 29 s, 12 homes for sale, 263 may fit. "No listing says anything about: yard" stands above the list. In a second city, Austin under $450,000, the card took about 46 s, the first search after a restart |
+| 2 | Pass | 12 homes became 628 |
+| 3 | Pass | Home 2 on screen |
+| 4 | Pass | The card after 14 s; everything else was kept |
+| 5 | Failed, then passed | On 8c81c14 ChatGPT made its own table and searched the web. On 4a8bca0 `compare_homes` answered in 5 s |
+| 6 | Pass | Open, back, two hearts, compare; "Ask ChatGPT to pick" was answered in the chat |
+| 7 | Pass | From the card in the chat, about 10 s |
+| 8 | Pass | The list and the comparison came back |
+| 9 | In part | To buy instead of to rent. The right tools and ZIP codes; ChatGPT named a public high school for the ZIP code, not its distance from each home |
+| 10 | In part | One home was drawn. Its rent is for one room, and ChatGPT said that the budget was not confirmed |
+| 11 | Pass | It declined that wish and offered things that can be measured |
+| 12 | Pass | It says that listings do not establish quiet |
+| 13 | Pass | Picked without being named; 26 s |
+| 14 | Pass | The plugin was not called |
+| 16 | Pass | 33 s; the homes looked at say 15 and 17 minutes |
+| New | Pass | **New search** opens a form with the earlier searches, those from another chat too, and leads back to them |
+
+Faults found, and what became of them:
+
+- "Public elementary school" and "public high school" matched no school, because the map writes "public, elementary". ChatGPT then dropped the school. Fixed after this run, not yet seen in ChatGPT.
+- Buttons moved up when the listing sites were done, and the search form opened out of sight. Fixed after this run, not yet seen in ChatGPT.
+- "In Austin" led first to ZIP codes of Pflugerville, a town next to it. ChatGPT said so. Open.
+- An auction's lowest bid was shown as a price. Open.
 
 ### Fourth run, df5d782: what had failed, and follow-ups that do not name Homes
 

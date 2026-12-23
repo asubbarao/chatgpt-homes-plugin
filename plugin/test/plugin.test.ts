@@ -531,9 +531,11 @@ test("near a high school means a high school: the nearest school of another sort
     FROM (VALUES ('Small School', 'public, elementary, grades KG-5', 30.001), ('Big School', 'public, high, grades 9-12', 30.02)) t(name, detail, latitude)`);
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:1' AS home_id, 's' AS source, 'https://s' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level,
     '1 Test St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 30.0 AS latitude, -97.0 AS longitude`);
-  const [found] = await load.byIds(["s:1"], { nearby: [{ kind: "school", max_miles: 1 }, { kind: "school", detail: "high", max_miles: 1 }, { kind: "school", detail: "high", max_miles: 2 }, { kind: "school", name: "Big", max_miles: 2 }] });
+  const [found] = await load.byIds(["s:1"], { nearby: [{ kind: "school", max_miles: 1 }, { kind: "school", detail: "high", max_miles: 1 }, { kind: "school", detail: "high", max_miles: 2 }, { kind: "school", name: "Big", max_miles: 2 },
+    { kind: "school", detail: "Public elementary school", max_miles: 1 }, { kind: "school", detail: "private elementary", max_miles: 1 }] });
   expect(found!.criteria.map((c) => [c.ask, c.result, c.detail])).toEqual([["school within 1 mi", "met", "Small School, 0.07 mi"], ["high school within 1 mi", "missed", "Big School, 1.38 mi"],
-    ["high school within 2 mi", "met", "Big School, 1.38 mi"], ["Big school within 2 mi", "met", "Big School, 1.38 mi"]]);
+    ["high school within 2 mi", "met", "Big School, 1.38 mi"], ["Big school within 2 mi", "met", "Big School, 1.38 mi"],
+    ["Public elementary school within 1 mi", "met", "Small School, 0.07 mi"], ["private elementary school within 1 mi", "missed", null]]);
 });
 
 test("homes without a price come closest first to the places asked for", async () => {
@@ -854,4 +856,16 @@ test("a rental whose ZIP code is not known yet is held against its city's fair r
   const found = (await load.search({ city: "Fairville", state: "TX", looking_to: "rent" }, { must_have: { max_price_usd: 2200 } }, 10)).homes;
   expect(found.map((h) => [h.home_id, h.price_note, h.criteria[0]!.result])).toEqual([["fair2", null, "met"],
     ["fair1", "may be for a room, or for people under an income limit: $950 for 4 bedrooms, where $2300 is a fair rent", "not_known"]]);
+});
+
+// Live, 2026-12-23: Little Rock's 72204 has ten homes on Coldwell Banker whose address is "Address Withheld By Seller", and they came out as one.
+test("homes whose seller hides the address stay apart, and have no address rather than the site's words for that", async () => {
+  const load = new Homes(await database());
+  const home = (id: string, source: string, address: string, price: number) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${source}:hid${id}' AS home_id, '${source}' AS source, 'https://o/hid${id}' AS source_url,
+    now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, '${address}' AS address, 'Hideville' AS city, 'TX' AS state, '00021' AS zip_code, ${price} AS price_usd, 'list' AS price_kind, 3 AS bedrooms`);
+  await home("1", "coldwellbanker", "Address Withheld By Seller", 200000); await home("2", "coldwellbanker", "Address Withheld By Seller", 210000);
+  await home("3", "xome", "Address not provided", 220000); await home("4", "xome", "Address Not Available", 230000);
+  const found = await load.search({ city: "Hideville", state: "TX", looking_to: "buy" }, { sort: "lowest_price" }, 10);
+  expect(found.homes.map((h) => [h.price_usd, h.address])).toEqual([[200000, null], [210000, null], [220000, null], [230000, null]]);
+  expect(found.total_matches).toBe(4);
 });

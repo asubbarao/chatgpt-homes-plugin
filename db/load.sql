@@ -16,6 +16,7 @@
 .read db/sources/pages.sql
 .read db/sources/records.sql
 .read db/sitemap.sql
+.read db/asks.sql
 .read db/4_map.sql
 .read db/3_homes.sql
 .read db/5_coverage.sql
