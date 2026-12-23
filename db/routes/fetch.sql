@@ -38,6 +38,11 @@ CREATE OR REPLACE ROUTE fetch_refuse POST '/refuse' GROUP fetch BODY TYPE '{"sou
 UPDATE fetch_tasks SET state = 'failed', finished_at = now(), landed = nextval('landings'), error = $body.why, due_again = $body.until
 WHERE source = $body.source AND state = 'due' RETURNING task, source, area, label, state, landed;
 
+-- The lookups of addresses still in line end when no address is left to look up. A page's homes are here before it asks for theirs.
+CREATE OR REPLACE ROUTE fetch_none_lost POST '/none_lost' GROUP fetch AS
+UPDATE fetch_tasks SET state = 'done', started_at = now(), finished_at = now(), landed = nextval('landings'), due_again = now() + (SELECT fresh_for FROM fetch_sources WHERE source = 'census')
+WHERE source = 'census' AND state = 'due' AND NOT EXISTS (FROM lost_addresses) RETURNING task, source, area, label, state, landed;
+
 ---- what a question needs, and how far it is
 
 -- The first page of every site for one area. Its filters come and go as JSON text, which is also how a reading is named.
@@ -95,14 +100,16 @@ SELECT DISTINCT geocode_key(address, city, state, zip_code) AS asked FROM listin
   AND replace(geocode_key(address, city, state, zip_code), '"', '') NOT IN (SELECT replace(asked, '"', '') FROM geocodes WHERE asked IS NOT NULL AND placed_by IS DISTINCT FROM 'records') ORDER BY 1;
 
 -- Takes the addresses nobody has placed or is asking about, at most so many, into a file for the Census Bureau. What is taken stands in
--- geocodes without a time until its answer replaces it. Called one at a time, so that no address is taken twice.
+-- geocodes without a time until its answer replaces it. Called one at a time, so that no address is taken twice. What a request that failed
+-- was asking about may be taken again after ten minutes, as long as a failed task waits: the tasks already in line would only wait for it too.
 CREATE OR REPLACE ROUTE fetch_take POST '/take' GROUP fetch BODY TYPE '{"file":"VARCHAR","most":"INTEGER"}' AS
-SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; INSERT INTO geocodes BY NAME FROM placed_by_records;
+SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM geocodes WHERE placed_by = ''no answer'' AND looked_up_at <= now() - INTERVAL 10 MINUTES; INSERT INTO geocodes BY NAME FROM placed_by_records;
   CREATE TEMP TABLE taken AS FROM lost_addresses ORDER BY asked LIMIT ', $body.most, ';
   COPY (SELECT replace(asked, ''"'', '''') AS asked, replace(coalesce(street, ''''), ''"'', '''') AS street, replace(coalesce(city, ''''), ''"'', '''') AS city, state, coalesce(zip_code, '''') AS zip_code FROM taken) TO ', quoted($body.file), ' (FORMAT csv, HEADER false, FORCE_QUOTE *);
   INSERT INTO geocodes (asked) SELECT asked FROM taken; COMMIT; SELECT asked FROM taken ORDER BY 1'))), '[{"asked":"VARCHAR"}]'), recursive := true);
 CREATE OR REPLACE ROUTE fetch_locate POST '/locate' GROUP fetch BODY TYPE '{"file":"VARCHAR"}' AS INSERT INTO geocodes BY NAME FROM placed_addresses($body.file) RETURNING asked;
 CREATE OR REPLACE ROUTE fetch_give_back POST '/give_back' GROUP fetch BODY TYPE '{"asked":["VARCHAR"]}' AS DELETE FROM geocodes WHERE looked_up_at IS NULL AND list_contains($body.asked, asked) RETURNING asked;
+CREATE OR REPLACE ROUTE fetch_no_answer POST '/no_answer' GROUP fetch BODY TYPE '{"asked":["VARCHAR"]}' AS UPDATE geocodes SET looked_up_at = now(), placed_by = 'no answer' WHERE looked_up_at IS NULL AND list_contains($body.asked, asked) RETURNING asked;
 
 ---- the home records of one ZIP code: one small file, kept as published, then transformed
 

@@ -1,6 +1,8 @@
-# The data layer: DuckDB behind Quack API
+# Architecture
 
-The rule: **the plugin never calls DuckDB. DuckDB is a server, and the plugin asks it over HTTP.** [Quack API](https://github.com/asubbarao/quackapi) (the `quackapi` extension) is what makes it one. `LOAD quackapi`, write `CREATE ROUTE`, and the database answers HTTP requests, checks their types and describes itself at `/openapi.json`. It does what FastAPI and Pydantic do for a Python service, from inside the database.
+A person asks ChatGPT for a home. The plugin reads listing sites while they wait, puts what it finds together with a map of the country, and shows the first homes in seconds and the rest as they arrive. The design is there to do that well when many people ask at once and when something goes wrong.
+
+Three kinds of process, each with one job. A database process can fail or be replaced without the others:
 
 ```mermaid
 flowchart LR
@@ -12,11 +14,37 @@ flowchart LR
 
 ## What each piece is
 
-| Piece | What it is | Why it is there |
+| Piece | Its job | Why it is this |
 |---|---|---|
-| **DuckDB** | The database. A library, not a server | Reads pages and Parquet files, merges homes, measures distances: all of it is SQL in `db/` |
-| **Quack API** | A web server inside DuckDB. A route is one SQL statement with typed inputs | Many callers at once, each request checked by the types of the database. No layer of handlers that only pass rows along |
-| **Node** | The program ChatGPT talks to. One thread that waits for many things at once, which is what async means | MCP: the official TypeScript SDK, the tools' descriptions and the page drawn in the chat |
+| **Node** | Talks to ChatGPT: the tools, the page drawn in the chat, the wording. Decides what to ask for and when a search is done | The official MCP SDK is TypeScript, and waiting for many things at once is what Node is good at |
+| **The homes process** | Fetches pages, keeps them, merges homes, ranks them. DuckDB, served by Quack API | All of it is SQL over pages, Parquet files and a map: work for a database, next to its data |
+| **The map process** | Answers the SQL that ChatGPT writes, over ten read-only files | It is the one place where text from outside is run, so it can touch nothing else and may fail alone. It runs twice, so that ChatGPT's questions never hold up what is said about a home's surroundings |
+
+DuckDB is a library, not a server, and Node never opens it. Called from inside Node, one question that eats the memory ends the whole program. Behind a server it has its own process, its own memory limit and typed requests.
+
+## Holding up
+
+| When this goes wrong | This happens |
+|---|---|
+| A site refuses, or asks for proof of a browser | It is asked nothing more until the time it names. The answer says which site is missing |
+| A site or the Census Bureau does not answer | That one task fails after 30 seconds and may be asked for again ten minutes later. The other sites carry on |
+| A site changes its pages | The number of homes it says it has is kept beside the number read, and the answer says when they do not match |
+| A question asks for too much | It ends at its time, size or memory limit. The process goes on, and takes back the room it used |
+| The map's process is stuck | `/health` asks both copies a question and says 503. One that cannot answer `SELECT 1` after running out of memory is ended and started again |
+| A database process ends | It is started again at the next request. Tasks that were half done go back in the list |
+| Two people search the same city | They share the pages, the merged homes and the ranking |
+| The server stops half way | What had landed is in the database file, and the rest is asked for again |
+
+## Where Quack API earns its place
+
+[Quack API](https://github.com/asubbarao/quackapi) turns DuckDB into a web server: a route is one SQL statement with typed inputs. A small server written by hand around the DuckDB library could also pass rows along. These are the things it would have to build, and here does not:
+
+- **A route can do the work, not only read the result.** `/fetch/page` runs `curl`, writes the page to a Parquet file and reads it back, in the database. The page never passes through Node.
+- **Several statements as one step.** `quackapi_selfdispatch` lets a route create a table, copy a file or run a transaction, and fail as a whole. Landing a page and making a merge both need it.
+- **Many at once.** Sixty-eight fetches may be open, each a request on a worker of its own, with nothing in Node holding their data.
+- **Types and limits.** A wrong type is answered 422 before any SQL runs. Time and size limits are settings of the server.
+
+Where it adds nothing it is not used: MCP, the page in the chat, and deciding what to fetch next are plain TypeScript. The control table that says what is running is plain SQL.
 
 A DTO (data transfer object) is the agreed shape of what crosses between two programs. In FastAPI it is a Pydantic model; here it is a route's `BODY TYPE` going in and its `SELECT` list coming out. A wrong type is answered 422 before any SQL runs, so nothing repeats the check in Node.
 
@@ -26,9 +54,9 @@ CREATE ROUTE map_areas POST '/areas' GROUP map BODY TYPE '{"areas":["VARCHAR"]}'
 
 There is no Fastify. It would add a second web server between ChatGPT and the first one, with nothing to do: the MCP SDK already speaks HTTP to ChatGPT, and Quack API speaks it to the database.
 
-## Is Node needed at all?
+## Why MCP is not a Quack API route
 
-Only for MCP, and that is all it should do. Quack API has an unmerged branch, `feat/native-mcp`, that serves tools at `POST /mcp` straight from routes. Read on 2026-12-22 it returns text only and answers `resources/list` with "Method not found". ChatGPT needs both of the missing parts here: the structured answer, and the page (a resource) that draws the list and the map. Once it has them, the Node process can go. Until then Node stays, with no SQL and no database in it.
+Quack API has an unmerged branch, `feat/native-mcp`, that serves tools at `POST /mcp` straight from routes. Read on 2026-12-22 it returns text only and answers `resources/list` with "Method not found". ChatGPT needs both of the missing parts here: the structured answer, and the page (a resource) that draws the list and the map. The official SDK has them, so MCP stays in Node.
 
 ## What calling DuckDB directly had cost
 
@@ -64,7 +92,8 @@ Before these changes DuckDB was a library loaded into the Node process (`@duckdb
 1. Node asks which ZIP codes the place is, and which pages answer the question. Both are SELECTs over the map and the list of sites.
 2. `/fetch/ask` writes those pages down as tasks and leaves out what is running or still fresh. `/fetch/claim` hands them out up to what each site may have open.
 3. Each task is one request to `/fetch/page`, which reads the page with `curl` and lands its homes. Forty pages are forty requests under way, each on a worker of the database. Node waits for all of them and holds none of what they read.
-4. `/homes/merge` makes one table of the homes in those ZIP codes, shared by everybody who looks there, and `/homes/rank` answers the question from it. At a landing `/homes/stamps` says which ZIP codes changed; only those are merged again and the rest is taken from the table before.
+4. Homes without a point on the map are looked up at the Census Bureau, up to 300 addresses in one request. Every page asks, one lookup takes the addresses of all of them, and those still in line end when none is left.
+5. `/homes/merge` makes one table of the homes in those ZIP codes, shared by everybody who looks there, and `/homes/rank` answers the question from it. At a landing `/homes/stamps` says which ZIP codes changed; only those are merged again and the rest is taken from the table before. A list whose homes did not change is not ranked again.
 
 What a home must have goes to `/homes/rank` as typed rows (`{"what":"max_price","most":2000}`) and is judged by one macro, `home_meets` in `db/7_criteria.sql`. Before, Node wrote that part of the SQL as text for every question.
 

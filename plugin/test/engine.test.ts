@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import { fetchWith } from "../src/fetch.js";
 import { Refused, taskRunner, type Task } from "../src/runner.js";
 import { database, Homes, type Data } from "./database.js";
 
@@ -335,6 +336,59 @@ test("first searches that come together all answer, also when each has its own H
 });
 
 // ---- The third audit (docs/reviews/2026-12-22-third.md) ----
+
+test("addresses the Census Bureau does not answer for are not asked again by the next task in line, only once some time has passed", async () => {
+  const instance = await database(), db = new Homes(instance), rows = instance.rows.bind(instance), work = fetchWith(instance);
+  let answers = false;
+  const asked = vi.spyOn(instance, "rows").mockImplementation(async (path: string, body?: unknown) => {
+    if (path !== "/fetch/locate") return rows(path, body);
+    if (!answers) throw new Error("IO Error: curl gave up");
+    return db.query("INSERT INTO geocodes SELECT asked, 30.0, -97.0, '00001', now(), 'census' FROM geocodes WHERE looked_up_at IS NULL");
+  });
+  const requests = () => asked.mock.calls.filter(([path]) => path === "/fetch/locate").length;
+  const next = (n: number) => work({ task: `locate|${n}`, source: "census", area: "r", detail: {} }, async () => {});
+  await db.query("INSERT INTO listings BY NAME SELECT 'p' AS page, 'rentable:1' AS home_id, 'rentable' AS source, 'https://1' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '1 Lost Ln' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code");
+  await expect(next(1)).rejects.toThrow("curl gave up");
+  await next(2);
+  await next(3);
+  expect(requests()).toBe(1);
+  await db.query("UPDATE geocodes SET looked_up_at = now() - INTERVAL 11 MINUTES");
+  answers = true;
+  await next(4);
+  expect(requests()).toBe(2);
+  expect(await db.query("SELECT latitude FROM listings_in('Testville', 'TX', NULL)")).toEqual([{ latitude: 30 }]);
+  expect(await db.query("SELECT placed_by FROM geocodes")).toEqual([{ placed_by: "census" }]);
+}, 30_000);
+
+test("lookups still in line end together once no address is left, and wait their turn while one is", async () => {
+  const instance = await database(), db = new Homes(instance), fetches = standIn(), runner = taskRunner(instance, fetches.work);
+  const locate = (n: number): Task => ({ task: `locate|${n}`, source: "census", area: "r", label: "where some of the homes are", detail: {}, place: 1 });
+  const lost = "INSERT INTO listings BY NAME SELECT 'p' AS page, 'rentable:1' AS home_id, 'rentable' AS source, 'https://1' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '1 Lost Ln' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code";
+  await db.query("UPDATE fetch_sources SET at_once = 1 WHERE source = 'census'");
+  await db.query(lost);
+  await runner.ask([1, 2, 3, 4, 5].map(locate));
+  await fetches.started(1);
+  fetches.end("locate|1");
+  await fetches.started(2); // the address is still to be looked up, so the next one runs
+  await db.query("INSERT INTO geocodes SELECT asked, 30, -97, '00001', now(), 'census' FROM lost_addresses");
+  const last = runner.next((task) => task.task === "locate|5");
+  fetches.end("locate|2");
+  await last.heard;
+  expect(fetches.ran).toEqual(["locate|1", "locate|2"]);
+  expect(Object.values(await states(instance))).toEqual(["done", "done", "done", "done", "done"]);
+}, 30_000);
+
+test("a landing that brought nothing to a list does not have it worked out again; one that did does", async () => {
+  const { homes, instance, lists } = await city(), asked = vi.spyOn(instance, "rows");
+  const ranked = () => asked.mock.calls.filter(([path]) => path === "/homes/rank").length;
+  await lists("1", 1000);
+  const first = await homes.search(RENT, {}, 10);
+  expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: first.homes, total_matches: 1 });
+  expect(ranked()).toBe(1);
+  await lists("2", 900);
+  expect((await homes.search(RENT, {}, 10)).total_matches).toBe(2);
+  expect(ranked()).toBe(2);
+}, 30_000);
 
 test("a reading of a whole city stands in for one ZIP code only when its homes say their ZIP codes", async () => {
   const { homes } = await city();

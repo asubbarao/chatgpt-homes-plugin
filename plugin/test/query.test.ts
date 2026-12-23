@@ -1,11 +1,12 @@
 // ChatGPT's own questions to the map: what it may ask, and what it may not. Uses a made-up map in a folder of its own.
-import { execFileSync } from "node:child_process";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { BadQuery, MOST_ROWS, Places } from "../src/query.js";
+import type { Quack } from "../src/quack.js";
 import { createServer } from "../src/server.js";
 import { database, Homes } from "./database.js";
 
@@ -109,3 +110,32 @@ test("a question asked as the map's process ends is answered with words, and the
   expect((await map.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
   map.close();
 });
+
+// What a fresh process can answer it can still answer after many heavy questions at once: the memory they used is given back.
+// (Only Linux has the limit.)
+test("after bursts of heavy questions the map has its room back, and answers as a new one does", async () => {
+  const real = await Places.open(".."), large = "SELECT len(range(150000000))::INTEGER AS n";
+  const heavy = ["SELECT len(list(name)) FROM places", "SELECT count(DISTINCT concat(name, latitude, longitude)) FROM places", "SELECT a.zip_code, list(p.name) AS x FROM areas a JOIN places p USING (zip_code) GROUP BY ALL ORDER BY len(x) DESC LIMIT 5",
+    "SELECT * FROM areas ORDER BY zip_code DESC LIMIT 5", "SELECT len(range(60000000))", "SELECT len(string_agg(name, ',')) FROM places", "SELECT len(list(a)) FROM areas a"];
+  expect((await real.ask(large)).rows).toEqual([{ n: 150000000 }]);
+  for (let burst = 0; burst < 3; burst++) await Promise.allSettled(Array.from({ length: 16 }, (_, i) => real.ask(heavy[i % heavy.length]!)));
+  expect((await real.ask("SELECT 1 AS answer")).rows).toEqual([{ answer: 1 }]);
+  await vi.waitFor(async () => expect((await real.ask(large)).rows).toEqual([{ n: 150000000 }]), { timeout: 15_000, interval: 1000 });
+  real.close();
+}, 90_000);
+
+test("a map that no longer answers fails its check; one that cannot answer SELECT 1 after running out of memory is started again", async () => {
+  const map = await Places.open(root), quack = (map as unknown as { quack: Quack }).quack, first = quack.answering as ChildProcess;
+  await map.check();
+  first.kill("SIGSTOP");
+  await expect(map.check(500)).rejects.toThrow(/did not answer/);
+  first.kill("SIGCONT");
+  await map.check();
+  const full = vi.spyOn(quack, "rows").mockResolvedValue([{ problem: null, status: 500, body: '{"detail": "Out of Memory Error: Allocation failure"}', columns: [] }]);
+  await expect(map.check()).rejects.toThrow(/cannot answer SELECT 1/);
+  await expect(map.ask("SELECT 1 AS answer")).rejects.toThrow(/more memory/);
+  full.mockRestore();
+  await vi.waitFor(() => expect(quack.answering).not.toBe(first));
+  expect((await map.ask("SELECT 1 AS answer")).rows).toEqual([{ answer: 1 }]);
+  map.close();
+}, 30_000);
