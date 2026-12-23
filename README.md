@@ -12,6 +12,7 @@ A ChatGPT plugin that finds US homes by whatever matters to you, and tells you w
 
 - **Finds homes for rent or sale, today.** Listings are read live from the listing sites, merged so that each home appears once, and joined with its public record. Homes that are not on the market can be looked up too.
 - **Knows the country.** A map of 2.7 million places and 33,748 ZIP codes ships with the server: schools, trains, parks, groceries, rent, taxes, commute, walkability, flood and climate. ChatGPT can question it directly, so "like 78704, but cheaper" has an answer.
+- **Works out the money.** "$2,900 a month and $30,000 saved" becomes the highest price to look at. For any home for sale it gives the monthly cost and the cash to buy, what letting it out would leave, and whether renting is the better deal, with everything it assumed.
 - **Says how each home did.** Every wish is met, missed or not known. Not known is never shown as met.
 - **Shows what living there is like.** Each home has a line with the nearest coffee, park, train and grocery by distance. Open one and they appear on the map around it.
 - **Stays in the conversation.** Compare homes, ask for more like one, give up a wish or start a new search inside the view, and ChatGPT knows what is on screen. Recent searches are kept in your browser, so going back to one is quick.

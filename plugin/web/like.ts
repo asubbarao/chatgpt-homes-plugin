@@ -13,7 +13,7 @@ export function similar(h: Home, asked: Partial<Wants> = {}): { search: Search; 
   return {
     search: { state: h.state ?? "", looking_to: h.status === "for_rent" ? "rent" : h.status === "for_sale" ? "buy" : "any", ...(h.city ? { city: h.city } : { zip_code: h.zip_code ?? undefined }) },
     wants: {
-      ...(asked.nice_to_have ? { nice_to_have: asked.nice_to_have } : {}), ...(asked.nearby ? { nearby: asked.nearby } : {}), ...(asked.other_wishes ? { other_wishes: asked.other_wishes } : {}),
+      ...(asked.nice_to_have ? { nice_to_have: asked.nice_to_have } : {}), ...(asked.also_near ? { also_near: asked.also_near } : {}), ...(asked.nearby ? { nearby: asked.nearby } : {}), ...(asked.other_wishes ? { other_wishes: asked.other_wishes } : {}),
       must_have: {
         ...must,
         ...(h.bedrooms !== null ? { min_bedrooms: least_beds, max_bedrooms: Math.max(least_beds, h.bedrooms_max ?? h.bedrooms) } : {}),

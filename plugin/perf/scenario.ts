@@ -82,6 +82,8 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
     await tool("four ZIP codes by a station", "search_homes", { state: "IL", zip_codes: ["60614", "60657", "60647", "60622"], looking_to: "rent", nearby: [{ kind: "train_station", max_miles: 0.5 }] });
     await tool("near an address", "search_homes", { ...AUSTIN, looking_to: "rent", near: { address: "1100 Congress Ave, Austin", max_miles: 3 } });
     await tool("any home on record in a city", "search_homes", { ...AUSTIN, looking_to: "any", must_have: { min_bedrooms: 3 } });
+    await tool("a budget in a city", "work_out_costs", { city: "Dallas", state: "TX", monthly_budget_usd: 2900, cash_usd: 30_000, rate_percent: 7 });
+    await tool("within reach of two places", "search_homes", { ...AUSTIN, looking_to: "buy", near: { label: "the Capitol", latitude: 30.2747, longitude: -97.7404, max_miles: 8 }, also_near: [{ label: "the airport", latitude: 30.1975, longitude: -97.6664, max_miles: 10 }] });
     const ids = (found.homes as { home_id: string }[]).map((h) => h.home_id);
     if (ids.length < 12 || rent.homes_in_area < 1000) throw new Error(`the made-up homes no longer fill a search: ${rent.homes_in_area} homes, ${ids.length} fit`);
     await tool("twelve with their search", "show_homes", { home_ids: ids, search: { ...AUSTIN, looking_to: "rent", marker: 0 }, ...WANTS });

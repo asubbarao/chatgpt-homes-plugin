@@ -290,7 +290,7 @@ async function enter(q: Question): Promise<string | undefined> {
 let form: HTMLElement | null = null;
 const closeForm = () => { form = null; draw(); };
 function openForm(said = "", from: { place?: string } = {}) {
-  const search = input.search, { must_have: must = {}, near: _, sort: __, ...wishes } = asked();
+  const search = input.search, { must_have: must = {}, near: _, also_near: __far, sort: __, ...wishes } = asked();
   const { min_price_usd: ___, max_price_usd: ____, min_bedrooms: _____, max_bedrooms: ______, street: _______, ...rest } = must;
   const keepable: Asked = { ...wishes, ...(Object.keys(rest).length ? { must_have: rest } : {}) }, also = words.list([...asks(keepable), ...(wishes.nice_to_have?.features ?? []).map((f) => f.replaceAll("_", " "))]);
   const field = (text: string, node: HTMLElement) => { const l = el("label", "field", el("span", "", text)); l.append(node); return l; };
@@ -774,10 +774,10 @@ function compare(list: Home[]): Child[] {
 
 // What they asked for, while ChatGPT is still writing it down.
 const asking = (of: Asked = input) => words.list(asks(of));
-function asks({ must_have: must, near, nearby }: Asked): string[] {
+function asks({ must_have: must, near, also_near, nearby }: Asked): string[] {
   const span = (min: number | undefined, max: number | undefined, of: string) => !min && !max ? "" : `${min === max ? words.number(min!) : !max ? `${words.number(min!)}+` : !min ? `up to ${words.number(max)}` : `${words.number(min)} to ${words.number(max)}`} ${of}`;
   return [span(must?.min_bedrooms, must?.max_bedrooms, "bedrooms"), span(must?.min_bathrooms, must?.max_bathrooms, "bathrooms"), span(must?.min_sqft, must?.max_sqft, "sq ft"), must?.street ? `on ${must.street}` : "", must?.max_price_usd ? `up to ${words.usd(must.max_price_usd)}` : "",
-    ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")), near?.label ?? near?.address ? `near ${near?.label ?? near?.address}` : "", ...(nearby ?? []).map((n) => {
+    ...(must?.features ?? []).map((f) => f.replaceAll("_", " ")), ...[near, ...(also_near ?? [])].map((n) => { const where = n?.label ?? n?.address; return where ? `near ${where}` : ""; }), ...(nearby ?? []).map((n) => {
       const what = n?.kind ? [n.name, n.detail, n.kind.replaceAll("_", " ")].filter(Boolean).join(" ") : "";
       return what && `near ${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
     })].filter(Boolean);
