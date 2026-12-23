@@ -2,7 +2,7 @@
 
 One page that answers "where are we?". **Good** means built, in `main` and shown to work by the thing named beside it. **Nearly** means it works and something named is missing. **Open** means it does not work yet.
 
-As of 2026-12-23 08:50Z. Live: `74f4528`.
+As of 2026-12-23 08:39Z. Live: `74f4528`.
 
 **In one line: 8 of 12 parts are good, 4 are nearly there and none is open.** Of the 22 items the [three reviews](../reviews/2026-12-22-merged.md) asked for, 16 are in `main`, 2 are in `main` in part, 3 are left (7, 17, 21) and 1 is dropped. In part: 6, the README's prompts have not each passed twice in ChatGPT on one version, and there is no recording; 10, searches near an address were not timed on the live version.
 
