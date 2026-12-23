@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { build } from "esbuild";
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
-import { versionOf, type Coverage } from "../src/homes.js";
+import { NoPlace, versionOf, type Coverage } from "../src/homes.js";
 import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import { MadeUpHomes } from "../evals/homes.js";
@@ -30,7 +30,10 @@ class Landing extends Homes {
     return { sites: NAMES.map((name, i) => ({ name, kind: "rent", reported: 40, read: step > i && !(this.mode === "partial" && i === 1) && this.mode !== "nothing" ? 12 * step : 0, complete: false, why_not: null, leaves_out: null })), records: null, looks_wrong: [], partial, summary: partial ? "Apartment List says 40 homes to rent match and 36 were read (we stop at 40 pages of one list)." : "" };
   }
   // Off the market takes longer than anything on its way for the list before, as it does live.
-  override search: Homes["search"] = async (where, ...rest) => { if (where.looking_to === "off_market") await new Promise((resume) => setTimeout(resume, 1200)); return Homes.prototype.search.call(this, where, ...rest); };
+  override search: Homes["search"] = async (where, ...rest) => {
+    if (this.mode === "busy" && rest[1] === 12) throw new NoPlace("Too many new cities.", "Many people are searching new cities right now. Try this one again in a minute."); // the view's own searches, not what fills the list
+    if (where.looking_to === "off_market") await new Promise((resume) => setTimeout(resume, 1200)); return Homes.prototype.search.call(this, where, ...rest);
+  };
   override updates: Homes["updates"] = async (where, asked, limit, marker, shown, { round = 1 } = {}) => {
     const step = Math.min(3, marker + 1), further = this.mode === "further" && round === 1;
     await new Promise((resume) => setTimeout(resume, this.mode === "slow" ? 600_000 : 500));
