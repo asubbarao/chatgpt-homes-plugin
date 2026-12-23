@@ -37,10 +37,10 @@ app.post(path, async (req, res) => {
   }
 });
 app.all(path, (_req, res) => { res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }); });
-// Healthy is when the homes and the map both answer a question. The version says which commit is running.
+// Healthy is when the homes and both copies of the map answer a question. The version says which commit is running.
 app.get("/health", async (_req, res) => {
   try {
-    await Promise.all([homes.threads(), door?.rows("/tags")]);
+    await Promise.all([homes.threads(), places?.check(), door?.check()]);
     res.json({ status: "ok", "service.version": VERSION });
   } catch (error) {
     log("health", { outcome: "error", "error.type": reason(error) }, "ERROR");

@@ -7,7 +7,7 @@ export const STACK: Piece[] = [
   { name: "quackapi", job: "the routes the plugin reads its data through, and the map's refresh", call: /\bquackapi_\w+\s*\(|\bCREATE (OR REPLACE )?ROUTE\b/i },
   { name: "webbed", job: "reading web pages: links, fields and text out of HTML", call: /\b(html_extract\w*|html_to_duck_blocks|html_escape|xml_extract\w*|read_html\w*)\s*\(/i },
   { name: "sitemap", job: "finding a site's pages from its own sitemap", call: /\bsitemap_urls\s*\(/i },
-  { name: "netquack", job: "taking web addresses apart", call: /\b(extract_(domain|host|path|query_string|schema|subdomain|tld)|normalize_url)\s*\(/i },
+  { name: "netquack", job: "taking web addresses apart", call: /\b(extract_(domain|host|path|query_string|schema|subdomain|tld)|normalize_url|parse_uri)\s*\(/i },
   { name: "official TypeScript MCP SDK", job: "the MCP server", call: /from "@modelcontextprotocol\/server"/ },
 ];
 const PRODUCT = /^(db\/(?!crawl\/)|plugin\/src\/|deploy\/).*\.(sql|ts|py|sh)$/; // db/crawl only read OpenAI's documentation
