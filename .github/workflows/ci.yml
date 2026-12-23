@@ -58,6 +58,24 @@ jobs:
         if: failure()
         with: { name: view-results, path: plugin/dist/view-results, if-no-files-found: ignore }
 
+  speed: # no query slower, hungrier or built worse than plugin/perf/budgets.json allows: docs/evaluation/speed.md
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy: { fail-fast: false, matrix: { part: [sql, plans, times, map] } }
+    defaults: { run: { working-directory: plugin } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
+      - run: npm ci --no-audit --no-fund
+      - run: sudo sh ../deploy/install_duckdb.sh && npm run extensions
+      - if: matrix.part == 'sql'
+        run: duckdb -no-agent -c "INSTALL dqtest FROM community; LOAD dqtest; SELECT function_name, function_type, parameters, parameter_types, description FROM duckdb_functions() WHERE function_name LIKE 'dq%'; CALL dq_init(); DESCRIBE dq_tests; SHOW ALL TABLES;" || true
+      - run: npm run perf -- ${{ matrix.part }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "speed-${{ matrix.part }}", path: "plugin/dist/perf/*-${{ matrix.part }}.*", if-no-files-found: ignore }
+
   secrets: # no key or password in what was pushed
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -68,7 +86,7 @@ jobs:
         env: { GITHUB_TOKEN: "${{ github.token }}" }
 
   deploy:
-    needs: [check, view, secrets]
+    needs: [check, view, speed, secrets]
     if: needs.check.outputs.modal == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20

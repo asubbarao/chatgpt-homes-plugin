@@ -24,9 +24,10 @@ export class Places {
 
   // `root` is the repo folder. Three gigabytes of address space is about one more than the process ever holds in use.
   static async open(root = "."): Promise<Places> {
-    const quack = new Quack("db/serve_map.sql", { root, megabytes: 3000 });
-    return new Places(quack, await quack.rows<Column>("/map/dictionary"));
+    return Places.over(new Quack("db/serve_map.sql", { root, megabytes: 3000 }));
   }
+  // Over a server that somebody else set up, as the speed tests do.
+  static async over(quack: Quack): Promise<Places> { return new Places(quack, await quack.rows<Column>("/map/dictionary")); }
 
   // One of the map's own routes.
   rows<Row>(path: string, body?: unknown): Promise<Row[]> { return this.quack.rows<Row>(`/map${path}`, body); }

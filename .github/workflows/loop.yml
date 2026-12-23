@@ -32,6 +32,13 @@ jobs:
             { echo "$URL"; echo; gh run view "$RUN" --json jobs --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "- \(.name): " + ([.steps[] | select(.conclusion == "failure") | .name] | join(", "))'; } > seen.md
           fi
           bash .github/finding.sh "$NAME fails on main" seen.md
+      - name: One issue per slow query
+        if: env.NAME == 'CI'
+        run: |
+          gh run download "$RUN" --pattern 'speed-*' --dir speed || true # an older run has none
+          files=(speed/*/breaches-*.json)
+          if [ ${#files[@]} -ne 4 ]; then echo "::warning::Not every part of the speed tests ended, so nothing is opened or closed"; exit 0; fi
+          bash .github/breaches.sh "Slow query: " "${files[@]}"
 
   health: # is the live server up, and what does its last day of logs say?
     if: github.event_name != 'workflow_run'
@@ -56,6 +63,20 @@ jobs:
           cd plugin && npm ci --no-audit --no-fund
           npx tsx evals/health.ts ../homes.jsonl ../map.jsonl > ../health.md
           cd .. && bash .github/finding.sh "What the logs of the live server show" health.md
+
+  speed: # do the README's prompts still answer in the time a person waits?
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env: { HOST: "https://aloksubbarao--homes-web.us-east.modal.run" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
+      - run: |
+          if ! curl -sSf --retry 3 --retry-all-errors --max-time 120 "$HOST/health" > /dev/null; then echo "::warning::The live server is down, which the job health reports: no speeds today"; exit 0; fi
+          (cd plugin && npm ci --no-audit --no-fund && MCP_URL="$HOST/mcp" npm run perf:live)
+          bash .github/breaches.sh "Slow on the live server: " plugin/dist/perf/breaches-live.json
 
   newer: # Mondays: has a source of the map brought out a new year?
     if: github.event_name != 'workflow_run'

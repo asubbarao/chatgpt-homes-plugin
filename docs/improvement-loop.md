@@ -6,8 +6,10 @@ Something is looked at, what is wrong becomes an issue, an issue becomes a faili
 |---|---|---|---|
 | CI | Types, lint, tests, golden sets, the view in a browser | Every push | A red check |
 | Evals | Five live searches, and whether the live server is a correct MCP server | Every morning | A red run |
+| CI, [speed](evaluation/speed.md) | Every tool, route and query: time, memory, rows, plan, SQL rules | Every push | A red check; on `main`, one issue per slow query |
 | [Loop](../.github/workflows/loop.yml), after those two | Did either fail on `main`? | At once | An issue "CI fails on main" |
 | Loop | Is the server up? What does its last day of logs say? ([limits](evaluation/telemetry.md)) | Every day | An issue with what was seen and what to do first |
+| Loop | How long do the README's prompts take there, asked cold and once more? | Every day | One issue per prompt that is too slow |
 | Loop | Has a source of the map brought out a new year? | Mondays | An issue with the new addresses |
 | [refresh_map.py](../deploy/refresh_map.py) | Every source of the map again; kept only if every check and question passes | Mondays | A new map, or a failed step in the logs |
 | Prompts through a model (Evals, by hand) | Does ChatGPT choose and use the tools well? | After a tool's wording changes, before a release | A report; needs `OPENAI_API_KEY` |

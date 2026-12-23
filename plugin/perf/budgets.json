@@ -1,0 +1,12 @@
+{
+  "sql": { "all": 0, "room": 1, "unit": "", "known": {} },
+  "plans": { "all": 0, "room": 1, "unit": "", "known": {} },
+  "rows": { "all": 500000, "room": 1.1, "unit": "rows", "known": {} },
+  "megabytes": { "all": 50, "room": 1.3, "unit": "MB", "known": {} },
+  "route_ms": { "all": 100, "room": 2, "unit": "ms", "known": {} },
+  "tool_ms": { "all": 1000, "room": 2, "unit": "ms", "known": {} },
+  "map_plans": { "all": 0, "room": 1, "unit": "", "known": {} },
+  "map_rows": { "all": 5000000, "room": 1.1, "unit": "rows", "known": {} },
+  "map_megabytes": { "all": 1000, "room": 1.3, "unit": "MB", "known": {} },
+  "map_ms": { "all": 5000, "room": 2, "unit": "ms", "known": {} }
+}

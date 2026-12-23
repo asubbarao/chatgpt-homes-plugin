@@ -1,0 +1,34 @@
+// The steps that make the map, one statement after the other in one DuckDB, each with its profile. They run in a folder of their own,
+// so that the map in the repo stays as it is.
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { resolve } from "node:path";
+import { quoted } from "../evals/duckdb.js";
+import { statements } from "./texts.js";
+
+export type Step = { step: string; path: string; file: string };
+
+export function profileMap(root: string, step: string): Step[] {
+  const folder = resolve(root, "plugin/dist/perf/map"), sql = readFileSync(`${root}/db/static/${step}.sql`, "utf8");
+  rmSync(folder, { recursive: true, force: true });
+  for (const made of ["plans", "db/static/data/ask", "data/static/landed"]) mkdirSync(`${folder}/${made}`, { recursive: true });
+  for (const name of ["db/addresses.sql", ...readdirSync(`${root}/db/static`).filter((f) => f.endsWith(".sql")).map((f) => `db/static/${f}`)]) cpSync(`${root}/${name}`, `${folder}/${name}`);
+  symlinkSync(resolve(root, "db/static/data/us"), `${folder}/db/static/data/us`);
+  const steps: Step[] = [];
+  // DuckDB's shell runs dot commands and statements in order. Only what makes a table or a file is worth a profile.
+  const lines = [".bail on", ".output /dev/null", "SET memory_limit = '12GB';", ...[...sql.matchAll(/^\.read .*$/gm)].map(([read]) => read),
+    // what an earlier step landed, taken back from the map it went into
+    "COPY (SELECT from_zip_code AS origin, to_zip_code AS destination, minutes FROM read_parquet(" + quoted(resolve(root, "db/static/data/ask/drive_times.parquet")) + ")) TO 'data/static/landed/drive_times.parquet';"];
+  for (const { sql: statement } of statements(sql)) {
+    const made = /^(?:CREATE (?:OR REPLACE )?(?:TEMP )?TABLE (\w+)|INSERT INTO (\w+)|COPY\b[\s\S]*\bTO '[^']*?([^'/]+)')/i.exec(statement);
+    if (!made) { lines.push(`${statement};`); continue; }
+    const name = `${step}.sql: ${made[1] ? `table ${made[1]}` : made[2] ? `into ${made[2]}` : made[3]}`, file = `plans/${steps.length}.json`;
+    steps.push({ step: `building the map`, path: name, file: `${folder}/${file}` });
+    lines.push("SET enable_profiling = 'json';", `SET profiling_output = ${quoted(file)};`, `${statement};`, "RESET enable_profiling;");
+  }
+  const ran = spawnSync(process.env.DUCKDB ?? "duckdb", ["-no-agent", "-batch", ":memory:"], { cwd: folder, input: `${lines.join("\n")}\n`, encoding: "utf8", maxBuffer: 1 << 28 });
+  if (ran.status !== 0) throw new Error(`${step}.sql did not run: ${ran.stderr.slice(-2000)}`);
+  const lost = steps.filter((s) => !existsSync(s.file));
+  if (lost.length) throw new Error(`no profile of ${lost.map((s) => s.path).join(", ")}`);
+  return steps;
+}
