@@ -53,7 +53,7 @@ IDs such as B5 are items of [the plan](plan.md). When something changes, change 
 | 28 | A view that says "oh, this is a nice place" | Partial: photos first, areas on a map, what is outside the door, compare. Live since 2026-12-22 (`0233d0f`); alok has not said yet what they think | `plugin/web/` |
 | 29 | "More like this", and what an area is like | Done | `plugin/web/widget.ts`, `query_places` |
 | 30 | Installed and tested in real ChatGPT | Partial: the second run, on `0233d0f`, passed 12 of 16 steps | [in-chatgpt.md](evaluation/in-chatgpt.md) |
-| 31 | A free cloud host | Done: Modal. Version `0233d0f` went live on 2026-12-22 | `deploy/modal_app.py` |
+| 31 | A free cloud host | Done: Railway's free trial, 1 GB, until 2027-01-21 or $5 of use. Modal's free credit was used up | `deploy/railway.sh`, `Dockerfile` |
 | 32 | What it can and can't do, strengths first, and build what it can't | Partial: written, and 14 more items built on 2026-12-22. Left with a test: S4, S5, S6. U3 is not needed, as ChatGPT passes on the view's calls. Without a test: S7, S9, B8 | [plan.md](plan.md) |
 
 ## Quality

@@ -21,7 +21,7 @@ More examples, and what each one does, are in [docs/design.md](docs/design.md).
 ## Try it in ChatGPT
 
 1. Open [chatgpt.com/plugins](https://chatgpt.com/plugins), press **+** and choose **Add custom MCP server**.
-2. Paste `https://aloksubbarao--homes-web.us-east.modal.run/mcp`. It needs no sign-in.
+2. Paste `https://homes-production-4ce59832.up.railway.app/mcp`. It needs no sign-in.
 3. Choose **Create as a plugin**, then start a new chat and mention it.
 
 Good first messages:
@@ -29,8 +29,6 @@ Good first messages:
 - Find a 2 bedroom rental in Austin under $2,500 that allows pets
 - Where in Denver should I live, near a train and a park, with rent under $2,000?
 - Show homes in 78704 with 3+ bedrooms built after 2000, near a school
-
-The server sleeps when nobody uses it, so the first question can take some seconds longer.
 
 ## Run it yourself
 
@@ -69,11 +67,11 @@ A search narrows the place on the map first and reads the listing sites last, on
 | [`db/static`](db/static) | the map of the country: sources, terms, how to rebuild it |
 | [`plugins/homes`](plugins/homes) | the package ChatGPT installs, with the skill |
 | [`evals`](evals), [`docs/evaluation`](docs/evaluation) | golden sets, and how every part is measured |
-| [`deploy`](deploy) | hosting on Modal |
+| [`deploy`](deploy) | hosting: `railway.sh` puts the last commit live |
 
 Read next: [architecture](docs/design.md), [requirements and where each stands](docs/requirements.md), [the plan](docs/plan.md).
 
-Every push runs types, lint, tests, the view in a browser and the tools against a running server. A push to `main` or a `v*` tag also deploys.
+Every push runs types, lint, tests, the view in a browser and the tools against a running server. `sh deploy/railway.sh` deploys.
 
 ## Good to know
 

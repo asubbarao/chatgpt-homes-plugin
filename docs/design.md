@@ -222,7 +222,7 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 - **Every morning, once the workflow is on `main`:** a few live searches, and MCPJam's checks of the live server as an MCP server and in ChatGPT.
 - **On demand:** 64 golden conversations through an OpenAI model. Not run yet: it needs a key.
 - **Code review:** `npm run review` prints leads, and the `code-reviewer` agent proves or drops them.
-- **Deploy:** one container on Modal with a permanent address. The map and DuckDB's extensions are in its image. One machine on purpose, so that a list always asks the server that is reading for it.
+- **Deploy:** one container on Railway with a permanent address, put there by `deploy/railway.sh`. DuckDB's extensions are in its image, the map is on a volume. One machine on purpose, so that a list always asks the server that is reading for it.
 - **Logs:** read with DuckDB, like everything else ([telemetry.md](evaluation/telemetry.md)).
 
 ## 12. Decisions

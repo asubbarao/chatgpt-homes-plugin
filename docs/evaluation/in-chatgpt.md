@@ -9,7 +9,7 @@ Publishing to the store is not needed. It installs from its address, and did on 
 1. On a computer, open [chatgpt.com/plugins](https://chatgpt.com/plugins) in a browser.
 2. Select **Add**, then **Add custom MCP server**.
 3. Name: `Homes`. Description: `Find US homes to rent or buy by what matters to you.`
-4. Connection: `https://aloksubbarao--homes-web.us-east.modal.run/mcp`. Authentication: none.
+4. Connection: `https://homes-production-4ce59832.up.railway.app/mcp`. Authentication: none.
 5. Read the warning, tick **I understand and want to continue**, then **Create as a plugin**.
 6. Select **Connect Homes**, start a **new chat**, type `@Homes` and pick it from the list.
 
