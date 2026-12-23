@@ -24,8 +24,12 @@ field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
 newest() { railway deployment list --limit 20 --json < /dev/null | node -e '
   const all = JSON.parse(require("fs").readFileSync(0, "utf8")), one = all.find((d) => d.status === "SUCCESS" || d.status === "SLEEPING"); console.log(one?.id ?? "")'; }
 
-send() { # an upload can break off
-  for _ in 1 2 3; do railway up --ci < /dev/null > up.log 2>&1 && return; echo "Sent again: $(tail -n 1 up.log)"; done
+send() { # an upload can break off, and is sent again; an image that cannot be built would fail again
+  for _ in 1 2 3; do
+    railway up --ci < /dev/null > up.log 2>&1 && return
+    if grep -Eqi 'build failed|failed to build|did not complete successfully' up.log; then return 1; fi
+    echo "Sent again: $(tail -n 1 up.log)"
+  done
   return 1
 }
 

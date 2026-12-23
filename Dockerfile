@@ -27,9 +27,12 @@ ENV HOST=0.0.0.0 PORT=8000 HOMES_MEMORY=400MB MAP_MEMORY=180MB HOMES_THREADS=2 H
 # system ended it, though its DuckDB had a limit of 300 MB; with it, it stayed under 600 MB. The first is for DuckDB's allocator, the others for the C library's.
 ENV DUCKDB_JE_MALLOC_CONF=dirty_decay_ms:0,muzzy_decay_ms:0,narenas:4,retain:false MALLOC_TRIM_THRESHOLD_=131072 MALLOC_MMAP_THRESHOLD_=131072
 # The server is started once here and asked whether it is healthy. If it is not there is no image, and the version that is live stays live:
-# Railway stops it before it starts a new one, because both need the volume. The map is on that volume, so only the homes are asked.
-RUN (HOST=127.0.0.1 HOMES_DB=/tmp/check/homes.duckdb READ_SITES=no node --import tsx src/index.ts &) && \
-  for second in $(seq 60); do curl -sf http://127.0.0.1:$PORT/health && rm -rf /tmp/check && exit 0; sleep 1; done; exit 1
+# Railway stops it before it starts a new one, because both need the volume. The map is on that volume, so an empty one with the same columns stands in for it.
+RUN if [ ! -d /app/db/static/data ]; then cp -r /app/db/static/empty /app/db/static/data && touch /tmp/stand-in; fi && \
+  (MAP=required HOST=127.0.0.1 HOMES_DB=/tmp/check/homes.duckdb READ_SITES=no node --import tsx src/index.ts &) && \
+  for second in $(seq 60); do \
+    if curl -sf http://127.0.0.1:$PORT/health; then rm -rf /tmp/check; if [ -f /tmp/stand-in ]; then rm -r /app/db/static/data /tmp/stand-in; fi; exit 0; fi; sleep 1; \
+  done; exit 1
 # From here on a server without its map does not start.
 ENV MAP=required
 CMD ["sh", "-c", "export PUBLIC_HOST=${PUBLIC_HOST:-$RAILWAY_PUBLIC_DOMAIN} SERVICE_VERSION=${SERVICE_VERSION:-$(printf %.7s \"$RAILWAY_GIT_COMMIT_SHA\")}; exec node --import tsx src/index.ts"]

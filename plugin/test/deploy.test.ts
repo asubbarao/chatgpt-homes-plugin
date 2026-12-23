@@ -60,6 +60,7 @@ test("a version that cannot be built, or that Railway finds unhealthy, leaves th
     expect(ran, ran.said).toMatchObject({ code: 1, locked: false });
     expect(ran.said).toContain("The version before still answers");
     expect(ran.asked).not.toContain("Rollback");
+    expect(ran.asked.match(/^up /gm)).toHaveLength(1); // the same image would fail again
   }
 });
 
