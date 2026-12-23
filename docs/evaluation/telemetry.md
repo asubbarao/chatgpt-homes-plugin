@@ -104,7 +104,7 @@ OpenAI's [security guide](https://developers.openai.com/plugins/guides/security-
 
 ## Getting the lines into DuckDB
 
-On Railway, `railway logs --deployment --since 24h --lines 5000 --json > logs/today.jsonl` saves them, where Railway's command line is signed in. Without `--json` they are not JSON, and without `--lines` they stop at 500. They cover only the version now running, so `deploy/railway.sh` saves them in `logs/` before each deploy. `plugin/evals/health.ts` holds the limits below and prints what it finds. `sh deploy/status.sh` does all of it at once: health, the last deploys, memory and processor, the bill, and what the logs of the last day say.
+On Railway, `railway logs --deployment --since 24h --lines 5000 --json > logs/today.jsonl` saves them, where Railway's command line is signed in. Without `--json` they are not JSON, and without `--lines` they stop at 500. They cover only the version now running, so `deploy/railway.sh` saves them in `logs/` before each deploy. `plugin/evals/health.ts` holds the limits below and prints what it finds. `sh deploy/status.sh` does all of it at once: health, the last deploys, memory and processor of the last 12 hours, the bill, and what the logs of the last day say.
 
 Run this once per session. Naming the columns means a field nobody has logged yet is empty rather than an error, and lines that are not JSON are skipped.
 

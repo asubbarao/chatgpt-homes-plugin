@@ -22,18 +22,21 @@ case $1 in
   api) echo '{"status":"ok","service.version":"before1","deployment":"again"}' > "$STATE/health" ;;
   deployment) cat "$STATE/list" ;;
   logs) echo '{"event_name":"server.start"}' ;;
+  metrics) exit 1 ;;
+  usage) echo "a few cents" ;;
 esac`;
 const CURL = `#!/bin/sh
 case "$*" in */mcp*) echo '{"result":{"tools":[{"name":"search_homes"}]}}' ;; *) cat "$STATE/health" ;; esac`;
 
-function deploy(how: string, ...words: string[]) {
+function deploy(how: string, ...words: string[]) { return run(SCRIPT, how, words); }
+function run(script: string, how: string, words: string[] = []) {
   const state = mkdtempSync(join(tmpdir(), "deploy-")), bin = join(state, "bin"), before = new Set(existsSync(join(REPO, "logs")) ? readdirSync(join(REPO, "logs")) : []);
   mkdirSync(bin);
   for (const [name, text] of Object.entries({ railway: RAILWAY, curl: CURL, sleep: "#!/bin/sh" })) { writeFileSync(join(bin, name), text); chmodSync(join(bin, name), 0o755); }
   writeFileSync(join(state, "health"), '{"status":"ok","service.version":"before1","deployment":"old"}');
   writeFileSync(join(state, "list"), '[{"id":"old","status":"SUCCESS"},{"id":"older","status":"REMOVED"}]');
   if (how === "busy") mkdirSync(join(state, "homes-deploy.lock"));
-  const ran = spawnSync("sh", [SCRIPT, ...words], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STATE: state, TMPDIR: state, UP: how, VERSION: "after22" } });
+  const ran = spawnSync("sh", [script, ...words], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STATE: state, TMPDIR: state, UP: how, VERSION: "after22" } });
   const kept = existsSync(join(REPO, "logs")) ? readdirSync(join(REPO, "logs")).filter((file) => !before.has(file)) : [];
   for (const file of kept) rmSync(join(REPO, "logs", file));
   const asked = existsSync(join(state, "asked")) ? readFileSync(join(state, "asked"), "utf8") : "";
@@ -74,3 +77,9 @@ test("the version before the last deploy can be asked for by hand", () => {
   expect(ran, ran.said).toMatchObject({ code: 0 });
   expect(ran.asked).toMatch(/deploymentRollback.*id=older/);
 });
+
+test("the status report goes on when Railway does not answer one of its questions", () => {
+  const ran = run(join(REPO, "deploy/status.sh"), "ok");
+  expect(ran, ran.said).toMatchObject({ code: 0 });
+  for (const said of ["before1", "Railway did not say.", "a few cents", "1 lines in 24 hours"]) expect(ran.said).toContain(said);
+}, 30_000);
