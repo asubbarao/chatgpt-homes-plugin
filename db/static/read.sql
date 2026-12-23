@@ -1,13 +1,15 @@
 -- The static layer as the plugin reads it. Everything is one dataset, static_us, made by db/static/4_build.sql; the other
 -- views are the parts of it that a question asks for. Run from the repo folder,
 -- after db/addresses.sql. Needs no extension and no network.
+-- What each file's header says is kept: read again for all 52 files, it is most of the time of a question about one ZIP code.
+SET GLOBAL parquet_metadata_cache = true;
 CREATE OR REPLACE VIEW static_us AS SELECT * REPLACE (latitude::DOUBLE AS latitude, longitude::DOUBLE AS longitude) FROM read_parquet('db/static/data/us/*/*.parquet', hive_partitioning = true, hive_types = {'state': 'VARCHAR'});
 
 -- Things to be near. Schools also have level, low_grade, high_grade, students, students_per_teacher and run_by (the district
 -- or charter that runs it), and how its students did: test_rank (0 to 100 among schools of its state and level), the percent
 -- proficient in reading and math (2018-19) and the percent who graduated in four years (2019-20).
 CREATE OR REPLACE VIEW static_points AS SELECT state, x, y, kind, name, detail, latitude, longitude, outline, zip_code, source, level, low_grade, high_grade, students, students_per_teacher, run_by, test_rank, reading_percent, math_percent, graduation_percent FROM static_us WHERE x IS NOT NULL;
-CREATE OR REPLACE VIEW static_schools AS SELECT name, detail, level, low_grade, high_grade, students, students_per_teacher, run_by, test_rank, reading_percent, math_percent, graduation_percent, detail NOT LIKE 'private%' AS public, detail LIKE '%charter%' AS charter, state, zip_code, latitude, longitude, x, y FROM static_us WHERE kind = 'school';
+CREATE OR REPLACE VIEW static_schools AS SELECT name, detail, level, low_grade, high_grade, students, students_per_teacher, run_by, test_rank, reading_percent, math_percent, graduation_percent, NOT starts_with(detail, 'private') AS public, contains(detail, 'charter') AS charter, state, zip_code, latitude, longitude, x, y FROM static_us WHERE kind = 'school';
 CREATE OR REPLACE VIEW static_zips AS SELECT zip_code, state, latitude, longitude, zip_facts.*, homes, people, living, crime, risk, climate, market, school_rank, getting_around, school_district, miles_to, within_mile FROM static_us WHERE kind = 'zip';
 -- What an area is like, every fact in a column of its own: neighborhood, zip, city, town, county, metro, school_district, state,
 -- country. miles_to and within_mile are from where the people of a neighborhood or ZIP code live, and for larger areas the middle of its neighborhoods; the risks are percentiles of all
@@ -36,7 +38,6 @@ WHERE state = upper(p_state) AND list_contains(list_prepend(name_key, also_calle
 -- These have a shape column (GEOMETRY). Turning it into a map needs the spatial extension: ST_AsGeoJSON(shape).
 CREATE OR REPLACE VIEW static_zip_shapes AS SELECT zip_code, state, shape FROM static_us WHERE kind = 'zip' AND shape IS NOT NULL;
 CREATE OR REPLACE VIEW static_places AS SELECT geo_id[10:] AS place_id, name AS city, city_key, state, latitude, longitude, homes, shape FROM static_us WHERE kind = 'city';
-CREATE OR REPLACE VIEW static_transit_lines AS SELECT agency, name, short_name, detail AS mode, color, state, shape FROM static_us WHERE kind = 'transit_line';
 
 -- How many homes an area has: expected_homes('Austin', 'TX', NULL), (NULL, 'TX', '78704'), (NULL, 'TX', NULL) or, for the
 -- country, (NULL, NULL, NULL). total is every home; for_rent and for_sale are the empty ones that were on offer when the

@@ -66,8 +66,8 @@ CREATE OR REPLACE MACRO untyped_key(address_key) AS concat_ws(' ', key_house(add
 -- A kind of street or a direction that only one of the two gives does not count against them: a site that writes '4633 Douglas'
 -- or '304 92nd St' is on Douglas Street and on West 92nd Street.
 CREATE OR REPLACE MACRO on_street(address_key, asked_key) AS key_name(address_key) = key_name(asked_key) AND key_house(asked_key) IN ('-', key_house(address_key))
-  AND (key_kind(asked_key) = key_kind(address_key) OR '-' IN (key_kind(asked_key), key_kind(address_key)))
-  AND (key_direction(asked_key) = key_direction(address_key) OR '-' IN (key_direction(asked_key), key_direction(address_key)));
+  AND coalesce(nullif(key_kind(asked_key), '-') = nullif(key_kind(address_key), '-'), true)
+  AND coalesce(nullif(key_direction(asked_key), '-') = nullif(key_direction(address_key), '-'), true);
 
 -- What a listing calls a room in somebody's home, or a share or some weeks of one: neither has the price of a home.
 CREATE OR REPLACE MACRO is_room(title) AS coalesce(regexp_matches(title, '(?i)\b(rooms? for rent|roommates? wanted|seeking (a )?roommates?|private (bed)?room (in|for|and|&))( |$)')

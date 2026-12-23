@@ -23,10 +23,6 @@ CREATE OR REPLACE MACRO areas_for(p_state, p_city, p_lat, p_lon, p_within, p_ask
 WITH scope AS MATERIALIZED (
   SELECT zip_code, state, post_city, place, county, latitude, longitude, homes, sqrt(coalesce(land_sq_miles, 0) / pi()) AS reach, school_district,
          zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank) AS facts,
-         (p_district IS NULL OR coalesce(contains(lower(school_district), lower(p_district)), false))
-    AND (p_county IS NULL OR coalesce(county_key(county) = county_key(p_county), false))
-    AND len(list_filter(p_facts, lambda f: NOT coalesce((f.min IS NULL OR zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank)[f.fact] >= f.min)
-          AND (f.max IS NULL OR zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank)[f.fact] <= f.max), false))) = 0 AS holds,
          CASE WHEN p_lat IS NOT NULL THEN round(static_miles(p_lat, p_lon, latitude, longitude), 1) END AS miles_from_spot
   FROM static_zips
   -- around a spot: every ZIP code whose homes can lie within the distance, so its middle may be farther off by as much as it reaches
@@ -34,38 +30,41 @@ WITH scope AS MATERIALIZED (
              WHEN p_city IS NOT NULL THEN zip_code IN (SELECT zip_code FROM zips_of(p_city, p_state))
              ELSE state = upper(p_state) END
     AND homes.total IS DISTINCT FROM 0  -- a campus or an office block: nobody can look for a home there
+), holding AS MATERIALIZED (  -- what is asked of the ZIP code itself, before any place is looked at
+  FROM scope WHERE coalesce(contains(lower(school_district), lower(p_district)), p_district IS NULL) AND coalesce(county_key(county) = county_key(p_county), p_county IS NULL)
+    AND len([f FOR f IN p_facts IF NOT (coalesce(facts[f.fact] >= f.min, f.min IS NULL) AND coalesce(facts[f.fact] <= f.max, f.max IS NULL))]) = 0
 ), asks AS MATERIALIZED (
   SELECT a.kind, lower(a.detail) AS detail, lower(a.name) AS name, coalesce(a.max_miles, 1) AS max_miles, coalesce(a.min_count, 1) AS min_count, a.min_students, a.max_students, n
   FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS n)
-), fitting AS (  -- the places any ask could mean, once
-  SELECT a.n, a.max_miles, p.name, p.detail, p.latitude, p.longitude, p.outline, p.zip_code, p.x, p.y, p.students
-  FROM static_points p JOIN asks a ON p.kind = a.kind
-  WHERE (a.detail IS NULL OR contains(lower(p.detail), a.detail)) AND (a.name IS NULL OR contains(lower(p.name), a.name))
-    -- a school that reports 0 students has none of its own (a program run inside another school): it is no small school
-    AND (a.min_students IS NULL OR p.students >= a.min_students) AND (a.max_students IS NULL OR p.students BETWEEN 1 AND a.max_students)
-), two_around AS (SELECT dx, dy FROM (SELECT unnest(range(-2, 3)) AS dx), (SELECT unnest(range(-2, 3)) AS dy)
-), hits AS (  -- in the ZIP code itself, or close to it: by tile, never by state, as the nearest may be across the line
-  SELECT s.zip_code, f.n, f.name, f.detail, f.outline, f.students, f.latitude, f.longitude, static_miles(s.latitude, s.longitude, f.latitude, f.longitude) AS miles
-  FROM scope s JOIN fitting f ON f.zip_code = s.zip_code
+), tiles AS MATERIALIZED (  -- by tile, never by state, as the nearest may be across the line
+  SELECT zip_code AS near_zip, latitude AS lat, longitude AS lon, reach, tile_x(longitude) + dx AS x, tile_y(latitude) + dy AS y
+  FROM holding CROSS JOIN (SELECT unnest(range(-2, 3))::INTEGER AS dx) CROSS JOIN (SELECT unnest(range(-2, 3))::INTEGER AS dy) WHERE len(p_asks) > 0
+), points_near AS MATERIALIZED (  -- the scan skips the rest of the country
+  SELECT kind, name, detail, latitude, longitude, outline, x, y, students FROM static_points JOIN (SELECT DISTINCT x, y FROM tiles) USING (x, y) WHERE kind IN (SELECT kind FROM asks)
+), points_inside AS MATERIALIZED (  -- a large ZIP code reaches beyond its tiles
+  SELECT kind, name, detail, latitude, longitude, outline, zip_code, students FROM static_points JOIN (SELECT DISTINCT near_zip AS zip_code FROM tiles) USING (zip_code) WHERE kind IN (SELECT kind FROM asks)
+), hits AS (  -- the places an ask means, in the ZIP code itself or close to it
+  SELECT zip_code, a.n, p.name, p.detail, outline, students, p.latitude, p.longitude, static_miles(h.latitude, h.longitude, p.latitude, p.longitude) AS miles
+  FROM points_inside p JOIN holding h USING (zip_code) JOIN asks a ON answers_ask(p, a)
   UNION
-  SELECT s.zip_code, f.n, f.name, f.detail, f.outline, f.students, f.latitude, f.longitude, static_miles(s.latitude, s.longitude, f.latitude, f.longitude) AS miles
-  FROM (SELECT scope.*, tile_x(longitude) + dx AS x, tile_y(latitude) + dy AS y FROM scope, two_around) s JOIN fitting f USING (x, y)
-  WHERE static_miles(s.latitude, s.longitude, f.latitude, f.longitude) <= least(f.max_miles + s.reach, 10)  -- two tiles hold ten miles
+  SELECT near_zip, a.n, p.name, p.detail, outline, students, latitude, longitude, static_miles(lat, lon, latitude, longitude) AS miles
+  FROM points_near p JOIN tiles USING (x, y) JOIN asks a ON answers_ask(p, a) WHERE static_miles(lat, lon, latitude, longitude) <= least(a.max_miles + reach, 10)  -- two tiles hold ten miles
 ), answered AS (  -- a park is many points, its middle and its edge, and is counted once: the middles, and the parks that only reach in
   SELECT zip_code, n, greatest(1, count(*) FILTER (NOT outline) + len(list_filter(list_distinct(coalesce(list(name) FILTER (outline), [])),
            lambda edge: NOT list_contains(coalesce(list(name) FILTER (NOT outline AND name IS NOT NULL), []), edge))))::INTEGER AS places,
-         arg_min(name, miles) AS nearest, arg_min(detail, miles) AS detail, arg_min(students, miles)::INTEGER AS students, round(min(miles), 1) AS miles
+         arg_min({'name': name, 'detail': detail, 'students': students}, {'miles': miles, 'lat': latitude, 'lon': longitude, 'name': name, 'detail': detail}) FILTER (name IS NOT NULL) AS nearest,  -- the nearest with a name; of two at one distance, the same one every time
+         round(min(miles), 1) AS miles
   FROM hits GROUP BY zip_code, n
 ), whole AS (
-  SELECT zip_code, list({'ask': n, 'places': places, 'nearest': nearest, 'detail': w.detail, 'students': w.students, 'miles': miles} ORDER BY n) AS why, avg(miles) AS closeness
-  FROM answered w JOIN asks USING (n) WHERE places >= min_count GROUP BY zip_code HAVING count(*) = (SELECT count(*) FROM asks)
+  SELECT zip_code, list({'ask': n, 'places': places, 'nearest': nearest.name, 'detail': nearest.detail, 'students': nearest.students::INTEGER, 'miles': miles} ORDER BY n) AS why, avg(miles) AS closeness
+  FROM answered w JOIN asks USING (n) WHERE places >= min_count GROUP BY zip_code HAVING count(*) = len(p_asks)
 )
 SELECT s.zip_code, s.state, coalesce(s.post_city, s.place) AS city, s.county, s.miles_from_spot,
        s.homes.total::INTEGER AS homes, s.homes.for_rent::INTEGER AS for_rent, s.homes.for_sale::INTEGER AS for_sale,
        s.school_district, list_transform(p_facts, lambda f: {'fact': f.fact, 'value': s.facts[f.fact]}) AS facts,
        coalesce(w.why, []) AS why, count(*) OVER ()::INTEGER AS fitting, (SELECT count(*) FROM scope)::INTEGER AS looked_at
-FROM scope s LEFT JOIN whole w USING (zip_code)
-WHERE s.holds AND (w.zip_code IS NOT NULL OR (SELECT count(*) FROM asks) = 0)
+FROM holding s LEFT JOIN whole w USING (zip_code)
+WHERE CASE WHEN len(p_asks) > 0 THEN w.zip_code IS NOT NULL ELSE true END
 ORDER BY w.closeness NULLS LAST, s.miles_from_spot NULLS LAST, s.homes.total DESC NULLS LAST, s.zip_code;
 
 -- The city and state each of some ZIP codes is in, as listing sites name them.

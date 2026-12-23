@@ -44,7 +44,7 @@ SELECT concat('rentable:', listing_id, '#' || asked_bedrooms) AS home_id, 'renta
        CASE WHEN name_is_street THEN name WHEN no_street THEN NULL WHEN in_asked_city THEN array_to_string(street_part, ' ') ELSE full_address END AS address,
        CASE WHEN in_asked_city THEN asked_city END AS city, nullif(st, '') AS state, asked_zip AS zip_code,
        NULL::DOUBLE AS latitude, NULL::DOUBLE AS longitude, NULL::VARCHAR AS property_type,
-       CASE WHEN beds LIKE 'Studio%' THEN 0 ELSE TRY_CAST(nullif(regexp_extract(beds, '^(\d+)', 1), '') AS DOUBLE) END AS bedrooms,
+       CASE WHEN starts_with(beds, 'Studio') THEN 0 ELSE TRY_CAST(nullif(regexp_extract(beds, '^(\d+)', 1), '') AS DOUBLE) END AS bedrooms,
        coalesce(TRY_CAST(nullif(regexp_extract(beds, '(\d+) BR$', 1), '') AS DOUBLE), bedrooms) AS bedrooms_max,
        NULL::DOUBLE AS bathrooms, NULL::DOUBLE AS bathrooms_max, NULL::INTEGER AS sqft, NULL::INTEGER AS sqft_max,
        NULL::INTEGER AS lot_sqft, NULL::INTEGER AS year_built,
@@ -71,6 +71,6 @@ CREATE OR REPLACE MACRO rentable_asks(f) AS CASE
 -- Only where the lists by bedrooms are what is asked for: a ZIP code's page, or the whole city's, has every size.
 CREATE OR REPLACE MACRO rentable_leaves_out(f) AS CASE WHEN f.zip_code IS NULL AND f.min_bedrooms BETWEEN 2 AND 4 AND coalesce(f.max_bedrooms, 5) > 4 THEN 'homes with 5 or more bedrooms' END;
 CREATE OR REPLACE MACRO rentable_url(p_city, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'rent' THEN
-  concat('https://www.rentable.co/', city_slug(p_city), '-', state_slug(p_state),
+  concat('https://www.rentable.co/', site_town('rentable', f.zip_code, p_state, city_slug(p_city)), '-', state_slug(p_state),
     CASE WHEN f.zip_code IS NOT NULL THEN concat('/zip-codes/', f.zip_code) WHEN f.min_bedrooms IS NOT NULL THEN concat('/', f.min_bedrooms, '-bedroom-apartments-for-rent') ELSE '' END,
     CASE WHEN p_page > 1 THEN concat('?page=', p_page) ELSE '' END) END;

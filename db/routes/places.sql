@@ -2,11 +2,15 @@
 -- static layer, but for one address, which the Census Bureau is asked about. Needs db/load.sql and db/routes/plugin.sql.
 CREATE OR REPLACE GROUP places WITH (prefix='/places', auth=plugin, tags='places');
 
--- What a name in a state can be: a city, a county, or a neighborhood of one city or of several.
+-- What a name in a state can be: a city, a county, or a neighborhood of one city or of several. most_like: the city or town of the
+-- state whose name is spelled nearly the same, the bigger of two; "Pittsburg" is 0.98 like Pittsburgh and 0.85 like the next. At most
+-- two slips of the finger, so that Fairville is not taken for Fairview.
 CREATE OR REPLACE ROUTE places_named POST '/named' GROUP places BODY TYPE '{"name":"VARCHAR","state":"VARCHAR"}' AS
 SELECT (SELECT count(*) > 0 FROM zips_of($body.name, $body.state)) AS city,
        (SELECT count(*) > 0 FROM static_zips WHERE state = upper($body.state) AND county_key(county) = county_key($body.name)) AS county,
-       (SELECT coalesce(list({'name': name, 'city': city, 'zip_codes': zip_codes, 'outline': outline} ORDER BY city), []) FROM neighborhoods_called($body.name, $body.state, NULL) WHERE len(zip_codes) > 0) AS neighborhoods;
+       (SELECT coalesce(list({'name': name, 'city': city, 'zip_codes': zip_codes, 'outline': outline} ORDER BY city), []) FROM neighborhoods_called($body.name, $body.state, NULL) WHERE len(zip_codes) > 0) AS neighborhoods,
+       (SELECT max_by(name, (likeness, people)) FROM (SELECT name, people, jaro_winkler_similarity(city_key($body.name), city_key) AS likeness FROM static_us WHERE state = upper($body.state) AND kind IN ('city', 'town'))
+        WHERE likeness >= 0.92 AND damerau_levenshtein(city_key($body.name), city_key(name)) <= 2) AS most_like;
 
 -- Which ZIP codes answer a question about places (areas_for), the best first.
 CREATE OR REPLACE ROUTE places_areas POST '/areas' GROUP places

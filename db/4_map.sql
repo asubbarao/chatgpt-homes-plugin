@@ -6,7 +6,12 @@
 CREATE OR REPLACE MACRO tile_x(lon) AS floor(lon / 0.15)::INTEGER;
 CREATE OR REPLACE MACRO tile_y(lat) AS floor(lat / 0.075)::INTEGER;
 CREATE OR REPLACE MACRO map_square(lat, lon) AS (round(lat * 1000)::BIGINT * 1000000 + round(lon * 1000)::BIGINT);
-CREATE OR REPLACE VIEW around AS SELECT dx, dy FROM (VALUES (-1), (0), (1)) a(dx), (VALUES (-1), (0), (1)) b(dy);
+-- Is place p one that ask a means? The one rule for the nearest places (db/3_homes.sql) and for the search by area (db/6_areas.sql). Words
+-- are looked for anywhere in the place's own. A school that reports 0 students has none of its own (a program run inside another
+-- school): it is no small school. NULL in an ask asks nothing.
+CREATE OR REPLACE MACRO answers_ask(p, a) AS p.kind = a.kind AND coalesce(contains(lower(p.detail), a.detail), a.detail IS NULL) AND coalesce(contains(lower(p.name), a.name), a.name IS NULL)
+  AND coalesce(p.students >= a.min_students, a.min_students IS NULL) AND coalesce(nullif(p.students, 0) <= a.max_students, a.max_students IS NULL);
+CREATE OR REPLACE VIEW around AS SELECT dx, dy FROM (SELECT unnest([-1, 0, 1]) AS dx) CROSS JOIN (SELECT unnest([-1, 0, 1]) AS dy);
 
 CREATE OR REPLACE MACRO same_street(p_matched, p_asked) AS coalesce(on_street(street_key(split_part(p_matched, ',', 1)), street_key(split_part(p_asked, ',', 1)))
   AND key_house(street_key(split_part(p_matched, ',', 1))) = key_house(street_key(split_part(p_asked, ',', 1))), false);
@@ -26,10 +31,11 @@ FROM (SELECT *, same_street(matched, address) AS same_street FROM read_csv(conca
 -- One address as a person wrote it, placed by the same geocoder: where somebody works, for homes near it. No row: it knows none.
 CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE
 SELECT (found->>'$.coordinates.y')::DOUBLE AS latitude, (found->>'$.coordinates.x')::DOUBLE AS longitude, found->>'$.matchedAddress' AS matched
-FROM (SELECT TRY_CAST(content AS JSON)->'$.result.addressMatches[0]' AS found
+FROM (SELECT result->'$.addressMatches[0]' AS found
       -- the address is the person's own words: it goes to curl as one quoted word, and curl puts it in the URL
-      FROM read_text(concat('curl -sS --fail --max-time 30 --get --data benchmark=Public_AR_Current --data format=json --data-urlencode address=',
-        '''', replace(p_address, '''', '''\'''''), '''', ' https://geocoding.geo.census.gov/geocoder/locations/onelineaddress |')))
+      FROM read_json(concat('curl -sS --fail --max-time 30 --get --data benchmark=Public_AR_Current --data format=json --data-urlencode address=',
+        '''', replace(p_address, '''', '''\'''''), '''', ' https://geocoding.geo.census.gov/geocoder/locations/onelineaddress |'),
+        columns = {'result': 'JSON'}, format = 'unstructured'))
 WHERE found IS NOT NULL;
 
 -- The ZIP codes whose homes can lie within a distance of a spot, nearest first: a search near a spot is a search of these,
