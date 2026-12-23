@@ -91,6 +91,11 @@ test("ChatGPT asks by home or by place, and hears what was assumed", async () =>
   expect(owned.answer.sums.map((s: any) => [s.home_id, s.let_out?.rent_is])).toEqual([["m:1", "fair_rent"], ["m:2", undefined]]);
   expect(owned.text).toMatch(/1 home was left out/);
   expect(owned.answer.sums[0].monthly.property_tax_usd).toBeGreaterThan(100);
+  // no rate given: it answers at a stated one instead of failing (seen on the live server, 2026-12-23)
+  const unrated = await client.callTool({ name: "work_out_costs", arguments: { city: "Columbus", state: "OH", price_usd: 300_000 } });
+  expect(unrated.isError).toBeFalsy();
+  expect((unrated.structuredContent as any).sums[0].monthly.loan_usd).toBe(1621);
+  expect(JSON.stringify(unrated.structuredContent)).toMatch(/at 7\.15%: no rate was given, so this is Freddie Mac's 30-year average of December 2026/);
   const reach = await call({ city: "Columbus", state: "OH", monthly_budget_usd: 2900, cash_usd: 30_000 });
   expect(reach.answer.highest_price_usd).toBeGreaterThan(200_000);
   expect(reach.answer.highest_price_usd).toBeLessThan(400_000);

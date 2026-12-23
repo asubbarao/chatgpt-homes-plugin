@@ -56,3 +56,7 @@ CREATE OR REPLACE MACRO dollars(n) AS CASE WHEN n > 0 THEN concat('$', format('{
 -- a basement, not the crawl space or slab some sites put under the same name
 CREATE OR REPLACE MACRO basement_of(said) AS nullif(array_to_string(list_filter(string_split(what_it_has(said), ', '),
   lambda part: NOT regexp_matches(part, 'crawl|slab|pier|other', 'i')), ', '), '');
+-- One line for each thing said: two sites' pages of one home both give 'Heating: ...' and a tax bill a dollar apart. The fullest stays.
+CREATE OR REPLACE MACRO once_each(lines) AS list_sort(list_transform(list_distinct(list_transform(lines, lambda line: lower(split_part(line, ': ', 1)))),
+  lambda said: list_reverse_sort(list_transform(list_filter(lines, lambda line: lower(split_part(line, ': ', 1)) = said),
+    lambda line: {'n': len(line), 'line': line}))[1].line));

@@ -330,6 +330,9 @@ test("records land whole, whatever fields a file has, and merge with the listing
   ]);
   const forSale = await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, {}, 10);
   expect(forSale.homes.map((h) => h.home_id)).toEqual(["s:1"]);
+  // Off the market: only what no site lists, so r1 is not among them though it is on record.
+  const offMarket = await load.search({ city: "Testville", state: "TX", looking_to: "off_market" }, {}, 10);
+  expect(offMarket.homes.map((h) => [h.home_id, h.status])).toEqual([["record:r2", "not_listed"]]);
   expect((await load.byIds(["record:r2", "s:1"])).map((h) => h.home_id)).toEqual(["record:r2", "s:1"]);
 });
 
@@ -868,4 +871,19 @@ test("homes whose seller hides the address stay apart, and have no address rathe
   const found = await load.search({ city: "Hideville", state: "TX", looking_to: "buy" }, { sort: "lowest_price" }, 10);
   expect(found.homes.map((h) => [h.price_usd, h.address])).toEqual([[200000, null], [210000, null], [220000, null], [230000, null]]);
   expect(found.total_matches).toBe(4);
+});
+
+// Seen on the live server, 2026-12-23: a home read from two sites was "1742 Westland", with its heating twice and two tax bills a dollar apart.
+test("a home two sites list has its fullest address, and each thing said of it once", async () => {
+  const load = new Homes(await database());
+  const home = (source: string, address: string, said: string[]) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${source}:w1' AS home_id, '${source}' AS source, 'https://${source}/w1' AS source_url,
+    now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, '${address}' AS address, 'Twiceville' AS city, 'TX' AS state, '00022' AS zip_code, 300000 AS price_usd, 'list' AS price_kind, 3 AS bedrooms,
+    ${JSON.stringify(said).replaceAll('"', "'")} AS features`);
+  await home("coldwellbanker", "1742 Westland", ["Heating: Forced Air", "Property Tax: $2,541", "Roof: Shingle"]);
+  await home("xome", "1742 N Westland Dr", ["Heating: Forced Air, Natural Gas", "Property Tax: $2,542", "View: Mountain"]);
+  const found = await load.search({ city: "Twiceville", state: "TX", looking_to: "buy" }, {}, 10);
+  expect(found.homes.map((h) => [h.address, h.listed_on.length, h.features])).toEqual([["1742 N Westland Dr", 2,
+    ["Heating: Forced Air, Natural Gas", "Property Tax: $2,542", "Roof: Shingle", "View: Mountain"]]]);
+  const [opened] = await load.byIds([found.homes[0]!.home_id]);
+  expect(opened!.features).toEqual(found.homes[0]!.features);
 });

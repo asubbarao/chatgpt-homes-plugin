@@ -2,7 +2,13 @@
 import type { Quack } from "./quack.js";
 import type { Landed, Task } from "./runner.js";
 
-export type Area = { city: string; state: string; zip_code?: string; looking_to: "rent" | "buy" | "any" };
+// rent or buy: what a site lists for that. any: every home on record. off_market: those on record that no site lists.
+export const LOOKING_TO = ["rent", "buy", "any", "off_market"] as const;
+export type LookingTo = (typeof LOOKING_TO)[number];
+export const STATUS: Record<LookingTo, string | null> = { rent: "for_rent", buy: "for_sale", any: null, off_market: "not_listed" };
+// The home records themselves are asked for, not only what they add to a listing.
+export const onRecord = (looking_to: LookingTo) => looking_to === "any" || looking_to === "off_market";
+export type Area = { city: string; state: string; zip_code?: string; looking_to: LookingTo };
 // What a search may name: one city, one ZIP code, or the ZIP codes find_areas chose. Each ZIP code is then an Area of its own.
 export type Where = Omit<Area, "city"> & { city?: string; zip_codes?: string[] };
 // What the question requires and a site may be asked for (db/sources/filters.sql). Never what it would only be nice to have.
@@ -36,8 +42,8 @@ export const zipTasks = (zips: string[]): Task[] =>
 // home records. For homes to rent or buy, records only add facts, so they are asked for once a listing is there to add to.
 export async function plan(quack: Quack, q: Area, filters: Filters): Promise<Plan> {
   filters = { ...filters, zip_code: q.zip_code };
-  const kinds = q.looking_to === "any" ? ["rent", "sale"] : [q.looking_to === "buy" ? "sale" : "rent"];
-  const zips = q.looking_to !== "any" ? [] : q.zip_code ? [q.zip_code]
+  const kinds = onRecord(q.looking_to) ? ["rent", "sale"] : [q.looking_to === "buy" ? "sale" : "rent"];
+  const zips = !onRecord(q.looking_to) ? [] : q.zip_code ? [q.zip_code]
     : (await quack.rows<{ zip_code: string }>("/places/zips_of", { city: q.city, state: q.state })).map((row) => row.zip_code);
   const first = (await Promise.all(kinds.map(async (kind) =>
     (await quack.rows<Address & { covered_by: string | null }>("/fetch/first_pages", { city: q.city, state: q.state, kind, filters: JSON.stringify(filters) }))
