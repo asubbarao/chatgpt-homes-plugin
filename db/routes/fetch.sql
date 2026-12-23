@@ -111,6 +111,18 @@ INSERT OR REPLACE INTO site_totals BY NAME SELECT $body.reading AS reading, $bod
   $body.reported AS reported, $body.pages AS pages, now() AS read_at
 RETURNING reading;
 
+---- a home's own page, for the few homes a search shows
+
+-- Which of these listings have a page of their own that says more (db/sources/pages.sql). plugin/src/fetch.ts reads each as a task.
+CREATE OR REPLACE ROUTE fetch_details_due POST '/details_due' GROUP fetch BODY TYPE '{"urls":["VARCHAR"]}' AS
+SELECT DISTINCT source, source_url AS url FROM listings WHERE list_contains($body.urls, source_url) AND has_detail_page(source, source_url) ORDER BY url;
+-- What a saved page says, in place of what was read from that address before. Both steps or neither.
+CREATE OR REPLACE ROUTE fetch_land_details POST '/land_details' GROUP fetch BODY TYPE '{"source":"VARCHAR","url":"VARCHAR","file":"VARCHAR"}' AS
+SELECT unnest(from_json(answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM details WHERE source_url = ', quoted($body.url),
+  '; INSERT INTO details BY NAME SELECT *, ', quoted($body.url), ' AS source_url FROM page_details(', quoted($body.source), ', ', quoted($body.file),
+  '); COMMIT; SELECT coalesce(sum(len(plans)), 0)::INTEGER AS plans, count(latitude)::INTEGER AS placed FROM details WHERE source_url = ',
+  quoted($body.url)))), '[{"plans":"INTEGER","placed":"INTEGER"}]'), recursive := true);
+
 ---- where homes are, for a site that does not say
 
 -- What the home records already place; then the addresses of one page that the Census Bureau still has to be asked about.

@@ -54,11 +54,11 @@ test("better homes that land later wait below until the person sorts again, and 
   await chat.open("scene=list&full=1");
   await chat.landed();
   const names = () => chat.rows().locator(".name").allTextContents(), before = await names();
-  await expect(chat.view.getByText(/^\d+ better match(es)? arrived below\.$/)).toBeVisible();
-  const late = Number(/^\d+/.exec((await chat.view.getByText(/better match(es)? arrived below\.$/).textContent())!)![0]);
+  const again = chat.button(/^Sort again: \d+ better match(es)? below$/);
+  const late = Number(/\d+/.exec((await again.textContent())!)![0]);
   expect(late).toBe(before.length - 3); // ChatGPT showed three: only what came after them is counted
-  await chat.button("Sort again").click();
-  await expect(chat.button("Sort again")).toHaveCount(0);
+  await again.click();
+  await expect(chat.button(/^Sort again/)).toHaveCount(0);
   const after = await names(), numbers = await chat.rows().locator(".num").allTextContents();
   expect(after).not.toEqual(before);
   expect(numbers).toEqual(after.map((name) => `Home ${before.indexOf(name) + 1}`));
@@ -197,7 +197,7 @@ test("words from a listing are shown as words, never run", async ({ chat }) => {
 test("a home opens in full screen, says what fits and links to its listing", async ({ chat }) => {
   await chat.open("scene=list");
   await chat.landed();
-  await chat.rows().getByRole("button", { name: "Larkspur Flats" }).click();
+  await chat.rows().getByRole("button", { name: "Larkspur Flats", exact: true }).click();
   await expect(chat.page.locator("body")).toHaveClass(/full/);
   await expect(chat.heading("1. Larkspur Flats")).toBeVisible();
   await expect(chat.heading("What you asked for")).toBeVisible();
@@ -209,16 +209,51 @@ test("a home opens in full screen, says what fits and links to its listing", asy
   await expect.poll(() => chat.view.locator(".pin").evaluateAll((pins) => pins.filter((p) => p.style.visibility === "hidden").length)).toBe(0); // the map shows the whole list again
 });
 
-test("ticked homes are compared inside the view, and ChatGPT can be asked to pick", async ({ chat }) => {
+test("saved homes are compared inside the view, and ChatGPT can be asked to pick", async ({ chat }) => {
   await chat.open("scene=list&full=1");
   await chat.landed();
-  await chat.view.getByRole("checkbox", { name: "Compare Larkspur Flats" }).check();
-  await chat.view.getByRole("checkbox", { name: "Compare 1912 Holly St" }).check();
-  await chat.button("Compare 2 homes").click();
+  await chat.button("Save Larkspur Flats").click();
+  await chat.button("Save 1912 Holly St").click();
+  await chat.button("Compare 2 saved homes").click();
   await expect(chat.view.getByRole("columnheader", { name: /Larkspur Flats/ })).toBeVisible();
   await expect(chat.view.getByRole("row", { name: /^Price/ })).toContainText("$2,195 a month");
   await chat.button("Ask ChatGPT to pick").click();
   await expect.poll(async () => (await chat.seen()).messages[0]?.content[0]?.text).toBe("Which would you pick for me, and why: Larkspur Flats and 1912 Holly St?");
+});
+
+test("a home can be saved in the chat, ChatGPT is told, and the saved ones come first when asked for", async ({ chat }) => {
+  await chat.open("scene=list");
+  await chat.landed();
+  await chat.button("Save 1407 Cherrywood Rd").click();
+  await expect.poll(() => chat.onScreen()).toContain("They saved these homes with the heart: 3 (x:3).");
+  await chat.view.getByRole("combobox", { name: "Sort" }).selectOption("Saved first");
+  await expect(chat.rows().first()).toContainText("1407 Cherrywood Rd");
+  await chat.button("Save Larkspur Flats").click();
+  await chat.button("Compare 2 saved homes").click();
+  await expect(chat.view.getByRole("columnheader", { name: /1407 Cherrywood Rd/ })).toBeVisible();
+});
+
+test("an open home shows every photo its listing gives, and nothing that is not a photo's name", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  await chat.view.getByRole("button", { name: "Larkspur Flats", exact: true }).click();
+  await expect(chat.view.getByText("3 photos")).toBeVisible();
+  const strip = chat.view.getByRole("group", { name: "Photos of Larkspur Flats" });
+  expect(await strip.locator("img").evaluateAll((all) => all.map((img) => (img as HTMLImageElement).src))).toEqual(["1", "kitchen", "garden"].map((id) => `https://cdn.apartmentlist.com/${id}.png`));
+  await chat.button("Next photo").click();
+  await expect.poll(() => strip.evaluate((node) => Math.round(node.scrollLeft / node.clientWidth))).toBe(1);
+});
+
+test("the large map gives each home's price, and a row and its pin light up together", async ({ chat }) => {
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  const pin = chat.view.locator(".pin", { hasText: "Home 2, 1912 Holly St" });
+  await expect(pin).toHaveClass(/wide/);
+  await expect(pin.locator("b")).toHaveText("$2,195");
+  await chat.rows().filter({ hasText: "1912 Holly St" }).hover();
+  await expect(pin).toHaveClass(/lit/);
+  await pin.hover();
+  await expect(chat.rows().filter({ hasText: "1912 Holly St" })).toHaveClass(/lit/);
 });
 
 test("“More like this” searches again and leaves out the home itself", async ({ chat }) => {
@@ -231,23 +266,23 @@ test("“More like this” searches again and leaves out the home itself", async
   await expect(chat.rows().getByRole("button", { name: "Larkspur Flats", exact: true })).toBeVisible();
 });
 
-test("homes like one keep the budget and the wishes, and the ticks made before", async ({ chat }) => {
+test("homes like one keep the budget and the wishes, and the homes saved before", async ({ chat }) => {
   await chat.open("scene=list&full=1");
   await chat.landed();
-  await chat.view.getByRole("checkbox", { name: "Compare 1912 Holly St" }).check();
+  await chat.button("Save 1912 Holly St").click();
   await chat.button("More like this Medina House").click();
   await expect(chat.heading(/like Medina House/)).toBeVisible();
   await chat.view.getByText("What was checked").click();
   await expect(chat.view.getByText(/up to \$2,400.*pets allowed/i)).toBeVisible();
   await chat.button("All homes").click();
-  await expect(chat.view.getByRole("checkbox", { name: "Compare 1912 Holly St" })).toBeChecked();
+  await expect(chat.button("Save 1912 Holly St")).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => chat.onScreen()).not.toContain("homes like Medina House");
 });
 
 test("ChatGPT is told when a home is closed, and the keyboard goes on from that home", async ({ chat }) => {
   await chat.open("scene=list");
   await chat.landed();
-  await chat.rows().getByRole("button", { name: "Larkspur Flats" }).focus();
+  await chat.rows().getByRole("button", { name: "Larkspur Flats", exact: true }).focus();
   await chat.page.keyboard.press("Enter");
   await expect.poll(() => chat.onScreen()).toContain("They are looking at home 1.");
   await expect(chat.button("All homes")).toBeFocused();
@@ -347,21 +382,21 @@ test("a chat app that never answers the view's calls says so within about a minu
 test("a reloaded view is as the person left it, where the chat app keeps it", async ({ chat }) => {
   await chat.open("scene=list&full=1&keep");
   await chat.landed();
-  await chat.view.getByRole("checkbox", { name: "Compare Larkspur Flats" }).check();
+  await chat.button("Save Larkspur Flats").click();
   await expect.poll(() => chat.page.evaluate(() => sessionStorage.getItem("kept"))).toContain('"picked":["x:1"]');
   await chat.page.reload();
-  await expect(chat.view.getByRole("checkbox", { name: "Compare Larkspur Flats" })).toBeChecked();
+  await expect(chat.button("Save Larkspur Flats")).toHaveAttribute("aria-pressed", "true");
 });
 
 test("everything can be reached with the keyboard", async ({ chat }) => {
   await chat.open("scene=list");
   await chat.landed();
-  await chat.rows().getByRole("button", { name: "Larkspur Flats" }).focus();
+  await chat.rows().getByRole("button", { name: "Larkspur Flats", exact: true }).focus();
   await chat.page.keyboard.press("Enter");
   await expect(chat.heading("1. Larkspur Flats")).toBeVisible();
   await chat.button("All homes").focus();
   await chat.page.keyboard.press("Enter");
-  await expect(chat.view.getByRole("checkbox", { name: "Compare Larkspur Flats" })).toBeVisible();
+  await expect(chat.button("Save Larkspur Flats")).toBeVisible();
 });
 
 for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1", "areas", "compare", "none"])

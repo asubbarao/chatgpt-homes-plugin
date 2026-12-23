@@ -85,8 +85,10 @@ streets AS (  -- the address as a key, if a street was asked for
   SELECT home_id, miles, list(home_meets(h, c) ORDER BY n) FILTER (n IS NOT NULL) AS checks FROM (FROM homes SEMI JOIN showing USING (home_id)) h
     LEFT JOIN criteria ON true GROUP BY home_id, miles
 ), found AS (
-  SELECT h.* EXCLUDE (unit_prices, has), round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, coalesce(checks, []) AS checks, turn
+  SELECT h.* EXCLUDE (unit_prices, has), monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
+         round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of, coalesce(checks, []) AS checks, turn
   FROM homes_with_nearest($body.table, $body.squares) h JOIN showing USING (home_id) JOIN checked USING (home_id)
+    LEFT JOIN zip_rents r ON r.zip_code = h.zip_code
 ), near_misses AS (  -- the places that fail one requirement only: what giving it up would add
   SELECT first_failed AS n, count(DISTINCT place_id) AS places FROM candidates ANTI JOIN matching USING (place_id) WHERE failures = 1 GROUP BY n
 )
@@ -104,7 +106,8 @@ CREATE OR REPLACE ROUTE homes_by_id POST '/by_id' GROUP homes
     "most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER"}]}' AS
 WITH homes AS MATERIALIZED (
   SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
-         miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair
+         miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair,
+         monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs
   FROM query_table($body.table) h LEFT JOIN zip_rents r USING (zip_code)
   LEFT JOIN (FROM squares_nearest($body.table, $body.asks, 'merged.no_squares', p_ids := $body.ids) WHERE len($body.asks) > 0) s
     ON s.square = map_square(h.latitude, h.longitude)
@@ -113,6 +116,23 @@ WITH homes AS MATERIALIZED (
 SELECT homes.* EXCLUDE (miles, own_street, unit_prices, has, fair), round(miles, 2) AS miles_away, strftime(fetched_at, '%Y-%m-%d') AS as_of,
   coalesce(checks, []) AS checks
 FROM homes LEFT JOIN checked USING (home_id);
+
+-- What a listing says that is only shown once its home is opened, by the listing's address: its other photos (Apartment List names them
+-- by id, at the same address as the first), how many photos its own page has, days on the market, and a tour.
+CREATE OR REPLACE ROUTE homes_told POST '/told' GROUP homes BODY TYPE '{"urls":["VARCHAR"]}' AS
+WITH newest AS MATERIALIZED (
+  SELECT source, source_url, photo_url, facts FROM listings SEMI JOIN (SELECT unnest($body.urls) AS source_url) USING (source_url)
+  QUALIFY row_number() OVER (PARTITION BY source_url ORDER BY fetched_at DESC, home_id, page) = 1
+), said AS (SELECT * EXCLUDE (facts), facts::JSON AS facts FROM newest)
+SELECT source_url AS url,
+  CASE WHEN source = 'apartmentlist' AND photo_url IS NOT NULL
+    THEN list_transform(list_filter(facts->>'$.listing.all_photos[*].id', lambda id: regexp_full_match(id, '\w+'))[:24],
+      lambda id: regexp_replace(photo_url, '[^/]+(\.\w+)$', concat(id, '\1'))) END AS photos,
+  CASE WHEN source = 'rentable' AND photo_url IS NOT NULL THEN TRY_CAST(facts->>'$.texts[0]' AS INTEGER) END AS photos_there,
+  CASE WHEN source = 'coldwellbanker' THEN TRY_CAST(facts->>'$.daysOnMarket' AS INTEGER) END AS days_listed,
+  CASE WHEN source = 'coldwellbanker'
+    THEN list_filter([facts->>'$.threeDTour', facts->>'$.virtualTour'], lambda link: starts_with(link, 'https://'))[1] END AS tour
+FROM said;
 
 -- The ZIP codes where a listing of these areas has landed: the ones whose home records are worth reading.
 CREATE OR REPLACE ROUTE homes_landed_zips POST '/landed_zips' GROUP homes

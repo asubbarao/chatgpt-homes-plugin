@@ -1,6 +1,6 @@
 // Each review check is given a planted fault it must point at, and the sound version of the same thing it must leave alone.
 import { expect, test } from "vitest";
-import { madeUp, type Check } from "../review/lib.js";
+import { branch, madeUp, type Check, type Lead } from "../review/lib.js";
 import { STACK, chosen_stack, direct_duckdb, stack_taken_out } from "../review/checks/architecture.js";
 import * as correctness from "../review/checks/correctness.js";
 import { offerLeads } from "../review/checks/plugin.js";
@@ -69,6 +69,12 @@ test("offerLeads points at what the model is not told, and passes over tools onl
     { name: "hidden", inputSchema: { properties: { a: {} } }, _meta: { ui: { visibility: ["app"] } } },
   ] }).map((l) => l.text);
   expect(texts).toEqual(["vague: where.zip, all[].kind", "vague: invoked", "vague says openWorldHint: false", "i"]);
+});
+
+test("what the routes use is not taken for left over", () => {
+  const { paths, read } = branch("HEAD");
+  const left = (sql.unreached_sql({ files: [], paths, read }) as Lead[]).map((l) => l.text);
+  for (const used of ["web_fetch", "tasks_to_start", "rentable_homes", "key_unit"]) expect(left).not.toContain(used);
 });
 
 test("a line of SQL that is too long is broken where it reads best, and nothing but the breaks changes", () => {

@@ -30,6 +30,10 @@ Good first messages:
 - Where in Denver should I live, near a train and a park, with rent under $2,000?
 - Show homes in 78704 with 3+ bedrooms built after 2000, near a school
 
+OpenAI's [help page](https://help.openai.com/articles/12584461) names Business, Enterprise and Edu for this, and Pro for servers that only read, as this one does. A Free account could add it in our own tests, on the web.
+
+A city nobody has asked for yet is read from the listing sites while you wait, so its first homes take some seconds. The same city again is quick.
+
 ## Run it yourself
 
 You need Node 22 and DuckDB 2.0.1, which serves the data over HTTP with [Quack API](https://github.com/asubbarao/quackapi).
@@ -69,9 +73,13 @@ A search narrows the place on the map first and reads the listing sites last, on
 | [`evals`](evals), [`docs/evaluation`](docs/evaluation) | golden sets, and how every part is measured |
 | [`deploy`](deploy) | hosting: `railway.sh` puts the last commit live |
 
-Read next: [architecture](docs/design.md), [requirements and where each stands](docs/requirements.md), [the plan](docs/plan.md).
+Read next: [architecture](docs/design.md), [how it did in real ChatGPT, step by step](docs/evaluation/in-chatgpt.md), [how it was made](docs/how-it-was-made.md), [the plan](docs/plan.md). Working notes are in [docs/internal](docs/internal).
 
 `npm run verify` in `plugin/` runs every check: types, lint, tests, the view in a browser and the map's questions. Run it before merging. To save GitHub's free minutes a push runs nothing there; marking a draft pull request ready, a `v*` tag, or Actions > CI > Run workflow does.
+
+## Where the homes come from
+
+Listings are read from Apartment List, Rentable, Xome, Coldwell Banker and FSBO.com, and home records from RealEstateDataset.com. Most of the listing sites forbid automated reading in their terms. Reading a few pages of them when somebody asks is a choice for this demo. A product would use a licensed feed: each site is one file in [`db/sources`](db/sources), so a feed replaces a file and nothing else changes. The home records are licensed for non-commercial use.
 
 ## Good to know
 
