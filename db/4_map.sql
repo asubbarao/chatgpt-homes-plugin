@@ -31,10 +31,11 @@ FROM (SELECT *, same_street(matched, address) AS same_street FROM read_csv(conca
 -- One address as a person wrote it, placed by the same geocoder: where somebody works, for homes near it. No row: it knows none.
 CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE
 SELECT (found->>'$.coordinates.y')::DOUBLE AS latitude, (found->>'$.coordinates.x')::DOUBLE AS longitude, found->>'$.matchedAddress' AS matched
-FROM (SELECT TRY_CAST(content AS JSON)->'$.result.addressMatches[0]' AS found
+FROM (SELECT result->'$.addressMatches[0]' AS found
       -- the address is the person's own words: it goes to curl as one quoted word, and curl puts it in the URL
-      FROM read_text(concat('curl -sS --fail --max-time 30 --get --data benchmark=Public_AR_Current --data format=json --data-urlencode address=',
-        '''', replace(p_address, '''', '''\'''''), '''', ' https://geocoding.geo.census.gov/geocoder/locations/onelineaddress |')))
+      FROM read_json(concat('curl -sS --fail --max-time 30 --get --data benchmark=Public_AR_Current --data format=json --data-urlencode address=',
+        '''', replace(p_address, '''', '''\'''''), '''', ' https://geocoding.geo.census.gov/geocoder/locations/onelineaddress |'),
+        columns = {'result': 'JSON'}, format = 'unstructured'))
 WHERE found IS NOT NULL;
 
 -- The ZIP codes whose homes can lie within a distance of a spot, nearest first: a search near a spot is a search of these,
