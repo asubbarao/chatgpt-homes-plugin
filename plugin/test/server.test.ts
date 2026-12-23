@@ -1,13 +1,13 @@
 // The running server as its host sees it: whether it is healthy, and how it ends.
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 
 const PORT = 3177, started: ChildProcess[] = [];
-function start() {
-  const child = spawn("node_modules/.bin/tsx", ["src/index.ts"], { env: { ...process.env, PORT: String(PORT), READ_SITES: "no", SERVICE_VERSION: "abc1234", HOMES_DB: join(mkdtempSync(join(tmpdir(), "homes-")), "h.duckdb") }, stdio: ["ignore", "pipe", "pipe"] });
+function start(env: Record<string, string> = {}) {
+  const child = spawn("node_modules/.bin/tsx", ["src/index.ts"], { env: { ...process.env, PORT: String(PORT), READ_SITES: "no", SERVICE_VERSION: "abc1234", HOMES_DB: join(mkdtempSync(join(tmpdir(), "homes-")), "h.duckdb"), ...env }, stdio: ["ignore", "pipe", "pipe"] });
   started.push(child);
   const ended = new Promise<number | null>((resolve) => child.once("exit", resolve));
   return { child, ended };
@@ -30,4 +30,12 @@ test("health asks the databases and names the version; a taken port ends the sec
   first.child.kill("SIGTERM");
   expect(await first.ended).toBe(0);
   await expect.poll(() => maps.filter(alive)).toEqual([]);
+}, 60_000);
+
+test("homes that were saved and cannot be read are put aside, and the server starts without them", async () => {
+  const kept = join(mkdtempSync(join(tmpdir(), "homes-")), "h.duckdb");
+  writeFileSync(kept, "not a database".repeat(1000));
+  start({ HOMES_DB: kept, MAP: existsSync("../db/static/data/ask/places.parquet") ? "required" : "" });
+  await expect.poll(health, { timeout: 30_000 }).toMatchObject({ status: "ok" });
+  expect(readFileSync(`${kept}.broken`, "utf8")).toContain("not a database");
 }, 60_000);

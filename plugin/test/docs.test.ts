@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
@@ -21,4 +21,15 @@ test("no page a reader is sent to describes how it used to be built", () => {
   const read = pages.filter((p) => p === "README.md" || /^docs\/(internal\/)?[^/]+\.md$/.test(p));
   expect(read.length).toBeGreaterThan(5);
   expect(read.filter((p) => old.test(readFileSync(join(root, p), "utf8")))).toEqual([]);
+});
+
+// On 2026-12-22 a check at every push used up the month's free minutes; from then on GitHub refused every run, and mailed each as a failure.
+test("no workflow starts at a push, at a pull request or every day", () => {
+  const folder = join(root, ".github/workflows"), files = readdirSync(folder);
+  expect(files.length).toBeGreaterThan(0);
+  for (const file of files) {
+    const starts = /^on:.*\n((?:[ \t].*\n|\n)*)/m.exec(readFileSync(join(folder, file), "utf8"))![0].replace(/#.*$/gm, "");
+    expect(starts.replace(/^\s+push: \{ tags: .*$/m, ""), file).not.toMatch(/\bpush\b|\bpull_request/);
+    for (const [, cron] of starts.matchAll(/cron: "([^"]+)"/g)) expect(cron!.split(" ").slice(2), `${file} runs too often: ${cron}`).not.toEqual(["*", "*", "*"]);
+  }
 });

@@ -1,6 +1,8 @@
 // What the server says about itself: one JSON line per event on standard output, which the host keeps. The fields, and what
 // must never be among them (what was asked, addresses, home ids), are in docs/evaluation/telemetry.md. Nothing reads these
 // lines to decide anything.
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import type { JSONRPCMessage, McpServer, RequestId, Transport } from "@modelcontextprotocol/server";
 
 export type Event = Record<string, string | number | boolean | string[] | null | undefined>;
@@ -16,6 +18,18 @@ const kindOf = (error: unknown) => (error instanceof Error ? error.constructor.n
 export function reason(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   return /^the site (answered \d+|refused \([^)]*\))/.exec(text)?.[0] ?? /^[A-Z][A-Za-z ]{1,40} Error(?=:)/.exec(text)?.[0] ?? kindOf(error);
+}
+
+// What ended the whole server, and the line of ours it came from: never its message, which can quote what was asked.
+export function crashed(error: unknown) {
+  const at = error instanceof Error ? /\((?:file:\/\/)?([^()\s]*\/src\/[^()\s]+)\)/.exec(error.stack ?? "")?.[1] : undefined;
+  log("server.crash", { "error.type": reason(error), at: at && basename(at) }, "ERROR");
+}
+
+// The memory this container holds that cannot be given back, all its processes together. The host ends one of them when it goes past
+// its limit. Nothing where there is no container, as on a Mac.
+export function memoryHeld(file = "/sys/fs/cgroup/memory.stat"): number | undefined {
+  try { return Math.round(Number(/^anon (\d+)$/m.exec(readFileSync(file, "utf8"))![1]) / 1e6); } catch { return undefined; }
 }
 
 // The SDK turns whatever a tool throws into an ordinary answer. This tells `threw` first, so that our own mistakes can be told apart.
@@ -59,6 +73,7 @@ export function watch(body: unknown, transport: Transport, client: string | unde
       // The SDK's own refusals, such as input that does not match the schema, are the code they stand for; ours are _OTHER.
       "error.type": how === "exception" ? kindOf(threw.get(id)) : how === "tool_error" ? (answer?.error ? String(answer.error.code) : result?.content?.[0]?.text?.startsWith("Input validation error") ? "-32602" : "_OTHER") : undefined,
       "homes.asked": Object.keys(asked.params?.arguments ?? {}).filter((field) => /^[a-z_]{1,30}$/.test(field)),
+      memory_mb: memoryHeld(),
       ...(how === "ok" ? numbers(result?.structuredContent) : {}),
     }, how === "exception" ? "ERROR" : how === "tool_error" ? "WARN" : "INFO");
   };
