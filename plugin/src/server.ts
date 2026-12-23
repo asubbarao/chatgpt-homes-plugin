@@ -153,7 +153,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     description: "Use this when someone wants to find US homes, to rent, to buy or just to know what is there, or changes what they are looking for. Returns homes with each requirement marked met, missed or not_known. Shows nothing on screen: follow with show_homes.",
     inputSchema: z.object({ ...areaShape, ...wantsShape, limit: z.number().int().min(1).max(25).default(12) }),
     outputSchema: z.object({
-      homes: z.array(home), total_matches: z.number(), homes_in_area: z.number(),
+      homes: z.array(home), total_matches: z.number(), known_matches: z.number().describe("Of these, how many are known to meet every must-have. The listings of the others do not say."), homes_in_area: z.number(),
       if_you_drop: z.array(z.object({ ask: z.string(), homes: z.number() })),
       ...loadingShape,
     }),
@@ -183,7 +183,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       ? `No homes ${asked_for} found in ${place}${looking_to === "any" ? "" : ". Try looking_to any to see every home on record there"}.`
       : result.total_matches === 0
         ? `None of the ${result.homes_in_area} places read in ${place} fit everything${result.still_loading.length ? " so far" : ""}. Now call show_homes with no home_ids and this search: the person gets a button for each requirement. if_you_drop lists how many of them fit without each requirement. The sites were asked only for homes that can fit, so there are more without it: search again to see them.${result.if_you_drop.length ? "" : " Nothing read fits even with one requirement less, so say which one you would give up first, most often the price, and offer to search without it."}`
-        : `${result.total_matches} of the ${result.homes_in_area} places read in ${place} fit. Returned the best ${result.homes.length}. A home with a price range is a whole building: say the price depends on the unit. A not_listed home is not on the market as far as we know.`;
+        : `${words.fitting(result.known_matches, result.total_matches)}, of the ${words.number(result.homes_in_area)} places read in ${place}.${result.known_matches < result.total_matches ? " Where one may fit, its listing does not say whether it meets every must-have: never count it as fitting." : ""} Returned the best ${result.homes.length}. A home with a price range is a whole building: say the price depends on the unit. A not_listed home is not on the market as far as we know.`;
     // A search near a spot in a city is a search of the ZIP codes around the spot, whichever city each is in.
     const around = city && !zip_code && !zip_codes?.length && asked.near ? await homes.zipsNear(asked) : [];
     const acrossLine = around.length ? `Homes near ${asked.near!.label ?? asked.near!.address} were looked for in ${city} and in the ZIP codes around it, across the city line too: ${around.join(", ")}.`
@@ -309,7 +309,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       ...wantsShape, search: z.object({ ...areaShape, marker: z.number() }),
       shown: z.record(z.string(), z.string()).describe("home_id to version, for every home on screen."), limit: z.number().int().min(1).max(25).default(12),
     }),
-    outputSchema: z.object({ homes: z.array(home), order: z.array(z.string()), replaced: z.record(z.string(), z.string()), total_matches: z.number(), done: z.boolean(), ...loadingShape }),
+    outputSchema: z.object({ homes: z.array(home), order: z.array(z.string()), replaced: z.record(z.string(), z.string()), total_matches: z.number(), known_matches: z.number(), done: z.boolean(), ...loadingShape }),
     annotations: { ...readOnly, openWorldHint: true },
     _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
   }, somewhere(async ({ search: { marker, ...where }, shown, limit, ...asked }, ctx) => {

@@ -9,6 +9,8 @@ import { expect, test as base, type FrameLocator, type Page } from "@playwright/
 type Seen = { messages: { content: { text: string }[] }[]; context: { content: { text: string }[] }[]; links: { url: string }[]; unanswered: string[] };
 const DOT = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
+// The heading once all have landed: how many homes fit, and how many more may, where a listing leaves out something required.
+const LANDED = /^\d+ homes? (fits?(, \d+ more may)?|may fit)$/;
 class Chat {
   readonly view: FrameLocator;
   readonly problems: string[] = [];
@@ -24,7 +26,7 @@ class Chat {
   heading(name: string | RegExp) { return this.view.getByRole("heading", { name }); }
   button(name: string | RegExp) { return this.view.getByRole("button", { name }); }
   rows() { return this.view.locator("ol.rows > li:not([aria-hidden])"); }
-  landed() { return expect(this.heading(/^\d+ homes fit$/)).toBeVisible(); }
+  landed() { return expect(this.heading(LANDED)).toBeVisible(); }
 }
 // Nothing leaves the machine: photos are a dot, and the street map does not answer.
 const test = base.extend<{ chat: Chat }>({
@@ -71,7 +73,7 @@ test("the list sorts by price, by size and by what was asked to be near, and Cha
   expect(cheapest).toEqual(cheapest.toSorted((a, b) => a - b));
   await sort.selectOption("Nearest to Downtown");
   await expect(chat.rows().first()).toContainText("Red River Lofts");
-  await expect.poll(() => chat.onScreen()).toMatch(/fit\.[^\n]*\n\d+\. Red River Lofts/);
+  await expect.poll(() => chat.onScreen()).toMatch(/(fit|may)\.[^\n]*\n\d+\. Red River Lofts/);
   await expect(chat.rows().first()).toContainText(/closest to Downtown/);
 });
 
@@ -127,7 +129,7 @@ test("the map fills the card, with every home in its place, after a home changed
     await card.evaluate((frame) => { frame.style.top = "9000px"; });
     await chat.page.waitForTimeout(250); // the browser stops drawing what is far away
     await card.evaluate((frame) => { frame.style.display = "none"; });
-    await expect(view.locator("h2", { hasText: /^\d+ homes fit$/ })).toHaveCount(1); // all have landed, unseen
+    await expect(view.locator("h2", { hasText: LANDED })).toHaveCount(1); // all have landed, unseen
     await card.evaluate((frame) => { frame.style.display = ""; frame.style.top = "0"; });
     await expect.poll(() => view.locator(".ground").evaluate((ground) => ground.clientWidth - ground.querySelector("canvas")!.clientWidth)).toBe(0);
     await expect(pins).toHaveCount(3);
@@ -147,7 +149,7 @@ test("areas are drawn on a map, each leads to its homes with everything asked, a
   await expect(areas.filter({ hasText: "78704" })).toContainText("Not known: Not marked “near a lake”"); // never said to be so or not so
   await expect(chat.button(/for sale/)).toHaveCount(0); // they want to rent
   await chat.button("See homes to rent in 78702").click();
-  await expect(chat.heading(/^\d+ homes? fits?$/)).toBeVisible();
+  await expect(chat.heading(LANDED)).toBeVisible();
   await expect(chat.view.getByText(/No listing says anything about: quiet street/)).toBeVisible(); // the wishes came along
   await expect.poll(() => chat.onScreen()).toMatch(/asked for the homes in 78702[^]*^1\. /m);
   await chat.button("All 5 areas").click();
@@ -203,7 +205,7 @@ test("a home opens in full screen, says what fits and links to its listing", asy
   await expect.poll(async () => (await chat.seen()).links.map((l) => l.url)).toEqual(["https://www.apartmentlist.com/x:1"]);
   await expect.poll(() => chat.onScreen()).toContain("They are looking at home 1.");
   await chat.button("All homes").click();
-  await expect(chat.heading(/homes fit$/)).toBeVisible();
+  await expect(chat.heading(LANDED)).toBeVisible();
   await expect.poll(() => chat.view.locator(".pin").evaluateAll((pins) => pins.filter((p) => p.style.visibility === "hidden").length)).toBe(0); // the map shows the whole list again
 });
 
