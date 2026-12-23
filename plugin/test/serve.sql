@@ -18,6 +18,7 @@ CREATE MACRO html_unescape(s) AS replace(replace(replace(replace(replace(s, '&lt
 .read db/sources/fsbo.sql
 .read db/sources/pages.sql
 .read db/sources/records.sql
+.read db/sitemap.sql
 .read db/4_map.sql
 .read db/3_homes.sql
 .read db/5_coverage.sql
@@ -29,6 +30,8 @@ ALTER VIEW static_points RENAME TO every_point;
 CREATE VIEW static_points AS FROM every_point WHERE (SELECT asked FROM real_map);
 -- In place of db/1_raw.sql: the pages a test made up, as the sites would answer.
 CREATE TABLE made_up_pages (url VARCHAR, status INTEGER, headers VARCHAR, body VARCHAR);
+-- In place of curl saving a sitemap file: a test writes the file itself and makes up how the site answered.
+CREATE OR REPLACE MACRO sitemap_saved(p_url, p_file) AS TABLE SELECT status, headers->>'$.retry-after[0]' AS retry_after FROM made_up_pages WHERE url = p_url;
 CREATE MACRO is_challenge(body) AS coalesce(contains(body, 'Just a moment'), false);
 CREATE MACRO page_answer(p_url, p_city, p_state, p_kind) AS TABLE
 SELECT p_url AS url, p_city AS city, p_state AS state, p_kind AS kind, now() AS fetched_at, status, url AS final_url, 'text/html' AS content_type, headers, body FROM made_up_pages WHERE url = p_url;
@@ -36,6 +39,7 @@ SELECT p_url AS url, p_city AS city, p_state AS state, p_kind AS kind, now() AS 
 .read db/routes/homes.sql
 .read db/routes/places.sql
 .read db/routes/fetch.sql
+.read db/routes/sitemap.sql
 CREATE GROUP test WITH (prefix='/test', auth=plugin);
 CREATE ROUTE test_run POST '/run' GROUP test BODY TYPE '{"sql":"VARCHAR"}' AS SELECT answered(quackapi_selfdispatch($body.sql)) AS rows;
 SELECT subject FROM quackapi_add_api_key('plugin', getenv('QUACK_KEY'), 'plugin');
