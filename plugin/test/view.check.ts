@@ -342,11 +342,12 @@ test("homes that are not for sale are put on the map beside the ones on the list
   await expect(chat.rows()).toHaveCount(rows); // the list stays what it was
   await expect(chat.view.locator(".beside-says")).toBeVisible();
   await expect.poll(() => chat.onScreen()).toMatch(/not for sale or for rent.*\n.*1505 Garden St/);
+  await chat.view.locator("summary", { hasText: "Near a place" }).click(); // on a phone the open panel lies over that home
   await hollow.click();
   await expect(chat.view.locator(".detail")).toContainText("Not on the market");
   await expect(chat.view.locator(".detail")).toContainText("Last sold");
   await chat.button("All homes").click();
-  await chat.view.getByText("Near a place").click(); // the press on the home had put it away
+  await chat.view.getByText("Near a place").click();
   await chat.button(/^Homes not for sale$/).click();
   await expect(hollow).toHaveCount(0);
   await expect.poll(() => chat.onScreen()).not.toContain("1505 Garden St");
@@ -694,7 +695,9 @@ for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1
     // every home and area on the map is in the list too, so pins may touch.
     await chat.view.locator("body").evaluate((body) => { body.style.background = "var(--bg)"; });
     const { violations } = await new AxeBuilder({ page: chat.page as never }).include("iframe").exclude(["iframe", ".pin"]).exclude(["iframe", ".areapin"]).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
-    expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`)).toEqual([]);
+    // Places stand where they stand, as homes do: a target on a map may lie closer to the next one than 24 pixels (WCAG 2.5.8, essential).
+    const faults = violations.map((v) => ({ ...v, nodes: v.nodes.filter((n) => v.id !== "target-size" || !/class="spot/.test(n.html)) })).filter((v) => v.nodes.length);
+    expect(faults.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`)).toEqual([]);
     expect(await chat.view.locator("html").evaluate((html) => html.scrollWidth - html.clientWidth), "wider than the screen").toBeLessThanOrEqual(0);
   });
 
