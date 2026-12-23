@@ -19,6 +19,7 @@ LOAD quackapi;
 .read db/routes/homes.sql
 .read db/routes/places.sql
 .read db/routes/fetch.sql
+.read db/routes/sitemap.sql
 SELECT subject FROM quackapi_add_api_key('plugin', getenv('QUACK_KEY'), 'plugin');
 SET VARIABLE port = getenv('QUACK_PORT')::INTEGER;
 -- worker_threads: every request under way holds one, and a fetch is a request for as long as its site takes. All sources together may

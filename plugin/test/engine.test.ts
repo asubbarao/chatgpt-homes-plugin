@@ -1,11 +1,15 @@
 // How fetching runs. The fetches here are stand-ins that end when the test says so, so what is proven is the order of
 // events, never a duration.
-import { mkdtempSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { Refused, taskRunner, type Task } from "../src/runner.js";
-import { database, Homes, type Data } from "./database.js";
+import { fetchWith } from "../src/fetch.js";
+import { database, Homes, webbed, type Data } from "./database.js";
 
 type Running = { task: string; end: (error?: unknown) => void; ask: (tasks: Task[]) => Promise<void> };
 // Fetches that run until told to end. `started` settles once `n` have ever started.
@@ -374,6 +378,59 @@ test("first searches that come together all answer, also when each has its own H
 
 // ---- The third audit (docs/reviews/2026-12-22-third.md) ----
 
+test("addresses the Census Bureau does not answer for are not asked again by the next task in line, only once some time has passed", async () => {
+  const instance = await database(), db = new Homes(instance), rows = instance.rows.bind(instance), work = fetchWith(instance);
+  let answers = false;
+  const asked = vi.spyOn(instance, "rows").mockImplementation(async (path: string, body?: unknown) => {
+    if (path !== "/fetch/locate") return rows(path, body);
+    if (!answers) throw new Error("IO Error: curl gave up");
+    return db.query("INSERT INTO geocodes SELECT asked, 30.0, -97.0, '00001', now(), 'census' FROM geocodes WHERE looked_up_at IS NULL");
+  });
+  const requests = () => asked.mock.calls.filter(([path]) => path === "/fetch/locate").length;
+  const next = (n: number) => work({ task: `locate|${n}`, source: "census", area: "r", detail: {} }, async () => {});
+  await db.query("INSERT INTO listings BY NAME SELECT 'p' AS page, 'rentable:1' AS home_id, 'rentable' AS source, 'https://1' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '1 Lost Ln' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code");
+  await expect(next(1)).rejects.toThrow("curl gave up");
+  await next(2);
+  await next(3);
+  expect(requests()).toBe(1);
+  await db.query("UPDATE geocodes SET looked_up_at = now() - INTERVAL 11 MINUTES");
+  answers = true;
+  await next(4);
+  expect(requests()).toBe(2);
+  expect(await db.query("SELECT latitude FROM listings_in('Testville', 'TX', NULL)")).toEqual([{ latitude: 30 }]);
+  expect(await db.query("SELECT placed_by FROM geocodes")).toEqual([{ placed_by: "census" }]);
+}, 30_000);
+
+test("lookups still in line end together once no address is left, and wait their turn while one is", async () => {
+  const instance = await database(), db = new Homes(instance), fetches = standIn(), runner = taskRunner(instance, fetches.work);
+  const locate = (n: number): Task => ({ task: `locate|${n}`, source: "census", area: "r", label: "where some of the homes are", detail: {}, place: 1 });
+  const lost = "INSERT INTO listings BY NAME SELECT 'p' AS page, 'rentable:1' AS home_id, 'rentable' AS source, 'https://1' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '1 Lost Ln' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code";
+  await db.query("UPDATE fetch_sources SET at_once = 1 WHERE source = 'census'");
+  await db.query(lost);
+  await runner.ask([1, 2, 3, 4, 5].map(locate));
+  await fetches.started(1);
+  fetches.end("locate|1");
+  await fetches.started(2); // the address is still to be looked up, so the next one runs
+  await db.query("INSERT INTO geocodes SELECT asked, 30, -97, '00001', now(), 'census' FROM lost_addresses");
+  const last = runner.next((task) => task.task === "locate|5");
+  fetches.end("locate|2");
+  await last.heard;
+  expect(fetches.ran).toEqual(["locate|1", "locate|2"]);
+  expect(Object.values(await states(instance))).toEqual(["done", "done", "done", "done", "done"]);
+}, 30_000);
+
+test("a landing that brought nothing to a list does not have it worked out again; one that did does", async () => {
+  const { homes, instance, lists } = await city(), asked = vi.spyOn(instance, "rows");
+  const ranked = () => asked.mock.calls.filter(([path]) => path === "/homes/rank").length;
+  await lists("1", 1000);
+  const first = await homes.search(RENT, {}, 10);
+  expect(await homes.search(RENT, {}, 10)).toMatchObject({ homes: first.homes, total_matches: 1 });
+  expect(ranked()).toBe(1);
+  await lists("2", 900);
+  expect((await homes.search(RENT, {}, 10)).total_matches).toBe(2);
+  expect(ranked()).toBe(2);
+}, 30_000);
+
 test("a reading of a whole city stands in for one ZIP code only when its homes say their ZIP codes", async () => {
   const { homes } = await city();
   await landed(homes, "rentable", {}, { reported: 5, pages: 1, kind: "rent" });
@@ -413,4 +470,48 @@ test("a task whose ending cannot be written is put down as failed, and nobody wa
   end("page|a");
   await landing;
   expect(await new Homes(instance).query("SELECT state, error LIKE 'its ending could not be written%' AS said, due_again <= now() AS again FROM fetch_tasks")).toEqual([{ state: "failed", said: true, again: true }]);
+});
+
+// The second trial of the sitemap extension, 2026-12-22: 744 of Rentable's ZIP code pages and 2,694 of Xome's are under another town
+// than the post office's, and the page under ours answers 404 or has no homes.
+test("a ZIP code is asked for under the town the site files it under", async () => {
+  const db = new Homes(await database());
+  const asked = async (source: string, city: string, state: string, zip_code: string, kind: string) =>
+    (await db.query<{ url: string }>("SELECT url FROM site_pages(?, ?, ?, 1, site_filters(?, NULL, NULL, NULL, NULL, NULL)) WHERE source = ?", [city, state, kind, zip_code, source]))[0]!.url.split("?")[0];
+  expect(await asked("rentable", "Bethel Park", "PA", "15228", "rent")).toBe("https://www.rentable.co/bethel-park-pa/zip-codes/15228"); // until its sitemap has been read
+  await db.query(`INSERT INTO site_towns (source, zip_code, state, town) VALUES ('rentable', '15228', 'pa', 'pittsburgh'), ('rentable', '07102', 'on', 'windsor'),
+    ('xome', '30725', 'ga', 'flintstone'), ('xome', '02119', 'ma', 'boston'), ('xome', '02119', 'ma', 'roxbury'), ('xome', '83814', 'id', 'coeur-d''alene')`);
+  expect(await asked("rentable", "Bethel Park", "PA", "15228", "rent")).toBe("https://www.rentable.co/pittsburgh-pa/zip-codes/15228");
+  expect(await asked("xome", "Chattanooga Valley", "GA", "30725", "sale")).toBe("https://www.xome.com/realestate/ga/flintstone/30725");
+  expect(await asked("xome", "Roxbury", "MA", "02119", "sale")).toBe("https://www.xome.com/realestate/ma/roxbury/02119"); // of two towns, ours when the site has it
+  expect(await asked("xome", "Coeur d'Alene", "ID", "83814", "sale")).toBe("https://www.xome.com/realestate/id/coeur-d'alene/83814"); // as the site writes it
+  expect(await asked("rentable", "Newark", "NJ", "07102", "rent")).toBe("https://www.rentable.co/newark-nj/zip-codes/07102"); // filed under Windsor, Ontario: the site's slip
+  expect(await asked("rentable", "Austin", "TX", "78704", "rent")).toBe("https://www.rentable.co/austin-tx/zip-codes/78704"); // a ZIP code the site lists nowhere is still asked for
+  // one page whichever city the person put beside the ZIP code
+  expect(await asked("rentable", "Mount Lebanon", "PA", "15228", "rent")).toBe("https://www.rentable.co/pittsburgh-pa/zip-codes/15228");
+});
+
+test("a site's sitemap is read file by file, and says which town each ZIP code is under", async ({ skip }) => {
+  if (!webbed) skip("a sitemap is read with the webbed extension, which cannot be downloaded here");
+  const instance = await database(), db = new Homes(instance), root = fileURLToPath(new URL("../..", import.meta.url));
+  const index = "https://www.xome.com/sitemap/seo.xml", homes = "https://www.xome.com/sitemap/seo/sitemap-seo-HomesForSale0.xml.gz";
+  const saved = (url: string) => `${root}data/sitemaps/xome/${createHash("md5").update(url).digest("hex")}${url.endsWith(".gz") ? ".xml.gz" : ".xml"}`;
+  mkdirSync(`${root}data/sitemaps/xome`, { recursive: true });
+  const about = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
+  writeFileSync(saved(index), `<?xml version="1.0" encoding="UTF-8"?><sitemapindex ${about}><sitemap><loc>${homes}</loc></sitemap><sitemap><loc>https://www.xome.com/sitemap/seo/sitemap-seo-LandLotsForSale0.xml.gz</loc></sitemap></sitemapindex>`);
+  writeFileSync(saved(homes), gzipSync(`<?xml version="1.0" encoding="UTF-8"?><urlset ${about}><url><loc>https://www.xome.com/realestate/ga/flintstone/30725?homes</loc><lastmod>2026-12-22T22:17:16+00:00</lastmod></url>
+    <url><loc>https://www.xome.com/realestate/ga/atlanta?homes</loc></url><url><loc>https://www.xome.com/realestate/nh//03873?homes</loc></url></urlset>`));
+  try {
+    await db.query("INSERT INTO made_up_pages VALUES (?, 200, '{}', ''), (?, 200, '{}', '')", [index, homes]);
+    const work = fetchWith(instance), led: Task[] = [];
+    await work({ task: `sitemap|${index}`, source: "xome", area: null, detail: { url: index, is_index: true } }, async (tasks) => { led.push(...tasks); });
+    expect(led.map((t) => [t.task, t.source])).toEqual([[`sitemap|${homes}`, "xome"]]); // the files of homes, not of land
+    await work(led[0]!, async () => undefined);
+    expect(await db.query("SELECT zip_code, state, town FROM site_towns")).toEqual([{ zip_code: "30725", state: "ga", town: "flintstone" }]);
+    await work(led[0]!, async () => undefined); // read again the next day: in place of what it said before
+    expect(await db.query("SELECT count(*)::INTEGER AS n FROM site_towns")).toEqual([{ n: 1 }]);
+    // a site that says no to its sitemap has refused, as with any page
+    await db.query("UPDATE made_up_pages SET status = 403 WHERE url = ?", [homes]);
+    await expect(work(led[0]!, async () => undefined)).rejects.toBeInstanceOf(Refused);
+  } finally { rmSync(saved(index), { force: true }); rmSync(saved(homes), { force: true }); }
 });

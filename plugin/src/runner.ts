@@ -54,6 +54,9 @@ export function taskRunner(quack: Quack, work: Work) {
       await write("/close", refusal);
       ended.push(...await write<Landed>("/refuse", refusal));
     }
+    // Every page asks for the places of its homes, and one lookup takes the addresses of all of them. Once none is left, the lookups
+    // still in line have nothing to do: they end here together, and not one by one with a search made again after each.
+    if (task.startsWith("locate|")) ended.push(...await write<Landed>("/none_lost").catch((failure: unknown) => { broke(failure); return []; }));
     tell(ended);
     start();
     // Written after everyone waiting has been told. The task's name holds what was asked for, so the line leaves it out; fetch_tasks has it, with the whole error.
