@@ -162,7 +162,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     title: "Search homes",
     description: "Use this when someone wants to find US homes, to buy, to rent, not for sale, or just to know what is there, or changes what they are looking for. Returns homes with each requirement marked met, missed or not_known. Shows nothing on screen: follow with show_homes.",
     inputSchema: z.object({
-      ...areaShape, ...wantsShape, limit: z.number().int().min(1).max(25).default(12),
+      ...areaShape, ...wantsShape, limit: z.number().int().min(1).max(25).default(12).describe("Homes to return."),
       round: z.number().int().min(1).max(9).default(1).describe("Of a big city a fair sample is read first, and more by itself when little fits; for any and off_market, a few ZIP codes. Pass next_round of the last answer only when they want more homes looked through."),
     }),
     outputSchema: z.object({
@@ -223,7 +223,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       facts: z.array(factAsk).max(6).default([]).describe("What must be true of the ZIP code as a whole, e.g. rent_usd max 1800, flood_risk max 40. A ZIP code where the fact is not known is left out."),
       school_district: z.string().min(2).optional().describe("Words the name of the ZIP code's school district must contain, e.g. 'Eanes'."),
       county: z.string().min(2).optional().describe("Only ZIP codes of this county of the state, e.g. 'Travis' or 'Travis County'."),
-      limit: z.number().int().min(1).max(12).default(6).describe("How many ZIP codes to return. Each one is then fetched from the listing sites, so keep it small."),
+      limit: z.number().int().min(1).max(12).default(6).describe("ZIP codes to return. Each is then fetched from the listing sites, so keep it small."),
     }),
     outputSchema: z.object({ areas: z.array(areaFound), zip_codes_fitting: z.number(), zip_codes_looked_at: z.number() }),
     annotations: readOnly,
