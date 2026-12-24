@@ -6,7 +6,8 @@ export const TYPICAL_RATE = { percent: 7.15, as_of: "December 2026" };
 export const BUYING = 0.03; // what buying costs beside the price, as a share of it
 // Insurance a year on an ordinary loan with little paid down, as a share of the loan.
 export const lenderInsurance = (down: number) => (down < 0.2 ? 0.01 : 0);
-export const monthlyOf = (loan: number, rate: number, years: number) => { const k = rate / 12, n = years * 12; return k === 0 ? loan / n : loan * k / (1 - (1 + k) ** -n); };
+export const monthlyOf = (loan: number, rate: number, years: number) => { const k = rate / 12, n = years * 12; return k === 0 ? loan / n
+  : loan * k / (1 - (1 + k) ** -n); };
 
 // An ordinary 30-year loan on a home at this price: what goes out each month for the loan alone, and what is paid at the start.
 export function loanOn(price: number, down: number, percent: number) {

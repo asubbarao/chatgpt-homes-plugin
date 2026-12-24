@@ -14,16 +14,20 @@ const ADDRESSES_AT_ONCE = 300; // one request: a request that hangs holds up thi
 // Until when a refusal holds: as long as the site says, up to a month, else a day.
 export function refusedUntil(retryAfter: string | null, now = new Date()): Date {
   const seconds = Number(retryAfter), date = new Date(retryAfter ?? "");
-  const day = 864e5, asked = retryAfter && Number.isFinite(seconds) ? now.getTime() + seconds * 1000 : retryAfter && date > now ? date.getTime() : now.getTime() + day;
+  const day = 864e5, asked = retryAfter && Number.isFinite(seconds) ? now.getTime() + seconds * 1000 : retryAfter
+    && date > now ? date.getTime() : now.getTime() + day;
   return new Date(Math.min(Math.max(asked, now.getTime()), now.getTime() + 30 * day)); // a header that says a century is not believed past a month
 }
 
 // One page of one site: saved as it came, then read. Leads to the places of homes the site does not locate.
 async function page(quack: Quack, source: string, reading: string, p: Page, ask: (tasks: Task[]) => Promise<void>) {
-  const [answer] = await quack.rows<{ file: string; status: number; retry_after: string | null; challenge: boolean }>("/fetch/page", { source, url: p.url, city: p.city, state: p.state, kind: p.kind });
+  const [answer] = await quack.rows<{ file: string; status: number; retry_after: string | null; challenge: boolean }>("/fetch/page",
+    { source, url: p.url, city: p.city, state: p.state, kind: p.kind });
   const { file, status, retry_after, challenge } = answer!;
-  if (status === 401 || status === 403 || status === 429 || challenge) throw new Refused(challenge ? "it asked for proof of a browser" : status, refusedUntil(retry_after));
-  if (status === 404 || status === 410) return firstPageSays(quack, source, reading, p, 0, 1); // the site has no such page: it says it lists nothing there, which is not a page that changed
+  if (status === 401 || status === 403 || status === 429 || challenge) throw new Refused(challenge ? "it asked for proof of a browser" : status,
+    refusedUntil(retry_after));
+  // the site has no such page: it says it lists nothing there, which is not a page that changed
+  if (status === 404 || status === 410) return firstPageSays(quack, source, reading, p, 0, 1);
   if (status !== 200) throw new Error(`the site answered ${status}`);
   await readPage(quack, source, reading, p, file, ask);
 }
@@ -45,19 +49,25 @@ export async function readPage(quack: Quack, source: string, reading: string, p:
   // If that fails the page has still been read: its homes are there, and the task below asks for the places.
   await placeByRecords(quack).catch((error: unknown) => log("fetch.place", { source, outcome: "error", "error.type": reason(error) }, "WARN"));
   const lost = await quack.rows<{ asked: string }>("/fetch/lost", { url: p.url });
-  const locate: Task[] = lost.length ? [{ task: `locate|${createHash("md5").update(JSON.stringify(lost)).digest("hex")}`, source: "census", area: reading, label: "where some of the homes are", detail: {}, place: p.page }] : [];
+  const locate: Task[] = lost.length
+    ? [{ task: `locate|${createHash("md5").update(JSON.stringify(lost)).digest("hex")}`, source: "census", area: reading, label: "where some of the homes are",
+    detail: {}, place: p.page }] : [];
   await ask(locate);
 }
 
 // A home's own page, for a site whose lists leave out what the page says (bathrooms, size, where it is): saved as it came, then
 // read into `details`. Asked for only for the homes a search shows, never for a whole city.
 type Detail = { url: string };
-export const detailTasks = async (quack: Quack, urls: string[]): Promise<Task[]> => (urls.length ? await quack.rows<{ source: string; url: string }>("/fetch/details_due", { urls }) : [])
-  .map(({ source, url }, place) => ({ task: `detail|${url}`, source, area: null, label: "the shown homes' own pages", detail: { url } satisfies Detail, place }));
+export const detailTasks = async (quack: Quack, urls: string[]): Promise<Task[]> =>
+  (urls.length ? await quack.rows<{ source: string; url: string }>("/fetch/details_due", { urls }) : [])
+  .map(({ source, url }, place) =>
+    ({ task: `detail|${url}`, source, area: null, label: "the shown homes' own pages", detail: { url } satisfies Detail, place }));
 async function detail(quack: Quack, source: string, { url }: Detail) {
-  const [answer] = await quack.rows<{ file: string; status: number; retry_after: string | null; challenge: boolean }>("/fetch/page", { source, url, city: "", state: "", kind: "detail" });
+  const [answer] = await quack.rows<{ file: string; status: number; retry_after: string | null; challenge: boolean }>("/fetch/page",
+    { source, url, city: "", state: "", kind: "detail" });
   const { file, status, retry_after, challenge } = answer!;
-  if (status === 401 || status === 403 || status === 429 || challenge) throw new Refused(challenge ? "it asked for proof of a browser" : status, refusedUntil(retry_after));
+  if (status === 401 || status === 403 || status === 429 || challenge) throw new Refused(challenge ? "it asked for proof of a browser" : status,
+    refusedUntil(retry_after));
   if (status === 404 || status === 410) return; // the home has gone from the site since its list was read: the list's word stands
   if (status !== 200) throw new Error(`the site answered ${status}`);
   const [landed] = await quack.rows<{ plans: number; placed: number }>("/fetch/land_details", { source, url, file });
@@ -114,14 +124,16 @@ async function locate(quack: Quack, checksum: string) {
 // One sitemap file of a site, saved as it came. An index leads to the files it names, each a task of its own; a file of pages for
 // ZIP codes says which town the site files each under (site_towns), which is what its address for a ZIP code is then made with.
 type Sitemap = { url: string; is_index: boolean };
-const sitemapTask = (source: string, at: Sitemap): Task => ({ task: `sitemap|${at.url}`, source, area: null, label: "the site's own list of its pages", detail: at, place: 0 });
+const sitemapTask = (source: string, at: Sitemap): Task =>
+  ({ task: `sitemap|${at.url}`, source, area: null, label: "the site's own list of its pages", detail: at, place: 0 });
 async function sitemap(quack: Quack, source: string, at: Sitemap, ask: (tasks: Task[]) => Promise<void>) {
   const [saved] = await quack.rows<{ file: string; status: number; retry_after: string | null }>("/fetch/sitemap", { source, url: at.url });
   const { file, status, retry_after } = saved!;
   if (status === 401 || status === 403 || status === 429) throw new Refused(status, refusedUntil(retry_after));
   if (status === 404 || status === 410) return; // the site has no such file any more: what was read from it before stands
   if (status !== 200) throw new Error(`the site answered ${status}`);
-  if (at.is_index) return ask((await quack.rows<{ url: string }>("/fetch/sitemap_names", { source, file })).map(({ url }) => sitemapTask(source, { url, is_index: false })));
+  if (at.is_index) return ask((await quack.rows<{ url: string }>("/fetch/sitemap_names", { source, file }))
+    .map(({ url }) => sitemapTask(source, { url, is_index: false })));
   const [landed] = await quack.rows<{ towns: number }>("/fetch/land_towns", { source, url: at.url, file });
   log("fetch.towns", { source, towns: landed!.towns });
 }
@@ -144,7 +156,8 @@ export function liveRunner(quack: Quack): Runner {
   const runner = taskRunner(quack, fetchWith(quack));
   runner.start();
   // No search waits for these: until they have landed a ZIP code is asked for under our own town for it, as it was before.
-  const towns = () => void townSitemaps(quack).then(runner.ask).catch((error: unknown) => log("fetch.towns", { outcome: "error", "error.type": reason(error) }, "WARN"));
+  const towns = () => void townSitemaps(quack).then(runner.ask)
+    .catch((error: unknown) => log("fetch.towns", { outcome: "error", "error.type": reason(error) }, "WARN"));
   towns();
   setInterval(towns, 6 * 3600_000).unref();
   return runner;

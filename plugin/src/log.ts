@@ -65,13 +65,15 @@ export function watch(body: unknown, transport: Transport, client: string | unde
       "mcp.method.name": short(asked.method), request_id, duration_ms: Math.round(performance.now() - began),
       "client.name": short(asked.params?.clientInfo?.name) ?? short(client),
     };
-    if (asked.method !== "tools/call") return log("mcp.request", { ...about, outcome: outcome ?? (answer?.error ? "error" : "ok"), "error.type": answer?.error && String(answer.error.code) });
+    if (asked.method !== "tools/call") return log("mcp.request", { ...about, outcome: outcome ?? (answer?.error ? "error" : "ok"), "error.type": answer?.error
+      && String(answer.error.code) });
     const result = answer?.result, failed = answer?.error || result?.isError, broke = threw.has(id);
     const how = outcome ?? (!failed ? "ok" : broke ? "exception" : "tool_error");
     log("mcp.tool_call", {
       ...about, "gen_ai.tool.name": short(asked.params?.name), outcome: how,
       // The SDK's own refusals, such as input that does not match the schema, are the code they stand for; ours are _OTHER.
-      "error.type": how === "exception" ? kindOf(threw.get(id)) : how === "tool_error" ? (answer?.error ? String(answer.error.code) : result?.content?.[0]?.text?.startsWith("Input validation error") ? "-32602" : "_OTHER") : undefined,
+      "error.type": how === "exception" ? kindOf(threw.get(id)) : how === "tool_error"
+        ? (answer?.error ? String(answer.error.code) : result?.content?.[0]?.text?.startsWith("Input validation error") ? "-32602" : "_OTHER") : undefined,
       "homes.asked": Object.keys(asked.params?.arguments ?? {}).filter((field) => /^[a-z_]{1,30}$/.test(field)),
       memory_mb: memoryHeld(),
       ...(how === "ok" ? numbers(result?.structuredContent) : {}),

@@ -13,12 +13,14 @@ export type Area = Part & {
 
 // In the order asked: ZIP codes, ids of the areas table, or cities as 'Austin, TX'. One that is not on the map is absent.
 export async function areasOf(places: Places, asked: string[]): Promise<Area[]> {
-  const found = await places.rows<Omit<Area, "near" | "parts" | "tags"> & { ask: string; near: Near[] | null; parts: Part[] | null; tags: string[] | null }>("/areas", { areas: asked });
+  const found = await places.rows<Omit<Area, "near" | "parts" | "tags"> & { ask: string; near: Near[] | null; parts: Part[] | null;
+    tags: string[] | null }>("/areas", { areas: asked });
   const areas = asked.flatMap((want) => {
     const row = found.find((r) => r.ask === want);
     if (!row) return [];
     const { ask: _, ...area } = row;
-    return [{ ...area, tags: area.tags ?? [], near: area.near ?? [], parts: area.parts?.length ? area.parts : [{ latitude: area.latitude, longitude: area.longitude, miles: area.miles }] }];
+    return [{ ...area, tags: area.tags ?? [], near: area.near ?? [], parts: area.parts?.length ? area.parts
+      : [{ latitude: area.latitude, longitude: area.longitude, miles: area.miles }] }];
   });
   return [...new Map(areas.map((area) => [area.id, area])).values()]; // asked twice, or as a ZIP code and by its id
 }

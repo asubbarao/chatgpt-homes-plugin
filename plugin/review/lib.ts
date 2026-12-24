@@ -58,3 +58,8 @@ export const linesLike = (paths: RegExp, pattern: RegExp, ask: string, except?: 
 // Several checks as one.
 export const all = (...checks: Check[]): Check => async (scope) => (await Promise.all(checks.map(async (check) => check(scope)))).flat();
 export const lineOf = (text: string, at: number) => text.slice(0, at).split("\n").length;
+
+// A line as it reads whatever its indent, and whether a text in it was parted with a + (review/format_ts.ts does that).
+const bare = (text: string) => text.replace(/["'`+\s]/g, "");
+// Was this line among those taken out, whole or as the part of a longer one that was broken? Then the branch moved it and did not write it.
+export const onlyMoved = (text: string, removed: string[]) => removed.some((was) => was.trim() === text.trim() || (bare(text).length >= 12 && bare(was).includes(bare(text))));
