@@ -64,6 +64,21 @@ test("better homes that land later wait below until the person sorts again, and 
   expect(numbers).toEqual(after.map((name) => `Home ${before.indexOf(name) + 1}`));
 });
 
+test("once all has landed the first homes stand by how well they fit, each with its number", async ({ chat }) => {
+  await chat.open("scene=fit&full=1");
+  await chat.landed();
+  await expect(chat.rows().locator(".name").first()).toHaveText("Larkspur Flats"); // the only one of the three with a gym, though named last
+  expect((await chat.rows().locator(".num").allTextContents()).slice(0, 3)).toEqual(["Home 3", "Home 1", "Home 2"]);
+  await expect.poll(() => chat.onScreen()).toMatch(/3\. Larkspur Flats[^]*1\. 1912 Holly St/);
+});
+
+test("a list somebody already uses keeps its order", async ({ chat }) => {
+  await chat.open("scene=fit&full=1");
+  await chat.rows().first().getByRole("button", { name: /^Save/ }).click();
+  await chat.landed();
+  await expect(chat.rows().locator(".name").first()).toHaveText("1912 Holly St");
+});
+
 test("the list sorts by price, by size and by what was asked to be near, and ChatGPT is told the order", async ({ chat }) => {
   await chat.open("scene=list&full=1");
   await chat.landed();

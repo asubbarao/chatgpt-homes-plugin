@@ -18,7 +18,7 @@ type Input = Asked & { home_ids?: string[]; search?: Search; areas?: string[]; t
 // One list of homes and how far along it is. `like` names the home that the list was made to resemble. Each list keeps its own
 // copy of a home, because the marks on it answer what that list was searched for. `beside`: the homes there that nobody is selling
 // or letting, drawn on the large map with the list for as long as `withBeside`.
-type Listing = { ids: string[]; total: number | null; known: number; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; next: number | null; further?: () => void; asked?: Question; round?: number; most?: number; rest?: OnMap; restFor?: string; broken: boolean; best: string[]; first: Set<string>; like?: string; homes: Map<string, Home>; versions: Map<string, string>; beside?: Listing; withBeside?: boolean };
+type Listing = { ids: string[]; total: number | null; known: number; loading: string[]; sites: Coverage["sites"]; failed: string[]; short: string | null; done: boolean; next: number | null; further?: () => void; asked?: Question; round?: number; most?: number; rest?: OnMap; restFor?: string; broken: boolean; best: string[]; first: Set<string>; touched?: boolean; like?: string; homes: Map<string, Home>; versions: Map<string, string>; beside?: Listing; withBeside?: boolean };
 type Drop = { ask: string; homes: number; wants?: Asked }; // wants: the search again without that ask
 type Need = { ask: string; must_have: boolean; wants?: Asked };
 type Extra = { on_map?: OnMap; told?: Record<string, Told>; near?: { latitude?: number; longitude?: number } | null; needs?: Need[]; homes?: Home[]; versions?: Record<string, string>; box?: Box | null; if_you_drop?: Drop[]; walks?: Record<string, Step[]>; areas?: Area[]; tags?: string[] };
@@ -82,6 +82,15 @@ function join(to: Listing, order: string[]) {
   if (!to.first.size) to.first = new Set(to.ids);
   if (before && to === main) to.ids.sort((a, b) => numbers.get(a)! - numbers.get(b)!); // a list drawn again lands in another order
 }
+// The first homes were put in order before all was known of them: a yard, a distance. Once everything is in, the ones that fit better go
+// before the others, and those that fit alike stay as ChatGPT chose them. Not under the hand of somebody who already uses the list.
+function settle(l: Listing) {
+  if (l.touched) return;
+  const short = (id: string) => { const open = (l.homes.get(id)?.criteria ?? []).filter((c) => c.result !== "met"); return open.filter((c) => c.must_have).length * 100 + open.length; };
+  const first = l.ids.filter((id) => l.first.has(id)).toSorted((a, b) => short(a) - short(b));
+  l.ids = [...first, ...l.ids.filter((id) => !l.first.has(id))];
+}
+for (const used of ["pointerdown", "keydown", "wheel"]) addEventListener(used, () => { current().touched = true; }, { capture: true, passive: true });
 // What sorting again would change: how many homes that came after the first ones fit better than one above them. When only
 // the first ones changed places, as when a rent or a distance came in, it says that instead. Null: nothing would change.
 function better(l: Listing): string | null {
@@ -154,6 +163,7 @@ async function fillIn(to: Listing, search: Search, wants: Asked, round = 1) {
       hold(to, data.homes, extra.versions);
       swap(to, data.replaced);
       join(to, data.order);
+      if (data.done && round === 1) settle(to);
       openAgain();
       progress(to, data, data.done);
       draw();
