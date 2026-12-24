@@ -60,7 +60,7 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 
 | # | Asked for | State | Where |
 |---|---|---|---|
-| 33 | Evaluate every piece, with golden sets | Partial: everything but the 83 prompts through ChatGPT's own model, which needs a paid key. The `tune` prompts can be put through a Claude session for free | [evaluation](../evaluation/README.md), `plugin/evals/relay.ts` |
+| 33 | Evaluate every piece, with golden sets | Partial: the 57 `tune` prompts were held as conversations by a model for the first time on 2026-12-24, by a Claude session: 48 passed by their tool calls, and the nine misses name the wording to mend. No judge has read the replies, and ChatGPT's own model needs a paid key | [what was found](../evaluation/prompts-by-claude.md), `plugin/evals/relay.ts` |
 | 34 | Telemetry on every part | Partial: every tool call and every fetch. Missing: the steps inside a search, how many homes a fetch gave, how big an answer was, whether the view drew | [telemetry.md](../evaluation/telemetry.md) |
 | 35 | CI/CD, thorough but minimal, industry standard | Partial: on `main` since 2026-12-22. `npm run verify` runs every check before a merge. GitHub repeats them only by hand or for a tag, because checking every push used up the month's free minutes. Nothing deploys from GitHub until the server has a lasting host | `.github/workflows/` |
 | 36 | A review agent and review skills, chosen from gstack, pstack, thermo-nuclear, ponytail and others | Done; since 2026-12-22 every review also checks the build against the chosen stack | `.claude/`, [code-review-tools.md](../research/code-review-tools.md) |

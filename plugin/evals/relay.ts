@@ -22,6 +22,7 @@ const chosen = () => { const split = process.env.EVAL_SPLIT ?? "tune"; return ro
 const cut = (answer: unknown, most: number) => { const text = JSON.stringify(answer) ?? ""; return text.length > most ? `${text.slice(0, most)}… (cut, ${text.length} characters)` : text; };
 
 const [how, file] = process.argv.slice(2);
+let out = ""; // written whole before the process ends: a pipe takes 64 KB at a time, and an exit cuts off the rest
 const homes = await MadeUpHomes.create(), places = await Places.open(ROOT);
 async function connect() {
   const [near, far] = InMemoryTransport.createLinkedPair(), client = new Client({ name: "evals", version: "0" });
@@ -61,14 +62,14 @@ if (how === "offer") {
   const client = await connect();
   const tools = (await client.listTools()).tools.filter((t) => (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility?.includes("model") ?? true)
     .map((t) => ({ name: t.name, description: t.description, parameters: t.inputSchema }));
-  console.log(JSON.stringify({ instructions: ["You are a helpful assistant in a chat app. You have a plugin called homes.", client.getInstructions(), skill()].join("\n\n"), tools, conversations: chosen().map((row) => ({ id: row.id, say: row.turns[0]!.say })) }));
+  out = JSON.stringify({ instructions: ["You are a helpful assistant in a chat app. You have a plugin called homes.", client.getInstructions(), skill()].join("\n\n"), tools, conversations: chosen().map((row) => ({ id: row.id, say: row.turns[0]!.say })) });
 } else if (how === "step" || how === "grade") {
   const moves = JSON.parse(readFileSync(file!, "utf8")) as Record<string, Step[]>, record: object[] = [], seen: object[] = [];
   const tally = new Map<string, [number, number]>();
   for (const row of chosen()) {
     const { turns, waits } = await play(row.turns.map((t) => t.say), moves[row.id] ?? []);
     const told = (turn: Turn, most: number) => ({ person: turn.say, calls: turn.calls.map((c) => ({ tool: c.tool, args: c.args, answer: cut(c.answer, /^(show|compare)_/.test(c.tool) ? most * 3 : most) })), ...(turn.text ? { you_replied: turn.text } : {}) });
-    if (waits) seen.push({ id: row.id, before: turns.map((turn) => told(turn, 1500)), now: told(waits, 5000) });
+    if (waits) seen.push({ id: row.id, before: turns.map((turn) => told(turn, 1500)), now: told(waits, 12_000) });
     if (how === "grade") {
       const checks = waits ? [{ what: "tools", pass: false, reason: "the conversation was not finished" }] : row.turns.flatMap(({ expect }, i) => grade(expect, turns[i]!, turns.slice(0, i)).map((c) => ({ ...c, reason: `turn ${i + 1}: ${c.reason}` })));
       const failed = checks.filter((c) => !c.pass), [pass, all] = tally.get(row.kind) ?? [0, 0];
@@ -77,7 +78,7 @@ if (how === "offer") {
       if (failed.length) console.log(`FAILED ${row.id}\n${failed.map((c) => `  ${c.what}, ${c.reason.slice(0, 600)}`).join("\n")}`);
     }
   }
-  if (how === "step") console.log(JSON.stringify({ waiting: seen.length, conversations: seen }));
+  if (how === "step") out = JSON.stringify({ waiting: seen.length, conversations: seen });
   else {
     const all = [...tally.values()].reduce(([a, b], [pass, n]) => [a + pass, b + n], [0, 0]);
     for (const [kind, [pass, n]] of tally) console.log(`${kind.padEnd(14)} ${pass} of ${n}`);
@@ -86,4 +87,4 @@ if (how === "offer") {
     writeFileSync(`${ROOT}/logs/prompts-${process.env.EVAL_MODEL ?? "claude"}.json`, JSON.stringify(record, null, 1));
   }
 } else { console.error("offer, step <moves.json> or grade <moves.json>"); process.exitCode = 2; }
-process.exit(); // the database process ends with this one
+process.stdout.write(`${out}\n`, () => process.exit()); // the database process ends with this one
