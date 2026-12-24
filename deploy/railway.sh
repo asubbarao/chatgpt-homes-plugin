@@ -4,6 +4,7 @@
 #   sh deploy/railway.sh map      first the map in db/static/data, then the server; only after the map was rebuilt, about 10 minutes offline
 #   sh deploy/railway.sh settings  once for a new service: a version is live only once it is healthy, the old one may finish its answers, and it sleeps when idle
 #   sh deploy/railway.sh back     the version before the last deploy again, from its image (Railway keeps it for a day)
+# Before it sends anything it runs deploy/check.sh: the tests that need DuckDB's extensions, which a cloud session lacks.
 # A version that does not start never goes live (Dockerfile). One that goes live and is not healthy is taken back here by itself.
 # The map (386 MB) is on a volume, because Railway takes uploads of about 100 MB: it goes up in parts, each a small container that copies its part.
 set -eu
@@ -98,6 +99,8 @@ IN
   rm -rf part copy.sh Dockerfile
 fi
 
+# What a cloud session cannot run is run here, before anything is sent. UNCHECKED=1 goes without, for a server that is down.
+[ -n "${UNCHECKED:-}" ] || ${CHECK:-sh "$REPO/deploy/check.sh"} || fail "$VERSION is not sent: deploy/check.sh failed"
 cd "$REPO"
 git archive HEAD Dockerfile .dockerignore .railwayignore db plugin deploy/install_duckdb.sh ':!db/static/data' | tar x -C "$OUT" # the commit, not what lies in the folder
 cd "$OUT"

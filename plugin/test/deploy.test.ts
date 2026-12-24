@@ -36,7 +36,7 @@ function run(script: string, how: string, words: string[] = []) {
   writeFileSync(join(state, "health"), '{"status":"ok","service.version":"before1","deployment":"old"}');
   writeFileSync(join(state, "list"), '[{"id":"old","status":"SUCCESS"},{"id":"older","status":"REMOVED"}]');
   if (how === "busy") mkdirSync(join(state, "homes-deploy.lock"));
-  const ran = spawnSync("sh", [script, ...words], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STATE: state, TMPDIR: state, UP: how, VERSION: "after22" } });
+  const ran = spawnSync("sh", [script, ...words], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STATE: state, TMPDIR: state, UP: how, VERSION: "after22", CHECK: how === "check_fails" ? "false" : "true" } });
   const kept = existsSync(join(REPO, "logs")) ? readdirSync(join(REPO, "logs")).filter((file) => !before.has(file)) : [];
   for (const file of kept) rmSync(join(REPO, "logs", file));
   const asked = existsSync(join(state, "asked")) ? readFileSync(join(state, "asked"), "utf8") : "";
@@ -48,6 +48,13 @@ test("a healthy version goes live, and the logs of the one before are kept first
   expect(ran, ran.said).toMatchObject({ code: 0, kept: 1, locked: false });
   expect(ran.said).toContain("Live: after22");
   expect(ran.asked).not.toContain("Rollback");
+});
+
+test("a version that fails the check on this machine is not sent at all", () => {
+  const ran = deploy("check_fails");
+  expect(ran, ran.said).toMatchObject({ code: 1, locked: false });
+  expect(ran.said).toContain("is not sent");
+  expect(ran.asked).not.toMatch(/^up/m);
 });
 
 test("a version that is live and not healthy is taken back, and the deploy counts as failed", () => {

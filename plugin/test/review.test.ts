@@ -29,6 +29,12 @@ test.each<[string, Check, string, string, string]>([
   expect(await check(madeUp({ [path]: good }))).toEqual([]);
 });
 
+test("code that changes without a test, a golden row or a limit is pointed at", async () => {
+  expect(await correctness.untested_change(madeUp({ "plugin/src/x.ts": "a();", "db/x.sql": "SELECT 1;" }))).toHaveLength(1);
+  for (const proof of ["plugin/test/x.test.ts", "evals/golden/prompts.jsonl", "plugin/perf/budgets.json"]) expect(await correctness.untested_change(madeUp({ "plugin/src/x.ts": "a();", [proof]: "{}" }))).toEqual([]);
+  expect(await correctness.untested_change(madeUp({ "docs/x.md": "a", "deploy/x.sh": "a" }))).toEqual([]);
+});
+
 test("gates_weakened sees an assertion that was taken out", async () => {
   expect(await correctness.gates_weakened(madeUp({ "plugin/test/x.test.ts": "" }, { "plugin/test/x.test.ts": ["  expect(total).toBe(3);"] }))).toHaveLength(1);
 });
