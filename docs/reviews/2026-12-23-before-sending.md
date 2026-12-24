@@ -28,10 +28,19 @@ Nine calls straight to the server were answered as they should be: Austin to buy
 4. **A seller's own words are not read,** so "quiet street" is always not known. The largest gain left.
 5. **512 long lines of TypeScript.**
 
+## "Near a place" in ChatGPT, once it was live
+
+2026-12-24, on `e1fca5a`, houses to buy in Austin with three bedrooms up to $700,000. "zilker park" offered three places by name; around Zilker Metropolitan Park nothing fits within a mile, which took about 30 seconds to say, as the sites were read again for the streets around it. Five miles gave 211 homes in 8 seconds, the nearest at 1.8 miles, with the circle and all of them on the map. A tap on a school moved the circle there within 4 seconds.
+
+Two faults, put right in the pull request that added this part and not live yet:
+
+1. **An empty circle offered only to give up the place.** It now offers the next two distances as well.
+2. **The map stayed as it was when an empty circle got another size** and was still empty, so the new circle could lie outside it.
+
 ## Checked
 
 Types, lint, 299 tests without the network and 168 browser tests pass on `512a47d`. `test/server.test.ts` and `npm run eval:ci` need extensions that cannot be downloaded where this was run.
 
 ## Not checked
 
-"Near a place" in ChatGPT itself: it goes live with the next deploy. A real phone. Several people searching at once.
+A real phone. Several people searching at once.
