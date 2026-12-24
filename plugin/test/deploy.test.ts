@@ -36,7 +36,7 @@ function run(script: string, how: string, words: string[] = []) {
   writeFileSync(join(state, "health"), '{"status":"ok","service.version":"before1","deployment":"old"}');
   writeFileSync(join(state, "list"), '[{"id":"old","status":"SUCCESS"},{"id":"older","status":"REMOVED"}]');
   if (how === "busy") mkdirSync(join(state, "homes-deploy.lock"));
-  const ran = spawnSync("sh", [script, ...words], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STATE: state, TMPDIR: state, UP: how, VERSION: "after22" } });
+  const ran = spawnSync("sh", [script, ...words], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STATE: state, TMPDIR: state, UP: how, VERSION: "after22", CHECK: how === "check_fails" ? "false" : "true" } });
   const kept = existsSync(join(REPO, "logs")) ? readdirSync(join(REPO, "logs")).filter((file) => !before.has(file)) : [];
   for (const file of kept) rmSync(join(REPO, "logs", file));
   const asked = existsSync(join(state, "asked")) ? readFileSync(join(state, "asked"), "utf8") : "";
@@ -48,6 +48,15 @@ test("a healthy version goes live, and the logs of the one before are kept first
   expect(ran, ran.said).toMatchObject({ code: 0, kept: 1, locked: false });
   expect(ran.said).toContain("Live: after22");
   expect(ran.asked).not.toContain("Rollback");
+});
+
+test("a version that fails the check on this machine is not sent at all", () => {
+  for (const words of [[], ["map"]]) { // the map goes up before the server does, and takes the server's place while it does
+    const ran = deploy("check_fails", ...words);
+    expect(ran, ran.said).toMatchObject({ code: 1, locked: false });
+    expect(ran.said).toContain("is not sent");
+    expect(ran.asked).not.toMatch(/^up/m);
+  }
 });
 
 test("a version that is live and not healthy is taken back, and the deploy counts as failed", () => {
@@ -94,7 +103,7 @@ test("the backup on a Mac sees the homes and the map, and nothing else of its ow
   const programs = { npm: say("npm"), duckdb: say("duckdb"), plutil: say("plutil"), launchctl: say("launchctl"), sleep: "#!/bin/sh",
     tailscale: `${say("tailscale")}[ "$1" != status ] || echo '{"Self":{"DNSName":"mac.example.ts.net."}}'`, curl: `#!/bin/sh\necho '{"status":"ok","service.version":"after22"}'` };
   for (const [name, text] of Object.entries(programs)) { writeFileSync(join(bin, name), text); chmodSync(join(bin, name), 0o755); }
-  const mac = (...words: string[]) => spawnSync("sh", [join(app, "deploy/mac.sh"), ...words], { encoding: "utf8", env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, VERSION: "after22" } });
+  const mac = (...words: string[]) => spawnSync("sh", [join(app, "deploy/mac.sh"), ...words], { encoding: "utf8", env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, VERSION: "after22", CHECK: process.env.MAC_CHECK ?? "true" } });
   const ran = mac(), agent = join(home, "Library/LaunchAgents/homes.server.plist"), folder = realpathSync(app);
   expect(ran.stdout, ran.stderr).toContain("Live: after22 at https://mac.example.ts.net/mcp");
   const sandbox = readFileSync(join(app, "logs/sandbox.sb"), "utf8"), settings = readFileSync(agent, "utf8");
@@ -107,6 +116,9 @@ test("the backup on a Mac sees the homes and the map, and nothing else of its ow
   // The memory and the closed sources of the image, and no way to run without the map.
   for (const [name, value] of [["HOMES_MEMORY", "400MB"], ["HOMES_CLOSED_SOURCES", "apartmentlist"], ["MAP", "required"], ["PUBLIC_HOST", "mac.example.ts.net"]]) expect(settings).toContain(`<key>${name}</key><string>${value}</string>`);
   expect(readFileSync(join(home, "asked"), "utf8")).toContain("tailscale funnel --bg 8712");
+  // A version that fails the check is not started in place of the one that runs.
+  process.env.MAC_CHECK = "false";
+  try { expect(mac().stderr).toContain("is not started"); } finally { delete process.env.MAC_CHECK; }
   expect(mac("off").stdout).toContain("Off");
   expect(existsSync(agent)).toBe(false);
 });

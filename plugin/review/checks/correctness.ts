@@ -12,3 +12,12 @@ export const gates_weakened: Check = all(
 
 export const swallowed_errors = linesLike(/^(plugin\/(src|web)|deploy)\//, /catch\s*(\(\w*\))?\s*\{|\.catch\(|except( \w+)?:/,
   "What does the person see when this fails, and is every way it can fail one that may be hidden?", /throw|console\.error/);
+
+// Every fix comes with the test that would have caught it; that is the whole loop. Code that changed while no test, golden row or limit did.
+// A change of comments alone is not one.
+const PROVES = /^(plugin\/test\/|evals\/golden\/|plugin\/perf\/budgets\.json$|db\/static\/(questions|check)\.sql$)/, NOTE = /^\s*(\/\/|--|\*|\/\*|$)/;
+export const untested_change: Check = ({ files }) => {
+  const code = files.filter((f) => /^(plugin\/(src|web)\/.*\.(ts|html|css)|db\/.*\.sql)$/.test(f.path) && !PROVES.test(f.path)
+    && (f.removed.some((text) => !NOTE.test(text)) || f.text.split("\n").some((text, i) => f.added.has(i + 1) && !NOTE.test(text))));
+  return code.length && !files.some((f) => PROVES.test(f.path)) ? [lead(code[0]!.path, 0, code.map((f) => f.path).join(", "), "Code changed and no test, golden row or limit did. Which test fails without this change? Write it first.")] : [];
+};

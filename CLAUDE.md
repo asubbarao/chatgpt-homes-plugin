@@ -11,5 +11,10 @@ Only what the code and the README do not say. alok decided each of these; do not
 - **Houses for sale come first**, rentals are a bonus.
 - **Pull requests** of up to about 5,000 lines, from a branch off `main`. One that finishes, starts or breaks something changes its row in [the self-improvement map](docs/internal/self-improvement-map.md) and in [requirements.md](docs/internal/requirements.md).
 - **One mistake pointed out twice becomes a check** in `plugin/review/checks/` or a test, not a longer list here.
+- **Fix what you see.** A failing check, a lead of `npm run review`, a wrong line in a document: mend it in the pull request you are on. What cannot be mended there becomes a test that fails today in `plugin/test/findings.test.ts`. Never only a sentence in a report, and never "it was like that before".
+- **A fix starts with the test that fails without it.** `npm run verify` refuses code that changed with no test changing.
+- **Before a merge a reader who has not seen the work** (agent `code-reviewer`) reads the diff, and the pull request says under "Review" what it found.
+- **Say "fixed" only after the check that shows it ran**, and name the check. Where a check cannot run, say that instead, and run it where it can ([`deploy/check.sh`](deploy/check.sh)).
+- **"Good" on the map names a commit.** `npm run map` says which good rows have changed since.
 
 Making a number better (speed, memory, prompts passed, open items)? Use the skill `improve-to-goal`. Reviewing? `review-branch`.

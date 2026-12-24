@@ -60,12 +60,12 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 
 | # | Asked for | State | Where |
 |---|---|---|---|
-| 33 | Evaluate every piece, with golden sets | Partial: everything but the 83 prompts, which no model has run. They need an OpenAI key | [evaluation](../evaluation/README.md) |
+| 33 | Evaluate every piece, with golden sets | Partial: everything but the 83 prompts through ChatGPT's own model, which needs a paid key. The `tune` prompts can be put through a Claude session for free | [evaluation](../evaluation/README.md), `plugin/evals/relay.ts` |
 | 34 | Telemetry on every part | Partial: every tool call and every fetch. Missing: the steps inside a search, how many homes a fetch gave, how big an answer was, whether the view drew | [telemetry.md](../evaluation/telemetry.md) |
 | 35 | CI/CD, thorough but minimal, industry standard | Partial: on `main` since 2026-12-22. `npm run verify` runs every check before a merge. GitHub repeats them only by hand or for a tag, because checking every push used up the month's free minutes. Nothing deploys from GitHub until the server has a lasting host | `.github/workflows/` |
 | 36 | A review agent and review skills, chosen from gstack, pstack, thermo-nuclear, ponytail and others | Done; since 2026-12-22 every review also checks the build against the chosen stack | `.claude/`, [code-review-tools.md](../research/code-review-tools.md) |
 | 37 | All code audited with them; SQL audited; TypeScript and Node held to the same standard | Partial: audited, 22 findings; 19 are fixed, among them every one in search and the map and the ways the server could crash or hang | [third review](../reviews/2026-12-22-third.md); [all TypeScript again](../reviews/2026-12-23-code.md), 8 more, fixed |
-| 38 | Self-improving: faults found, tested and mended as a routine | Partial: running on `main` since 2026-12-22; its first run opened an issue about newer Census data. Its schedule is off until GitHub's free minutes are back | [improvement-loop.md](improvement-loop.md) |
+| 38 | Self-improving: faults found, tested and mended as a routine | Partial: since 2026-12-24 a scheduled Claude session reads every merge, turns each fault into a failing test and mends it; known faults wait as failing tests; `npm run verify` fails on code without a test. GitHub's own weekly jobs are off until its free minutes are back | [improvement-loop.md](improvement-loop.md), `plugin/test/findings.test.ts` |
 | 39 | Research: OpenAI's pages, MCP Apps and SDK, DuckDB extensions, what people look for, who to follow | Done, renewed 2026-12-22 | [research](../research/) |
 | 40 | OpenAI's and Anthropic's skills installed, so that every session is a plugin specialist | Partial: in pull request 1, not merged | |
 | 41 | Submitted by 2026-12-27 | Missing | |

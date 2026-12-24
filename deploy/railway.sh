@@ -4,6 +4,7 @@
 #   sh deploy/railway.sh map      first the map in db/static/data, then the server; only after the map was rebuilt, about 10 minutes offline
 #   sh deploy/railway.sh settings  once for a new service: a version is live only once it is healthy, the old one may finish its answers, and it sleeps when idle
 #   sh deploy/railway.sh back     the version before the last deploy again, from its image (Railway keeps it for a day)
+# Before it sends anything it runs deploy/check.sh: the tests that need DuckDB's extensions, which a cloud session lacks.
 # A version that does not start never goes live (Dockerfile). One that goes live and is not healthy is taken back here by itself.
 # The map (386 MB) is on a volume, because Railway takes uploads of about 100 MB: it goes up in parts, each a small container that copies its part.
 set -eu
@@ -80,6 +81,9 @@ fi
 echo "Live now: ${WAS:-nothing answers}"
 # Railway shows the logs of the running version only, so they are kept before it goes.
 mkdir -p "$REPO/logs" && railway logs --deployment --since 7d --lines 5000 --json < /dev/null > "$REPO/logs/$(date -u +%Y%m%dT%H%M%SZ).jsonl" 2> /dev/null || echo "The logs of the running version could not be kept"
+
+# What a cloud session cannot run is run here, before anything is sent. UNCHECKED=1 goes without, for a server that is down.
+[ -n "${UNCHECKED:-}" ] || ${CHECK:-sh "$REPO/deploy/check.sh"} || fail "$VERSION is not sent: deploy/check.sh failed"
 
 if [ "${1:-}" = map ]; then
   WANT=$(cd "$REPO/db/static/data" && sum shasum) n=0
