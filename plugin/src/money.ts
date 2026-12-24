@@ -35,7 +35,7 @@ export const moneyShape = {
   cash_usd: z.number().positive().max(1e9).optional().describe("All they have for the down payment and buying costs."),
   rate_percent: z.number().min(0).max(25).optional().describe(`Yearly loan rate. None given: look up this week's 30-year average and say so. Left out: ${TYPICAL_RATE.percent}, the average of ${TYPICAL_RATE.as_of}, is used and said.`),
   down_percent: z.number().min(0).max(100).optional().describe("Left out: what cash_usd leaves, else 20, 25 for a home to let, or the least an FHA (3.5), VA or USDA (0) loan takes."),
-  loan: z.enum(LOANS).default("conventional").describe("Not conventional only when they name another."), years: z.number().int().min(5).max(40).default(30),
+  loan: z.enum(LOANS).default("conventional").describe("Not conventional only when they name another."), years: z.number().int().min(5).max(40).default(30).describe("Loan term."),
   hoa_usd_month: z.number().min(0).max(20_000).optional(),
   let_out: z.boolean().optional().describe("True when they would rent the whole home out: adds yield, cap rate and cash flow."),
   rent_in_usd_month: z.number().positive().max(1e6).optional().describe("Rent it brings in: of the whole home with let_out, else of the other units or rooms. Left out with let_out: the government's fair rent for its bedrooms."),

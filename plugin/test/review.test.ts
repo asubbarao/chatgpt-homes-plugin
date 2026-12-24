@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { branch, madeUp, type Check, type Lead } from "../review/lib.js";
 import { STACK, chosen_stack, direct_duckdb, stack_taken_out } from "../review/checks/architecture.js";
 import * as correctness from "../review/checks/correctness.js";
-import { offerLeads } from "../review/checks/plugin.js";
+import { offer, offerLeads } from "../review/checks/plugin.js";
 import * as security from "../review/checks/security.js";
 import * as sql from "../review/checks/sql.js";
 import * as typescript from "../review/checks/typescript.js";
@@ -74,10 +74,24 @@ test("offerLeads points at what the model is not told, and passes over tools onl
   const described = { properties: { city: { description: "City" } } };
   const texts = offerLeads({ instructions: "i", tools: [
     { name: "sound", inputSchema: described, annotations: { openWorldHint: true }, _meta: status },
-    { name: "vague", inputSchema: { properties: { where: { description: "Where", properties: { zip: {} } }, all: { description: "All", items: { properties: { kind: {} } } } } }, annotations: { openWorldHint: false }, _meta: { ...status, "openai/toolInvocation/invoked": "x".repeat(65) } },
+    { name: "vague", inputSchema: { properties: { where: { description: "Where", properties: { zip: {} } }, all: { description: "All", items: { properties: { sort_of: {} } } } } }, annotations: { openWorldHint: false }, _meta: { ...status, "openai/toolInvocation/invoked": "x".repeat(65) } },
     { name: "hidden", inputSchema: { properties: { a: {} } }, _meta: { ui: { visibility: ["app"] } } },
   ] }).map((l) => l.text);
-  expect(texts).toEqual(["vague: where.zip, all[].kind", "vague: invoked", "vague says openWorldHint: false", "i"]);
+  expect(texts).toEqual(["vague: where.zip, all[].sort_of", "vague: invoked", "vague says openWorldHint: false", "i"]);
+});
+
+test("an input explained in one tool is explained in its copies, and so is the other end of a range; one that takes something else is not", () => {
+  const said = { properties: { limit: { type: "integer", maximum: 12, description: "Areas." }, search: { description: "S", properties: { zip: { type: "string", description: "A ZIP code." }, most: { type: "number", description: "Most." },
+    max_size: { type: "number", description: "Size." }, when: { anyOf: [{ type: "string" }], description: "When." } } } } };
+  const copy = { properties: { limit: { type: "integer", maximum: 25 }, search: { description: "S", properties: { zip: { type: "string" }, most: { type: "string" }, other: { type: "string" }, min_size: { type: "number" }, min_age: { type: "number" },
+    latitude: { type: "number" }, when: { enum: ["now"] }, shown: { type: "string" } } } } };
+  const view = { name: "view", inputSchema: { properties: { shown: { type: "string", description: "Only the view reads this." } } }, _meta: { ui: { visibility: ["app"] } } };
+  const texts = offerLeads({ instructions: "i", tools: [{ name: "first", inputSchema: said }, { name: "second", inputSchema: copy }, view] }).map((l) => l.text).filter((text) => text.startsWith("second: limit"));
+  expect(texts).toEqual(["second: limit, search.most, search.other, search.min_age, search.when, search.shown"]);
+});
+
+test("every input of every tool ChatGPT may call says what it means", async () => {
+  expect((await offer(branch("HEAD"))).filter((lead) => lead.ask.startsWith("B2.4")).map((lead) => lead.text)).toEqual([]);
 });
 
 test("what the routes use is not taken for left over", () => {
