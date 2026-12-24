@@ -9,7 +9,7 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 export const PAGE = "docs/internal/self-improvement-map.md";
 // The code each part of the map is a statement about.
 export const PATHS: Record<string, string[]> = {
-  "Finding homes for sale and to rent": ["plugin/src/homes.ts", "plugin/src/plan.ts", "plugin/src/fetch.ts", "plugin/src/runner.ts", "db/sources", "db/routes/homes.sql"],
+  "Finding homes for sale and to rent": ["plugin/src/homes.ts", "plugin/src/shapes.ts", "plugin/src/plan.ts", "plugin/src/fetch.ts", "plugin/src/runner.ts", "db/sources", "db/routes/homes.sql"],
   "Every kind of seeker, investors too": ["plugin/src/money.ts"],
   "Using it inside ChatGPT": ["plugin/src/server.ts", "plugins/homes"],
   "The view": ["plugin/web"],
