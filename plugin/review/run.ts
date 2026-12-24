@@ -34,10 +34,12 @@ console.log(`${scope.files.length} files changed since ${base}.`);
 for (const group of args.length ? args : Object.keys(GROUPS)) for (const [name, check] of Object.entries(GROUPS[group]!)) {
   const leads = await check(scope), asks = Map.groupBy(leads, (l) => l.ask);
   console.log(`\n## ${group}: ${name}, ${leads.length} to look at`);
-  if (strict && leads.length && STRICT.includes(name)) broken.push(name);
+  // A line that was only moved or indented again was not written by this branch, and one that says `review: allow` with its reason was looked at.
+  const fresh = leads.filter((l) => !/review: allow \S/.test(l.text) && !scope.files.find((f) => f.path === l.file)?.removed.some((text) => text.trim() === l.text));
+  if (strict && fresh.length && STRICT.includes(name)) broken.push(name);
   for (const [ask, found] of asks) console.log(`${ask}\n${found.map((l) => `  ${l.file}${l.line ? `:${l.line}` : ""}  ${l.text}`).join("\n")}`);
 }
 if (broken.length) {
-  console.error(`\nNot to be merged as it is: ${broken.join(", ")}. Put it right, or show in the pull request why the rule does not hold here and take the line out of the diff.`);
+  console.error(`\nNot to be merged as it is: ${broken.join(", ")}. Put it right. Where the rule truly does not hold, end the line with a comment that says "review: allow" and why.`);
   process.exit(1);
 }

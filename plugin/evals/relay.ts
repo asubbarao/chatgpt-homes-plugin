@@ -48,7 +48,7 @@ async function play(says: string[], steps: Step[]) {
           } catch (error) { Object.assign(call, { error: true, answer: { error: String(error) } }); }
           turn.calls.push(call);
         }
-        if (typeof step.text === "string" && !step.calls?.length) { turn.text = step.text; ended = true; }
+        if (typeof step.text === "string") { turn.text = step.text; ended = true; }
       }
       if (!ended) return { turns, waits: turn };
       turns.push(turn);

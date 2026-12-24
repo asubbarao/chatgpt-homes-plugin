@@ -82,6 +82,9 @@ echo "Live now: ${WAS:-nothing answers}"
 # Railway shows the logs of the running version only, so they are kept before it goes.
 mkdir -p "$REPO/logs" && railway logs --deployment --since 7d --lines 5000 --json < /dev/null > "$REPO/logs/$(date -u +%Y%m%dT%H%M%SZ).jsonl" 2> /dev/null || echo "The logs of the running version could not be kept"
 
+# What a cloud session cannot run is run here, before anything is sent. UNCHECKED=1 goes without, for a server that is down.
+[ -n "${UNCHECKED:-}" ] || ${CHECK:-sh "$REPO/deploy/check.sh"} || fail "$VERSION is not sent: deploy/check.sh failed"
+
 if [ "${1:-}" = map ]; then
   WANT=$(cd "$REPO/db/static/data" && sum shasum) n=0
   mkdir -p part/ask part/us
@@ -99,8 +102,6 @@ IN
   rm -rf part copy.sh Dockerfile
 fi
 
-# What a cloud session cannot run is run here, before anything is sent. UNCHECKED=1 goes without, for a server that is down.
-[ -n "${UNCHECKED:-}" ] || ${CHECK:-sh "$REPO/deploy/check.sh"} || fail "$VERSION is not sent: deploy/check.sh failed"
 cd "$REPO"
 git archive HEAD Dockerfile .dockerignore .railwayignore db plugin deploy/install_duckdb.sh ':!db/static/data' | tar x -C "$OUT" # the commit, not what lies in the folder
 cd "$OUT"

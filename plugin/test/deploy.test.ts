@@ -51,10 +51,12 @@ test("a healthy version goes live, and the logs of the one before are kept first
 });
 
 test("a version that fails the check on this machine is not sent at all", () => {
-  const ran = deploy("check_fails");
-  expect(ran, ran.said).toMatchObject({ code: 1, locked: false });
-  expect(ran.said).toContain("is not sent");
-  expect(ran.asked).not.toMatch(/^up/m);
+  for (const words of [[], ["map"]]) { // the map goes up before the server does, and takes the server's place while it does
+    const ran = deploy("check_fails", ...words);
+    expect(ran, ran.said).toMatchObject({ code: 1, locked: false });
+    expect(ran.said).toContain("is not sent");
+    expect(ran.asked).not.toMatch(/^up/m);
+  }
 });
 
 test("a version that is live and not healthy is taken back, and the deploy counts as failed", () => {

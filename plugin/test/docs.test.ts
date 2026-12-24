@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { PAGE, PATHS, rows, since } from "../review/map.js";
+import { PAGE, PATHS, rows } from "../review/map.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 // Pages copied from others keep the links of the site they came from.
@@ -45,8 +45,10 @@ test("every job has a time limit, and a month of schedules cannot cost more than
     const text = readFileSync(join(folder, file), "utf8").replace(/#.*$/gm, "");
     const jobs = [...text.matchAll(/^ {4}runs-on:/gm)].length, limits = [...text.matchAll(/^ {4}timeout-minutes: (\d+)$/gm)].map((m) => Number(m[1]));
     expect(limits.length, `${file}: a job without timeout-minutes can run for six hours`).toBe(jobs);
-    // Five Mondays at most in a month; a day of the month comes once.
-    const runs = [...text.matchAll(/cron: "([^"]+)"/g)].reduce((n, [, cron]) => n + (cron!.split(" ")[2] === "*" ? 5 : 1), 0);
+    // Only two shapes are counted, so only those two are let in: one day of the week (five at most in a month) or one day of the month.
+    const crons = [...text.matchAll(/cron:\s*["']?([^"'\n}]+)/g)].map((m) => m[1]!.trim());
+    for (const cron of crons) expect(cron, `${file}: a schedule this test cannot count`).toMatch(/^\d+ \d+ (\* \* \d|\d+ \* \*)$/);
+    const runs = crons.reduce((n, cron) => n + (cron.split(" ")[2] === "*" ? 5 : 1), 0);
     most += runs * limits.reduce((a, b) => a + b, 0);
   }
   expect(most).toBeLessThanOrEqual(MINUTES_A_MONTH);
@@ -58,8 +60,6 @@ test("every part of the map is known to the script that watches it, and a good o
   expect(all.map((row) => row.part).sort()).toEqual(Object.keys(PATHS).sort());
   for (const row of all.filter((r) => r.state === "Good")) {
     expect(row.checked, `${row.part} is called good without a commit`).not.toBeNull();
-    const changed = since(row); // null where a short clone does not reach the commit
-    if (changed) expect(Array.isArray(changed)).toBe(true);
   }
-  for (const paths of Object.values(PATHS)) for (const path of paths) expect(existsSync(join(root, path)) || path === "deploy/check.sh", path).toBe(true);
+  for (const paths of Object.values(PATHS)) for (const path of paths) expect(existsSync(join(root, path)), path).toBe(true);
 });

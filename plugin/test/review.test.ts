@@ -33,6 +33,9 @@ test("code that changes without a test, a golden row or a limit is pointed at", 
   expect(await correctness.untested_change(madeUp({ "plugin/src/x.ts": "a();", "db/x.sql": "SELECT 1;" }))).toHaveLength(1);
   for (const proof of ["plugin/test/x.test.ts", "evals/golden/prompts.jsonl", "plugin/perf/budgets.json"]) expect(await correctness.untested_change(madeUp({ "plugin/src/x.ts": "a();", [proof]: "{}" }))).toEqual([]);
   expect(await correctness.untested_change(madeUp({ "docs/x.md": "a", "deploy/x.sh": "a" }))).toEqual([]);
+  expect(await correctness.untested_change(madeUp({ "plugin/src/x.ts": "" }, { "plugin/src/x.ts": ["a();"] }))).toHaveLength(1); // taken out
+  expect(await correctness.untested_change(madeUp({ "db/x.sql": "-- a note" }))).toEqual([]);
+  expect(await correctness.untested_change(madeUp({ "plugin/src/x.ts": "a();", "plugin/evals/x.ts": "// a note" }))).toHaveLength(1);
 });
 
 test("gates_weakened sees an assertion that was taken out", async () => {
