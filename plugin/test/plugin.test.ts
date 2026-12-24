@@ -849,6 +849,9 @@ test("a home for sale says what owning it typically costs each month, names what
 test("a place is read the way people write it", () => {
   expect(["Boise, ID", "boise idaho", "Kansas City, MO", "New York, New York", "Charleston West Virginia", "83702", "Boise, ID 83702-1234"].map((t) => placeIn(t))).toEqual([
     { city: "Boise", state: "ID" }, { city: "boise", state: "ID" }, { city: "Kansas City", state: "MO" }, { city: "New York", state: "NY" }, { city: "Charleston", state: "WV" }, { zip_code: "83702", state: "US" }, { zip_code: "83702", state: "US" }]);
+  // A town with a state's name in it is not cut in two; with a comma, or a real town before the state, it still is.
+  expect([placeIn("Port Washington"), placeIn("Port Washington", "NY"), placeIn("Fort Washington, MD"), placeIn("Port Angeles Washington"), placeIn("Newport, Oregon"), placeIn("Mount Vernon Washington"), placeIn("West Texas"), placeIn("North SC"), placeIn("Port WA")])
+    .toEqual([null, { city: "Port Washington", state: "NY" }, { city: "Fort Washington", state: "MD" }, { city: "Port Angeles", state: "WA" }, { city: "Newport", state: "OR" }, { city: "Mount Vernon", state: "WA" }, { city: "West", state: "TX" }, { city: "North", state: "SC" }, { city: "Port", state: "WA" }]);
   expect([placeIn("Round Rock", "TX"), placeIn("Round Rock"), placeIn("12 Main", "TX"), placeIn("")]).toEqual([{ city: "Round Rock", state: "TX" }, null, null, null]);
 });
 
