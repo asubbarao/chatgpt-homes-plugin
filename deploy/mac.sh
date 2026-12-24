@@ -28,6 +28,8 @@ mkdir -p logs "$HOME/Library/LaunchAgents"
 printf '#!/bin/sh\nexec "%s" -no-init "$@"\n' "$DUCKDB" > logs/duckdb
 chmod +x logs/duckdb
 (cd plugin && npm ci --no-audit --no-fund && node build.mjs && DUCKDB="$APP/logs/duckdb" npm run --silent extensions)
+# As on the host: the server as a whole and the questions to the map pass here, or nothing is started. UNCHECKED=1 goes without.
+[ -n "${UNCHECKED:-}" ] || ${CHECK:-sh deploy/check.sh} || fail "$VERSION is not started: deploy/check.sh failed"
 
 cat > logs/sandbox.sb <<IN
 (version 1)
