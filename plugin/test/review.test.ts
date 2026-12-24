@@ -1,6 +1,6 @@
 // Each review check is given a planted fault it must point at, and the sound version of the same thing it must leave alone.
 import { expect, test } from "vitest";
-import { branch, madeUp, type Check, type Lead } from "../review/lib.js";
+import { branch, madeUp, onlyMoved, type Check, type Lead } from "../review/lib.js";
 import { STACK, chosen_stack, direct_duckdb, stack_taken_out } from "../review/checks/architecture.js";
 import * as correctness from "../review/checks/correctness.js";
 import { offer, offerLeads } from "../review/checks/plugin.js";
@@ -8,6 +8,7 @@ import * as security from "../review/checks/security.js";
 import * as sql from "../review/checks/sql.js";
 import * as typescript from "../review/checks/typescript.js";
 import { WIDTH, format, sqlFiles, words } from "../review/format_sql.js";
+import { format as formatTs, meaning, tsFiles } from "../review/format_ts.js";
 
 const SRC = "plugin/src/x.ts", DB = "db/x.sql";
 const key = `ghp_${"a1".repeat(12)}`; // put together here so that no scanner takes it for a real one
@@ -108,6 +109,35 @@ test("a line of SQL that is too long is broken where it reads best, and nothing 
   expect(format(now)).toBe(now);
   expect(words("SELECT 'ab'")).toEqual(words("SELECT 'a'\n  'b'"));
   expect(words("SELECT 'a b'")).not.toEqual(words("SELECT 'a  b'"));
+});
+
+test("a line that was only moved, indented again or broken in two is not taken for one the branch wrote; a part of one on its own is", () => {
+  const was = ['  const text = `one of several values is IN (...). Never write OR. Select zip_code when homes are wanted next`, n = rows.map((r) => r.name)[0];', "}", "  read_text(f);  -- review: allow one small file"];
+  const now = ["x", "  const text = `one of several values is IN (...). Never write OR. ` +", "    `Select zip_code when homes are wanted next`,", "    n = rows.map((r) => r.name)[0];", "    }", "Never write OR.", "read_text(f);"];
+  expect([2, 3, 4, 5].map((at) => onlyMoved(now[at - 1]!, was, now, at))).toEqual([true, true, true, true]);
+  // copied out of a line that was taken out, or left without the comment that allowed it
+  expect([6, 7].map((at) => onlyMoved(now[at - 1]!, was, now, at))).toEqual([false, false]);
+  expect(onlyMoved("const text = `one of several values is IN (...). Write OR.`;", was, ["const text = `one of several values is IN (...). Write OR.`;"], 1)).toBe(false);
+});
+
+test("a line of TypeScript that is too long is broken, a text in two parts with a + between, and the program stays the same", () => {
+  const call = `export const total = (list: number[]) => list.filter((n) => n > 0).map((n) => n * 2).reduce((a, b) => a + b, 0) + ${Array.from({ length: 14 }, (_, i) => `list[${i}]!`).join(" + ")};`;
+  const text = `export const said = (n: number) => \`${"word ".repeat(30)}\${n > 1 ? "many" : "one"} ${"more ".repeat(12)}\`.length;  // ${"why ".repeat(20)}`;
+  const now = formatTs(`${call}\n${text}\nexport const short = 1;\n`);
+  expect(now.split("\n").filter((line) => line.length > WIDTH)).toEqual([]);
+  expect(meaning(now)).toBe(meaning(`${call}\n${text}\nexport const short = 1;\n`));
+  expect(now).toContain("export const short = 1;\n");
+  expect(formatTs(now)).toBe(now);
+  const plain = `export const words = "${"word ".repeat(40)}";\n`;
+  expect(formatTs(plain)).toContain('word " +\n  "word');
+  expect(meaning(formatTs(plain))).toBe(meaning(plain));
+  // .length belongs to the whole text: parting it would count only the last part, so the line is left for a person
+  const bound = `export const n = "${"word ".repeat(40)}".length;\n`;
+  expect(formatTs(bound)).toBe(bound);
+});
+
+test("no line of the plugin's TypeScript is over the width: npm run format breaks them", () => {
+  expect(tsFiles().flatMap(([path, ts]) => ts.split("\n").map((line, i) => (line.length > WIDTH ? `${path}:${i + 1}` : "")).filter(Boolean))).toEqual([]);
 });
 
 test("no line of the repository's SQL is over the width: npm run format breaks them", () => {

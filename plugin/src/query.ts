@@ -40,16 +40,19 @@ export class Places {
   private nearest(failure: string): string {
     const named = [...failure.matchAll(/"([^"]+)"/g)].map((m) => m[1]!.toLowerCase().split(".").at(-1)!);
     const score = (column: Column) => Math.max(0, ...named.map((name) => (column.column_name === name || column.table_name === name ? 3
-      : column.column_name.includes(name) || name.includes(column.column_name) ? 2 : column.column_name.split("_").some((part) => name.split("_").includes(part)) ? 1 : 0)));
+      : column.column_name.includes(name) || name.includes(column.column_name) ? 2 : column.column_name.split("_")
+        .some((part) => name.split("_").includes(part)) ? 1 : 0)));
     const close = this.dictionary.map((column) => ({ column, score: score(column) })).filter((c) => c.score > 0).sort((a, b) => b.score - a.score).slice(0, 8);
     const tables = [...new Set(this.dictionary.map((c) => c.table_name))].join(", ");
-    return close.length ? ` Nearest in the dictionary: ${close.map(({ column: c }) => `${c.table_name}.${c.column_name}`).join(", ")}. Tables: ${tables}.` : ` Tables: ${tables}.`;
+    return close.length ? ` Nearest in the dictionary: ${close.map(({ column: c }) => `${c.table_name}.${c.column_name}`).join(", ")}. Tables: ${tables}.`
+      : ` Tables: ${tables}.`;
   }
 
   // Whether the process still answers ChatGPT's questions, asked the way they are. `within` is longer than any question may take.
   async check(within = 15_000): Promise<void> {
     let late: NodeJS.Timeout | undefined;
-    const tooLate = new Promise<never>((_, fail) => { late = setTimeout(() => fail(new Error(`the map did not answer within ${within / 1000} seconds`)), within); });
+    const tooLate = new Promise<never>(
+      (_, fail) => { late = setTimeout(() => fail(new Error(`the map did not answer within ${within / 1000} seconds`)), within); });
     try {
       const [asked] = await Promise.race([this.rows<Asked>("/ask", { sql: "SELECT 1" }), tooLate]);
       if (asked!.status !== 200) throw new Error(`the map cannot answer SELECT 1: ${detail(asked!.body)}`);
@@ -76,7 +79,8 @@ export class Places {
   }
 
   private async answer(sql: string): Promise<Answer> {
-    const failed = (status: number, said: string) => new BadQuery(status === 504 ? TOO_LONG : status === 507 ? TOO_LARGE : said.startsWith("Out of Memory") ? TOO_MUCH : `${said.split("\n")[0]}${this.nearest(said)}`);
+    const failed = (status: number, said: string) => new BadQuery(status === 504 ? TOO_LONG : status === 507 ? TOO_LARGE : said.startsWith("Out of Memory")
+      ? TOO_MUCH : `${said.split("\n")[0]}${this.nearest(said)}`);
     try {
       const [asked] = await this.rows<Asked>("/ask", { sql });
       const { problem, status, body, columns } = asked!;
