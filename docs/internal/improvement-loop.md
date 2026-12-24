@@ -22,7 +22,7 @@ In its first two days this happened only when somebody chose to do it ([what was
 | Loop | Has a source of the map brought out a new year? | Mondays | An issue with the new addresses |
 | [Map](../../.github/workflows/map.yml), which runs [refresh_map.py](../../deploy/refresh_map.py) | Every source of the map again; kept only if every check and question passes | The 2nd of each month | The release `map` and an issue that it can go live; or an issue that it failed |
 | Prompts through a model (Evals, by hand) | Does ChatGPT choose and use the tools well? | After a tool's wording changes, before a release | A report; needs `OPENAI_API_KEY` |
-| Prompts through a Claude session ([`evals/relay.ts`](../../plugin/evals/relay.ts)) | Can the tools' wording be followed by a model at all? | After a tool's wording changes | Passes by kind; free. It is not ChatGPT's model |
+| Prompts through a Claude session ([`evals/relay.ts`](../../plugin/evals/relay.ts)) | Can the tools' wording be followed by a model at all? | After a tool's wording changes | [Passes by kind](../evaluation/prompts-by-claude.md); free. It is not ChatGPT's model |
 | [check.sh](../../deploy/check.sh), run by the deploy script | The server as a whole and the questions to the map, which need DuckDB's extensions | Before anything is sent to the host | Nothing is sent if it fails |
 | [In ChatGPT](../evaluation/in-chatgpt.md) | The real thing, step by step | After each deploy | A row in its table |
 | Review ([review-branch](../../.claude/skills/review-branch/SKILL.md)) | The change, by a fresh reviewer | Before a merge | A numbered file in `docs/reviews/` |
@@ -49,4 +49,4 @@ Held against the repository on 2026-12-24: 78 merged pull requests, 283 GitHub r
 - The jobs meant to run by themselves opened two issues, one of them a false alarm, and were then switched off: a check at every push had used the month's free minutes in two days. Hence the budget.
 - Half of all pull requests were merged within four minutes of being opened. A review happened before that or not at all, and nothing required it. Hence the scheduled reader, and the checks that fail a build.
 - The command that prints the review's leads had pointed at two open faults on `main` for a day. Nobody acted, because a lead was only printed. Hence the queue of failing tests.
-- Cloud sessions could not download DuckDB's extensions, so two test files never ran there. The project had an environment that allows the downloads and was not switched to it. Until every session runs on it, the deploy script runs those tests itself.
+- Cloud sessions cannot download DuckDB's extensions, so `server.test.ts` and `eval:ci` never ran there, and nothing made sure they ran anywhere before a deploy. The project had an environment that allows the downloads and was not switched to it. The deploy scripts now run both themselves.
