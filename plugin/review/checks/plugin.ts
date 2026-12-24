@@ -24,7 +24,7 @@ const inputs = (schema: Schema, at = ""): Input[] => Object.entries(schema.prope
   const here = at ? `${at}.${name}` : name, { description, properties: _, items: __, enum: ___, ...takes } = inner;
   return [{ at: here, name, takes: JSON.stringify(takes), said: Boolean(description) }, ...inputs(inner, here), ...inputs(inner.items ?? {}, `${here}[]`)];
 });
-// ChatGPT reads every tool before it reads the person, so an input explained in one place is explained in its copies (src/homes.ts
+// ChatGPT reads every tool before it reads the person, so an input explained in one place is explained in its copies (src/shapes.ts
 // sends the words of a field once and leaves them off the copies), and so is the other end of a range: min_sqft beside max_sqft.
 // A copy takes the same: same type, same limits. search_homes' limit is no copy of find_areas' limit. test/contract.test.ts holds
 // all that is sent under a limit, so words are spent only where a name leaves room for a wrong guess.
