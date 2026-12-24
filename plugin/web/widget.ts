@@ -409,6 +409,13 @@ function circleBar(): Child {
   select.addEventListener("change", () => void goAround({ ...at, label: name }, Number(select.value), !circle));
   return el("div", "circle", el("span", "", "Within"), label(select, `How far from ${name}`), el("span", "grow", "of ", el("strong", "", name)), circle && keyed("out", label(button("round bare", leaveCircle, icon("close", 18)), `Leave ${name} and go back to the whole list`)));
 }
+// Nothing inside the circle: the next two distances, a tap each.
+function further(): Child {
+  const n = input.near, name = nearName(), miles = n?.max_miles;
+  if (!n || !name || miles === undefined || like || (!circle && !full)) return null;
+  const { label: _, max_miles: __, max_minutes: ___, by: ____, ...at } = n, wider = MILES.filter((m) => m > miles).slice(0, 2);
+  return wider.length > 0 && el("div", "acts", ...wider.map((m) => label(button("sec", () => void goAround({ ...at, label: name }, m, !circle), `Look within ${m} mi`), `Look within ${m} mi of ${name}`)));
+}
 // Written down: a place the map has by that name, or else an address.
 const seeker = el("input");
 seeker.dataset.key = "seek";
@@ -660,10 +667,10 @@ function fitMap() {
   if (near && !like && circle && input.near?.max_miles) spots.push(...corners([{ ...near, miles: input.near.max_miles }])); else if (spots.length && near && !like) spots.push(near);
   if (anchor && anchor.latitude !== null) spots.push({ latitude: anchor.latitude, longitude: anchor.longitude! });
   if (shown === "areas") for (const a of areas) spots.push(...corners(a.parts));
-  const key = JSON.stringify([ids.toSorted(), also.length, full, like?.like, spots.length, shown]);
+  // The circle counts too: an empty one that grows has as many spots as before.
+  const page = JSON.stringify([full, like?.like, shown, circle && [near, input.near?.max_miles]]), other = page !== fittedPage, key = JSON.stringify([ids.toSorted(), also.length, spots.length, page]);
   if (key === fitted) return;
   fitted = key;
-  const page = JSON.stringify([full, like?.like, shown, circle && [near, input.near?.max_miles]]), other = page !== fittedPage;
   fittedPage = page;
   map.fit(around(spots) ?? box, other); // another list, or another size: look at all of it, wherever the person had moved the map
 }
@@ -944,7 +951,7 @@ function nothing(): Child[] {
   if (failed || main.broken) return [el("div", "pad", backToAreas(), backToCame(), kindSwitch(), el("h2", "", "No listings could be read"), ...notes(main, []), ...footnotes(main, []), el("div", "acts", button("pri", () => void say("Try that search again"), "Try again")))];
   // When not one home read would fit with one thing less, there is nothing to count, but giving something up is still the way on.
   const drop = (d: Drop, text: string) => label(button("sec", () => void giveUp(d), text), `Drop “${d.ask}”`), top = drops.length ? drops : needs.flatMap((n) => (n.wants ? [{ ask: n.ask, homes: 0, wants: n.wants }] : [])).slice(0, 4);
-  return [el("div", "pad", backToAreas(), backToCame(), kindSwitch(), circleBar(), el("h2", "", `No home${place ? ` in ${place}` : ""} fits all of that`),
+  return [el("div", "pad", backToAreas(), backToCame(), kindSwitch(), circleBar(), el("h2", "", `No home${place ? ` in ${place}` : ""} fits all of that`), further(),
     drops.length > 0 && el("p", "s", "Of the homes read, this many fit if you give up one thing."),
     el("ul", "drops", ...drops.slice(0, 4).map((d) => el("li", "", el("strong", "", words.count(d.homes, "home")), el("span", "grow", `without “${d.ask}”`), drop(d, "Drop it")))),
     ...notes(main, []), ...footnotes(main, []), !drops.length && el("p", "s", top.length ? "Even with one thing less, none of the homes read so far would fit. Give one up, and the sites are asked again." : "Tell ChatGPT what matters least, or name another place."),
