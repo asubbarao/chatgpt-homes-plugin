@@ -26,8 +26,8 @@ export function areaRow(a: Area, { all, asked, leaveOut, on, door, mark, keyed, 
       return el("li", "", el("strong", "", figure), ` ${what}`, best && el("span", "low", ", the lowest here")); })),
     checks.length > 0 && el("div", "checks",
       ...checks.map((c) => el("span", "check", mark(c.result), el("span", "", hidden(`${words.SAID[c.result]}: `), c.text)))),
-    nice.length > 0 && el("p", "tags", `${nice.map((t, i) => (i ? words.tag(t).replace(/^[A-Z](?=[a-z])/, (l) => l.toLowerCase()) : words.tag(t)))
-      .join(", ")}.`),
+    nice.length > 0 && el("p", "tags",
+      `${nice.map((t, i) => (i ? words.tag(t).replace(/^[A-Z](?=[a-z])/, (l) => l.toLowerCase()) : words.tag(t))).join(", ")}.`),
     know.length > 0 && el("p", "s", `Worth knowing: ${words.list(know.map((t) => words.tag(t).toLowerCase()))}.`),
     door,
     el("div", "acts", ...(searchable ? ways.map(go) : [keyed(`ask ${a.id}`, button("sec", ask, "Ask for ZIP codes here", hidden(` in ${name}`)))])));

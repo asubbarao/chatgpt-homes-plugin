@@ -111,13 +111,13 @@ test("a line of SQL that is too long is broken where it reads best, and nothing 
   expect(words("SELECT 'a b'")).not.toEqual(words("SELECT 'a  b'"));
 });
 
-test("a line that was only moved, indented again or broken in two is not taken for one the branch wrote", () => {
-  const was = ['  const text = `one of several values is IN (...). Never write OR. Select zip_code when homes are wanted next`, n = rows.map((r) => r.name)[0];', "}"];
-  expect(onlyMoved("const text = `one of several values is IN (...). Never write OR. ` +", was)).toBe(true);
-  expect(onlyMoved("`Select zip_code when homes are wanted next`, n = rows.map((r) => r.name)[0];", was)).toBe(true);
-  expect(onlyMoved("    }", was)).toBe(true);
-  expect(onlyMoved("const text = `one of several values is IN (...). Write OR.`;", was)).toBe(false);
-  expect(onlyMoved("[0];", was)).toBe(false);
+test("a line that was only moved, indented again or broken in two is not taken for one the branch wrote; a part of one on its own is", () => {
+  const was = ['  const text = `one of several values is IN (...). Never write OR. Select zip_code when homes are wanted next`, n = rows.map((r) => r.name)[0];', "}", "  read_text(f);  -- review: allow one small file"];
+  const now = ["x", "  const text = `one of several values is IN (...). Never write OR. ` +", "    `Select zip_code when homes are wanted next`,", "    n = rows.map((r) => r.name)[0];", "    }", "Never write OR.", "read_text(f);"];
+  expect([2, 3, 4, 5].map((at) => onlyMoved(now[at - 1]!, was, now, at))).toEqual([true, true, true, true]);
+  // copied out of a line that was taken out, or left without the comment that allowed it
+  expect([6, 7].map((at) => onlyMoved(now[at - 1]!, was, now, at))).toEqual([false, false]);
+  expect(onlyMoved("const text = `one of several values is IN (...). Write OR.`;", was, ["const text = `one of several values is IN (...). Write OR.`;"], 1)).toBe(false);
 });
 
 test("a line of TypeScript that is too long is broken, a text in two parts with a + between, and the program stays the same", () => {
@@ -128,6 +128,9 @@ test("a line of TypeScript that is too long is broken, a text in two parts with 
   expect(meaning(now)).toBe(meaning(`${call}\n${text}\nexport const short = 1;\n`));
   expect(now).toContain("export const short = 1;\n");
   expect(formatTs(now)).toBe(now);
+  const plain = `export const words = "${"word ".repeat(40)}";\n`;
+  expect(formatTs(plain)).toContain('word " +\n  "word');
+  expect(meaning(formatTs(plain))).toBe(meaning(plain));
   // .length belongs to the whole text: parting it would count only the last part, so the line is left for a person
   const bound = `export const n = "${"word ".repeat(40)}".length;\n`;
   expect(formatTs(bound)).toBe(bound);

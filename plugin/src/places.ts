@@ -15,8 +15,8 @@ const WIDEST = 0.6; // degrees. Wider than a metro area there are too many place
 export async function placesIn(map: Places, { south, west, north, east }: Box, kinds: string[], asked: PlaceAsk[] = []): Promise<MapPlace[]> {
   if (north <= south || east <= west || north - south > WIDEST || east - west > WIDEST * 1.6) return [];
   // Asked for a high school, only high schools are marked, not every school.
-  const asks = kinds.flatMap((kind) => { const own: PlaceAsk[] = asked.filter((a) => a.kind === kind); return own.length ? own
-    : [{ kind: kind as PlaceAsk["kind"] }]; })
+  const asks = kinds.flatMap(
+    (kind) => { const own: PlaceAsk[] = asked.filter((a) => a.kind === kind); return own.length ? own : [{ kind: kind as PlaceAsk["kind"] }]; })
     .map(({ kind, detail, name, min_students, max_students }) =>
       ({ kind, detail: detail ?? null, name: name ?? null, min_students: min_students ?? null, max_students: max_students ?? null }));
   return map.rows<MapPlace>("/places", { south, west, north, east, asks });
@@ -25,8 +25,8 @@ export async function placesIn(map: Places, { south, west, north, east }: Box, k
 // Places of a name, around the middle of what the map shows: as wide as a metro area, however close the map is.
 export const placesCalled = (map: Places, { south, west, north, east }: Box, words: string) => {
   const latitude = (south + north) / 2, longitude = (west + east) / 2;
-  return map.rows<MapPlace>("/called", { south: latitude - WIDEST / 2, north: latitude + WIDEST / 2, west: longitude - WIDEST * 0.8, east: longitude
-    + WIDEST * 0.8, words });
+  return map.rows<MapPlace>("/called", { south: latitude - WIDEST / 2, north: latitude + WIDEST / 2, west: longitude - WIDEST * 0.8,
+    east: longitude + WIDEST * 0.8, words });
 };
 
 // Where to point the map before any home has landed: around the middles of the search's ZIP codes.

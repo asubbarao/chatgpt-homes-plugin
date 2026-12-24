@@ -43,8 +43,8 @@ const TONE: Record<string, string> = { train_station: "train", park: "park", pla
 export const dot = (kind: string) => el("i", `dot ${TONE[kind] ?? "food"}`, icon(iconOf(kind), 14));
 export function icon(name: Icon, size = 18, className = "") {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  for (const [key, value] of Object.entries({ viewBox: "0 0 24 24", width: size, height: size, "aria-hidden": "true",
-    class: `icon ${className}` })) svg.setAttribute(key, String(value));
+  for (const [key, value] of Object.entries(
+    { viewBox: "0 0 24 24", width: size, height: size, "aria-hidden": "true", class: `icon ${className}` })) svg.setAttribute(key, String(value));
   path.setAttribute("d", PATH[name]);
   svg.append(path);
   return svg;

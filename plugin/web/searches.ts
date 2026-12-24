@@ -65,7 +65,8 @@ export const placeName = (s: Search | undefined) => (s?.zip_code ?? (s?.city ? [
 
 const CALLED = { buy: "Buy", rent: "Rent", off_market: "Not for sale", any: "Any home" };
 // How a search is called in the list of searches: "Rent in Austin, TX".
-export const titleOf = (s: Search) => `${CALLED[s.looking_to ?? "rent"]} in ${placeName(s)
+export const titleOf = (s: Search) =>
+  `${CALLED[s.looking_to ?? "rent"]} in ${placeName(s)
   || (s.zip_codes?.length ? (s.zip_codes.length > 2 ? words.count(s.zip_codes.length, "ZIP code") : words.list(s.zip_codes)) : s.state ?? "")}`;
 export function ago(at: number, now = Date.now()) {
   const minutes = Math.round((now - at) / 60_000);

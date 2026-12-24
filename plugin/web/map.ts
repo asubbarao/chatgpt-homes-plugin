@@ -129,8 +129,8 @@ export class HomesMap {
 
   // In the chat the page must scroll past the map, so only full screen can be dragged.
   interactive(on: boolean) {
-    for (const handler of ["dragPan", "scrollZoom", "doubleClickZoom", "touchZoomRotate", "keyboard", "boxZoom"] as const) this.streets?.[handler][on
-      ? "enable" : "disable"]();
+    for (const handler of ["dragPan", "scrollZoom", "doubleClickZoom", "touchZoomRotate", "keyboard", "boxZoom"] as const) this.streets?.[handler][
+      on ? "enable" : "disable"]();
     this.element.classList.toggle("still", !on);
     if (!on) this.touched = false;
     this.reachable();
@@ -381,8 +381,8 @@ export class HomesMap {
       const { x, y } = at(spot), out = x < -20 || y < -20 || x > w + 20 || y > h + 20, name = key.startsWith("place") && node.querySelector("span"),
         place = key.startsWith("place"), dotted = far && place && !key.startsWith("place step");
       node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
-      if (key.startsWith("ring")) { node.style.setProperty("--r",
-        `${Math.round(y - at({ ...spot, latitude: spot.latitude + Number(node.dataset.miles) / DEGREE }).y)}px`); continue; }
+      if (key.startsWith("ring")) {
+        node.style.setProperty("--r", `${Math.round(y - at({ ...spot, latitude: spot.latitude + Number(node.dataset.miles) / DEGREE }).y)}px`); continue; }
       node.style.visibility = out ? "hidden" : "";
       if (out) continue;
       if (key.startsWith("area")) { // its words where they cover no other's, else a dot that can still be pressed

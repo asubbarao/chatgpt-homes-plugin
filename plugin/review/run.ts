@@ -34,8 +34,9 @@ console.log(`${scope.files.length} files changed since ${base}.`);
 for (const group of args.length ? args : Object.keys(GROUPS)) for (const [name, check] of Object.entries(GROUPS[group]!)) {
   const leads = await check(scope), asks = Map.groupBy(leads, (l) => l.ask);
   console.log(`\n## ${group}: ${name}, ${leads.length} to look at`);
+  const moved = (l: { file: string; line: number; text: string }) => { const f = scope.files.find((f) => f.path === l.file); return onlyMoved(l.text, f?.removed ?? [], f?.text.split("\n") ?? [], l.line); };
   // A line that was only moved, indented again or broken in two was not written by this branch, and one that says `review: allow` with its reason was looked at.
-  const fresh = leads.filter((l) => !/review: allow \S/.test(l.text) && !onlyMoved(l.text, scope.files.find((f) => f.path === l.file)?.removed ?? []));
+  const fresh = leads.filter((l) => !/review: allow \S/.test(l.text) && !moved(l));
   if (strict && fresh.length && STRICT.includes(name)) broken.push(name);
   for (const [ask, found] of asks) console.log(`${ask}\n${found.map((l) => `  ${l.file}${l.line ? `:${l.line}` : ""}  ${l.text}`).join("\n")}`);
 }

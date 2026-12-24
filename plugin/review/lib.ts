@@ -59,7 +59,15 @@ export const linesLike = (paths: RegExp, pattern: RegExp, ask: string, except?: 
 export const all = (...checks: Check[]): Check => async (scope) => (await Promise.all(checks.map(async (check) => check(scope)))).flat();
 export const lineOf = (text: string, at: number) => text.slice(0, at).split("\n").length;
 
-// A line as it reads whatever its indent, and whether a text in it was parted with a + (review/format_ts.ts does that).
-const bare = (text: string) => text.replace(/["'`+\s]/g, "");
-// Was this line among those taken out, whole or as the part of a longer one that was broken? Then the branch moved it and did not write it.
-export const onlyMoved = (text: string, removed: string[]) => removed.some((was) => was.trim() === text.trim() || (bare(text).length >= 12 && bare(was).includes(bare(text))));
+// A line without its spaces. Where a text was parted with a + between (review/format_ts.ts does that), the parts are one text again.
+const bare = (text: string) => text.replace(/\s/g, "").replace(/(["'`])\+\1/g, "");
+// Was this line among those taken out, or is it a part of a longer one that was broken, with the other parts beside it? Then the branch
+// moved it and did not write it. `lines` is the file as it is now and `at` the line's number in it.
+export function onlyMoved(text: string, removed: string[], lines: string[] = [], at = 0): boolean {
+  if (removed.some((was) => was.trim() === text.trim())) return true;
+  const whole = removed.map(bare);
+  for (let first = Math.max(at - 12, 1); first <= at; first++) for (let last = at; last <= Math.min(at + 12, lines.length); last++) {
+    if (whole.includes(bare(lines.slice(first - 1, last).map((line) => line.trim()).join("")))) return true;
+  }
+  return false;
+}

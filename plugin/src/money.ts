@@ -82,8 +82,8 @@ function terms(price: number, ask: MoneyAsk, local: Local, units = false) {
   if (ask.let_out && ask.loan !== "conventional") throw new NoSum(
     `${ask.loan.toUpperCase()} loans are for a home the buyer lives in. For one that is let out use conventional; for living in one unit and letting the ` +
     `others leave let_out out and give rent_in_usd_month.`);
-  if (ask.down_percent !== undefined && ask.down_percent < least * 100) throw new NoSum(`Such a loan takes at least ${percent(least)}% down${ask.let_out
-    ? " for a home that is let out" : ""}. Tell the person, and ask again with that or more.`);
+  if (ask.down_percent !== undefined && ask.down_percent < least * 100) throw new NoSum(
+    `Such a loan takes at least ${percent(least)}% down${ask.let_out ? " for a home that is let out" : ""}. Tell the person, and ask again with that or more.`);
   const down = ask.down_percent !== undefined ? ask.down_percent / 100 : ask.cash_usd !== undefined
     ? Math.min(1, Math.max(least, ask.cash_usd / price - BUYING)) : ask.let_out ? LET_LEAST.several : rule.usual;
   const base = price * (1 - down), loan = base * (1 + rule.fee(down)), rate = (ask.rate_percent ?? TYPICAL_RATE.percent) / 100;
@@ -167,8 +167,8 @@ function sum({ home, price, bedrooms, units, dues, local: typical }: Subject, gi
     ...(ask.rent_in_usd_month && !ask.let_out ? { after_rent_in_usd: dollars(t.total - ask.rent_in_usd_month) } : {}),
     ...(letting ? { let_out: letting } : {}),
     ...(ask.rent_paid_usd_month
-      && whole ? { buying_ahead_from_year: GROWTHS.map((growth) => ({ if_prices_rise_percent: growth * 100, year: aheadFrom(price, ask, local, growth) })) }
-      : {}),
+      && whole ? { buying_ahead_from_year: GROWTHS.map(
+      (growth) => ({ if_prices_rise_percent: growth * 100, year: aheadFrom(price, ask, local, growth) })) } : {}),
     not_known,
   };
 }
@@ -203,11 +203,10 @@ export function workOut(subjects: Subject[], ask: MoneyAsk): z.infer<typeof mone
 }
 // Without a home or a price: the most they could pay there.
 export function workOutHighest(local: Local, ask: MoneyAsk): z.infer<typeof moneyAnswer> {
-  if (ask.monthly_budget_usd === undefined
-    && ask.cash_usd === undefined) throw new NoSum("Give home_ids or price_usd, or a monthly_budget_usd or cash_usd to find the highest price for.");
+  if (ask.monthly_budget_usd === undefined && ask.cash_usd === undefined) throw new NoSum(
+    "Give home_ids or price_usd, or a monthly_budget_usd or cash_usd to find the highest price for.");
   // A small share down makes cash alone reach far: without a budget a month, the price it gives is only what the cash can open.
-  if (local.tax_rate === null
-    || local.insurance === null) throw new NoSum(
+  if (local.tax_rate === null || local.insurance === null) throw new NoSum(
     "The map has no typical property tax or insurance there, so a highest price would come out too high. Try the city or a ZIP code beside it, or give a " +
     "price_usd.");
   const price = highest(ask, local);
@@ -219,8 +218,8 @@ export function said({ highest_price_usd: most, sums }: z.infer<typeof moneyAnsw
   const one = (s: Sum) => {
     const l = s.let_out, years = s.buying_ahead_from_year?.map((b) => (b.year === null ? `not within ${YEARS} years` : `from year ${b.year}`)
       + ` if prices rise ${b.if_prices_rise_percent}%`);
-    return [`${s.name ?? "A home"} at ${usd(s.price_usd)}: ${s.monthly.is_at_least ? "at least"
-      : "about"} ${usd(s.monthly.total_usd)} a month and ${usd(s.cash_needed.total_usd)} in cash to buy.`,
+    return [`${s.name ?? "A home"} at ${usd(s.price_usd)}: ${s.monthly.is_at_least ? "at least" : "about"} ${usd(s.monthly.total_usd)} a month and ${usd(
+      s.cash_needed.total_usd)} in cash to buy.`,
       s.after_rent_in_usd !== undefined && `After the rent that comes in: ${usd(s.after_rent_in_usd)}.`,
       l && `Let out at ${usd(l.rent_usd)}, it ${l.cash_flow_usd_month < 0 ? `loses ${usd(-l.cash_flow_usd_month)}`
         : `leaves ${usd(l.cash_flow_usd_month)}`} a month, a cap rate of ${l.cap_rate_percent}%.`,
@@ -230,6 +229,7 @@ export function said({ highest_price_usd: most, sums }: z.infer<typeof moneyAnsw
   const enough = most && `The most they could pay is ${sums[0]!.monthly.is_at_least ? "under" : "about"} ${usd(most)}${sums[0]!.monthly.is_at_least
     ? ", as tax or insurance there is higher than the Census Bureau counts" : ""}${ask.monthly_budget_usd === undefined
     ? ", by their cash alone: ask what they can pay a month" : ""}. For homes, call search_homes with max_price_usd ${most}.`;
-  return [enough, ...sums.map(one), `Estimates for ${sums.length === 1 ? "this price"
-    : count(sums.length, "home")}: say what was assumed, and that a lender decides.`].filter(Boolean).join(" ");
+  return [enough, ...sums.map(one),
+    `Estimates for ${sums.length === 1 ? "this price" : count(sums.length, "home")}: say what was assumed, and that a lender decides.`]
+    .filter(Boolean).join(" ");
 }

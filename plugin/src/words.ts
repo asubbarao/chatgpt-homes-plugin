@@ -89,8 +89,8 @@ export const sale = (h: Home) => (!h.sale ? "" : [
   h.sale.stories !== null ? (h.sale.stories === 1 ? "single story" : `${h.sale.stories} stories`) : null,
   h.sale.days_on_market !== null ? `${h.sale.days_on_market} days on the market` : null,
 ].filter((part) => part !== null).join(", "));
-export const sold = (h: Home) => (h.last_sold_usd === null ? "" : `Last sold for ${usd(h.last_sold_usd)}${h.last_sold_date
-  ? ` in ${h.last_sold_date.slice(0, 4)}` : ""}`);
+export const sold = (h: Home) =>
+  (h.last_sold_usd === null ? "" : `Last sold for ${usd(h.last_sold_usd)}${h.last_sold_date ? ` in ${h.last_sold_date.slice(0, 4)}` : ""}`);
 
 // What there is to weigh about a home, as names and figures: the nearest thing to what an agent's sheet says. Its price for the size is
 // held against the middle one of the list, where enough of them can be.
@@ -202,8 +202,9 @@ export const checkedFor = (homes: Home[], leaveOut: string[] = []) => list((home
   .map((c) => tidy(c.ask)));
 const ORDER = { missed: 0, not_known: 1, met: 2 } as const;
 // How many homes fit. One whose listing leaves out something that was required may fit, and is not counted as fitting.
-export const fitting = (known: number, all: number, done = true) => `${known === 0 && all > 0 ? `${count(all, "home")} may fit`
-  : count(known, "home fits", "homes fit")}${done ? "" : " so far"}${known > 0 && known < all ? `, ${number(all - known)} more may` : ""}`;
+export const fitting = (known: number, all: number, done = true) =>
+  `${known === 0 && all > 0 ? `${count(all, "home")} may fit` : count(known, "home fits", "homes fit")}${done ? "" : " so far"}${known > 0
+  && known < all ? `, ${number(all - known)} more may` : ""}`;
 
 // What a row says: how many asks fit, then what is missed, then what is not known, then how far things are. A plain yes is only counted.
 export function fit(h: Home, leaveOut: string[] = []) {
@@ -273,8 +274,8 @@ export function areaChecks(a: Area, asked: AreaAsk): AreaCheck[] {
       : { result: "missed", text: `No ${what} within 5\u00a0mi` };
   });
   return [...(asked.tags ?? [])
-    .map((t): AreaCheck => (a.tags.includes(t) ? { result: "met", text: tag(t) } : { result: "not_known", text: `Not marked “${tag(t).toLowerCase()}”` })),
-    ...near];
+    .map((t): AreaCheck => (a.tags.includes(t) ? { result: "met", text: tag(t) }
+    : { result: "not_known", text: `Not marked “${tag(t).toLowerCase()}”` })), ...near];
 }
 export const nice = (a: Area, asked: AreaAsk = {}) => labels(a, NICE).filter((t) => !asked.tags?.some((o) => o === t || WEAKER[o] === t));
 // Crime is one figure for a whole police force, so it is told to those who asked about it and not held against every other area.

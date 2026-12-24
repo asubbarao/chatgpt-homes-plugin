@@ -1,5 +1,5 @@
-// Runs the control table (db/0_control.sql) through its routes (db/routes/fetch.sql). A task starts the moment it is asked for, next to all the others; the
-// only
+// Runs the control table (db/0_control.sql) through its routes (db/routes/fetch.sql). A task
+// starts the moment it is asked for, next to all the others; the only
 // limit is how many requests one source may have open at once. Nothing here waits, sleeps or looks at a clock.
 import { EventEmitter } from "node:events";
 import { log, reason } from "./log.js";
@@ -22,8 +22,8 @@ type Ended = Landed & { waited_ms: number; duration_ms: number };
 
 export function taskRunner(quack: Quack, work: Work) {
   const events = new EventEmitter().setMaxListeners(0);
-  const tell = (ended: Landed[]) => { for (const { task, source, area, label, state, landed } of ended) events.emit("landed",
-    { task, source, area, label, state, landed } satisfies Landed); };
+  const tell = (ended: Landed[]) => { for (const { task, source, area, label, state, landed } of ended) events.emit(
+    "landed", { task, source, area, label, state, landed } satisfies Landed); };
   // Whoever writes to the control table takes a turn, so that no two statements ever want the same row. Bookkeeping only: each
   // is one short local statement, and the fetches themselves run side by side.
   let turn: Promise<unknown> = Promise.resolve();
@@ -64,8 +64,8 @@ export function taskRunner(quack: Quack, work: Work) {
     if (task.startsWith("locate|")) ended.push(...await write<Landed>("/none_lost").catch(unwritten));
     tell(ended);
     start();
-    // Written after everyone waiting has been told. The task's name holds what was asked for, so the line leaves it out; fetch_tasks has it, with the whole
-    // error.
+    // Written after everyone waiting has been told. The task's name holds what was asked for,
+    // so the line leaves it out; fetch_tasks has it, with the whole error.
     log("fetch.task", { source, kind: task.split("|")[0], state, waited_ms, duration_ms, refused: error instanceof Refused,
       ...(error === undefined ? {} : { error: reason(error) }) }, error === undefined ? "INFO" : "WARN");
   };

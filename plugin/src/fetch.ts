@@ -21,8 +21,8 @@ export function refusedUntil(retryAfter: string | null, now = new Date()): Date 
 
 // One page of one site: saved as it came, then read. Leads to the places of homes the site does not locate.
 async function page(quack: Quack, source: string, reading: string, p: Page, ask: (tasks: Task[]) => Promise<void>) {
-  const [answer] = await quack.rows<{ file: string; status: number; retry_after: string | null; challenge: boolean }>("/fetch/page",
-    { source, url: p.url, city: p.city, state: p.state, kind: p.kind });
+  const [answer] = await quack.rows<{ file: string; status: number; retry_after: string | null; challenge: boolean }>(
+    "/fetch/page", { source, url: p.url, city: p.city, state: p.state, kind: p.kind });
   const { file, status, retry_after, challenge } = answer!;
   if (status === 401 || status === 403 || status === 429 || challenge) throw new Refused(challenge ? "it asked for proof of a browser" : status,
     refusedUntil(retry_after));
@@ -63,8 +63,8 @@ export const detailTasks = async (quack: Quack, urls: string[]): Promise<Task[]>
   .map(({ source, url }, place) =>
     ({ task: `detail|${url}`, source, area: null, label: "the shown homes' own pages", detail: { url } satisfies Detail, place }));
 async function detail(quack: Quack, source: string, { url }: Detail) {
-  const [answer] = await quack.rows<{ file: string; status: number; retry_after: string | null; challenge: boolean }>("/fetch/page",
-    { source, url, city: "", state: "", kind: "detail" });
+  const [answer] = await quack.rows<{ file: string; status: number; retry_after: string | null; challenge: boolean }>(
+    "/fetch/page", { source, url, city: "", state: "", kind: "detail" });
   const { file, status, retry_after, challenge } = answer!;
   if (status === 401 || status === 403 || status === 429 || challenge) throw new Refused(challenge ? "it asked for proof of a browser" : status,
     refusedUntil(retry_after));

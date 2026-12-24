@@ -85,8 +85,8 @@ const drops = (found: { ask: string; homes: number }[], asked: Wants) => found.m
 // ChatGPT's own questions to the map (plugin/src/query.ts): the dictionary of its tables, and one SELECT at a time.
 function registerPlaces(server: McpServer, places: Places) {
   const tables = Map.groupBy(places.dictionary, (c) => c.table_name);
-  const about = [...tables].map(([table, columns]) => `${table}: ${columns.find((c) => c.column_name === "*")?.meaning ?? `${columns.length} columns`}`)
-    .join(" ");
+  const about = [...tables]
+    .map(([table, columns]) => `${table}: ${columns.find((c) => c.column_name === "*")?.meaning ?? `${columns.length} columns`}`).join(" ");
   server.registerTool("describe_places", {
     title: "Describe the map's tables",
     description: `Use this before the first query_places on a table: it returns that table's columns, what each means and its unit. Tables: ${about}`,
@@ -99,7 +99,8 @@ function registerPlaces(server: McpServer, places: Places) {
     const columns = places.dictionary.filter((c) => wanted.includes(c.table_name)), missing = wanted.filter((t) => !tables.has(t));
     if (!columns.length) return problem(`No such table. Tables: ${[...tables.keys()].join(", ")}.`);
     return { structuredContent: { columns },
-      content: [{ type: "text", text: `${columns.length} columns of ${wanted.filter((t) => tables.has(t)).join(", ")}.${missing.length
+      content: [{ type: "text",
+      text: `${columns.length} columns of ${wanted.filter((t) => tables.has(t)).join(", ")}.${missing.length
       ? ` No such table: ${missing.join(", ")}. Tables: ${[...tables.keys()].join(", ")}.` : ""}` }] };
   });
   server.registerTool("query_places", {
@@ -122,7 +123,8 @@ function registerPlaces(server: McpServer, places: Places) {
     try {
       const answer = await places.ask(sql);
       return { structuredContent: answer,
-        content: [{ type: "text", text: `${answer.rows.length} row${answer.rows.length === 1 ? "" : "s"}${answer.more
+        content: [{ type: "text",
+        text: `${answer.rows.length} row${answer.rows.length === 1 ? "" : "s"}${answer.more
         ? `, the first ${MOST_ROWS} of more: narrow it or aggregate` : ""}.` }] };
     } catch (error) {
       if (error instanceof BadQuery) return problem(error.message);
@@ -183,8 +185,8 @@ function problem(text: string) {
 }
 // A search that names nowhere to look is turned down in words ChatGPT can act on.
 const somewhere = <In, Ctx, Out>(answer: (input: In, ctx: Ctx) => Promise<Out>) => async (input: In, ctx: Ctx) => {
-  try { return await answer(input, ctx); } catch (error) { if (error instanceof NoPlace) return { ...problem(error.message), _meta: { said: error.said } };
-    throw error; }
+  try { return await answer(input, ctx); } catch (error) {
+    if (error instanceof NoPlace) return { ...problem(error.message), _meta: { said: error.said } }; throw error; }
 };
 
 // ChatGPT gets one short line per home, with the number the person sees beside it. The homes in full go to the view alone.
@@ -205,7 +207,8 @@ const lines = (homes: Home[], outside: Record<string, Step[]>) => homes.map((h, 
 });
 
 export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>[1], places?: Places, door = places): McpServer {
-  const server = new McpServer({ name: "homes", title: "Doorstep Homes", version: "0.2.0",
+  const server = new McpServer(
+    { name: "homes", title: "Doorstep Homes", version: "0.2.0",
     icons: [{ src: `data:image/png;base64,${ICON.toString("base64")}`, mimeType: "image/png", sizes: ["256x256"] }] }, { instructions: INSTRUCTIONS }),
     { uri: WIDGET_URI, html } = widget();
   if (threw) noteThrows(server, threw);
@@ -242,8 +245,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       ctx.mcpReq.notify({ method: "notifications/progress", params: { progressToken, progress: ++progress, message } }).catch(() => undefined);
     };
     const result = await homes.search({ city, state, zip_code, zip_codes, looking_to }, asked, limit, { signal: ctx.mcpReq.signal, heard, round });
-    const place = zip_codes?.length ? `ZIP code${zip_codes.length === 1 ? "" : "s"} ${zip_codes.join(", ")}` : `${city ? `${city}, ` : ""}${state}${zip_code
-      ? ` ${zip_code}` : ""}`;
+    const place = zip_codes?.length ? `ZIP code${zip_codes.length === 1 ? "" : "s"} ${zip_codes.join(", ")}`
+      : `${city ? `${city}, ` : ""}${state}${zip_code ? ` ${zip_code}` : ""}`;
     const asked_for = looking_to === "any" ? "on record" : looking_to === "off_market" ? "off the market" : `to ${looking_to}`;
     // A name the map has no city for is most often a neighborhood: saying "no homes" there would be wrong.
     const named = city && !zip_code && !zip_codes?.length ? await homes.placeNamed(city, state) : { kind: "city" as const };
@@ -266,8 +269,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
           `them.${result.if_you_drop.length ? ""
           : " Nothing read fits even with one requirement less, so say which one you would give up first, most often the price, and offer to search without " +
           "it."}`
-        : `${words.fitting(result.known_matches, result.total_matches,
-          !result.still_loading.length)}, of the ${words.number(result.homes_in_area)} places read in ${place}.${result.known_matches < result.total_matches
+        : `${words.fitting(result.known_matches, result.total_matches, !result.still_loading.length)}, of the ${words.number(
+          result.homes_in_area)} places read in ${place}.${result.known_matches < result.total_matches
           ? " Where one may fit, its listing does not say whether it meets every must-have: never count it as fitting."
           : ""} Returned the best ${result.homes.length}.${result.still_loading.length
           ? " The list on screen goes on counting as homes arrive, so give no number of homes found: say that more are being added."
@@ -278,7 +281,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     // A search near a spot in a city is a search of the ZIP codes around the spot, whichever city each is in.
     const inCity = city && !zip_code && !zip_codes?.length && !onRecord(looking_to); // what is on record goes by ZIP code, and coverage says which
     const around = inCity && asked.near ? await homes.zipsNear(asked) : [];
-    const acrossLine = around.length ? `Homes near ${asked.near!.label
+    const acrossLine = around.length
+      ? `Homes near ${asked.near!.label
       ?? asked.near!.address} were looked for in ${city} and in the ZIP codes around it, across the city line too: ${around.join(", ")}.`
       : inCity && asked.near ? `The distance asked takes in more than twelve ZIP codes or none, so only homes in ${city} were looked for: homes outside ` +
         `${city} were not.` : "";
@@ -286,8 +290,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       .join(", ")} were searched, so some homes lie just outside it.${hood.outline ? ""
       : " Only its middle is on the map, so these are the ZIP codes within about half a mile of it: say so."}` : "", found,
       result.still_loading.length
-        ? `Still loading: ${result.still_loading.join("; ")}. Pass search with marker ${result.marker} to show_homes and the list adds them as they arrive.`
-        : "",
+        ? `Still loading: ${result.still_loading.join(
+        "; ")}. Pass search with marker ${result.marker} to show_homes and the list adds them as they arrive.` : "",
       result.still_loading.length ? `So far ${result.coverage.summary}` : result.coverage.partial
         ? `This is not everything there is, so tell the person: ${result.coverage.summary}` : result.coverage.summary,
       result.could_not_read.length ? `Could not read: ${result.could_not_read.join("; ")}.` : "",
@@ -377,8 +381,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
         if (!found.length) return problem(`None of those homes is on file with an asking price. ${NOT_ON_FILE}`);
         const zips = [...new Set(found.map((h) => h.zip_code ?? ""))],
           locals = new Map(await Promise.all(zips.map(async (zip) => [zip, await homes.local(zip ? [zip] : [])] as const)));
-        answer = workOut(found.map((home) =>
-          ({ home, price: home.price_usd!, bedrooms: home.bedrooms, units: home.property_type === "multi-family", dues: ["condo", "townhouse"]
+        answer = workOut(found.map(
+          (home) => ({ home, price: home.price_usd!, bedrooms: home.bedrooms, units: home.property_type === "multi-family", dues: ["condo", "townhouse"]
           .includes(home.property_type ?? ""), local: locals.get(home.zip_code ?? "")! })), ask);
       } else {
         if (!zip_codes?.length && !(city && state)) return problem("Say where: zip_codes, or a city and its state. Tax and insurance depend on it.");
@@ -390,8 +394,9 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
         answer = price === undefined ? workOutHighest(local, ask) : workOut([{ price, bedrooms: ask.bedrooms ?? null, local }], ask);
       }
       return { structuredContent: answer,
-        content: [{ type: "text", text: `${sumsSaid(answer, ask)}${left
-        ? ` ${words.count(left, "home was", "homes were")} left out: not for sale, not on file, or no sure asking price.` : ""}` }] };
+        content: [{ type: "text",
+        text: `${sumsSaid(answer, ask)}${left ? ` ${words.count(left, "home was", "homes were")} left out: not for sale, not on file, or no sure asking price.`
+        : ""}` }] };
     } catch (error) { if (error instanceof NoSum) return problem(error.message); throw error; }
   }));
 
@@ -422,9 +427,9 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       structuredContent: { view: "list" as const, homes: lines(found, extra.walks) },
       _meta: { homes: found, ...extra, needs: needsOf(asked), box: await boxOf(homes, where), if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
       content: [{ type: "text" as const, text: found.length
-        ? `Showing ${words.count(found.length,
-        "home")}, the best and not every one that fits: never say that this many were found. The card counts all that fit, and goes on counting while homes ` +
-        `arrive. To compare some of them, call compare_homes with their ids. ${words.unpriced(found)}${missing
+        ? `Showing ${words.count(
+        found.length, "home")}, the best and not every one that fits: never say that this many were found. The card counts all that fit, and goes on ` +
+        `counting while homes arrive. To compare some of them, call compare_homes with their ids. ${words.unpriced(found)}${missing
         ? ` ${words.count(missing, "id was", "ids were")} not on file: no longer listed, or not from this search.` : ""}`
         : "The person now sees that nothing fits, and what giving up each requirement would allow." }],
     };
@@ -446,8 +451,9 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const extra = { ...await beside(door, found), near: spotOf(asked) };
     return { structuredContent: { view: "compare" as const, homes: lines(found, extra.walks).map(({ number: _, ...rest }) => rest) },
       _meta: { homes: found, ...extra },
-      content: [{ type: "text" as const, text: `Comparing ${found.length} homes. On screen they are lettered in this order: ${found.map((h, i) =>
-      `${words.letter(i)} is ${words.name(h)}`).join(", ")}. A number still means the home in the list.` }] };
+      content: [{ type: "text" as const,
+      text: `Comparing ${found.length} homes. On screen they are lettered in this order: ${found.map((h, i) => `${words.letter(i)} is ${words.name(h)}`)
+      .join(", ")}. A number still means the home in the list.` }] };
   }));
 
   // The rest is for the view, not for the model.

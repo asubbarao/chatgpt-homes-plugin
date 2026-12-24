@@ -29,8 +29,8 @@ const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", pro
 const map = existsSync("db/static/data/ask/places.parquet");
 // Without it the plugin still finds homes but knows no school, station or commute. On the public server that is a fault, not a way to run (Dockerfile).
 if (!map && process.env.MAP === "required") throw new Error("There is no map of the country in db/static/data: is the volume there?");
-// The map of the country, served by Quack API (db/serve_map.sql). Opened twice, each a process of its own: what is outside a home's door never waits behind
-// ChatGPT's questions, nor ends with one.
+// The map of the country, served by Quack API (db/serve_map.sql). Opened twice, each a process of its own:
+// what is outside a home's door never waits behind ChatGPT's questions, nor ends with one.
 const [places, door] = map ? await Promise.all([Places.open(), Places.open()]) : [];
 
 const app = createMcpExpressApp({ host, allowedHosts, allowedOrigins });
@@ -49,8 +49,8 @@ app.post(path, async (req, res) => {
     if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "The server could not answer." }, id: null });
   }
 });
-app.all(path, (_req, res) => { res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null });
-  });
+app.all(path, (_req, res) => { res.status(405).set("Allow", "POST")
+  .json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }); });
 // Healthy is when the homes and both copies of the map answer a question in time. The version says which commit is running, and the
 // deployment which start of it: deploy/railway.sh waits for a new one.
 const about = { "service.version": VERSION, ...(process.env.RAILWAY_DEPLOYMENT_ID ? { deployment: process.env.RAILWAY_DEPLOYMENT_ID } : {}) };

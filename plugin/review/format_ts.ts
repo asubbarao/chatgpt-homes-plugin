@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { transformSync } from "esbuild";
 import { WIDTH } from "./format_sql.js";
 
-type Piece = { kind: "code" | "text" | "template" | "pattern" | "comment"; from: number; to: number };
+type Piece = { kind: "code" | "text" | "template" | "pattern" | "comment"; from: number; to: number; part?: boolean };  // part: code in a ${part}
 
 const BEFORE_PATTERN = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|in|of|do|else|void|throw|new|delete|await|yield))\s*$/;
 
@@ -18,12 +18,17 @@ export function pieces(ts: string): Piece[] {
   const push = (piece: Piece) => { if (piece.from > code) found.push({ kind: "code", from: code, to: piece.from }); found.push(piece); code = piece.to; };
   const quoted = (from: number) => { let i = from + 1; while (i < ts.length && ts[i] !== ts[from] && ts[i] !== "\n") i += ts[i] === "\\" ? 2 : 1; return i + 1; };
   const template = (from: number): number => {
-    let start = from, i = from + 1;
+    let start = from, i = from + 1, since = -1;
+    const plain = (to: number) => {
+      push({ kind: "template", from: start, to });
+      if (since >= 0) for (const piece of found.slice(since, -1)) if (piece.kind === "code") piece.part = true;
+      since = found.length;
+    };
     for (; i < ts.length && ts[i] !== "`"; i++) {
       if (ts[i] === "\\") i++;
-      else if (ts[i] === "$" && ts[i + 1] === "{") { push({ kind: "template", from: start, to: i + 2 }); start = i = scan(i + 2, true); }
+      else if (ts[i] === "$" && ts[i + 1] === "{") { plain(i + 2); start = i = scan(i + 2, true); }
     }
-    push({ kind: "template", from: start, to: i + 1 });
+    plain(i + 1);
     return i + 1;
   };
   // Code from here to the end of the file, or to the } that ends a ${part}. Says where it stopped.
@@ -65,20 +70,20 @@ const TO_A_TOOL = /review: allow|@ts-|oxlint|eslint|v8 ignore|c8 ignore/;
 // Where a line that is too long is best broken, or 0. The outermost place wins, then the furthest right.
 function breakAt(line: string, open: Piece[], start: number, indent: number): number {
   let best = 0, least = Infinity, depth = 0;
-  const consider = (at: number, cost: number) => {
+  const place = (at: number, cost: number) => {
     const score = cost + depth * 45 + (WIDTH - at) * 0.6 + (line.length - at < 24 ? 60 : 0);  // a few words alone on a line read badly
-    if (at > indent + 24 && at <= WIDTH && at < line.trimEnd().length && score < least) { best = at; least = score; }
+    if (at > indent + 24 && at <= WIDTH && line.trimEnd().length - at >= 12 && score < least) { best = at; least = score; }
   };
-  for (const { from, to } of open.filter((p) => p.kind === "code")) for (let i = Math.max(from - start, indent); i < Math.min(to - start, line.length); i++) {
-    const c = line[i]!, rest = line.slice(i, i + 5);
-    if ("([{".includes(c)) { depth++; if (!")]}".includes(line[i + 1] ?? ")")) consider(i + 1, 45); }
+  for (const { from, to, part } of open.filter((p) => p.kind === "code")) for (let i = Math.max(from - start, indent); i < Math.min(to - start, line.length); i++) {
+    const c = line[i]!, rest = line.slice(i, i + 5), consider = (at: number, cost: number) => place(at, cost + (part ? 60 : 0));  // a text is better parted than a ${part} of it
+    if ("([{".includes(c)) { if (!")]}".includes(line[i + 1] ?? ")")) consider(i + 1, 45); depth++; }
     else if (")]}".includes(c)) { if (depth > 0) depth--; }
     else if (c === "," && line[i + 1] === " ") consider(i + 1, 10);
     else if (c === ";" && line[i + 1] === " ") consider(i + 1, 3);
     else if (c === "." && /[)\]]/.test(line[i - 1] ?? "") && /[a-zA-Z_]/.test(line[i + 1] ?? "")) consider(i, 8);
     else if (c === "=" && line[i + 1] === ">" && line[i + 2] === " " && line[i + 3] !== "{") consider(i + 2, 20);
     else if (c === " " && rest.startsWith(" = ")) consider(i + 2, 30);
-    else if (c === " " && PART.test(rest)) consider(i, /^ (?:&&|\|\|) /.test(rest) ? 5 : 15);
+    else if (c === " " && PART.test(rest)) consider(i, /^ (?:&&|\|\|) /.test(rest) ? 5 : rest.startsWith(" + ") ? 30 : 15);
   }
   return best;
 }
@@ -101,7 +106,7 @@ export function format(ts: string): string {
     if (comment && !TO_A_TOOL.test(comment)) {
       const code = line.slice(0, last.from - from).trimEnd();
       if (code.trim()) { if (!put(`${" ".repeat(indent)}${comment}\n${code}`)) from = end + 1; continue; }  // to a line of its own, above
-      const cut = line.lastIndexOf(" ", WIDTH);
+      const cut = line.lastIndexOf(" ", Math.min(WIDTH, Math.ceil((line.length + indent) / 2) + 12));  // two lines of a like length, not one word left over
       if (cut <= indent + 3 || !put(`${line.slice(0, cut)}\n${" ".repeat(indent)}// ${line.slice(cut + 1)}`)) from = end + 1;
       continue;
     }

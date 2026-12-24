@@ -116,8 +116,8 @@ export const wantsShape = {
 // For the tools that come after a search and take what it was asked. A word that is not on a list is still turned down, by name;
 // only the lists themselves are not sent again.
 const oneOf = (list: readonly string[]) => z.string().refine((word) => list.includes(word), `One of: ${list.join(", ")}.`);
-const sameRequirements = z.object({ ...unsaid(criteriaShape), features: z.array(oneOf(FEATURES)).optional(),
-  any_features: z.array(oneOf(FEATURES)).min(2).optional() });
+const sameRequirements = z.object(
+  { ...unsaid(criteriaShape), features: z.array(oneOf(FEATURES)).optional(), any_features: z.array(oneOf(FEATURES)).min(2).optional() });
 export const sameWants = {
   must_have: sameRequirements.optional()
     .describe("This, nice_to_have, near, also_near, nearby, sort and other_wishes: the same fields and words as in search_homes."),
@@ -180,8 +180,8 @@ export const home = z.object({
   price_note: z.string().nullable()
     .describe("Set when the price looks too low to be the whole home's: a rent that may be for one bedroom, or a sale price that may be an opening bid. Say " +
     "it with the price, and never call the budget met."),
-  monthly_costs: z.object({ property_tax_usd: z.number().nullable(), home_insurance_usd: z.number().nullable(), electricity_usd: z.number().nullable() })
-    .nullable()
+  monthly_costs: z.object({ property_tax_usd: z.number().nullable(), home_insurance_usd: z.number().nullable(), electricity_usd: z.number()
+    .nullable() }).nullable()
     .describe("Homes for sale only: what owning it typically costs each month beside the mortgage. Property tax is the rate owners pay in its ZIP code on " +
       "this asking price; insurance and electricity are the middle bills of that ZIP code (Census Bureau). Typical for the area, not a quote for this home: " +
       "say so. A part that is null is not known and is left out. Never add a mortgage payment unless the person gives a rate and a deposit."),
@@ -349,8 +349,8 @@ type Row = Omit<Home, "criteria" | "nearby"> & { checks: (boolean | null)[]; nea
 function milesTo(home: Pick<Home, "latitude" | "longitude">, latitude: number, longitude: number): number | null {
   if (home.latitude === null || home.longitude === null) return null;
   const rad = Math.PI / 180, half = (d: number) => Math.sin(d * rad / 2) ** 2;
-  return 3958.8 * 2 * Math.asin(Math.sqrt(half(latitude - home.latitude)
-    + Math.cos(home.latitude * rad) * Math.cos(latitude * rad) * half(longitude - home.longitude)));
+  return 3958.8 * 2 * Math.asin(
+    Math.sqrt(half(latitude - home.latitude) + Math.cos(home.latitude * rad) * Math.cos(latitude * rad) * half(longitude - home.longitude)));
 }
 
 function detail(criterion: Criterion, row: Row, met: boolean): string | null {
@@ -450,14 +450,12 @@ export function judge(every: Site[], records: Coverage["records"], addresses: nu
   const sites = every.filter((s) => !s.closed_here), closed = every.filter((s) => s.closed_here).map((s) => s.name);
   const looks_wrong: string[] = [], read = sites.reduce((sum, s) => sum + s.read, 0);
   if (done) {
-    for (const s of sites) if (s.why_not?.startsWith("every page") && s.reported! >= 10
-      && s.read < s.reported! / 2) looks_wrong.push(`${s.name} says ${count(s.reported!)} homes and every page was read, but only ${count(
-      s.read)} were on them`);
-    if (records?.complete && records.expected !== null && records.expected >= 200
-      && records.read < records.expected / 4) looks_wrong.push(
+    for (const s of sites) if (s.why_not?.startsWith("every page") && s.reported! >= 10 && s.read < s.reported! / 2) looks_wrong.push(
+      `${s.name} says ${count(s.reported!)} homes and every page was read, but only ${count(s.read)} were on them`);
+    if (records?.complete && records.expected !== null && records.expected >= 200 && records.read < records.expected / 4) looks_wrong.push(
       `only ${count(records.read)} home records were found for about ${count(records.expected)} homes`);
-    if (sites.length && sites.every((s) => s.whole_city && !s.unread) && addresses >= 20_000
-      && read < addresses / 10_000) looks_wrong.push(`only ${count(read)} listings were found in ${city}, which has about ${count(addresses)} homes`);
+    if (sites.length && sites.every((s) => s.whole_city && !s.unread) && addresses >= 20_000 && read < addresses / 10_000) looks_wrong.push(
+      `only ${count(read)} listings were found in ${city}, which has about ${count(addresses)} homes`);
   }
   const short = sites.filter((s) => !s.complete);
   const say = (s: Site) => `${s.name} ${s.reported === null ? "did not say how many homes match" : `says ${count(s.reported)} homes ${s.kind === "rent"
@@ -562,8 +560,8 @@ export class Homes {
   // seconds and gigabytes; everybody who looks at the same areas meanwhile shares one merge, and afterwards reads the table.
   private async merged<T>(areas: AreaRows, listed: boolean, read: (table: string) => Promise<T>): Promise<T> {
     const store = await this.store(), { kept } = store;
-    // What the homes of each ZIP code are made from (merge_stamps): a landing elsewhere does not move it. All of it is made again ten minutes after it last
-    // was, since a listing also grows too old to show.
+    // What the homes of each ZIP code are made from (merge_stamps): a landing elsewhere does not move it. All of it
+    // is made again ten minutes after it last was, since a listing also grows too old to show.
     const stamps = new Map((await this.quack.rows<{ part: string; stamp: string }>("/homes/stamps", { areas })).map((zip) => [zip.part, zip.stamp]));
     const key = `${JSON.stringify(areas)}|${listed}`;
     const held = kept.get(key);
@@ -579,8 +577,8 @@ export class Homes {
     kept.set(key, mine);
     table.catch(() => { if (kept.get(key)?.table === table) kept.delete(key); });
     // The table it replaces, and the oldest beyond a few areas, go once nobody is reading them.
-    for (const old of [...(held ? [held] : []), ...[...kept.entries()].slice(0, -12).map(([k, v]) => (kept.delete(k), v))]) { old.gone =
-      true; this.letGo(old); }
+    for (const old of [...(held ? [held] : []), ...[...kept.entries()].slice(0, -12).map(([k, v]) => (kept.delete(k), v))]) {
+      old.gone = true; this.letGo(old); }
     return this.reading(mine, read);
   }
 
@@ -652,8 +650,8 @@ export class Homes {
   // A name it knows as none of them, spelled nearly as a city of the state is, is taken for a slip: { kind: "like" } names that city.
   async placeNamed(name: string, state: string): Promise<{ kind: "city" | "county" } | { kind: "neighborhood"; found: Neighborhood[] }
     | { kind: "like"; city: string } | undefined> {
-    const [known] = await this.quack.rows<{ city: boolean; county: boolean; neighborhoods: Neighborhood[];
-      most_like: string | null }>("/places/named", { name, state });
+    const [known] = await this.quack.rows<{ city: boolean; county: boolean; neighborhoods: Neighborhood[]; most_like: string | null }>(
+      "/places/named", { name, state });
     if (known!.city) return { kind: "city" };
     if (known!.county) return { kind: "county" };
     if (known!.neighborhoods.length) return { kind: "neighborhood", found: known!.neighborhoods };
@@ -667,8 +665,8 @@ export class Homes {
   }
 
   // What owning and renting typically cost in some ZIP codes, or in a city's (src/money.ts).
-  async local(zip_codes: string[] | null, city = "",
-    state = ""): Promise<Local> { return (await this.quack.rows<Local>("/places/money", { zip_codes, city, state }))[0]!; }
+  async local(zip_codes: string[] | null, city = "", state = ""): Promise<Local> {
+    return (await this.quack.rows<Local>("/places/money", { zip_codes, city, state }))[0]!; }
 
   // Where the place to be near is: an address is looked up once, at the Census Bureau, and kept while the server runs.
   private readonly spots = new Map<string, Promise<{ latitude: number; longitude: number }>>();
@@ -717,7 +715,8 @@ export class Homes {
     if (!zip_codes.length && !where.zip_code) {
       // A county is not a city: no site has a page for it, and the map knows its ZIP codes.
       const place = await this.placeNamed(city, where.state);
-      if (place?.kind === "county") throw new NoPlace(`${city} is a county, not a city. Call find_areas with state ${where.state} and county "${city.replace(
+      if (place?.kind === "county") throw new NoPlace(
+        `${city} is a county, not a city. Call find_areas with state ${where.state} and county "${city.replace(
         /\s+county$/i, "")}" for its ZIP codes, then search_homes with those zip_codes.`, `${city} is a county. Name a city in it, or a ZIP code.`);
       // A misspelt city is answered at once, before any site is asked about a place that is not there.
       if (place?.kind === "like") throw new NoPlace(
@@ -725,10 +724,11 @@ export class Homes {
         `"${place.city}", and say that you took it to be that.`, `The map has no ${city} in ${where.state}. Did you mean ${place.city}?`);
       // A neighborhood is searched by the ZIP codes it stands in; one name in several cities is a question for the person.
       if (place?.kind === "neighborhood") {
-        if (place.found.length > 1) throw new NoPlace(`${city} is a neighborhood of several cities in ${where.state}: ${place.found.map((n) => n.city)
-          .join(", ")}. Ask which one, then search with that city's name and the neighborhood's ZIP codes: ${place.found.map((n) =>
-          `${n.city} ${n.zip_codes.join(" ")}`).join("; ")}.`, `${city} is in several cities: ${place.found.map((n) => n.city)
-          .join(", ")}. Name the city, or give a ZIP code.`);
+        if (place.found.length > 1) throw new NoPlace(
+          `${city} is a neighborhood of several cities in ${where.state}: ${place.found.map((n) => n.city)
+          .join(", ")}. Ask which one, then search with that city's name and the neighborhood's ZIP codes: ${place.found.map(
+          (n) => `${n.city} ${n.zip_codes.join(" ")}`).join("; ")}.`,
+          `${city} is in several cities: ${place.found.map((n) => n.city).join(", ")}. Name the city, or give a ZIP code.`);
         zip_codes = [...new Set([...await this.zipsNear(asked), ...place.found[0]!.zip_codes])].slice(0, 12); // near a spot, the ZIP codes around it too
       } else {
         // Near a spot: the city as it was named, and the ZIP codes around the spot, whose homes may give another city's name.
@@ -811,8 +811,8 @@ export class Homes {
     const areas = this.runner ? (await this.planned(where, asked)).areas : await this.areas(where, asked), tries = groups.flat()
       .map((must) => ({ ...asked, must_have: { ...asked.must_have, ...must } }));
     const added = groups.flat()
-      .map((must) => requirementCriteria({ ...(must.max_price_usd ? { min_bedrooms: asked.must_have?.min_bedrooms, max_bedrooms: asked.must_have?.max_bedrooms }
-      : {}), ...must }, true)[0]!);
+      .map((must) => requirementCriteria(
+      { ...(must.max_price_usd ? { min_bedrooms: asked.must_have?.min_bedrooms, max_bedrooms: asked.must_have?.max_bedrooms } : {}), ...must }, true)[0]!);
     const { left_by, ...found } = await this.merged(areaRows(areas), !onRecord(where.looking_to), async (table) =>
       (await this.quack.rows<Omit<OnMap, "narrower"> & { left_by: { criterion: number; homes: number }[] }>("/homes/on_map", {
       table, squares: asks.length ? await this.withNearest(table, asks) : NO_SQUARES, status: STATUS[where.looking_to], near: near
@@ -832,8 +832,8 @@ export class Homes {
 
   // How the question's tasks stand, and how much of what there is they have brought.
   private async look(place: string, { readings, zips, named, round, part, parts, cheap }: Reach, addresses: number): Promise<Loading> {
-    const mine = await this.quack.rows<{ label: string; source: string; state: string; n: number; landed: number | null; first_round: boolean }>("/fetch/state",
-      { readings, tasks: [...named] });
+    const mine = await this.quack.rows<{ label: string; source: string; state: string; n: number; landed: number | null; first_round: boolean }>(
+      "/fetch/state", { readings, tasks: [...named] });
     const lists = readings.filter((reading) => !cheap.fresh.includes(reading)), [sites, [records]] = await Promise.all([
       this.quack.rows<Site>("/fetch/coverage", { readings: cheap.on ? cheap.readings : lists }),
       zips.length ? this.quack.rows<NonNullable<Coverage["records"]>>("/fetch/records_read", { zip_codes: zips }) : [],
@@ -852,7 +852,8 @@ export class Homes {
     if (parts.length) {
       if (done && part < MOST_PARTS) next_round = part + 1;
       const left = parts.reduce((n, areas) => n + areas.length, 0);
-      Object.assign(coverage, { partial: true, summary: `Homes on record were looked through in ZIP code${zips.length === 1 ? ""
+      Object.assign(coverage, {
+        partial: true, summary: `Homes on record were looked through in ZIP code${zips.length === 1 ? ""
         : "s"} ${zips.join(", ")} only, and not in ${left} more ZIP code${left === 1 ? "" : "s"} of what was asked${part < MOST_PARTS ? ""
         : ": name a neighborhood or a ZIP code to look there"}. ${coverage.summary}` });
     }
@@ -893,16 +894,15 @@ export class Homes {
     const now = Date.now(), wanted = new Set(areas.map((a) => `${a.city}, ${a.state}`.toLowerCase()));
     for (const [city, at] of this.cities) if (now - at > 3_600_000) this.cities.delete(city);
     const fresh = [...wanted].filter((city) => !this.cities.has(city)), lately = [...this.cities.values()].filter((at) => now - at < 60_000).length;
-    if (fresh.length && lately
-      + fresh.length > NEW_CITIES) throw new NoPlace(
+    if (fresh.length && lately + fresh.length > NEW_CITIES) throw new NoPlace(
       "Many people are searching new cities right now, so this one was not read. Nothing is wrong with the search: make the same one again in a minute.",
       "Many people are searching new cities right now. Try this one again in a minute.");
     for (const city of fresh) this.cities.set(city, now);
   }
 
   // Asks for everything the question needs, then reads again each time some of it lands, until `enough` says so.
-  // `more` asks for what else tells of some homes and is not read yet, their own pages and the home records of their ZIP codes, and says whether it had to and
-  // what of it is on its way.
+  // `more` asks for what else tells of some homes and is not read yet, their own pages and the home
+  // records of their ZIP codes, and says whether it had to and what of it is on its way.
   // `deeper` asks for the next round of the sites' lists, and says whether there was anything left to ask for.
   private async follow<T>(where: Where, asked: Wants, enough: (loading: Loading, help: Help) => Promise<T | typeof AGAIN | undefined>,
     { signal, round = 1 }: { signal?: AbortSignal; round?: number } = {}): Promise<T> {
@@ -934,8 +934,8 @@ export class Homes {
       await ask(tasks);
       if (!all.length && !zips.length) return { asked: false, loading: [] };
       // What was read before, or a site that is closed to us, has ended already and nothing will land: only what is now under way is worth waiting for.
-      const state = await this.quack.rows<{ state: string; source: string }>("/fetch/state",
-        { readings: [], tasks: [...all, ...zipTasks(zips)].map(({ task }) => task) });
+      const state = await this.quack.rows<{ state: string; source: string }>(
+        "/fetch/state", { readings: [], tasks: [...all, ...zipTasks(zips)].map(({ task }) => task) });
       return { asked: tasks.length > 0,
         loading: [...new Set(state.filter((t) => t.state === "loading").map((t) => (t.source === "realestatedataset" ? RECORDS : OWN_PAGES)))] };
     });
@@ -1043,8 +1043,8 @@ export class Homes {
     const asked = await this.settle(wants);
     const placed = asked.near !== undefined || (asked.also_near ?? []).length > 0 || (asked.nearby ?? []).length > 0, h0 = criteriaFor(asked);
     // What a home's own page tells and its list may not: asked for of the homes about to be shown. Waited for only by a search to rent
-    // that requires bathrooms or a size, which rental lists leave out, while hardly a home is known to have it, and then for the pages of at most three lists.
-    // A search to buy
+    // that requires bathrooms or a size, which rental lists leave out, while hardly a home is known
+    // to have it, and then for the pages of at most three lists. A search to buy
     // never waits: its lists give those, and waiting for HOA dues or a yard made first answers three to ten times slower on the live
     // server (Columbus 51 s, 2026-12-23). Such a wish is "not known" in the first answer and filled in as the pages land.
     const fromPage = where.looking_to === "rent" && h0.some((c) => c.must_have && /bathrooms|sqft/.test(c.what));

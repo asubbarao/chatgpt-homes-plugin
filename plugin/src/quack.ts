@@ -35,8 +35,8 @@ export class Quack {
   private child?: ChildProcess;
   private readonly closed = new WeakSet<ChildProcess>();
   // `serve` is the file that sets the server up, `root` the repo folder it runs in, `env` what that file reads with getenv,
-  // `database` the file it keeps its tables in (in memory if left out). `megabytes` is all the memory the process may ever ask the system for. DuckDB's own
-  // limit does not cover every function
+  // `database` the file it keeps its tables in (in memory if left out). `megabytes` is all the memory the
+  // process may ever ask the system for. DuckDB's own limit does not cover every function
   // (len(range(100000000)) alone takes 7 GB); past this one the question fails and the server goes on. A Mac has no such limit.
   constructor(private readonly serve: string, private readonly set: { root?: string; env?: Record<string, string>; database?: string;
     megabytes?: number } = {}) {}

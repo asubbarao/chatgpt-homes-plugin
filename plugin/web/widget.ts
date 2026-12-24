@@ -170,9 +170,9 @@ async function fillIn(to: Listing, search: Search, wants: Asked, round = 1) {
   Object.assign(to, { done: false, broken: false, round });
   for (let failures = 0, heard = false; alive && !to.done && wanted(to);) {
     try {
-      const { data, extra } = await call<Update>("homes_updates",
-        { ...wants, limit: (to.most = Math.min(MOST, Math.max(LIMIT, to.most ?? 0, Math.min(25, to.ids.length)))), round, search: { ...search, marker },
-        shown: Object.fromEntries(to.ids.map((id) => [id, to.versions.get(id) ?? ""])) });
+      const { data, extra } = await call<Update>(
+        "homes_updates", { ...wants, limit: (to.most = Math.min(MOST, Math.max(LIMIT, to.most ?? 0, Math.min(25, to.ids.length)))), round,
+        search: { ...search, marker }, shown: Object.fromEntries(to.ids.map((id) => [id, to.versions.get(id) ?? ""])) });
       if (!alive || !wanted(to)) return; // left while this was on its way: its homes would take numbers from the list now on screen
       failures = 0; heard = true;
       marker = data.marker;
@@ -209,8 +209,8 @@ function showMore(l: Listing) {
   draw();
 }
 const moreButton = (l: Listing) => { const left = unlisted(l); return left > 0
-  && el("div", "acts", keyed("next",
-  button("sec", () => showMore(l), `Show ${Math.min(LIMIT, left)} more`, hidden(` of the ${words.count(left, "home")} not on the list`)))); };
+  && el("div", "acts", keyed(
+  "next", button("sec", () => showMore(l), `Show ${Math.min(LIMIT, left)} more`, hidden(` of the ${words.count(left, "home")} not on the list`)))); };
 
 // Where all the others that fit are, for the map: asked for once a list is done, and again when it holds other homes.
 async function loadRest() {
@@ -274,16 +274,16 @@ function tell() {
     area ? `In the view the person asked for the homes in ${words.areaName(area)}, out of the areas you showed.` : "",
     shown === "list" && list.ids.length > 1 ? "To compare some of these, call compare_homes with their ids; do not search the web." : "",
     input !== own && input.search
-      ? `The search on screen was made in the view and takes the place of yours. As search_homes takes it: ${JSON.stringify({ ...from()?.search, ...asked() })}`
-      : "",
+      ? `The search on screen was made in the view and takes the place of yours. As search_homes takes it: ${JSON.stringify(
+      { ...from()?.search, ...asked() })}` : "",
     gaveUp.length ? `In the view the person gave up: ${gaveUp.join("; ")}. Leave ${gaveUp.length > 1 ? "them" : "it"} out of any later search.` : "",
     `${list.like ? `The person asked the view for homes like ${words.name(home(list.like)!)}. ` : ""}On screen now, by the ${shown === "compare" ? "letter"
       : "number"} the person sees: ${list.total === null ? "" : `${words.fitting(list.known, list.total, list.done)}.`}${list.done
       && list.short ? ` This is not everything there is, so tell the person: ${list.short}` : ""}`,
     ...get(inOrder(list)).map(line),
     list === main && list.rest?.narrower.length && (list.total ?? 0) > MANY
-      ? `Every one that fits is on the large map, also those not on the list. If they want fewer: ${list.rest.narrower.map((n) => `${n.ask} leaves ${n.homes}`)
-      .join("; ")}.` : "",
+      ? `Every one that fits is on the large map, also those not on the list. If they want fewer: ${list.rest.narrower.map(
+      (n) => `${n.ask} leaves ${n.homes}`).join("; ")}.` : "",
     list === main && main.withBeside && main.beside?.ids.length
       ? "On the map beside them, homes that are not for sale or for rent as far as anyone knows:" : "",
     ...(list === main && main.withBeside ? get(main.beside?.ids ?? []).map(line) : []),
@@ -431,7 +431,8 @@ async function goAround(place: Place, miles = 1, instead = false): Promise<strin
     : Math.hypot(h.latitude - place.latitude, (h.longitude! - place.longitude!) * Math.cos((place.latitude * Math.PI) / 180)));
   const { zip_code, zip_codes, ...search } = base.search, by = zip_code || zip_codes?.length ? [...main.homes.values()].filter((h) => h.city && h.state)
     .sort((a, b) => away(a) - away(b))[0] : undefined;
-  const refused = await enter({ search: by ? { ...search, city: by.city!, state: by.state! } : base.search,
+  const refused = await enter(
+    { search: by ? { ...search, city: by.city!, state: by.state! } : base.search,
     wants: { ...rest, near: { ...place, max_miles: miles }, ...(others.length ? { also_near: others } : {}) } }, false, { base });
   if (refused) circle = before;
   draw();
@@ -454,8 +455,8 @@ function further(): Child {
   const n = input.near, name = nearName(), miles = n?.max_miles;
   if (!n || !name || miles === undefined || like || (!circle && !full)) return null;
   const { label: _, max_miles: __, max_minutes: ___, by: ____, ...at } = n, wider = MILES.filter((m) => m > miles).slice(0, 2);
-  return wider.length > 0 && el("div", "acts",
-    ...wider.map((m) => label(button("sec", () => void goAround({ ...at, label: name }, m, !circle), `Look within ${m} mi`),
+  return wider.length > 0 && el(
+    "div", "acts", ...wider.map((m) => label(button("sec", () => void goAround({ ...at, label: name }, m, !circle), `Look within ${m} mi`),
     `Look within ${m} mi of ${name}`)));
 }
 // Written down: a place the map has by that name, or else an address.
@@ -469,8 +470,8 @@ async function seek() {
   if (text.length < 2) return seeker.focus();
   hits = []; noHit = "";
   if (!/^\d+\s/.test(text)) {
-    try { hits = ((await call<object>("map_places", { box: map.bounds(), kinds: [], called: text })).extra as { places?: MapPlace[] }).places ?? [];
-      } catch { /* then it may be an address */ }
+    try { hits = ((await call<object>("map_places", { box: map.bounds(), kinds: [], called: text })).extra as { places?: MapPlace[] }).places ?? []; } catch {
+      /* then it may be an address */ }
     if (hits.length === 1) return toPlace(hits[0]!);
     if (hits.length) return draw();
   }
@@ -793,8 +794,8 @@ function areaRows(): Child[] {
   const same = words.shared(areas, (a) => words.nice(a, areasAsk)), care = words.shared(areas, (a) => words.know(a, areasAsk));
   return [
     same.length > 0 && el("p", "s", `${areas.length === 2 ? "Both" : `All ${areas.length}`}: ${words.list(same.map((t) => words.tag(t).toLowerCase()))}.`),
-      care.length > 0 && el("p", "s", `Worth knowing about ${areas.length === 2 ? "both"
-      : `all ${areas.length}`}: ${words.list(care.map((t) => words.tag(t).toLowerCase()))}.`),
+      care.length > 0 && el("p", "s",
+      `Worth knowing about ${areas.length === 2 ? "both" : `all ${areas.length}`}: ${words.list(care.map((t) => words.tag(t).toLowerCase()))}.`),
     el("ol", "rows", ...seenAreas()
       .map((a) => areaRow(a, { all: areas, asked: areasAsk, leaveOut: [...same, ...care], on: full && a === area,
       door: doorstep(words.areaSteps(a), words.plenty(a) && `${words.capital(words.plenty(a))} within a mile.`), mark, keyed, open: () => toArea(a),
@@ -904,8 +905,8 @@ const whyLine = (h: Home, list: Home[], l: Listing) => { const why = words.why(h
 function heart(h: Home, says?: string) {
   const on = picked.has(h.home_id),
     node = button(`heart${on ? " on" : ""}`,
-    () => { if (!picked.delete(h.home_id)) picked.add(h.home_id); live.textContent = `${words.name(h)} ${picked.has(h.home_id) ? "saved"
-    : "is no longer saved"}`; draw(); void tell(); }, icon("heart", 22));
+    () => { if (!picked.delete(h.home_id)) picked.add(h.home_id);
+    live.textContent = `${words.name(h)} ${picked.has(h.home_id) ? "saved" : "is no longer saved"}`; draw(); void tell(); }, icon("heart", 22));
   label(node, `${says ?? "Save"} ${words.name(h)}`).setAttribute("aria-pressed", String(on));
   return keyed(`save ${h.home_id}`, node);
 }
@@ -913,8 +914,8 @@ const compareSaved = () => { const n = get([...picked]).length; return n > 1
   && keyed("compare", button("need saved", () => { if (!full) look(null); void compareTicked(); }, icon("heart", 14), n > 4 ? "Compare the last 4 saved"
   : `Compare ${n} saved`, n > 4 ? null : hidden(" homes"))); };
 // A row and its pin light up together, so that nobody has to look for the number.
-function lightRow(id: string | null) { for (const row of view.querySelectorAll<HTMLElement>("[data-home]")) row.classList.toggle("lit",
-  row.dataset.home === id); }
+function lightRow(id: string | null) { for (const row of view.querySelectorAll<HTMLElement>("[data-home]")) row.classList.toggle(
+  "lit", row.dataset.home === id); }
 const over = <T extends HTMLElement>(h: Home, row: T) => {
   row.dataset.home = h.home_id;
   // A press anywhere on the row opens its home; the name is the button for it.
@@ -962,9 +963,9 @@ function controls(l: Listing): Child[] {
       ...filters.map((n) => n.wants
       && keyed(`need ${n.ask}`, label(button("need", () => void giveUp({ ask: n.ask, homes: 0, wants: n.wants }), words.asked(n.ask), icon("close", 14)),
       `${words.asked(n.ask)}: give it up and search again`)))),
-    late && keyed("again", button("late", () => { const rank = l.best.filter((id) => l.ids.includes(id));
-      l.ids = [...rank, ...l.ids.filter((id) => !rank.includes(id))]; draw(); void tell(); l.first = new Set(l.ids);
-      live.textContent = "Sorted, best fit first"; }, `Sort again: ${late}`)),
+    late && keyed("again", button(
+      "late", () => { const rank = l.best.filter((id) => l.ids.includes(id)); l.ids = [...rank, ...l.ids.filter((id) => !rank.includes(id))]; draw();
+      void tell(); l.first = new Set(l.ids); live.textContent = "Sorted, best fit first"; }, `Sort again: ${late}`)),
   ];
 }
 
@@ -1006,8 +1007,8 @@ function notes(l: Listing, unsaid: string[]): Child[] {
     trouble && el("p", "warn", icon("warn"), el("span", "", trouble)),
     l === main && gaveUp.length > 0 && el("div", "s gaveup", el("span", "", `Searched without: ${words.list(gaveUp)}.`), putBack()),
     l === main && input.search?.looking_to === "off_market" && input.search.city && input.search.zip_codes?.length
-      ? el("p", "s", `Around the homes you were looking at: ZIP code${input.search.zip_codes.length > 1 ? "s" : ""} ${words.list(input.search.zip_codes)}.`)
-      : null,
+      ? el("p", "s", `Around the homes you were looking at: ZIP code${input.search.zip_codes.length > 1 ? "s"
+      : ""} ${words.list(input.search.zip_codes)}.`) : null,
     l.broken && !trouble && el("p", "warn", icon("warn"), el("span", "", "The rest could not be loaded here. Ask ChatGPT to search again for more.")),
     unsaid.length > 0 && el("p", "s", `No listing ${l.done ? "" : "so far "}says anything about: ${words.list(unsaid.map(words.inside))}.`),
   ];
@@ -1067,8 +1068,8 @@ function mapBox(size: "small" | "large") {
     b.setAttribute("aria-pressed", String(layers.has(kind)));
     return b;
   }), canBeside() && !open && besideButton());
-  if (choices && input.search && shown === "list") choices.prepend(el("div", "seek", label(seeker, "A place to be near"),
-    keyed("go", label(button("round", () => void seek(), icon("search", 18)), "Find it"))),
+  if (choices && input.search && shown === "list") choices.prepend(
+    el("div", "seek", label(seeker, "A place to be near"), keyed("go", label(button("round", () => void seek(), icon("search", 18)), "Find it"))),
     ...hits.map((p, i) => keyed(`hit ${i}`, button("layer", () => toPlace(p), icon(iconOf(p.kind), 16, `of ${iconOf(p.kind)}`),
       el("span", "grow", p.name ?? ""), el("span", "s", words.KIND[p.kind] ?? p.kind.replaceAll("_", " "))))),
     el("p", "s wide", noHit || (hits.length ? "Or tap a place on the map." : tooWide ? "Zoom in to see places on the map, then tap one."
@@ -1192,8 +1193,9 @@ function detail(h: Home): Child[] {
     ...words.disagree(h).map((text) => el("p", "s", text)),
     el("div", "acts", links[0] && go(links[0], "pri", album && album.site === (words.SITES[links[0].source] ?? links[0].source)
       ? `See all ${album.photos_there} photos on ${album.site}` : undefined), tour && go(tour, "sec", "Take the virtual tour"), h.listed_on.length > 0
-      && button("sec", () => void say(`Write a message asking about ${words.name(h)}${unknown.length
-      ? `, covering what the listing leaves out: ${words.list(unknown)}` : ""}`), "Write a message"),
+      && button("sec", () => void say(
+      `Write a message asking about ${words.name(h)}${unknown.length ? `, covering what the listing leaves out: ${words.list(unknown)}` : ""}`),
+      "Write a message"),
       button("sec", () => void moreLike(h), "More like this"), ...links.slice(1).map((l) => go(l, "sec"))),
     sheet.length > 0 && el("dl", "sheet",
       ...sheet.map((r) => el("div", "", el("dt", "s", r.name), el("dd", "", r.text, r.note && el("span", "s how", r.note))))),
@@ -1201,8 +1203,8 @@ function detail(h: Home): Child[] {
     steps.length > 0 && el("h3", "", "Outside the door"), steps.length > 0 && el("p", "lead", words.outside(steps)), steps.length > 0
       && el("div", "rings", ...rings(steps)),
     h.criteria.length > 0 && el("h3", "", "What you asked for"),
-    el("ul", "facts", ...h.criteria.map((c) =>
-      el("li", "", mark(c.result), el("span", "", hidden(`${words.SAID[c.result]}: `), words.asked(c.ask), !c.must_have && c.result !== "not_known"
+    el("ul", "facts", ...h.criteria.map(
+      (c) => el("li", "", mark(c.result), el("span", "", hidden(`${words.SAID[c.result]}: `), words.asked(c.ask), !c.must_have && c.result !== "not_known"
       && el("span", "s", " (nice to have)"),
       el("span", "s how", c.result === "not_known" ? words.unsure(c, h) : c.detail ?? (words.away(c, h) ? `${words.away(c, h)} away` : "")))))),
     near.length > 0 && el("h3", "", steps.length ? "Further out" : "What’s nearby"),
@@ -1285,8 +1287,8 @@ function compare(list: Home[]): Child[] {
     ? [el("tr", "", listing, ...list.map((h) => el("td", "", ...listed(h).slice(0, 1).map((l) => go(l, "", words.SITES[l.source] ?? l.source)))))] : [])));
   return [el("div", "pad", el("div", "scroll", table),
     alike.length > 0 && el("h3", "", list.length === 2 ? "The same for both" : "The same for all"), alike.length > 0
-      && el("div", "alike", ...alike.map((r) => el("span", "check", r.cells[0]!.result && mark(r.cells[0]!.result),
-      el("span", "", el("span", "s", `${r.label} `), r.cells[0]!.text)))),
+      && el("div", "alike", ...alike.map(
+      (r) => el("span", "check", r.cells[0]!.result && mark(r.cells[0]!.result), el("span", "", el("span", "s", `${r.label} `), r.cells[0]!.text)))),
     trouble && el("p", "warn", icon("warn"), el("span", "", trouble)),
     !full && list.some((h) => h.latitude !== null) && el("div", "acts", openMap()))];
 }
@@ -1294,8 +1296,9 @@ function compare(list: Home[]): Child[] {
 // What they asked for, while ChatGPT is still writing it down.
 const asking = (of: Asked = input) => words.list(asks(of));
 function asks({ must_have: must, near, also_near, nearby, other_wishes }: Asked): string[] {
-  const span = (min: number | undefined, max: number | undefined, of: string) => !min && !max ? "" : `${min === max ? words.number(min!) : !max
-    ? `${words.number(min!)}+` : !min ? `up to ${words.number(max)}` : `${words.number(min)} to ${words.number(max)}`} ${of}`;
+  const span = (min: number | undefined, max: number | undefined, of: string) => !min
+    && !max ? "" : `${min === max ? words.number(min!) : !max ? `${words.number(min!)}+` : !min ? `up to ${words.number(max)}`
+    : `${words.number(min)} to ${words.number(max)}`} ${of}`;
   const plain = (feature: string) => feature.replaceAll("_", " "), least = must?.min_year_built, most = must?.max_year_built;
   return [(must?.property_types ?? []).map((t) => (words.TYPE[t] ?? t).toLowerCase()).join(" or "), span(must?.min_bedrooms, must?.max_bedrooms, "bedrooms"),
     span(must?.min_bathrooms, must?.max_bathrooms, "bathrooms"), span(must?.min_sqft, must?.max_sqft, "sq ft"), must?.street ? `on ${must.street}` : "",
