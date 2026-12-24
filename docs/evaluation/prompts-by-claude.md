@@ -21,7 +21,7 @@ The model was Claude (Sonnet), given the server's instructions, the skill and th
 
 | Prompt | What happened | What it points at |
 |---|---|---|
-| `direct-jackson-ms`, `indirect-new-job-omaha`, `place-first-dogs-reno`, `follow-up-new-city` | "dog ok" became `dogs_allowed`, "a cat" became `cats_allowed`; the set expects `pets_allowed` | The tools do not say which of the three to use when a person names one animal. Four of the nine |
+| `direct-jackson-ms`, `indirect-new-job-omaha`, `place-first-dogs-reno`, `follow-up-new-city` | "dog ok" became `dogs_allowed`, "a cat" became `cats_allowed`; the set expects `pets_allowed` | The model did what the tool says: "'Has a dog' is dogs_allowed, 'a cat' cats_allowed" (`plugin/src/homes.ts`). Here the wording and the set disagree, and the set was not changed. Four of the nine, so by the wording as it stands 52 of 57 |
 | `direct-moab-everything` | `min_year_built` 2001 for a wish the set reads as 2000 | Whether "after 2000" includes 2000 is not said |
 | `compare-first-third` | A plain city search with a park went by way of `find_areas` and ZIP codes | When a kind of place alone should send a search through the map first |
 | `one-home-whats-around` | "What's around the first one?" was answered from the list, without `get_home` | The list's `outside` looked enough to the model |
