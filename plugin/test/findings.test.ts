@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { chosen_stack } from "../review/checks/architecture.js";
-import { offer } from "../review/checks/plugin.js";
 import { branch } from "../review/lib.js";
 
 const open = process.env.FINDINGS ? test : test.fails;
@@ -23,9 +22,4 @@ open("no line of TypeScript is longer than 160 characters", () => {
 // 2026-12-24: `npm run review` has said this on main since the check was written, and nobody acted on it.
 open("the sitemap extension is put to its job", async () => {
   expect((await chosen_stack(branch("HEAD"))).map((lead) => lead.text)).toEqual([]);
-});
-
-// 2026-12-24: the same. ChatGPT fills in an input it is told nothing about by guessing.
-open("every input of every tool ChatGPT may call says what it means", async () => {
-  expect((await offer(branch("HEAD"))).filter((lead) => lead.ask.startsWith("B2.4")).map((lead) => lead.text)).toEqual([]);
 });

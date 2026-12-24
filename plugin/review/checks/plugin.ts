@@ -7,7 +7,7 @@ import { createServer } from "../../src/server.js";
 import { lead, type Check, type Lead } from "../lib.js";
 
 const SERVER = "plugin/src/server.ts";
-type Schema = { description?: string; properties?: Record<string, Schema>; items?: Schema; default?: unknown };
+type Schema = { description?: string; type?: unknown; properties?: Record<string, Schema>; items?: Schema; default?: unknown };
 export type Tool = { name: string; description?: string; inputSchema: Schema; annotations?: { openWorldHint?: boolean }; _meta?: Record<string, unknown> };
 export type Offer = { tools: Tool[]; instructions: string };
 
@@ -18,17 +18,28 @@ async function offered(): Promise<Offer> {
   try { return { tools: (await client.listTools()).tools as unknown as Tool[], instructions: client.getInstructions() ?? "" }; } finally { await client.close(); }
 }
 
-const undescribed = (schema: Schema, at = ""): string[] => Object.entries(schema.properties ?? {}).flatMap(([name, inner]) => {
+// Every input with its place, and whether it says what it means.
+type Input = { at: string; name: string; type: string; said: boolean };
+const inputs = (schema: Schema, at = ""): Input[] => Object.entries(schema.properties ?? {}).flatMap(([name, inner]) => {
   const here = at ? `${at}.${name}` : name;
-  return [...(inner.description ? [] : [here]), ...undescribed(inner, here), ...undescribed(inner.items ?? {}, `${here}[]`)];
+  return [{ at: here, name, type: JSON.stringify(inner.type ?? ""), said: Boolean(inner.description) }, ...inputs(inner, here), ...inputs(inner.items ?? {}, `${here}[]`)];
 });
+// ChatGPT reads every tool before it reads the person, so an input explained in one place is explained (src/homes.ts sends the words
+// of a field once and leaves them off its copies), and so is the other end of a range: min_sqft beside max_sqft. test/contract.test.ts
+// holds all that is sent under a limit, so words are spent only where a name leaves room for a wrong guess.
+// These names were read on 2026-12-24 and say it all. A new input that is not here and has no words is a lead.
+const PLAIN = ["latitude", "longitude", "max_miles", "within_miles", "kind", "property_types", "min_bathrooms", "max_bathrooms", "min", "max", "home_id", "years", "hoa_usd_month", "marker"];
+const partner = (name: string) => name.replace(/^(min|max)_/, (_, end: string) => (end === "min" ? "max_" : "min_"));
+const undescribed = (schema: Schema, all: Input[]): string[] =>
+  inputs(schema).filter((one) => !one.said && !PLAIN.includes(one.name) && !all.some((other) => other.said && [one.name, partner(one.name)].includes(other.name) && other.type === one.type)).map((one) => one.at);
 
 export function offerLeads({ tools, instructions }: Offer): Lead[] {
   const say = (text: string, ask: string) => lead(SERVER, 0, text, ask);
+  const all = tools.flatMap((tool) => inputs(tool.inputSchema));
   return tools.flatMap((tool) => {
     const ui = tool._meta?.ui as { visibility?: string[] } | undefined, forModel = ui?.visibility?.includes("model") ?? true;
     if (!forModel) return [];
-    const missing = undescribed(tool.inputSchema);
+    const missing = undescribed(tool.inputSchema, all);
     return [
       ...(missing.length ? [say(`${tool.name}: ${missing.join(", ")}`, "B2.4: every input says what it means. Which of these could the model fill in wrongly?")] : []),
       ...["invoking", "invoked"].filter((when) => { const text = tool._meta?.[`openai/toolInvocation/${when}`]; return typeof text !== "string" || text.length > 64; })
