@@ -1,6 +1,6 @@
 // What deploy/railway.sh does when a deploy goes well and when it does not, with a stand-in for Railway: no network, and nothing is put live.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -92,3 +92,30 @@ test("the status report goes on when Railway does not answer one of its question
   expect(ran, ran.said).toMatchObject({ code: 0 });
   for (const said of ["before1", "Railway did not say.", "a few cents", "1 lines in 24 hours"]) expect(ran.said).toContain(said);
 }, 30_000);
+
+// deploy/mac.sh, with stand-ins for everything it changes on a Mac. Each fault below was found on the first one it was put on.
+test("the backup on a Mac sees the homes and the map, and nothing else of its owner's", () => {
+  const home = mkdtempSync(join(tmpdir(), "mac-")), app = join(home, "homes-server"), bin = join(home, "bin");
+  for (const folder of [bin, join(app, "deploy"), join(app, "plugin"), join(app, "db/static/data/ask")]) mkdirSync(folder, { recursive: true });
+  for (const file of ["deploy/mac.sh", "Dockerfile"]) writeFileSync(join(app, file), readFileSync(join(REPO, file)));
+  for (const file of ["plugin/build.mjs", "db/static/data/ask/places.parquet"]) writeFileSync(join(app, file), "");
+  const say = (what: string) => `#!/bin/sh\necho "${what} $*" >> "${home}/asked"\n`;
+  const programs = { npm: say("npm"), duckdb: say("duckdb"), plutil: say("plutil"), launchctl: say("launchctl"), sleep: "#!/bin/sh",
+    tailscale: `${say("tailscale")}[ "$1" != status ] || echo '{"Self":{"DNSName":"mac.example.ts.net."}}'`, curl: `#!/bin/sh\necho '{"status":"ok","service.version":"after22"}'` };
+  for (const [name, text] of Object.entries(programs)) { writeFileSync(join(bin, name), text); chmodSync(join(bin, name), 0o755); }
+  const mac = (...words: string[]) => spawnSync("sh", [join(app, "deploy/mac.sh"), ...words], { encoding: "utf8", env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, VERSION: "after22" } });
+  const ran = mac(), agent = join(home, "Library/LaunchAgents/homes.server.plist"), folder = realpathSync(app);
+  expect(ran.stdout, ran.stderr).toContain("Live: after22 at https://mac.example.ts.net/mcp");
+  const sandbox = readFileSync(join(app, "logs/sandbox.sb"), "utf8"), settings = readFileSync(agent, "utf8");
+  // The last rule that names a file decides, and only for the kinds of reading it names itself: file-read* does not undo file-read-data.
+  expect(sandbox).toContain(`(deny file-read-data file-write* (subpath "${home}") (subpath "/Volumes"))`);
+  expect(sandbox.trim().split("\n").at(-1)).toBe(`(allow file-read-data file-read* file-write* (subpath "${folder}"))`);
+  // The owner's ~/.duckdbrc is not read: it may attach databases of their own.
+  expect(settings).toContain(`<key>DUCKDB</key><string>${folder}/logs/duckdb</string>`);
+  expect(readFileSync(join(app, "logs/duckdb"), "utf8")).toContain("-no-init");
+  // The memory and the closed sources of the image, and no way to run without the map.
+  for (const [name, value] of [["HOMES_MEMORY", "400MB"], ["HOMES_CLOSED_SOURCES", "apartmentlist"], ["MAP", "required"], ["PUBLIC_HOST", "mac.example.ts.net"]]) expect(settings).toContain(`<key>${name}</key><string>${value}</string>`);
+  expect(readFileSync(join(home, "asked"), "utf8")).toContain("tailscale funnel --bg 8712");
+  expect(mac("off").stdout).toContain("Off");
+  expect(existsSync(agent)).toBe(false);
+});
