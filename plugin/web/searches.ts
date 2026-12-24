@@ -29,13 +29,15 @@ export const forget = () => store([]);
 
 const STATES = "AL Alabama,AK Alaska,AZ Arizona,AR Arkansas,CA California,CO Colorado,CT Connecticut,DE Delaware,DC District of Columbia,FL Florida,GA Georgia,HI Hawaii,ID Idaho,IL Illinois,IN Indiana,IA Iowa,KS Kansas,KY Kentucky,LA Louisiana,ME Maine,MD Maryland,MA Massachusetts,MI Michigan,MN Minnesota,MS Mississippi,MO Missouri,MT Montana,NE Nebraska,NV Nevada,NH New Hampshire,NJ New Jersey,NM New Mexico,NY New York,NC North Carolina,ND North Dakota,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,UT Utah,VT Vermont,WV West Virginia,VA Virginia,WA Washington,WI Wisconsin,WY Wyoming"
   .split(",").map((s) => [s.slice(0, 2), s.slice(3).toLowerCase()] as const);
+const HALF = /^(port|fort|ft\.?|mount|mt\.?|lake|point|cape|east|west|north|south|new|old|upper|lower|saint|st\.?)$/i;
 // "Boise, ID", "boise idaho", "83702", or a city alone when the last search says which state. Null: not a place that can be searched.
 export function placeIn(text: string, state?: string): Pick<Search, "city" | "state" | "zip_code"> | null {
   const said = text.trim().replace(/\s+/g, " "), zip_code = /(?:^|\s)(\d{5})(?:-\d{4})?$/.exec(said)?.[1];
   if (zip_code) return { zip_code, state: state || "US" }; // the server knows the state of a ZIP code
   for (const [code, name] of STATES) {
     const city = new RegExp(`^(.+?)(?:,\\s*|\\s+)(?:${code}|${name})\\.?$`, "i").exec(said)?.[1];
-    if (city) return { city, state: code };
+    // "Port Washington" is a town in New York, not Port in Washington: a word that is never a town by itself, with no comma after it.
+    if (city && !(HALF.test(city) && !said.includes(","))) return { city, state: code };
   }
   return state && /^[\p{L}][\p{L} .'’-]*$/u.test(said) ? { city: said, state } : null;
 }
