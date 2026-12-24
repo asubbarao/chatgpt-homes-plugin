@@ -18,6 +18,7 @@ const [name, args] = scene === "areas" ? ["show_areas", query.has("rent") ? { ..
   : scene === "yield" ? ["show_homes", { sort: "highest_yield", home_ids: ["x:9"], search: { ...search, looking_to: "buy" } }]
   : scene === "crowd" ? ["show_homes", { must_have: { min_bedrooms: 3, max_price_usd: 450_000, property_types: ["single-family"] }, nearby: [{ kind: "school", detail: "public elementary", max_miles: 1 }, { kind: "park", max_miles: 1 }], home_ids: ["c:0", "c:1", "c:2"], search: { city: "Manor", state: "TX", looking_to: "buy", marker: 0 } }]
   : scene === "many" ? ["show_homes", { must_have: { max_price_usd: 900_000 }, home_ids: ["m:0", "m:1", "m:2"], search: { city: "Pflugerville", state: "TX", looking_to: "buy", marker: 0 } }]
+  : scene === "fit" ? ["show_homes", { must_have: { max_price_usd: 2400, features: ["gym"] }, home_ids: ["x:2", "x:3", "x:1"], search }]
   : scene === "error" ? ["show_homes", { home_ids: ["nope"], search }] : ["show_homes", { ...wants, home_ids: ["x:1", "x:2", "x:3"], search }];
 const { tools } = await client.listTools(), address = (tools.find((t) => t.name === name)!._meta as { ui: { resourceUri: string } }).ui.resourceUri;
 const { contents: [page] } = await client.readResource({ uri: address });

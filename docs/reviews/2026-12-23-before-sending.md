@@ -24,7 +24,7 @@ Nine calls straight to the server were answered as they should be: Austin to buy
 
 1. **`how-it-was-made.md` says it is a draft.** It speaks for alok, so only alok can take that line away.
 2. **Rentals on the live server come from one site.** A search to buy reads three.
-3. **The first home on the list can fit less well than the second.** Homes keep their place while more arrive, and "Sort again" puts the best first. On purpose, but a reader who does not see the button may wonder.
+3. **A better home can stand below the first ones.** Homes that arrive later join below, and "Sort again" puts the best first. The first homes themselves are put in order by how well they fit once everything is in (since pull request 84), unless the person already uses the list.
 4. **A seller's own words are not read,** so "quiet street" is always not known. The largest gain left.
 5. **512 long lines of TypeScript.**
 
