@@ -43,7 +43,7 @@ test("a dog or a cat asks for pets_allowed, with the animal as a nice to have; a
   const said = (tool: string, at: string[]) => at.reduce((o: any, key) => o?.[key], tools.find((t) => t.name === tool)!.inputSchema as any)?.description as string;
   const features = said("search_homes", ["properties", "must_have", "properties", "features"]);
   expect(features).toMatch(/A dog or a cat is pets_allowed here, and dogs_allowed or cats_allowed in nice_to_have/);
-  expect(said("work_out_costs", ["properties", "rate_percent"])).not.toMatch(/None given: look up/);
+  expect(said("work_out_costs", ["properties", "rate_percent"])).toMatch(/this week's 30-year average, and say so, only if you can look it up/);
 });
 
 test("what ChatGPT reads about the tools before anybody asks anything stays short", () => {
