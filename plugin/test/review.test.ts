@@ -6,6 +6,10 @@ import * as correctness from "../review/checks/correctness.js";
 import { offer, offerLeads } from "../review/checks/plugin.js";
 import * as security from "../review/checks/security.js";
 import * as sql from "../review/checks/sql.js";
+import { BLOCK, RULES, checks as sqlRules, code, judge, skill } from "../review/checks/sql_rules.js";
+import { answer } from "../review/sql_hook.js";
+import { SKILL } from "../review/sql_skill.js";
+import { readFileSync } from "node:fs";
 import * as typescript from "../review/checks/typescript.js";
 import { WIDTH, format, sqlFiles, words } from "../review/format_sql.js";
 import { format as formatTs, meaning, tsFiles } from "../review/format_ts.js";
@@ -143,4 +147,81 @@ test("no line of the plugin's TypeScript is over the width: npm run format break
 test("no line of the repository's SQL is over the width: npm run format breaks them", () => {
   const found = sqlFiles().flatMap(([path, text]) => text.split("\n").flatMap((line, i) => (line.length > WIDTH ? [`${path}:${i + 1}`] : [])));
   expect(found).toEqual([]);
+});
+
+// One planted fault and its sound version for every SQL rule that checks itself (review/sql_rules.json). The sound version often holds the
+// same words in a comment or between quotes, where they are not SQL.
+const PLANTED: Record<string, [string, string]> = {
+  cte_names: ["WITH t AS (SELECT 1) FROM t", "WITH homes_in_the_tile AS (SELECT 1) FROM homes_in_the_tile"],
+  star_count: ["SELECT count(*) FROM homes", "SELECT count(home_id), 'count(*)' FROM homes  -- not count(*)"],
+  limit_one: ["SELECT name FROM places\nLIMIT 1", "SELECT name FROM places\nORDER BY miles, name\nLIMIT 1;\nSELECT 1 LIMIT 10"],
+  row_number_pick: ["FROM homes QUALIFY row_number() OVER (PARTITION BY zip_code ORDER BY price) = 1", "SELECT arg_min(home_id, price) FROM homes GROUP BY zip_code"],
+  join_shape: ["SELECT 1 FROM homes h, areas a WHERE h.zip_code = a.zip_code", "SELECT a IS DISTINCT FROM b, extract(year FROM built), c FROM homes JOIN areas USING (zip_code)"],
+  scalar_subquery: ["SELECT name, (SELECT max(price) FROM homes) AS top FROM areas", "WITH top AS (SELECT max(price) AS top FROM homes) SELECT 1 WHERE zip_code IN (SELECT zip_code FROM asked)"],
+  recursive_cte: ["WITH RECURSIVE linked AS (SELECT 1) FROM linked", "WITH linked AS (SELECT 1) FROM linked  -- once WITH RECURSIVE"],
+  case_pivot: ["SELECT max(CASE WHEN kind = 'school' THEN miles END) AS school FROM near", "PIVOT near ON kind USING min(miles)"],
+  values_rows: ["SELECT * FROM (VALUES (1), (2)) AS t(n)", "SELECT unnest([{'n': 1}, {'n': 2}], recursive := true), 'VALUES (1)' AS said"],
+  split_surgery: ["SELECT split_part(home_id, '#', 1) FROM homes", "SELECT parse_filename(path) FROM files"],
+  materialized_reason: ["WITH asked AS MATERIALIZED (FROM areas_asked(p_areas)) FROM asked", "-- else the planner scans every place: 15 s against 0.6 s\nWITH asked AS MATERIALIZED (FROM areas_asked(p_areas)) FROM asked"],
+  temp_objects: ["CREATE OR REPLACE TEMP TABLE found AS SELECT 1;\nDROP TABLE found;", "CREATE OR REPLACE TABLE found AS SELECT 1;"],
+  update_delete: ["DELETE FROM fetch_tasks WHERE state = 'done';", "INSERT OR REPLACE INTO fetch_tasks BY NAME SELECT * FROM due;"],
+  variables: ["SELECT getvariable('closed');", "SELECT closed FROM settings;"],
+  query_text: ["FROM query('SELECT 1')", "FROM query_table($name)"],
+  new_macro: ["CREATE OR REPLACE MACRO twice(a) AS a * 2;", "CREATE OR REPLACE VIEW twice AS SELECT a * 2 FROM t;"],
+  recursive_glob: ["FROM read_text('data/**/*.json')", "FROM read_json('data/landed/*.json')  -- not read_text('data/**')"],
+  regex_on_data: ["SELECT regexp_extract(home_id, '^[0-9]+') FROM homes", "SELECT string_split(home_id, '#') AS parts FROM homes"],
+  json_by_hand: ["SELECT key FROM json_each(body)", "FROM read_json('a.json', union_by_name := true)"],
+  json_ladder: ["SELECT json_extract_string(body, '$.a.b.c') FROM pages", "SELECT body.a.b.c FROM read_json('pages.json')"],
+  text_building: ["SELECT format('SELECT * FROM {}', name), chr(39)", "SELECT concat('FROM ', quote_literal(name)), format('{:.1f}', miles)"],
+};
+test.each(Object.entries(sqlRules))("SQL rule %s points at the fault and not at the sound version", (id, check) => {
+  const [bad, good] = PLANTED[id] ?? ["", ""];
+  expect(check(madeUp({ [DB]: bad }))).not.toEqual([]);
+  expect(Object.values(sqlRules).flatMap((every) => every(madeUp({ [DB]: good }))).filter((l) => l.ask.startsWith(`${id}:`))).toEqual([]);
+});
+
+test("a rule holds only where its row says: a build step may keep a temp table and a variable, a site adapter may read a page with regex", () => {
+  const build = "CREATE OR REPLACE TEMP TABLE found AS SELECT getvariable('label');";
+  expect(judge("db/static/4_build.sql", build).map((hit) => hit.id)).toEqual([]);
+  expect(judge("db/routes/homes.sql", build).map((hit) => hit.id).sort()).toEqual(["temp_objects", "variables"]);
+  expect(judge("db/sources/xome.sql", "SELECT regexp_extract(body, 'price: ([0-9]+)') FROM pages")).toEqual([]);
+  expect(judge("db/static/check.sql", "SELECT count(*) FROM static_points")).toEqual([]);
+});
+
+test("a comment or a text is not SQL, whatever line it ends on, and the lines keep their numbers", () => {
+  const sql = "SELECT 'it''s -- not a comment', a /* count(*)\n VALUES (1) */ FROM t  -- WITH RECURSIVE\nWHERE b = 'x\ny' AND count(*) > 1";
+  expect(code(sql)).toHaveLength(4);
+  expect(judge(DB, sql).map((hit) => [hit.id, hit.line])).toEqual([["star_count", 4]]);
+  expect(code("SELECT 'a%s'", true)[0]).toBe("SELECT 'a%s'");
+});
+
+test("the third MATERIALIZED step of one statement is at fault even with a reason, and the count starts again at the next statement", () => {
+  const step = (name: string) => `${name} AS MATERIALIZED (SELECT 1),  -- measured: 3 s against 0.2 s`;
+  expect(judge(DB, `WITH ${step("a_step")}\n${step("b_step")}\n${step("c_step")}\nlast AS (SELECT 1) FROM last;\nWITH ${step("d_step")}`).map((hit) => hit.line)).toEqual([3]);
+});
+
+test("every rule a merge waits for has a check, and every rule that checks itself has a planted fault here", () => {
+  const known = new Set([...Object.keys(sqlRules), "or_in_queries", "words_by_pattern", "unstable_picks", "whole_files", "null_in_not_in", "direct_duckdb"]);
+  expect(BLOCK.filter((id) => !known.has(id))).toEqual([]);
+  expect(Object.keys(sqlRules).filter((id) => !(id in PLANTED))).toEqual([]);
+  expect(RULES.filter((rule) => rule.level !== "taught" && !rule.pattern && !rule.check && !(rule.id in sqlRules)).map((rule) => rule.id)).toEqual([]);
+});
+
+test("the skill an agent reads before writing SQL says what the rules file says: npm run rules writes it", () => {
+  expect(readFileSync(SKILL, "utf8")).toBe(skill());
+  for (const rule of RULES) expect(skill()).toContain(`\`${rule.id}\``);
+});
+
+test("the hook refuses a .sql file that breaks a rule a merge waits for, notes a lesser one, and says nothing of the rest", () => {
+  const write = (file_path: string, content: string) => answer({ tool_name: "Write", tool_input: { file_path, content } }) as { hookSpecificOutput: Record<string, string> } | undefined;
+  const refused = write("/Users/a/homes/db/routes/x.sql", "SELECT count(*) FROM homes;\nCREATE OR REPLACE MACRO twice(a) AS a * 2;")!.hookSpecificOutput;
+  expect(refused.permissionDecision).toBe("deny");
+  expect(refused.permissionDecisionReason).toContain("star_count");
+  expect(refused.permissionDecisionReason).not.toContain("new_macro");
+  expect(write("/Users/a/homes/db/x.sql", "CREATE OR REPLACE MACRO twice(a) AS a * 2;")!.hookSpecificOutput.additionalContext).toContain("new_macro");
+  expect(write("/Users/a/homes/db/x.sql", "SELECT count(*) FROM homes;  -- review: allow the check counts rows of any kind")).toBeUndefined();
+  expect(write("/Users/a/homes/db/x.sql", "SELECT count(home_id) FROM homes;")).toBeUndefined();
+  expect(write("/Users/a/homes/plugin/src/x.ts", "SELECT count(*)")).toBeUndefined();
+  expect(answer({ tool_name: "Edit", tool_input: { file_path: "db/x.sql", new_string: "WITH RECURSIVE linked AS (SELECT 1)" } })).toBeDefined();
+  expect(answer({ tool_name: "Bash", tool_input: {} })).toBeUndefined();
 });

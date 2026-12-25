@@ -1,0 +1,294 @@
+[
+ {
+  "id": "query_first",
+  "level": "taught",
+  "rule": "Start with a SELECT and run it again until the rows are right. No table, view, macro or file before that.",
+  "instead": "Try it on database() from plugin/test/database.ts, then save it.",
+  "source": "RULES.md 23"
+ },
+ {
+  "id": "first_cte_declares",
+  "level": "taught",
+  "rule": "The first CTE declares what the query works on: paths, reader options, the filters asked for.",
+  "instead": "A first step named for what was asked, which the later steps read.",
+  "source": "SQL-MANIFESTO 1, RULES.md 7"
+ },
+ {
+  "id": "reduce_first",
+  "level": "taught",
+  "rule": "The largest table is filtered and cut to the needed columns before it meets anything. Join only the keys needed, in the order that makes the rows fewer soonest.",
+  "instead": "Show the rows each step reads from EXPLAIN ANALYZE.",
+  "source": "alok 2026-12-23"
+ },
+ {
+  "id": "needed",
+  "level": "taught",
+  "rule": "Every table, column and join is needed. A stored table has its reason written beside it; otherwise it is a view or a CTE.",
+  "instead": "Take the join out: if the answer is the same, it goes.",
+  "source": "RULES.md 11"
+ },
+ {
+  "id": "lossless",
+  "level": "taught",
+  "rule": "Keep columns, derive a flag with CASE and filter in the next CTE. Never drop rows or columns without saying so.",
+  "instead": "SELECT * EXCLUDE (...), then WHERE flag in the next step.",
+  "source": "RULES.md 10"
+ },
+ {
+  "id": "cte_names",
+  "level": "warn",
+  "rule": "A CTE name says what its rows are.",
+  "instead": "homes_in_the_tile, not t or tmp.",
+  "source": "RULES.md 14, duckstack hook sql_vague_cte_names",
+  "pattern": "(\\bWITH|,)\\s+(t|x|tmp|temp|a|b|cte|data|foo|q|res|result)\\d*\\s+AS\\s*(MATERIALIZED\\s*)?\\("
+ },
+ {
+  "id": "or_in_queries",
+  "level": "block",
+  "rule": "No OR in a query.",
+  "instead": "IN on a plain column, list_has_any(tags, [...]) on a list, coalesce(a = b, true) for 'unless it is not known'.",
+  "source": "RULES.md 13, alok 2026-12-23",
+  "check": "or_in_queries"
+ },
+ {
+  "id": "words_by_pattern",
+  "level": "block",
+  "rule": "No LIKE in a query.",
+  "instead": "starts_with, ends_with, contains, or equality on a part of the key.",
+  "source": "RULES.md 13",
+  "check": "words_by_pattern"
+ },
+ {
+  "id": "star_count",
+  "level": "block",
+  "rule": "No count(*).",
+  "instead": "count(<key column>); DESCRIBE or SUMMARIZE for the shape.",
+  "source": "duckstack hook sql_star_count",
+  "pattern": "\\bcount\\s*\\(\\s*\\*\\s*\\)",
+  "files": "^db/(?!static/(check|questions)\\.sql$).*\\.sql$"
+ },
+ {
+  "id": "unstable_picks",
+  "level": "block",
+  "rule": "No pick without an order: any_value, first, last or a list with no ORDER BY.",
+  "instead": "arg_max, or ORDER BY ending in something unique.",
+  "source": "duckstack hook sql_any_value",
+  "check": "unstable_picks"
+ },
+ {
+  "id": "limit_one",
+  "level": "block",
+  "rule": "No LIMIT 1 without an ORDER BY beside it.",
+  "instead": "ORDER BY ... LIMIT 1 ending in something unique, or arg_max.",
+  "source": "duckstack hook sql_limit_one",
+  "custom": true
+ },
+ {
+  "id": "row_number_pick",
+  "level": "warn",
+  "rule": "No QUALIFY row_number() to pick a row.",
+  "instead": "arg_max / max_by, or a join on keys.",
+  "source": "duckstack hook sql_row_number_pick",
+  "pattern": "\\bQUALIFY\\s+row_number\\s*\\("
+ },
+ {
+  "id": "join_shape",
+  "level": "block",
+  "rule": "Join on keys: no comma join, no JOIN ... ON true, no LEFT JOIN LATERAL.",
+  "instead": "JOIN ... ON the keys; CROSS JOIN UNNEST to open a list.",
+  "source": "duckstack hook sql_join_shape",
+  "pattern": "(?<!\\bDISTINCT\\s)(?<!\\b(EXTRACT|TRIM|SUBSTRING|OVERLAY)\\s*\\([^()]*)\\bFROM\\s+[\\w.]+(\\s*\\([^()]*\\))?(\\s+(AS\\s+)?(?!WHERE\\b|JOIN\\b|GROUP\\b|ORDER\\b|LEFT\\b|CROSS\\b)\\w+)?\\s*,\\s*[\\w(]|\\bJOIN\\b[^;]*\\bON\\s+(true|1\\s*=\\s*1)\\b|\\bLEFT\\s+JOIN\\s+LATERAL\\b"
+ },
+ {
+  "id": "scalar_subquery",
+  "level": "warn",
+  "rule": "No subquery where a value goes.",
+  "instead": "Work it out in a named CTE and join on keys.",
+  "source": "duckstack hook sql_scalar_subquery_select",
+  "pattern": "(?<!\\b(IN|EXISTS|FROM|JOIN|AS|ANY|ALL|MATERIALIZED|LATERAL|UNION|EXCEPT|INTERSECT|TABLE|COPY)\\s*)(?<!^\\s*)\\(\\s*SELECT\\b"
+ },
+ {
+  "id": "recursive_cte",
+  "level": "block",
+  "rule": "No WITH RECURSIVE.",
+  "instead": "Flat CTEs; one statement per row through quackapi_selfdispatch.",
+  "source": "duckstack hook sql_recursive_cte",
+  "pattern": "\\bWITH\\s+RECURSIVE\\b"
+ },
+ {
+  "id": "case_pivot",
+  "level": "warn",
+  "rule": "No max(CASE ...) to turn rows into columns.",
+  "instead": "PIVOT / UNPIVOT.",
+  "source": "duckstack hook sql_lossy_case_pivot",
+  "pattern": "\\b(max|min|first|last)\\s*\\(\\s*CASE\\b"
+ },
+ {
+  "id": "values_rows",
+  "level": "block",
+  "rule": "No VALUES and no generate_subscripts.",
+  "instead": "unnest([{...}, {...}]) for rows written by hand; UNNEST ... WITH ORDINALITY for positions.",
+  "source": "RULES.md 13",
+  "pattern": "\\bVALUES\\s*\\(|\\bgenerate_subscripts\\s*\\("
+ },
+ {
+  "id": "split_surgery",
+  "level": "warn",
+  "rule": "No split_part to cut a value by position.",
+  "instead": "parse_path, parse_filename, a typed reader, or string_split into a list that is named.",
+  "source": "RULES.md 13",
+  "pattern": "\\bsplit_part\\s*\\("
+ },
+ {
+  "id": "materialized_reason",
+  "level": "block",
+  "rule": "AS MATERIALIZED only with the measured reason in a comment on that line or the one above, and at most two in a statement.",
+  "instead": "A plain CTE.",
+  "source": "duckstack hook sql_materialized_cte, review-sql",
+  "custom": true
+ },
+ {
+  "id": "temp_objects",
+  "level": "block",
+  "rule": "No temp tables or views and no DROP TABLE in anything the server runs. (The build steps in db/static and db/crawl are one connection each and may.)",
+  "instead": "CREATE OR REPLACE TABLE ... AS, or a view.",
+  "source": "duckstack hook sql_temp_object, sql_drop_table",
+  "pattern": "\\bCREATE\\s+(OR\\s+REPLACE\\s+)?(TEMP|TEMPORARY)\\s+(TABLE|VIEW)\\b|\\bDROP\\s+TABLE\\b",
+  "files": "^db/(?!static/|crawl/|serve_|setup|load|carry_on|extensions).*\\.sql$"
+ },
+ {
+  "id": "update_delete",
+  "level": "warn",
+  "rule": "Write so that running twice changes nothing: no UPDATE or DELETE.",
+  "instead": "CREATE OR REPLACE TABLE AS, INSERT OR IGNORE / OR REPLACE ... BY NAME.",
+  "source": "duckstack hook sql_update_delete",
+  "pattern": "^\\s*(UPDATE\\s+[\\w.]+\\s+SET|DELETE\\s+FROM)\\b"
+ },
+ {
+  "id": "variables",
+  "level": "block",
+  "rule": "No SET VARIABLE or getvariable in anything a route runs. One connection sets it and another never sees it.",
+  "instead": "A table the route reads, or the value written into the statement.",
+  "source": "duckstack hook sql_variable",
+  "pattern": "\\bSET\\s+VARIABLE\\b|\\bgetvariable\\s*\\(",
+  "files": "^db/(?!static/|crawl/|serve_|setup|load|carry_on|extensions).*\\.sql$"
+ },
+ {
+  "id": "query_text",
+  "level": "warn",
+  "rule": "No query() around SQL text. query_table on a route's parameter is fine.",
+  "instead": "Write the statement itself.",
+  "source": "RULES.md 3, duckstack hook sql_query_constant",
+  "pattern": "(?<![\\w.])query\\s*\\("
+ },
+ {
+  "id": "new_macro",
+  "level": "warn",
+  "rule": "A new macro needs a reason a view cannot meet. A macro's argument is pasted as text at every mention, so never hand one an expression.",
+  "instead": "A view; a column of a first step.",
+  "source": "RULES.md 21, duckstack hook sql_create_macro",
+  "pattern": "\\bCREATE\\s+(OR\\s+REPLACE\\s+)?(TEMP\\s+)?MACRO\\b"
+ },
+ {
+  "id": "whole_files",
+  "level": "block",
+  "rule": "Read with the streaming readers and their options. read_text and read_blob take a file whole and are never a way to use less memory.",
+  "instead": "read_json, read_ndjson, read_csv, read_parquet, with the columns named.",
+  "source": "RULES.md 18, alok 2026-12-23",
+  "check": "whole_files"
+ },
+ {
+  "id": "recursive_glob",
+  "level": "block",
+  "rule": "No ** glob in read_text, read_blob or read_lines.",
+  "instead": "List the files, prune by name and size, read the ones left.",
+  "source": "duckstack hook sql_recursive_glob",
+  "on": "text",
+  "pattern": "\\bread_(text|blob|lines)\\s*\\(\\s*'[^']*\\*\\*"
+ },
+ {
+  "id": "regex_on_data",
+  "level": "warn",
+  "rule": "Regex only on web pages and log lines.",
+  "instead": "parse_path, typed read_json columns, webbed for HTML, string_split.",
+  "source": "RULES.md 13, duckstack hook sql_parse_by_name",
+  "pattern": "\\b(regexp_(matches|extract|extract_all|replace|full_match|split_to_array|split_to_table)|string_split_regex)\\s*\\(",
+  "files": "^db/(?!sources/|crawl/|web\\.sql$|sitemap\\.sql$|static/standardize\\.sql$).*\\.sql$"
+ },
+ {
+  "id": "json_by_hand",
+  "level": "block",
+  "rule": "No json_each and no hand-typed structure for JSON.",
+  "instead": "read_json infers the types (union_by_name := true); dot access on the structs.",
+  "source": "duckstack hook sql_json_by_hand",
+  "pattern": "\\bjson_each\\s*\\("
+ },
+ {
+  "id": "json_ladder",
+  "level": "warn",
+  "rule": "No json_extract on nested fields.",
+  "instead": "read_json and its typed columns.",
+  "source": "duckstack hook sql_json_extract",
+  "pattern": "\\bjson_extract(_string)?\\s*\\("
+ },
+ {
+  "id": "null_stays_null",
+  "level": "taught",
+  "rule": "A missing value stays NULL: it means the source did not say. No coalesce to a made-up default.",
+  "instead": "NULLIF(x, ''); let coverage report the gap.",
+  "source": "duckstack hook sql_invented_default"
+ },
+ {
+  "id": "null_in_not_in",
+  "level": "block",
+  "rule": "No NOT IN over a subquery whose column can be NULL.",
+  "instead": "NOT EXISTS, or an anti join.",
+  "source": "review-sql",
+  "check": "null_in_not_in"
+ },
+ {
+  "id": "text_building",
+  "level": "block",
+  "rule": "Never build SQL or commands with printf, format or chr() quotes.",
+  "instead": "Parameters of the route; quote_literal(col) with one concat.",
+  "source": "RULES.md 12, duckstack hook sql_text_building",
+  "on": "text",
+  "pattern": "\\b(printf|format)\\s*\\(\\s*'[^']*(%s|\\{\\})|\\bchr\\s*\\(\\s*(39|34|10)\\s*\\)"
+ },
+ {
+  "id": "direct_duckdb",
+  "level": "block",
+  "rule": "App code never opens DuckDB. SQL is a route in db/routes, asked through Quack API.",
+  "instead": "A CREATE ROUTE and a call to it.",
+  "source": "alok 2026-12-22",
+  "check": "direct_duckdb"
+ },
+ {
+  "id": "run_it",
+  "level": "taught",
+  "rule": "Run it and show the rows before offering it.",
+  "instead": "The command and what it printed, in the pull request.",
+  "source": "RULES.md 26"
+ },
+ {
+  "id": "prove_rewrite",
+  "level": "taught",
+  "rule": "A rewrite is proved on the same data: old and new, EXCEPT ALL both ways, on several inputs, one with every option left out.",
+  "instead": "plugin/perf/scenario.ts on both checkouts.",
+  "source": "review-sql"
+ },
+ {
+  "id": "measure_claims",
+  "level": "taught",
+  "rule": "A claim about speed, a crash or wrong rows cites a query that was run. When memory runs out, find the fault instead of raising a limit.",
+  "instead": "EXPLAIN ANALYZE: time, peak memory, rows read by each step.",
+  "source": "duckstack-review, CLAUDE.md"
+ },
+ {
+  "id": "never_impossible",
+  "level": "taught",
+  "rule": "'Needs a literal', 'extension missing' and 'the server is down' are things to put right, not findings.",
+  "instead": "quackapi_selfdispatch writes the statement a reader cannot bind.",
+  "source": "RULES.md 24"
+ }
+]

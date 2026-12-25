@@ -18,6 +18,7 @@
     "review": "node build.mjs && tsx review/run.ts",
     "format": "tsx review/format_sql.ts && tsx review/format_ts.ts",
     "map": "tsx review/map.ts",
+    "rules": "tsx review/sql_skill.ts",
     "eval:ci": "tsx evals/places.ts",
     "extensions": "cd .. && ${DUCKDB:-duckdb} -no-agent -c \".read db/extensions.sql\"",
     "start": "node build.mjs && tsx src/index.ts"
