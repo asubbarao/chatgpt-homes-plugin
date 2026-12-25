@@ -22,7 +22,7 @@ Nine calls straight to the server were answered as they should be: Austin to buy
 
 ## What a reader may still hold against it, worst first
 
-1. **`how-it-was-made.md` says it is a draft.** It speaks for alok, so only alok can take that line away.
+1. **`how-it-was-made.md` says it is a draft.** It speaks for alok, so only alok can take that line away. *Taken away on 12-25, when alok asked for everything left before sending.*
 2. **Rentals on the live server come from one site.** A search to buy reads three.
 3. **A better home can stand below the first ones.** Homes that arrive later join below, and "Sort again" puts the best first. The first homes themselves are put in order by how well they fit once everything is in (since pull request 84), unless the person already uses the list.
 4. **A seller's own words are not read,** so "quiet street" is always not known. The largest gain left.
