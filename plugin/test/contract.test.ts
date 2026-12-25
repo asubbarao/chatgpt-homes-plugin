@@ -37,6 +37,15 @@ test("every tool says what it is, takes and gives described objects, and declare
   }
 });
 
+test("a dog or a cat asks for pets_allowed, with the animal as a nice to have; a rate is looked up only by who can", () => {
+  // The golden prompts held by a model (docs/evaluation/prompts-by-claude.md): four of nine misses were a dog sent to dogs_allowed alone,
+  // which a listing meets only when it names the animal, and the model said the rate's two sentences disagreed.
+  const said = (tool: string, at: string[]) => at.reduce((o: any, key) => o?.[key], tools.find((t) => t.name === tool)!.inputSchema as any)?.description as string;
+  const features = said("search_homes", ["properties", "must_have", "properties", "features"]);
+  expect(features).toMatch(/A dog or a cat is pets_allowed here, and dogs_allowed or cats_allowed in nice_to_have/);
+  expect(said("work_out_costs", ["properties", "rate_percent"])).not.toMatch(/None given: look up/);
+});
+
 test("what ChatGPT reads about the tools before anybody asks anything stays short", () => {
   const read = tools.filter((tool) => !ui(tool)?.visibility || ui(tool)!.visibility!.includes("model")).map((tool) => tool.description!.length + JSON.stringify(tool.inputSchema).length);
   // 40,000 until homes for sale could be asked for by HOA fee, garage size and stories, and by four more features (2026-12-23)

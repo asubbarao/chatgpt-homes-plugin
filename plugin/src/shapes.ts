@@ -34,8 +34,8 @@ export const criteriaShape = {
     .describe("The street the home must be on, with the house number if they gave one, e.g. 'Lake Shore Drive' or '400 Elm'. Spelled either way: Drive or Dr."),
   property_types: z.array(z.enum(["single-family", "condo", "townhouse", "multi-family", "apartment"])).optional(),
   features: z.array(z.enum(FEATURES)).optional()
-    .describe("Every one of these. Put anything not in this list in other_wishes. 'Has a dog' is dogs_allowed, 'a cat' cats_allowed: met only when a " +
-    "listing names the animal, since many say only that pets are welcome, which is pets_allowed."),
+    .describe("Every one of these. Put anything not in this list in other_wishes. A dog or a cat is pets_allowed here, and dogs_allowed or " +
+    "cats_allowed in nice_to_have: many listings say only that pets are welcome."),
   any_features: z.array(z.enum(FEATURES)).min(2).optional().describe("At least one of these: 'a pool or a gym, either one'."),
   min_lot_sqft: z.number().positive().max(1e9).optional().describe("The land the home stands on. An acre is 43,560 sq ft."),
   max_lot_sqft: z.number().positive().max(1e9).optional(),
