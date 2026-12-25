@@ -50,16 +50,35 @@ test("the list fills itself in, and a home keeps its number and place while othe
   expect(numbers).toEqual(numbers.map((_, i) => `Home ${i + 1}`));
 });
 
-test("a press that is down while homes land still counts, and the homes are drawn once it is up", async ({ chat }) => {
+for (const away of [false, true])
+  test(`a press that is down while homes land ${away ? "and is let go elsewhere does nothing" : "still counts"}, and what landed is drawn`, async ({ chat }) => {
+    let down = () => {};
+    const pressed = new Promise<void>((is) => { down = is; });
+    await chat.page.route(/\/mcp\//, async (route) => { // the next homes arrive at the very moment
+      if (!route.request().postData()?.includes('"homes_updates"')) return route.fallback();
+      const response = await route.fetch();
+      await pressed;
+      await route.fulfill({ response });
+    });
+    await chat.open("scene=list");
+    await expect(chat.rows()).toHaveCount(3);
+    const save = chat.rows().first().getByRole("button", { name: /^Save / }), { x, y, width, height } = (await save.boundingBox())!;
+    const landing = chat.page.waitForEvent("requestfinished", (r) => Boolean(r.postData()?.includes('"homes_updates"')));
+    await chat.page.mouse.move(x + width / 2, y + height / 2);
+    await chat.page.mouse.down();
+    down();
+    await landing;
+    await chat.page.waitForTimeout(100);
+    if (away) await chat.page.mouse.move(1, 1);
+    await chat.page.mouse.up();
+    await expect(save).toHaveAttribute("aria-pressed", String(!away));
+    await chat.landed();
+  });
+
+test("a press whose end is never seen holds nothing up", async ({ chat }) => {
   await chat.open("scene=list");
   await expect(chat.rows()).toHaveCount(3);
-  const save = chat.rows().first().getByRole("button", { name: /^Save / }), { x, y, width, height } = (await save.boundingBox())!;
-  await chat.page.mouse.move(x + width / 2, y + height / 2);
-  await chat.page.mouse.down();
-  for (let n = 0; n < 2; n++) await chat.page.waitForResponse(/\/mcp\//); // more homes, which redraw the whole card
-  await chat.page.waitForTimeout(100);
-  await chat.page.mouse.up();
-  await expect(chat.rows().first().getByRole("button", { name: /^Save |^Saved/ })).toHaveAttribute("aria-pressed", "true");
+  await chat.view.locator("body").dispatchEvent("pointerdown");
   await chat.landed();
 });
 

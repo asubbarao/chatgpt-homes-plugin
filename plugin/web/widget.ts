@@ -148,8 +148,20 @@ function progress(to: Listing, from: Pick<Update, "total_matches" | "known_match
     sites: from.coverage.sites, short: from.coverage.partial ? from.coverage.summary : null, next: from.next_round, done });
 }
 class Refused extends Error {} // the server answered, and why it found nothing to do, in words for the person where it has them
+// What arrives is drawn with new buttons in the place of the old ones, and a browser clicks only what was both pressed and let go. So what
+// arrives while a press is down waits until its click is through: a second at most, as not every press is seen to end (a menu takes it).
+let press: Promise<void> | null = null, letGo = () => {};
+addEventListener("pointerdown", () => {
+  letGo();
+  const mine = press = new Promise((ended) => { letGo = () => { if (press === mine) press = null; ended(); }; });
+  setTimeout(letGo, 1000);
+}, true);
+for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => { setTimeout(letGo); }, true);
+const noPress = async () => { while (press) await press; };
+
 async function call<T>(name: string, args: Record<string, unknown>): Promise<{ data: T; extra: Extra }> {
   const result = await app.callServerTool({ name, arguments: args });
+  await noPress();
   if (result.isError || !result.structuredContent) throw new Refused((result._meta as { said?: string } | undefined)?.said ?? "");
   const extra = (result._meta ?? {}) as Extra;
   learn(extra);
@@ -770,7 +782,7 @@ function look(id: string | null) {
   if (id) void lookCloser(id);
   draw();
   void tell();
-  app.requestDisplayMode({ mode: "fullscreen" }).then(({ mode }) => { hostFull = mode === "fullscreen"; draw(); }).catch(() => undefined);
+  app.requestDisplayMode({ mode: "fullscreen" }).then(async ({ mode }) => { await noPress(); hostFull = mode === "fullscreen"; draw(); }).catch(() => undefined);
 }
 function close() {
   if (hostFull) void app.requestDisplayMode({ mode: "inline" }).catch(() => undefined);
@@ -1325,18 +1337,8 @@ function toTop() {
   });
   seen.observe(view);
 }
-// A redraw puts new buttons in the place of the old ones, and a browser clicks only what was both pressed and let go. So while a press is
-// down (homes land all the time) the redraw waits until it is up and its click is through.
-let pressed = false, waits = false;
-const up = () => { if (!pressed) return; pressed = false; setTimeout(() => { if (waits && !pressed) draw(); }); };
-addEventListener("pointerdown", () => { pressed = true; }, true);
-for (const end of ["pointerup", "pointercancel", "dragend"]) addEventListener(end, up, true);
-addEventListener("blur", up); // the window's own: a press also takes the focus from another button, and that is not its end
-addEventListener("pointermove", (e) => { if (!e.buttons) up(); }, true); // let go outside the card
 let panel: HTMLElement | null = null; // kept, so the list stays scrolled where it was when more homes land
 function draw() {
-  waits = pressed;
-  if (pressed) return;
   if (open) unfolded.delete("layers"); // one home's surroundings are drawn in its place
   if (form?.isConnected && form.dataset.full === String(full)) return; // what is being typed is left alone
   if (form) form.dataset.full = String(full);
@@ -1451,7 +1453,7 @@ app.ontoolresult = async (result) => {
   if (input.search && said.view === "list") void fillIn(main, input.search, asked());
 };
 app.onteardown = () => { alive = false; return {}; };
-app.onhostcontextchanged = follow;
+app.onhostcontextchanged = async (change) => { await noPress(); follow(change); };
 let wasNarrow = narrow();
 addEventListener("resize", () => { document.documentElement.style.setProperty("--covered", `${covered(host["openai/occludingRects"], innerHeight)}px`);
   if (narrow() !== wasNarrow) { wasNarrow = narrow(); draw(); } });
