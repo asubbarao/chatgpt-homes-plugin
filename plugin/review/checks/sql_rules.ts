@@ -19,7 +19,7 @@ export const say = (rule: Rule) => `${rule.id}: ${rule.rule} Instead: ${rule.ins
 // a word in a comment or in a text is never taken for SQL; `texts` keeps the texts; `notes` keeps only the comments. A text may be between
 // ' ', " " or $tag$ $tag$ and, like a /* comment */, may run over several lines.
 export function parts(sql: string): { bare: string; texts: string; notes: string } {
-  let bare = "", texts = "", notes = "", inside = "";
+  let bare = "", texts = "", notes = "", inside = "", escapes = false;  // escapes: in an E'text' a backslash takes the next character with it
   const put = (chars: string, to: "code" | "text" | "note") => {
     const blank = chars.replace(/[^\n]/g, " ");
     bare += to === "code" ? chars : blank; texts += to === "note" ? blank : chars; notes += to === "note" ? chars : blank;
@@ -29,12 +29,14 @@ export function parts(sql: string): { bare: string; texts: string; notes: string
     if (inside === "--") { if (c === "\n") { inside = ""; put(c, "code"); } else put(c, "note"); i++; }
     else if (inside === "/*") { if (two === "*/") { put(two, "note"); i += 2; inside = ""; } else { put(c, "note"); i++; } }
     else if (inside) {
-      if (!sql.startsWith(inside, i)) { put(c, "text"); i++; }
+      if (escapes && c === "\\") { put(two, "text"); i += 2; }
+      else if (!sql.startsWith(inside, i)) { put(c, "text"); i++; }
       else if (inside.length === 1 && sql[i + 1] === inside) { put(two, "text"); i += 2; }
       else { put(inside, "code"); i += inside.length; inside = ""; }
     } else if (two === "--" || two === "/*") { put(two, "note"); i += 2; inside = two; }
     else {
       const open = c === "'" || c === '"' ? c : c === "$" ? /^\$([A-Za-z_]\w*)?\$/.exec(sql.slice(i, i + 40))?.[0] : undefined;
+      escapes = open === "'" && /(?<![\w$])e$/i.test(sql.slice(Math.max(i - 2, 0), i));
       put(open ?? c, "code"); i += (open ?? c).length; inside = open ?? "";
     }
   }
@@ -43,6 +45,8 @@ export function parts(sql: string): { bare: string; texts: string; notes: string
 export const code = (sql: string, texts = false) => parts(sql)[texts ? "texts" : "bare"].split("\n");
 const lineAt = (text: string, at: number) => text.slice(0, at).split("\n").length;
 
+// What was measured: a number with what it counts. "step 1" is not one.
+const MEASURED = /\d\s*(?:s|ms|min|MB|GB|rows?|times|x|%)(?![\w])/i;
 type Custom = (file: { bare: string; notes: string }) => number[];
 // The checks a single line cannot answer. Each gives the numbers of the lines at fault.
 const CUSTOM: Record<string, Custom> = {
@@ -66,7 +70,7 @@ const CUSTOM: Record<string, Custom> = {
     let seen = 0;
     return [...bare.matchAll(/\bAS\s+MATERIALIZED\b|;/gi)].flatMap((found) => {
       if (found[0] === ";") { seen = 0; return []; }
-      const at = lineAt(bare, found.index), reason = /\d/.test(note[at - 1]!) || (!line[at - 2]?.trim() && /\d/.test(note[at - 2] ?? ""));
+      const at = lineAt(bare, found.index), reason = MEASURED.test(note[at - 1]!) || (!line[at - 2]?.trim() && MEASURED.test(note[at - 2] ?? ""));
       return ++seen > 2 || !reason ? [at] : [];
     });
   },
@@ -74,11 +78,13 @@ const CUSTOM: Record<string, Custom> = {
 
 // Every line of one SQL file that breaks a rule which checks itself. `only` keeps some line numbers (those a branch wrote).
 export function judge(path: string, sql: string, only?: Set<number>): Hit[] {
-  const file = parts(sql), raw = sql.split("\n"), bare = file.bare.split("\n"), withTexts = file.texts.split("\n"), hits: Hit[] = [];
+  const file = parts(sql), raw = sql.split("\n"), hits: Hit[] = [];
   for (const rule of RULES) {
     if (!(rule.pattern || rule.custom) || !new RegExp(rule.files ?? DB.source).test(path)) continue;
-    const pattern = rule.pattern ? new RegExp(rule.pattern, "i") : undefined, lines = rule.on === "text" ? withTexts : bare;
-    const found = pattern ? lines.flatMap((line, i) => (pattern.test(line) ? [i + 1] : [])) : [...new Set(CUSTOM[rule.id]!(file))];
+    // A pattern is held against the whole file, not line by line: a query broken over two lines is the same query. The line is where
+    // the match's first word stands.
+    const pattern = rule.pattern ? new RegExp(rule.pattern, "gim") : undefined, text = rule.on === "text" ? file.texts : file.bare;
+    const found = [...new Set(pattern ? [...text.matchAll(pattern)].map((m) => lineAt(text, m.index + m[0].search(/\S/))) : CUSTOM[rule.id]!(file))];
     for (const line of found) if (!only || only.has(line)) hits.push({ id: rule.id, level: rule.level, line, text: raw[line - 1]!.trim().slice(0, 300), say: say(rule) });
   }
   return hits;

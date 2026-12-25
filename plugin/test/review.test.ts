@@ -254,7 +254,27 @@ test("the hook refuses a .sql file that breaks a rule a merge waits for, notes a
 });
 
 test("no SQL the server runs breaks a rule a merge waits for", () => {
-  const left = sqlFiles().filter(([path]) => path.startsWith("db/") && !BUILT.test(path))  // those wait in test/findings.test.ts
-    .flatMap(([path, text]) => judge(path, text).filter((hit) => hit.level === "block" && !/review: allow \S/.test(hit.text)).map((hit) => `${hit.id} ${path}:${hit.line}`));
+  // The steps that build the map wait in test/findings.test.ts, and so does one view the server reads from a file of the map
+  // (static_fact_names in db/static/read.sql, written with VALUES): a change to that file makes the server go back to an older map.
+  const left = sqlFiles().filter(([path]) => path.startsWith("db/") && !BUILT.test(path))
+    .flatMap(([path, text]) => judge(path, text).filter((hit) => hit.level === "block" && !/review: allow \S/.test(hit.text)).map((hit) => `${hit.id} ${path}`))
+    .filter((hit) => hit !== "values_rows db/static/read.sql");
   expect(left).toEqual([]);
+});
+
+test("a query broken over lines is the same query to the rules; a number is a measurement only with what it counts", () => {
+  const ids = (sql: string) => judge(DB, sql).filter((hit) => hit.level === "block").map((hit) => [hit.id, hit.line]);
+  expect(ids("SELECT 1\nFROM homes h,\n  areas a\nWHERE h.z = a.z")).toEqual([["join_shape", 2]]);
+  expect(ids("FROM (SELECT 1 AS z) h, areas a WHERE h.z = a.z")).toEqual([["join_shape", 1]]);
+  expect(ids("FROM homes h JOIN zips z USING (z), areas a")).toEqual([["join_shape", 1]]);
+  expect(ids("WITH\nRECURSIVE linked AS (SELECT 1) FROM linked")).toEqual([["recursive_cte", 1]]);
+  expect(ids("FROM (VALUES\n  (1), (2)) t(n)")).toEqual([["values_rows", 1]]);
+  // what is no comma join: a list of columns, an order, a window
+  expect(ids("SELECT round(a) x, b y FROM t ORDER BY round(a) DESC, b LIMIT 5")).toEqual([]);
+  expect(ids("SELECT sum(a) OVER (PARTITION BY round(b) ORDER BY c DESC, d) s FROM t JOIN u USING (k) WHERE a IN (1, 2)")).toEqual([]);
+  expect(ids("WITH a_step AS MATERIALIZED (SELECT 1)  -- step 1\nFROM a_step")).toEqual([["materialized_reason", 1]]);
+  expect(ids("WITH a_step AS MATERIALIZED (SELECT 1)  -- 40 ms against 3 s\nFROM a_step")).toEqual([]);
+  // in an E'text' a backslash takes the quote with it, and what follows is SQL again
+  expect(ids("SELECT E'it\\'s' AS a FROM t;\nSELECT count(*) FROM u;  -- '")).toEqual([["star_count", 2]]);
+  expect(ids("SELECT 'there\\' AS a, count(*) FROM u")).toEqual([["star_count", 1]]);
 });
