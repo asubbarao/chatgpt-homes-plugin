@@ -164,19 +164,22 @@ export class HomesMap {
     if (this.element.isConnected && !this.waits) { this.waits = true; requestAnimationFrame(() => { this.waits = false; if (this.sized()) this.again(); }); }
     return false;
   }
-  private frame(maxZoom = 15) {
-    if (!this.sized()) return;
+  // Room around the homes: for the credits below and for the buttons over the map, "Open map" below in the chat, the kinds of place above and
+  // the zoom at the right in full screen. Areas are large, so in the chat they may run under the button: drawn smaller, they would hardly be seen.
+  private room() {
     // What ChatGPT lays over the view, its message box in the full window, covers the foot of a map that is beside the list.
     const covered = innerWidth < 720 ? 0
       : Math.min(this.element.clientHeight / 3, parseFloat(document.documentElement.style.getPropertyValue("--covered")) || 0);
-    // Room for the credits below and for the buttons over the map: "Open map" below in the chat, the kinds of place above and the zoom at the right
-    // in full screen. Areas are
-    // large, so in the chat they may run under the button: drawn smaller, they would hardly be seen.
-    const { south, west, north, east } = this.view, still = this.element.classList.contains("still");
+    const still = this.element.classList.contains("still");
+    const bare = still || (innerWidth < 720 && this.element.closest(".one")); // a small map of one home has no button above
+    return { top: bare ? (this.areas.length ? 12 : 32) : 72, bottom: still ? (this.areas.length ? 12 : 72) : 56 + covered, left: 48, right: still ? 48 : 84 };
+  }
+  private frame(maxZoom = 15) {
+    if (!this.sized()) return;
+    const { south, west, north, east } = this.view;
     this.streets?.resize();
     this.streets?.fitBounds([west, south, east, north],
-      { padding: { top: still ? (this.areas.length ? 12 : 32) : 72, bottom: still ? (this.areas.length ? 12 : 60) : 56 + covered, left: 48, right: still ? 48
-      : 84 }, animate: false, maxZoom });
+      { padding: this.room(), animate: false, maxZoom });
   }
   // To one spot, near enough to see the others given around it.
   goTo(spot: Spot, others: Spot[] = []) {
@@ -346,9 +349,10 @@ export class HomesMap {
     if (!this.sized()) return;
     const { clientWidth: w, clientHeight: h } = this.element, v = this.view;
     const top = mercator(v.north), tall = top - mercator(v.south), wide = ((v.east - v.west) * Math.PI) / 180,
-      scale = Math.min((w - 72) / wide, (h - 80) / tall);
+      room = this.room(), scale = Math.min(Math.max(40, w - room.left - room.right) / wide, Math.max(40, h - room.top - room.bottom) / tall);
     const at = ({ latitude, longitude }: Spot) => this.streets ? this.streets.project([longitude, latitude])
-      : { x: w / 2 + ((longitude - (v.west + v.east) / 2) * Math.PI / 180) * scale, y: h / 2 + (top - tall / 2 - mercator(latitude)) * scale };
+      : { x: (w + room.left - room.right) / 2 + ((longitude - (v.west + v.east) / 2) * Math.PI / 180) * scale, y: (h + room.top - room.bottom) / 2
+        + (top - tall / 2 - mercator(latitude)) * scale };
     this.areas.forEach((a, i) => a.parts.forEach((p, j) => {
       const { x, y } = at(p), circle = this.shapes.children[i]!.children[j]!;
       for (const [name, value] of [["cx", x], ["cy", y],
@@ -375,8 +379,12 @@ export class HomesMap {
       if (tiny) this.drawn.get(`pin ${p.id}`)?.node.classList.remove("wide"); else whole.push(p);
       taken.push([p.x - r, p.y - r, p.x + r, p.y + r]);
     }
+    // Nor does a price cover the place the homes are to be near, or run under "Open map" in the chat, or under the zoom in full screen.
+    const near = this.spot && at(this.spot);
+    if (near) taken.push([near.x - 7, near.y - 7, near.x + 7, near.y + 7]);
+    const lid: Rect = this.element.classList.contains("still") ? [w - 128, h - 60, w, h] : [w - 60, h - room.bottom - 56, w, h];
     for (const p of whole) {
-      const others = taken.filter(([l, t]) => l !== p.x - 14 || t !== p.y - 14), wide = p.price !== ""
+      const others = [lid, ...taken.filter(([l, t]) => l !== p.x - 14 || t !== p.y - 14)], wide = p.price !== ""
         && others.every(([l, t, r, b]) => p.x + p.half < l || p.x - p.half > r || p.y + 14 < t || p.y - 14 > b);
       this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("wide", wide);
       if (wide) taken.push([p.x - p.half, p.y - 14, p.x + p.half, p.y + 14]);
