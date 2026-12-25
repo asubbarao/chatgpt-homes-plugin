@@ -1,5 +1,6 @@
 // Drives a chat with the plugin in it, the way a person does: types, waits for the answer, uses the card. What it holds on to is
 // what chatgpt.com's own page had on 2026-12-23, copied in test/chat.host.ts.
+import { stripVTControlCharacters } from "node:util";
 import { expect, test as base, type FrameLocator, type Locator, type Page } from "@playwright/test";
 
 export type Said = { say: string; onScreen: string; answers: { tool: string; error: boolean; answer: Record<string, any>; text: string }[] };
@@ -53,6 +54,9 @@ export class Chat {
   card(title: "Show homes" | "Compare homes" | "Show areas") { return new Card(this.page.locator(`[data-mcp-app-frame] iframe[title="${title}"]`).last()); }
 }
 
+// Playwright pressed and heard nothing back. When something else took the press, its log goes on after this line.
+const UNANSWERED = /performing click action\s*$/;
+
 export class Card {
   readonly view: FrameLocator;
   constructor(readonly frame: Locator) { this.view = frame.contentFrame().frameLocator("iframe").first(); }
@@ -60,13 +64,18 @@ export class Card {
   button(name: string | RegExp) { return this.view.getByRole("button", { name }); }
   // Scrolls the chat to it as a thumb does, then taps. Safari does not scroll the chat for a card from another site, and the message
   // box would lie over what is low on the screen.
-  async tap(what: Locator) {
+  // A slow machine can take the press and answer Playwright too late. Pressing again would undo a switch, so it is pressed again only while
+  // the button is there and as it was. A view that is itself slow to answer passes here too.
+  async tap(what: Locator, within = ANSWER) {
     await expect(what).toBeVisible();
+    const looks = () => what.evaluateAll(([b]) => b ? `${b.ariaPressed} ${b.ariaExpanded}` : "gone"), before = await looks();
+    let pressed = false;
     await expect(async () => { // again when the chat grew meanwhile
-      const { y } = (await what.boundingBox())!;
+      if (pressed && (await looks()) !== before) return;
+      const { y } = (await what.boundingBox({ timeout: 2000 }))!;
       await this.frame.page().evaluate((by) => scrollBy(0, by - innerHeight / 3), y);
-      await what.click({ timeout: 2000 });
-    }).toPass({ timeout: ANSWER });
+      await what.click({ timeout: 2000 }).catch((e: Error) => { pressed ||= UNANSWERED.test(stripVTControlCharacters(e.message)); throw e; });
+    }).toPass({ timeout: within });
   }
   rows() { return this.view.locator("ol.rows > li:not([aria-hidden])"); }
   // The first price of each row, in dollars.

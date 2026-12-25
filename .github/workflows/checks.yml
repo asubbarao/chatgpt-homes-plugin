@@ -15,7 +15,8 @@ concurrency:
 jobs:
   check: # one job, because every job is rounded up to a minute and installs everything again
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # It takes 15, most of it in the three browsers.
+    timeout-minutes: 25
     defaults: { run: { working-directory: plugin } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

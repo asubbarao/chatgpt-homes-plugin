@@ -27,6 +27,19 @@ class Chat {
   button(name: string | RegExp) { return this.view.getByRole("button", { name }); }
   rows() { return this.view.locator("ol.rows > li:not([aria-hidden])"); }
   landed() { return expect(this.heading(LANDED)).toBeVisible(); }
+  // The homes that come after the first ones wait until `land` is called, however slow the machine is. `here`: they have come so far.
+  async holds() {
+    let land = () => {}, come = () => {};
+    const landing = new Promise<void>((is) => { land = is; }), here = new Promise<void>((is) => { come = is; });
+    await this.page.route(/\/mcp\//, async (route) => {
+      if (!route.request().postData()?.includes('"homes_updates"')) return route.fallback();
+      const response = await route.fetch();
+      come();
+      await landing;
+      await route.fulfill({ response });
+    });
+    return { land, here };
+  }
 }
 // Nothing leaves the machine: photos are a dot, and the street map does not answer.
 const test = base.extend<{ chat: Chat }>({
@@ -53,21 +66,15 @@ test("the list fills itself in, and a home keeps its number and place while othe
 
 for (const away of [false, true])
   test(`a press that is down while homes land ${away ? "and is let go elsewhere does nothing" : "still counts"}, and what landed is drawn`, async ({ chat }) => {
-    let down = () => {};
-    const pressed = new Promise<void>((is) => { down = is; });
-    await chat.page.route(/\/mcp\//, async (route) => { // the next homes arrive at the very moment
-      if (!route.request().postData()?.includes('"homes_updates"')) return route.fallback();
-      const response = await route.fetch();
-      await pressed;
-      await route.fulfill({ response });
-    });
+    const { land, here } = await chat.holds();
     await chat.open("scene=list");
     await expect(chat.rows()).toHaveCount(3);
     const save = chat.rows().first().getByRole("button", { name: /^Save / });
     const landing = chat.page.waitForEvent("requestfinished", (r) => Boolean(r.postData()?.includes('"homes_updates"')));
     await save.hover();
+    await here; // the view waits a second for a press to end, so the homes arrive at the very moment
     await chat.page.mouse.down();
-    down();
+    land();
     await landing;
     await chat.page.waitForTimeout(100);
     if (away) await chat.page.mouse.move(1, 1);
@@ -77,9 +84,12 @@ for (const away of [false, true])
   });
 
 test("a press whose end is never seen holds nothing up", async ({ chat }) => {
+  const { land, here } = await chat.holds();
   await chat.open("scene=list");
   await expect(chat.rows()).toHaveCount(3);
+  await here;
   await chat.view.locator("body").dispatchEvent("pointerdown");
+  land();
   await chat.landed();
 });
 
@@ -106,8 +116,10 @@ test("once all has landed the first homes stand by how well they fit, each with 
 });
 
 test("a list somebody already uses keeps its order", async ({ chat }) => {
+  const { land } = await chat.holds();
   await chat.open("scene=fit&full=1");
   await chat.rows().first().getByRole("button", { name: /^Save/ }).click();
+  land();
   await chat.landed();
   await expect(chat.rows().locator(".name").first()).toHaveText("1912 Holly St");
 });
@@ -513,9 +525,11 @@ test("homes sorted by what they would bring say so, and how much", async ({ chat
 });
 
 test("a list left while it was filling in takes no numbers from the next one", async ({ chat }) => {
+  const { land } = await chat.holds();
   await chat.open("scene=list");
   await expect(chat.rows().first()).toBeVisible();
   await chat.button(/^Not for sale$/).click(); // homes for rent are still on their way
+  land();
   await expect(chat.rows().first()).toContainText("1505 Garden St");
   await expect(chat.rows().locator(".num").first()).toHaveText("Home 1");
   await chat.button("For rent").click();

@@ -1,7 +1,7 @@
 // Whole conversations: what a person says, the card ChatGPT draws, and what they do in it. The chat is a copy of ChatGPT's page
 // (test/chat.host.ts), the test plays the model, and homes are made up on the real map. The numbers are the rows of the script in
 // docs/evaluation/in-chatgpt.md; whether ChatGPT's own model picks the right tool is seen only there.
-import { expect, test, type Part } from "./chat.js";
+import { Card, expect, test, type Part } from "./chat.js";
 
 type Wants = Record<string, unknown>;
 const last = (tool: string): Part => ({ answers }) => { const found = answers.findLast((a) => a.tool === tool); if (!found) throw new Error(`${tool} was not called`); return { text: found.text }; };
@@ -111,4 +111,23 @@ test.describe("in dark mode", () => {
     const [red] = /\d+/.exec(await list.view.locator("body").evaluate((body) => getComputedStyle(body).color))!; // the words are light
     expect(Number(red)).toBeGreaterThan(200);
   });
+});
+
+// A page that takes a press and answers only after 3 s, later than Playwright waits.
+const SLOW = "const end = Date.now() + 3000; while (Date.now() < end); document.title += 'x';";
+for (const [what, then] of [["is gone", "this.remove()"], ["is a switch", "this.ariaPressed = String(this.ariaPressed !== 'true')"]] as const)
+  test(`a press that a slow page answers late counts once, when its button ${what}`, async ({ chat: { page } }) => {
+    await page.setContent(`<iframe></iframe><button aria-pressed="false" onclick="${SLOW} ${then}">Save</button>`);
+    await new Card(page.locator("iframe")).tap(page.getByRole("button", { name: "Save" }));
+    expect(await page.title()).toBe("x");
+  });
+
+test("a press that something else took does not count, even when the button goes", async ({ chat: { page } }) => {
+  await page.setContent(`<iframe></iframe><button onclick="document.title += 'x'">Back</button><div style="position: fixed; inset: 0" hidden></div>`);
+  await page.evaluate(() => {
+    addEventListener("pointermove", () => { document.querySelector("div")!.hidden = false; });
+    setTimeout(() => document.querySelector("button")!.remove(), 3500);
+  });
+  await expect(new Card(page.locator("iframe")).tap(page.getByRole("button", { name: "Back" }), 7000)).rejects.toThrow();
+  expect(await page.title()).toBe("");
 });
