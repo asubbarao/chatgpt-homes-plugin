@@ -9,8 +9,6 @@ import { chosen_stack } from "../review/checks/architecture.js";
 import { branch } from "../review/lib.js";
 
 const open = process.env.FINDINGS ? test : test.fails;
-// The steps that build the map, its checks and questions, the optional semantic layer and the crawl: none of them is run by the server.
-const BUILT = /^db\/(static\/(\d_\w+|check|questions|semantic)|crawl\/\w+)\.sql$/;
 
 // 2026-12-24: `npm run review` has said this on main since the check was written, and nobody acted on it.
 open("the sitemap extension is put to its job", async () => {
@@ -31,7 +29,7 @@ open("no file of TypeScript is over 1,000 lines", () => {
 // three: count(*) and count() (18 lines), comma joins (9), AS MATERIALIZED with no measurement beside it (7); the map's checks and questions
 // write rows with VALUES (11). A rewrite there is proved by building the map again, old against new, which takes a computer with spatial.
 open("no step that builds the map breaks a SQL rule a merge waits for", async () => {
-  const { allowed, judge } = await import("../review/checks/sql_rules.js"), { sqlFiles } = await import("../review/format_sql.js");
+  const { BUILT, allowed, judge } = await import("../review/checks/sql_rules.js"), { sqlFiles } = await import("../review/format_sql.js");
   const left = sqlFiles().filter(([path]) => path.startsWith("db/") && BUILT.test(path))
     .flatMap(([path, text]) => judge(path, text).filter((hit) => hit.level === "block" && !allowed(hit.text)).map((hit) => `${hit.id} ${path}:${hit.line}`));
   expect(left).toEqual([]);

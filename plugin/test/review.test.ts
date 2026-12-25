@@ -6,7 +6,7 @@ import * as correctness from "../review/checks/correctness.js";
 import { offer, offerLeads } from "../review/checks/plugin.js";
 import * as security from "../review/checks/security.js";
 import * as sql from "../review/checks/sql.js";
-import { BLOCK, RULES, checks as sqlRules, code, judge, skill } from "../review/checks/sql_rules.js";
+import { BLOCK, BUILT, RULES, checks as sqlRules, code, judge, skill } from "../review/checks/sql_rules.js";
 import { answer } from "../review/sql_hook.js";
 import { SKILL } from "../review/sql_skill.js";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -254,8 +254,7 @@ test("the hook refuses a .sql file that breaks a rule a merge waits for, notes a
 });
 
 test("no SQL the server runs breaks a rule a merge waits for", () => {
-  const built = /^db\/(static\/(\d_\w+|check|questions|semantic)|crawl\/\w+)\.sql$/; // these wait in test/findings.test.ts
-  const left = sqlFiles().filter(([path]) => path.startsWith("db/") && !built.test(path))
+  const left = sqlFiles().filter(([path]) => path.startsWith("db/") && !BUILT.test(path))  // those wait in test/findings.test.ts
     .flatMap(([path, text]) => judge(path, text).filter((hit) => hit.level === "block" && !/review: allow \S/.test(hit.text)).map((hit) => `${hit.id} ${path}:${hit.line}`));
   expect(left).toEqual([]);
 });

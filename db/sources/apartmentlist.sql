@@ -2,16 +2,18 @@
 -- of each building, not all of them. No bathrooms, sqft or coordinates on this page.
 -- The units come from the page's data stream, address and amenities from its cards, photos from its JSON-LD.
 -- The page also carries phone numbers; they are never landed.
+-- The line of the page's data stream that holds the units, as a map from a building's id to its units. A town with no units has no such
+-- line, and a line of another shape (not an object, or one id twice) is NULL: the page then brings no homes, never a wrong one.
+-- A macro of its own so that a test can read it: the rest of the page needs webbed.
+CREATE OR REPLACE MACRO apartmentlist_units(stream) AS
+  TRY_CAST(nullif(regexp_extract(stream, '\n[0-9a-f]+:(\{"status":"success","data":[^\n]*unit_rental_id[^\n]*)', 1), '')::JSON->'data' AS MAP(VARCHAR, JSON));
 CREATE OR REPLACE MACRO apartmentlist_homes(p_file) AS TABLE
 WITH pages AS (
   SELECT url, fetched_at, body,
          next_stream(body) AS stream
   FROM read_parquet(p_file)
-), unit_lines AS (  -- the line of the stream that holds the units, as a map from a building's id to its units; a town with no units has no such line
-  SELECT url, fetched_at,
-         (nullif(regexp_extract(stream, '\n[0-9a-f]+:(\{"status":"success","data":[^\n]*unit_rental_id[^\n]*)', 1), '')::JSON->'data')::MAP(VARCHAR,
-         JSON) AS units_by_rental
-  FROM pages
+), unit_lines AS (
+  SELECT url, fetched_at, apartmentlist_units(stream) AS units_by_rental FROM pages
 ), units AS (
   SELECT url, fetched_at, of_rental.key AS rental_id, unnest(from_json(of_rental.value, '["JSON"]')) AS u
   FROM unit_lines CROSS JOIN UNNEST(map_entries(units_by_rental)) AS opened(of_rental)

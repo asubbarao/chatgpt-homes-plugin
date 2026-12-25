@@ -1066,3 +1066,12 @@ test("a search to buy answers before the shown homes' own pages are read, with w
   await fetches.started(1);
   fetches.end(`detail|${url}`);
 });
+
+test("Apartment List's units are read by building; a line of another shape brings none and does not fail the page", async () => {
+  const db = await database(), line = (data: string) => `0:"x"\n1a:{"status":"success","data":${data}}\n2:"y"`;
+  const units = (stream: string) => db.query("SELECT of_rental.key AS rental, len(from_json(of_rental.value, '[\"JSON\"]')) AS units FROM (SELECT apartmentlist_units(?::VARCHAR) AS by_rental) " +
+    "CROSS JOIN UNNEST(map_entries(by_rental)) AS opened(of_rental) ORDER BY rental", [stream]);
+  expect(await units(line('{"b1":[{"unit_rental_id":"u1"}],"b2":[{"unit_rental_id":"u2"},{"unit_rental_id":"u3"}]}'))).toEqual([{ rental: "b1", units: 1 }, { rental: "b2", units: 2 }]);
+  for (const odd of ['[{"unit_rental_id":"u1"}]', '"unit_rental_id"', '{"b1":[{"unit_rental_id":"u1"}],"b1":[{"unit_rental_id":"u2"}]}']) expect(await units(line(odd))).toEqual([]);
+  expect(await units("no such line")).toEqual([]);
+});
