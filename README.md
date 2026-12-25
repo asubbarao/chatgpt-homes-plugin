@@ -23,7 +23,7 @@ More examples, and what each one does, are in [docs/design.md](docs/design.md).
 ## Try it in ChatGPT
 
 1. Open [chatgpt.com/plugins](https://chatgpt.com/plugins), press **+** and choose **Add custom MCP server**.
-2. Paste `https://homes-production-4ce59832.up.railway.app/mcp`. It needs no sign-in. If it ever does not answer, `https://macbook-air.tail3c36cc.ts.net/mcp` is the same server on a second machine.
+2. Paste `https://homes-production-4ce59832.up.railway.app/mcp`. It needs no sign-in.
 3. Choose **Create as a plugin**, then start a new chat and mention it.
 
 Good first messages:
