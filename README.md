@@ -78,7 +78,7 @@ A search narrows the place on the map first and reads the listing sites last, on
 
 Read next: [fast, comprehensive, honest, useful: how it measures up](docs/for-hiringcafe.md), [architecture](docs/design.md), [how it did in real ChatGPT, step by step](docs/evaluation/in-chatgpt.md), [how it was made](docs/how-it-was-made.md), [the plan](docs/plan.md). Working notes are in [docs/internal](docs/internal).
 
-`npm run verify` in `plugin/` runs every check: types, lint, tests, the view in a browser and the map's questions. Run it before merging. To save GitHub's free minutes a push runs nothing there; marking a draft pull request ready, a `v*` tag, or Actions > CI > Run workflow does.
+`npm run verify` in `plugin/` runs every check: types, lint, tests, the view in a browser and the map's questions. Run it before merging. A push runs nothing on GitHub; a `v*` tag, or Actions > CI > Run workflow, runs the same checks there.
 
 ## Where the homes come from
 

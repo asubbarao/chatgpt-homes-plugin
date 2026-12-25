@@ -39,7 +39,7 @@ An issue has the label `loop`. The same finding never opens a second one, and th
 
 ## What it needs before it runs
 
-GitHub runs schedules only from `main`. Evals and Loop are switched off in the repository's Actions settings until its free minutes are back, about 2027-01-01. Map is on, and first runs on 2 January. Deploying (`deploy/railway.sh`) and reading the logs need Railway's command line, signed in; the prompts need the secret `OPENAI_API_KEY`. A new map goes live with `sh deploy/railway.sh map`; the issue has the whole command.
+GitHub runs schedules only from `main`. Evals and Loop were switched off in the repository's Actions settings when the free minutes ran out. Since 2026-12-25 the repository is public and GitHub charges no minutes for it. Map is on, and first runs on 2 January. Deploying (`deploy/railway.sh`) and reading the logs need Railway's command line, signed in; the prompts need the secret `OPENAI_API_KEY`. A new map goes live with `sh deploy/railway.sh map`; the issue has the whole command.
 
 ## What the first two days showed
 
