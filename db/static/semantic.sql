@@ -48,7 +48,7 @@ CREATE OR REPLACE SEMANTIC VIEW areas AS
     a.miles_to_gym AS a.miles_to_gym
   )
   METRICS (
-    a.areas_count AS count(a.id),
+    a.areas_count AS count(a.geo_id),
     a.total_people AS sum(a.people),
     a.total_homes AS sum(a.homes),
     a.total_homes_for_rent AS sum(a.homes_for_rent),
