@@ -24,7 +24,7 @@ measured reason.
 
 - `or_in_queries` (stops a merge). No OR in a query. **Instead:** IN on a plain column, list_has_any(tags, [...]) on a list, coalesce(a = b, true) for 'unless it is not known'.
 - `words_by_pattern` (stops a merge). No LIKE in a query. **Instead:** starts_with, ends_with, contains, or equality on a part of the key.
-- `star_count` (stops a merge). No count(*). **Instead:** count(<key column>); DESCRIBE or SUMMARIZE for the shape.
+- `star_count` (stops a merge). No count(*) and no count(). **Instead:** count(<key column>); DESCRIBE or SUMMARIZE for the shape.
 - `unstable_picks` (stops a merge). No pick without an order: any_value, first, last or a list with no ORDER BY. **Instead:** arg_max, or ORDER BY ending in something unique.
 - `limit_one` (stops a merge). No LIMIT 1 without an ORDER BY beside it. **Instead:** ORDER BY ... LIMIT 1 ending in something unique, or arg_max.
 - `row_number_pick` (is pointed at). No QUALIFY row_number() to pick a row. **Instead:** arg_max / max_by, or a join on keys.
@@ -34,7 +34,7 @@ measured reason.
 - `case_pivot` (is pointed at). No max(CASE ...) to turn rows into columns. **Instead:** PIVOT / UNPIVOT.
 - `values_rows` (stops a merge). No VALUES and no generate_subscripts. **Instead:** unnest([{...}, {...}]) for rows written by hand; UNNEST ... WITH ORDINALITY for positions.
 - `split_surgery` (is pointed at). No split_part to cut a value by position. **Instead:** parse_path, parse_filename, a typed reader, or string_split into a list that is named.
-- `materialized_reason` (stops a merge). AS MATERIALIZED only with the measured reason in a comment on that line or the one above, and at most two in a statement. **Instead:** A plain CTE.
+- `materialized_reason` (stops a merge). AS MATERIALIZED only with what was measured, as a comment with its number on that line or the one above, and at most two in a statement. **Instead:** A plain CTE.
 - `temp_objects` (stops a merge). No temp tables or views and no DROP TABLE in anything the server runs. (The build steps in db/static and db/crawl are one connection each and may.) **Instead:** CREATE OR REPLACE TABLE ... AS, or a view.
 - `update_delete` (is pointed at). Write so that running twice changes nothing: no UPDATE or DELETE. **Instead:** CREATE OR REPLACE TABLE AS, INSERT OR IGNORE / OR REPLACE ... BY NAME.
 - `variables` (stops a merge). No SET VARIABLE or getvariable in anything a route runs. One connection sets it and another never sees it. **Instead:** A table the route reads, or the value written into the statement.
@@ -53,7 +53,7 @@ measured reason.
 
 ## Building and running statements
 
-- `text_building` (stops a merge). Never build SQL or commands with printf, format or chr() quotes. **Instead:** Parameters of the route; quote_literal(col) with one concat.
+- `text_building` (stops a merge). Never build SQL with printf or format, and no chr() for a quote. **Instead:** Parameters of the route; quote_literal(col) with one concat.
 - `direct_duckdb` (stops a merge). App code never opens DuckDB. SQL is a route in db/routes, asked through Quack API. **Instead:** A CREATE ROUTE and a call to it.
 
 ## Proof

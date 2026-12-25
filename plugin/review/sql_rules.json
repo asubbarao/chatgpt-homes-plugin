@@ -61,10 +61,10 @@
  {
   "id": "star_count",
   "level": "block",
-  "rule": "No count(*).",
+  "rule": "No count(*) and no count().",
   "instead": "count(<key column>); DESCRIBE or SUMMARIZE for the shape.",
   "source": "duckstack hook sql_star_count",
-  "pattern": "\\bcount\\s*\\(\\s*\\*\\s*\\)",
+  "pattern": "\\bcount\\s*\\(\\s*\\*?\\s*\\)",
   "files": "^db/(?!static/(check|questions)\\.sql$).*\\.sql$"
  },
  {
@@ -97,7 +97,7 @@
   "rule": "Join on keys: no comma join, no JOIN ... ON true, no LEFT JOIN LATERAL.",
   "instead": "JOIN ... ON the keys; CROSS JOIN UNNEST to open a list.",
   "source": "duckstack hook sql_join_shape",
-  "pattern": "(?<!\\bDISTINCT\\s)(?<!\\b(EXTRACT|TRIM|SUBSTRING|OVERLAY)\\s*\\([^()]*)\\bFROM\\s+[\\w.]+(\\s*\\([^()]*\\))?(\\s+(AS\\s+)?(?!WHERE\\b|JOIN\\b|GROUP\\b|ORDER\\b|LEFT\\b|CROSS\\b)\\w+)?\\s*,\\s*[\\w(]|\\bJOIN\\b[^;]*\\bON\\s+(true|1\\s*=\\s*1)\\b|\\bLEFT\\s+JOIN\\s+LATERAL\\b"
+  "pattern": "(?<!\\bDISTINCT\\s+)(?<!\\b(EXTRACT|TRIM|SUBSTRING|OVERLAY)\\s*\\([^()]*)\\bFROM\\s+[\\w.]+(\\s*\\([^()]*\\))?(\\s+(AS\\s+)?(?!WHERE\\b|JOIN\\b|GROUP\\b|ORDER\\b|LEFT\\b|CROSS\\b)\\w+(\\s*\\([^()]*\\))?)?\\s*,\\s*[\\w(]|\\bJOIN\\b[^;]*\\bON\\s*\\(?\\s*(true|1\\s*=\\s*1)\\b|\\bLEFT\\s+JOIN\\s+LATERAL\\b"
  },
  {
   "id": "scalar_subquery",
@@ -142,7 +142,7 @@
  {
   "id": "materialized_reason",
   "level": "block",
-  "rule": "AS MATERIALIZED only with the measured reason in a comment on that line or the one above, and at most two in a statement.",
+  "rule": "AS MATERIALIZED only with what was measured, as a comment with its number on that line or the one above, and at most two in a statement.",
   "instead": "A plain CTE.",
   "source": "duckstack hook sql_materialized_cte, review-sql",
   "custom": true
@@ -249,11 +249,11 @@
  {
   "id": "text_building",
   "level": "block",
-  "rule": "Never build SQL or commands with printf, format or chr() quotes.",
+  "rule": "Never build SQL with printf or format, and no chr() for a quote.",
   "instead": "Parameters of the route; quote_literal(col) with one concat.",
   "source": "RULES.md 12, duckstack hook sql_text_building",
   "on": "text",
-  "pattern": "\\b(printf|format)\\s*\\(\\s*'[^']*(%s|\\{\\})|\\bchr\\s*\\(\\s*(39|34|10)\\s*\\)"
+  "pattern": "\\b(printf|format)\\s*\\(\\s*'(?=[^']*(%s|\\{\\}))[^']*\\b(SELECT|FROM|COPY|CREATE|INSERT|ATTACH|WHERE)\\b|\\bchr\\s*\\(\\s*(39|34)\\s*\\)"
  },
  {
   "id": "direct_duckdb",

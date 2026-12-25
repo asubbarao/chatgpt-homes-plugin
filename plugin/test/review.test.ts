@@ -9,7 +9,9 @@ import * as sql from "../review/checks/sql.js";
 import { BLOCK, RULES, checks as sqlRules, code, judge, skill } from "../review/checks/sql_rules.js";
 import { answer } from "../review/sql_hook.js";
 import { SKILL } from "../review/sql_skill.js";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as typescript from "../review/checks/typescript.js";
 import { WIDTH, format, sqlFiles, words } from "../review/format_sql.js";
 import { format as formatTs, meaning, tsFiles } from "../review/format_ts.js";
@@ -153,10 +155,10 @@ test("no line of the repository's SQL is over the width: npm run format breaks t
 // same words in a comment or between quotes, where they are not SQL.
 const PLANTED: Record<string, [string, string]> = {
   cte_names: ["WITH t AS (SELECT 1) FROM t", "WITH homes_in_the_tile AS (SELECT 1) FROM homes_in_the_tile"],
-  star_count: ["SELECT count(*) FROM homes", "SELECT count(home_id), 'count(*)' FROM homes  -- not count(*)"],
-  limit_one: ["SELECT name FROM places\nLIMIT 1", "SELECT name FROM places\nORDER BY miles, name\nLIMIT 1;\nSELECT 1 LIMIT 10"],
+  star_count: ["SELECT count() FROM homes", "SELECT count(home_id), 'count(*)' FROM homes  -- not count(*)"],
+  limit_one: ["SELECT name FROM places\nLIMIT 1", "SELECT name FROM places\nORDER BY miles,\n\n\n\n name\nLIMIT\n1;\nSELECT 1 LIMIT 10"],
   row_number_pick: ["FROM homes QUALIFY row_number() OVER (PARTITION BY zip_code ORDER BY price) = 1", "SELECT arg_min(home_id, price) FROM homes GROUP BY zip_code"],
-  join_shape: ["SELECT 1 FROM homes h, areas a WHERE h.zip_code = a.zip_code", "SELECT a IS DISTINCT FROM b, extract(year FROM built), c FROM homes JOIN areas USING (zip_code)"],
+  join_shape: ["SELECT 1 FROM homes h, areas a WHERE h.zip_code = a.zip_code", "SELECT a IS DISTINCT  FROM b, extract(year FROM built), c FROM homes JOIN areas USING (zip_code)"],
   scalar_subquery: ["SELECT name, (SELECT max(price) FROM homes) AS top FROM areas", "WITH top AS (SELECT max(price) AS top FROM homes) SELECT 1 WHERE zip_code IN (SELECT zip_code FROM asked)"],
   recursive_cte: ["WITH RECURSIVE linked AS (SELECT 1) FROM linked", "WITH linked AS (SELECT 1) FROM linked  -- once WITH RECURSIVE"],
   case_pivot: ["SELECT max(CASE WHEN kind = 'school' THEN miles END) AS school FROM near", "PIVOT near ON kind USING min(miles)"],
@@ -172,7 +174,7 @@ const PLANTED: Record<string, [string, string]> = {
   regex_on_data: ["SELECT regexp_extract(home_id, '^[0-9]+') FROM homes", "SELECT string_split(home_id, '#') AS parts FROM homes"],
   json_by_hand: ["SELECT key FROM json_each(body)", "FROM read_json('a.json', union_by_name := true)"],
   json_ladder: ["SELECT json_extract_string(body, '$.a.b.c') FROM pages", "SELECT body.a.b.c FROM read_json('pages.json')"],
-  text_building: ["SELECT format('SELECT * FROM {}', name), chr(39)", "SELECT concat('FROM ', quote_literal(name)), format('{:.1f}', miles)"],
+  text_building: ["SELECT format('SELECT * FROM {}', name), chr(39)", "SELECT concat('FROM ', quote_literal(name)), format('{:.1f}', miles), format('{} homes in {}', n, city), string_agg(line, chr(10))"],
 };
 test.each(Object.entries(sqlRules))("SQL rule %s points at the fault and not at the sound version", (id, check) => {
   const [bad, good] = PLANTED[id] ?? ["", ""];
@@ -195,9 +197,22 @@ test("a comment or a text is not SQL, whatever line it ends on, and the lines ke
   expect(code("SELECT 'a%s'", true)[0]).toBe("SELECT 'a%s'");
 });
 
-test("the third MATERIALIZED step of one statement is at fault even with a reason, and the count starts again at the next statement", () => {
+test("the third MATERIALIZED step of one statement is at fault even with a reason, two on a line count as two, and a note without a number is no reason", () => {
   const step = (name: string) => `${name} AS MATERIALIZED (SELECT 1),  -- measured: 3 s against 0.2 s`;
-  expect(judge(DB, `WITH ${step("a_step")}\n${step("b_step")}\n${step("c_step")}\nlast AS (SELECT 1) FROM last;\nWITH ${step("d_step")}`).map((hit) => hit.line)).toEqual([3]);
+  expect(judge(DB, `WITH ${step("a_step")}\n${step("b_step")}\n${step("c_step")}\nlast AS (SELECT 1) FROM last; WITH ${step("d_step")}`).map((hit) => hit.line)).toEqual([3]);
+  expect(judge(DB, "WITH a_s AS MATERIALIZED (SELECT 1), b_s AS MATERIALIZED (SELECT 1), c_s AS MATERIALIZED (SELECT 1) FROM c_s  -- 3 s against 1 s").map((hit) => hit.id)).toEqual(["materialized_reason"]);
+  expect(judge(DB, "-- TODO\nWITH a_s AS MATERIALIZED (SELECT 'a--b 2') FROM a_s")).toHaveLength(1);
+});
+
+test("a LIMIT 1 is ordered by its own query's ORDER BY, not by a window's or an outer query's", () => {
+  expect(judge(DB, "SELECT row_number() OVER (ORDER BY a) FROM t LIMIT 1").map((hit) => hit.id)).toEqual(["limit_one"]);
+  expect(judge(DB, "SELECT (FROM t LIMIT 1) FROM u ORDER BY a").map((hit) => hit.id)).toContain("limit_one");
+  expect(judge(DB, "FROM t ORDER BY (SELECT 1), a LIMIT 1").filter((hit) => hit.id === "limit_one")).toEqual([]);
+});
+
+test("what stands between dollar quotes is a text: an apostrophe in it changes nothing after, and its words are not SQL", () => {
+  expect(judge(DB, "SELECT $$it's$$ AS a, count(*) FROM t;\nSELECT 'x', count(*) FROM u;").map((hit) => [hit.id, hit.line])).toEqual([["star_count", 1], ["star_count", 2]]);
+  expect(judge(DB, "SELECT $t$no VALUES (1) here -- nor WITH RECURSIVE$t$, $body.doors AS doors, count(*) FROM t").map((hit) => hit.id)).toEqual(["star_count"]);
 });
 
 test("every rule a merge waits for has a check, and every rule that checks itself has a planted fault here", () => {
@@ -213,15 +228,27 @@ test("the skill an agent reads before writing SQL says what the rules file says:
 });
 
 test("the hook refuses a .sql file that breaks a rule a merge waits for, notes a lesser one, and says nothing of the rest", () => {
-  const write = (file_path: string, content: string) => answer({ tool_name: "Write", tool_input: { file_path, content } }) as { hookSpecificOutput: Record<string, string> } | undefined;
-  const refused = write("/Users/a/homes/db/routes/x.sql", "SELECT count(*) FROM homes;\nCREATE OR REPLACE MACRO twice(a) AS a * 2;")!.hookSpecificOutput;
+  const root = mkdtempSync(join(tmpdir(), "hook-"));
+  mkdirSync(join(root, "db/routes"), { recursive: true });
+  const old = "-- as it was\nSELECT count(*) FROM homes;\nFROM places\nORDER BY miles, name\nLIMIT 1;\n";
+  writeFileSync(join(root, "db/old.sql"), old);
+  const said = (tool_name: string, tool_input: object) => (answer({ tool_name, tool_input }, root) as { hookSpecificOutput: Record<string, string> } | undefined)?.hookSpecificOutput;
+  const write = (file_path: string, content: string) => said("Write", { file_path, content });
+  const refused = write(join(root, "db/routes/x.sql"), "SELECT count(*) FROM homes;\nCREATE OR REPLACE MACRO twice(a) AS a * 2;")!;
   expect(refused.permissionDecision).toBe("deny");
   expect(refused.permissionDecisionReason).toContain("star_count");
   expect(refused.permissionDecisionReason).not.toContain("new_macro");
-  expect(write("/Users/a/homes/db/x.sql", "CREATE OR REPLACE MACRO twice(a) AS a * 2;")!.hookSpecificOutput.additionalContext).toContain("new_macro");
-  expect(write("/Users/a/homes/db/x.sql", "SELECT count(*) FROM homes;  -- review: allow the check counts rows of any kind")).toBeUndefined();
-  expect(write("/Users/a/homes/db/x.sql", "SELECT count(home_id) FROM homes;")).toBeUndefined();
-  expect(write("/Users/a/homes/plugin/src/x.ts", "SELECT count(*)")).toBeUndefined();
-  expect(answer({ tool_name: "Edit", tool_input: { file_path: "db/x.sql", new_string: "WITH RECURSIVE linked AS (SELECT 1)" } })).toBeDefined();
-  expect(answer({ tool_name: "Bash", tool_input: {} })).toBeUndefined();
+  expect(write("db/x.sql", "CREATE OR REPLACE MACRO twice(a) AS a * 2;")!.additionalContext).toContain("new_macro");
+  expect(write("db/x.sql", "SELECT count(*) FROM homes;  -- review: allow the check counts rows of any kind")).toBeUndefined();
+  expect(write("db/x.sql", "SELECT count(home_id) FROM homes;")).toBeUndefined();
+  // not this repository's db/, and not SQL
+  for (const path of ["plugin/src/x.ts", "plugin/test/db/x.sql", "/home/a/quackapi/test/db/x.sql"]) expect(write(path, "SELECT count(*)")).toBeUndefined();
+  expect(said("Bash", {})).toBeUndefined();
+  // a file that broke a rule before is not this call's to answer for; a new line in it is
+  expect(write("db/old.sql", old)).toBeUndefined();
+  expect(write("db/old.sql", `${old}SELECT count(*) FROM areas;\n`)!.permissionDecisionReason).toContain("FROM areas");
+  // an edit is read with the lines around it
+  expect(said("Edit", { file_path: "db/old.sql", old_string: "LIMIT 1;", new_string: "LIMIT 1;  -- the nearest" })).toBeUndefined();
+  expect(said("Edit", { file_path: "db/old.sql", old_string: "ORDER BY miles, name\n", new_string: "" })!.permissionDecisionReason).toContain("limit_one");
+  expect(said("MultiEdit", { file_path: "db/old.sql", edits: [{ old_string: "-- as it was", new_string: "WITH RECURSIVE linked AS (SELECT 1) FROM linked;" }] })!.permissionDecision).toBe("deny");
 });

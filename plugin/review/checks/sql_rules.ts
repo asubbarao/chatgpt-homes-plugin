@@ -15,50 +15,70 @@ export const RULES: Rule[] = JSON.parse(readFileSync(fileURLToPath(new URL("../s
 const DB = /^db\/.*\.sql$/;
 export const say = (rule: Rule) => `${rule.id}: ${rule.rule} Instead: ${rule.instead}`;
 
-// The lines of a SQL file with every comment blanked, and (unless `texts` is kept) what stands between quotes blanked too, so a word in a
-// comment or in a text is never taken for SQL. Lines keep their numbers. A text or a /* comment */ may run over several lines.
-export function code(sql: string, texts = false): string[] {
-  let out = "", inside: "'" | '"' | "/*" | "--" | "" = "";
-  for (let i = 0; i < sql.length; i++) {
+// A SQL file three times over, each with the same lines and columns: `bare` has every comment and whatever stands between quotes blanked, so
+// a word in a comment or in a text is never taken for SQL; `texts` keeps the texts; `notes` keeps only the comments. A text may be between
+// ' ', " " or $tag$ $tag$ and, like a /* comment */, may run over several lines.
+export function parts(sql: string): { bare: string; texts: string; notes: string } {
+  let bare = "", texts = "", notes = "", inside = "";
+  const put = (chars: string, to: "code" | "text" | "note") => {
+    const blank = chars.replace(/[^\n]/g, " ");
+    bare += to === "code" ? chars : blank; texts += to === "note" ? blank : chars; notes += to === "note" ? chars : blank;
+  };
+  for (let i = 0; i < sql.length;) {
     const c = sql[i]!, two = sql.slice(i, i + 2);
-    if (c === "\n") { out += c; if (inside === "--") inside = ""; continue; }
-    if (inside === "--") out += " ";
-    else if (inside === "/*") { out += " "; if (two === "*/") { out += " "; i++; inside = ""; } }
+    if (inside === "--") { if (c === "\n") { inside = ""; put(c, "code"); } else put(c, "note"); i++; }
+    else if (inside === "/*") { if (two === "*/") { put(two, "note"); i += 2; inside = ""; } else { put(c, "note"); i++; } }
     else if (inside) {
-      if (c !== inside) out += texts ? c : " ";
-      else if (sql[i + 1] === inside) { out += texts ? two : "  "; i++; }
-      else { out += c; inside = ""; }
-    } else if (two === "--" || two === "/*") { out += "  "; i++; inside = two; }
-    else { out += c; if (c === "'" || c === '"') inside = c; }
+      if (!sql.startsWith(inside, i)) { put(c, "text"); i++; }
+      else if (inside.length === 1 && sql[i + 1] === inside) { put(two, "text"); i += 2; }
+      else { put(inside, "code"); i += inside.length; inside = ""; }
+    } else if (two === "--" || two === "/*") { put(two, "note"); i += 2; inside = two; }
+    else {
+      const open = c === "'" || c === '"' ? c : c === "$" ? /^\$([A-Za-z_]\w*)?\$/.exec(sql.slice(i, i + 40))?.[0] : undefined;
+      put(open ?? c, "code"); i += (open ?? c).length; inside = open ?? "";
+    }
   }
-  return out.split("\n");
+  return { bare, texts, notes };
 }
+export const code = (sql: string, texts = false) => parts(sql)[texts ? "texts" : "bare"].split("\n");
+const lineAt = (text: string, at: number) => text.slice(0, at).split("\n").length;
 
-type Custom = (bare: string[], raw: string[]) => number[];
+type Custom = (file: { bare: string; notes: string }) => number[];
 // The checks a single line cannot answer. Each gives the numbers of the lines at fault.
 const CUSTOM: Record<string, Custom> = {
-  // ORDER BY may stand on the same line or on one of the three before it.
-  limit_one: (bare) => bare.flatMap((line, i) => /\bLIMIT\s+1\b(?!\s*\d)/i.test(line) && !/\bORDER\s+BY\b/i.test(bare.slice(Math.max(i - 3, 0), i + 1).join(" ")) ? [i + 1] : []),
-  // The reason is a comment on the line or on the one above. The third in one statement is at fault whatever it says.
-  materialized_reason: (bare, raw) => {
+  // The ORDER BY must be the query's own: back from the LIMIT to where its query starts, passing over whatever stands in brackets (a window
+  // has an ORDER BY too).
+  limit_one: ({ bare }) => [...bare.matchAll(/\bLIMIT\s+1\b(?!\s*\d)/gi)].flatMap((found) => {
+    let own = "", depth = 0;
+    for (let i = found.index - 1; i >= 0; i--) {
+      const c = bare[i]!;
+      if (c === ")") depth++;
+      else if (c === "(") { if (!depth) break; depth--; }
+      else if (c === ";" && !depth) break;
+      else if (!depth) own = c + own;
+    }
+    return /\bORDER\s+BY\b/i.test(own) ? [] : [lineAt(bare, found.index)];
+  }),
+  // The reason is a comment with a number in it (what was measured), on the line or alone on the line above. The third in one statement is at
+  // fault whatever it says.
+  materialized_reason: ({ bare, notes }) => {
+    const note = notes.split("\n"), line = bare.split("\n");
     let seen = 0;
-    return bare.flatMap((line, i) => {
-      const has = /\bAS\s+MATERIALIZED\b/i.test(line), reason = /--\s*\S/.test(raw[i]!) || /^\s*--\s*\S/.test(raw[i - 1] ?? "");
-      if (has) seen++;
-      const fault = has && (!reason || seen > 2);
-      if (line.includes(";")) seen = 0;
-      return fault ? [i + 1] : [];
+    return [...bare.matchAll(/\bAS\s+MATERIALIZED\b|;/gi)].flatMap((found) => {
+      if (found[0] === ";") { seen = 0; return []; }
+      const at = lineAt(bare, found.index), reason = /\d/.test(note[at - 1]!) || (!line[at - 2]?.trim() && /\d/.test(note[at - 2] ?? ""));
+      return ++seen > 2 || !reason ? [at] : [];
     });
   },
 };
 
 // Every line of one SQL file that breaks a rule which checks itself. `only` keeps some line numbers (those a branch wrote).
 export function judge(path: string, sql: string, only?: Set<number>): Hit[] {
-  const raw = sql.split("\n"), bare = code(sql), withTexts = code(sql, true), hits: Hit[] = [];
+  const file = parts(sql), raw = sql.split("\n"), bare = file.bare.split("\n"), withTexts = file.texts.split("\n"), hits: Hit[] = [];
   for (const rule of RULES) {
     if (!(rule.pattern || rule.custom) || !new RegExp(rule.files ?? DB.source).test(path)) continue;
     const pattern = rule.pattern ? new RegExp(rule.pattern, "i") : undefined, lines = rule.on === "text" ? withTexts : bare;
-    const found = pattern ? lines.flatMap((line, i) => (pattern.test(line) ? [i + 1] : [])) : CUSTOM[rule.id]!(bare, raw);
+    const found = pattern ? lines.flatMap((line, i) => (pattern.test(line) ? [i + 1] : [])) : [...new Set(CUSTOM[rule.id]!(file))];
     for (const line of found) if (!only || only.has(line)) hits.push({ id: rule.id, level: rule.level, line, text: raw[line - 1]!.trim().slice(0, 300), say: say(rule) });
   }
   return hits;
