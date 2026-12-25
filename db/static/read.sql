@@ -104,7 +104,7 @@ ORDER BY static_miles(p_lat, p_lon, latitude, longitude), detail LIMIT 1;
 -- WHAT CAN BE SEARCHED. Every number in static_areas that somebody may ask a home's surroundings to be above or below, and what
 -- it means. A new column needs one more line here and nothing in the plugin, which reads this list when it starts. Household
 -- income and college share stay out, so that homes are not chosen by who lives around them.
-CREATE OR REPLACE VIEW static_fact_names AS FROM (VALUES
+CREATE OR REPLACE VIEW static_fact_names AS FROM (SELECT unnest([
   ('people', 'People who live there.', 'people', NULL),
   ('homes', 'Homes of every kind, by the Census Bureau''s count.', 'homes', NULL),
   ('owned_share', 'Share of the homes with somebody in them that are lived in by their owner, 0 to 1.', '0 to 1', NULL),
@@ -237,7 +237,8 @@ CREATE OR REPLACE VIEW static_fact_names AS FROM (VALUES
   ('coffee_shops_within_mile', 'Coffee shops within a mile of where its people live.', 'places', 'high'),
   ('bars_within_mile', 'Bars within a mile of where its people live.', 'places', 'high'),
   ('parks_within_mile', 'Parks within a mile of where its people live.', 'places', 'high'),
-  ('groceries_within_mile', 'Groceries within a mile of where its people live.', 'places', 'high')) t(name, description, unit, usually_wanted);
+  ('groceries_within_mile', 'Groceries within a mile of where its people live.', 'places', 'high')],
+  max_depth := 2)) t(name, description, unit, usually_wanted);
 -- One row for each ZIP code and fact, without the unknown ones.
 CREATE OR REPLACE VIEW static_fact_values AS
 FROM (UNPIVOT (SELECT zip_code, (COLUMNS(* EXCLUDE (zip_code)))::DOUBLE

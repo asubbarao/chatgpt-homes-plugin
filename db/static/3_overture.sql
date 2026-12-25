@@ -69,7 +69,7 @@ COPY (
 -- people live, and what its post office calls the town.
 COPY (
   SELECT left(postcode, 5) AS zip_code, address_levels[1]."value" AS state, upper(coalesce(postal_city, address_levels[2]."value")) AS city,
-         round((bbox.xmin + bbox.xmax) / 2, 3) AS longitude, round((bbox.ymin + bbox.ymax) / 2, 3) AS latitude, count() AS addresses
+         round((bbox.xmin + bbox.xmax) / 2, 3) AS longitude, round((bbox.ymin + bbox.ymax) / 2, 3) AS latitude, count(postcode) AS addresses
   FROM read_parquet(getvariable('overture') || 'theme=addresses/type=address/*.parquet')
   WHERE country = 'US' AND regexp_matches(postcode, '^\d{5}')
   GROUP BY ALL
@@ -77,7 +77,7 @@ COPY (
 
 -- Where the country's buildings are, as counts on the same grid: which places near a river or a coast are lived in.
 COPY (
-  SELECT round((bbox.xmin + bbox.xmax) / 2, 3) AS longitude, round((bbox.ymin + bbox.ymax) / 2, 3) AS latitude, count() AS buildings
+  SELECT round((bbox.xmin + bbox.xmax) / 2, 3) AS longitude, round((bbox.ymin + bbox.ymax) / 2, 3) AS latitude, count(bbox.xmin) AS buildings
   FROM read_parquet(getvariable('overture') || 'theme=buildings/type=building/*.parquet') WHERE us_box(bbox) GROUP BY ALL
 ) TO 'data/static/landed/overture_buildings.parquet' (FORMAT parquet, COMPRESSION zstd);
 

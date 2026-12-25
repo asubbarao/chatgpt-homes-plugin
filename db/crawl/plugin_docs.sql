@@ -24,8 +24,8 @@ UNION SELECT page_key('https://openai.com/business/plugins/');
 -- ---------- links and what is due ----------
 CREATE OR REPLACE VIEW fetched_links AS
 SELECT page_key(p.url) AS from_url, l."text", l.href, l.url, l.title
-FROM (SELECT * FROM web_pages QUALIFY row_number() OVER (PARTITION BY page_key(requested_url) ORDER BY fetched_at DESC) = 1) p,
-     unnest(p.links) t(l);
+FROM (SELECT * FROM web_pages QUALIFY row_number() OVER (PARTITION BY page_key(requested_url) ORDER BY fetched_at DESC) = 1) p
+CROSS JOIN UNNEST(p.links) AS t(l);
 
 CREATE OR REPLACE TABLE web_links AS FROM fetched_links;
 
@@ -38,11 +38,11 @@ EXCEPT
 SELECT unnest([page_key(requested_url), page_key(url)]) FROM web_pages WHERE fetched_at > now() - INTERVAL 1 DAY;
 
 CREATE OR REPLACE VIEW fetch_due AS
-SELECT d.url, r.status, r.error
+SELECT x.url, x.r.status, x.r.error
 FROM (SELECT array_agg(struct_pack(url := url, r := dispatch(tera_render(
         'INSERT INTO web_pages BY NAME SELECT now() AS fetched_at, * FROM web_page(''{{ url }}'')',
         json_object('url', replace(url, '''', '''''')), autoescape := false)))) AS receipts FROM due)
-CROSS JOIN UNNEST(receipts) t(x), LATERAL (SELECT x.url, x.r) d(url, r);
+CROSS JOIN UNNEST(receipts) AS t(x);
 
 -- ---------- rounds: each fetches what the previous one linked to; an empty round does nothing ----------
 INSERT INTO dispatches SELECT now(), * FROM fetch_due; CREATE OR REPLACE TABLE web_links AS FROM fetched_links;
@@ -84,12 +84,12 @@ COPY (FROM web_blocks ORDER BY url, element_order) TO 'research/crawl/web_blocks
 COPY (SELECT * EXCLUDE (blocks) FROM web_docs ORDER BY url) TO 'research/crawl/web_docs.parquet' (COMPRESSION zstd);
 
 -- One markdown file per page, each written by its own dispatched COPY.
-SELECT count(*) FILTER (WHERE r.status = 200) AS files_written, any_value(r.error) AS first_error
+SELECT count(r) FILTER (WHERE r.status = 200) AS files_written, any_value(r.error) AS first_error
 FROM (SELECT dispatch(tera_render(
   $t$COPY (SELECT concat('# ', title, chr(10), chr(10), '<', url, '>', chr(10), chr(10), markdown) FROM web_docs WHERE url = '{{ url }}')
   TO 'research/crawl/{{ name }}.md' (FORMAT csv, HEADER false, QUOTE '', ESCAPE '', DELIMITER E'\x01')$t$,
   json_object('url', url, 'name', replace(trim(url_parse(url).pathname, '/'), '/', '-')), autoescape := false)) AS r FROM web_docs);
 
-SELECT (SELECT count(*) FROM due) AS still_due,
-       (SELECT count(*) FROM dispatches WHERE dispatched_at > now() - INTERVAL 5 MINUTE) AS dispatched_last_5_min,
-       (SELECT count(*) FROM dispatches WHERE dispatched_at > now() - INTERVAL 5 MINUTE AND error IS NOT NULL) AS failed;
+SELECT (SELECT count(url) FROM due) AS still_due,
+       (SELECT count(dispatched_at) FROM dispatches WHERE dispatched_at > now() - INTERVAL 5 MINUTE) AS dispatched_last_5_min,
+       (SELECT count(dispatched_at) FROM dispatches WHERE dispatched_at > now() - INTERVAL 5 MINUTE AND error IS NOT NULL) AS failed;

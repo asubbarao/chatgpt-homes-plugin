@@ -34,15 +34,16 @@ FROM static_areas a LEFT JOIN far USING (geo_id) LEFT JOIN near USING (geo_id) L
 -- Neighborhoods by name (Capitol Hill): what their tracts are like, each counted by how many of its people live in the
 -- neighborhood. People and homes are added up, everything else is averaged.
 CREATE OR REPLACE TEMP TABLE pieces AS SELECT id AS hood_id, outline, unnest(tracts, recursive := true) FROM static_named_neighborhoods;
+-- Doubles are added in the order of their tracts, and two districts of one weight are told apart by name: the same numbers in every build.
 CREATE OR REPLACE TEMP TABLE hood_facts AS
 SELECT hood_id AS id, round(sum(p.people * part))::INTEGER AS people, round(sum(p.homes * part))::INTEGER AS homes,
   round(sum(p.homes_for_rent * part))::INTEGER AS homes_for_rent, round(sum(p.homes_for_sale * part))::INTEGER AS homes_for_sale,
-  arg_max(p.school_district, w) AS school_district, arg_max(p.crime_reported_by, w) AS crime_reported_by,
+  arg_max(p.school_district, (w, p.school_district)) AS school_district, arg_max(p.crime_reported_by, (w, p.crime_reported_by)) AS crime_reported_by,
        sum(COLUMNS(* EXCLUDE (hood_id, w, part, id, kind, name, city, zip_code, county, metro, state, latitude, longitude, school_district, crime_reported_by,
        people, homes, homes_for_rent, homes_for_sale, district_students,
-       district_students_per_teacher)) * w) / sum(CASE WHEN COLUMNS(*
+       district_students_per_teacher)) * w ORDER BY p.id) / sum(CASE WHEN COLUMNS(*
        EXCLUDE (hood_id, w, part, id, kind, name, city, zip_code, county, metro, state, latitude, longitude, school_district, crime_reported_by, people, homes,
-       homes_for_rent, homes_for_sale, district_students, district_students_per_teacher)) IS NOT NULL THEN w END)
+       homes_for_rent, homes_for_sale, district_students, district_students_per_teacher)) IS NOT NULL THEN w END ORDER BY p.id)
 FROM (SELECT hood_id, part, (part * people)::DOUBLE AS w, flat.* FROM pieces JOIN flat ON flat.id = '1400000US' || tract WHERE people > 0) p GROUP BY hood_id;
 INSERT INTO flat BY NAME SELECT f.*, 'named_neighborhood' AS kind, name, city, zip_code, county, metro, state, round(latitude, 5) AS latitude,
   round(longitude, 5) AS longitude FROM hood_facts f JOIN static_named_neighborhoods USING (id);
@@ -73,7 +74,7 @@ FROM (UNPIVOT spread ON COLUMNS(* EXCLUDE (kind, state)) INTO NAME fact VALUE r)
 
 -- 3. TAGS: a word for what an area is like. The rule stands beside the word, and only here.
 CREATE OR REPLACE TEMP TABLE tags (tag VARCHAR, meaning VARCHAR, rule VARCHAR);
-INSERT INTO tags VALUES
+INSERT INTO tags SELECT unnest([
   ('very_walkable', 'Most errands can be done on foot', 'walkability >= 15.25'),
   ('walkable', 'Many errands can be done on foot', 'walkability >= 10.5'),
   ('needs_a_car', 'Little is within a walk', 'walkability < 5.75'),
@@ -149,7 +150,7 @@ INSERT INTO tags VALUES
   'miles_to_highway > 1 AND coalesce(miles_to_railway, 99) > 1 AND coalesce(miles_to_airport, 99) > 5'),
   ('by_a_highway', 'A highway within a quarter mile', 'miles_to_highway <= 0.25'),
   ('rural', 'Under 100 people a square mile', 'people_per_sq_mile < 100'),
-  ('dense', '10,000 people a square mile or more', 'people_per_sq_mile >= 10000');
+  ('dense', '10,000 people a square mile or more', 'people_per_sq_mile >= 10000')], max_depth := 2);
 -- With the place of its home value and rent among areas of its kind in the state: 0 the lowest, 100 the highest.
 CREATE OR REPLACE TEMP TABLE placed AS
 SELECT flat.* EXCLUDE (ranked), CASE WHEN ranked AND home_value IS NOT NULL
@@ -175,12 +176,12 @@ WITH t AS (SELECT id, unnest([{'t': 1, 'v': 1.5 * ln(home_value)}, {'t': 2, 'v':
                               recursive := true) FROM flat WHERE kind = 'zip' AND people >= 500),
 scaled AS (SELECT id, t, CASE t WHEN 1 THEN 1.5 ELSE 1 END * (v - avg(v) OVER (PARTITION BY t)) / stddev(v) OVER (PARTITION BY t) AS v FROM t
   WHERE v IS NOT NULL)
-SELECT id, list(v ORDER BY t)::FLOAT[14] AS v FROM scaled GROUP BY id HAVING count(*) = 14;
+SELECT id, list(v ORDER BY t)::FLOAT[14] AS v FROM scaled GROUP BY id HAVING count(v) = 14;
 -- To hold every ZIP code against every other is 555 million pairs. So each is first put with the nearest of some 600 centres.
 -- Its tenth nearest there is a bound: a centre whose whole group lies beyond it is left out. The answer is exact, whichever the centres are.
 CREATE OR REPLACE TEMP TABLE alike AS
-WITH to_centre AS MATERIALIZED (SELECT a.rowid AS one, m.rowid AS centre, array_distance(a.v, m.v) AS far FROM traits a JOIN traits m ON m.rowid % 40 = 0),
-grouped AS MATERIALIZED (SELECT one, v, centre, far FROM (SELECT one, arg_min(centre, far) AS centre, min(far) AS far FROM to_centre GROUP BY one)
+WITH to_centre AS (SELECT a.rowid AS one, m.rowid AS centre, array_distance(a.v, m.v) AS far FROM traits a JOIN traits m ON m.rowid % 40 = 0),
+grouped AS (SELECT one, v, centre, far FROM (SELECT one, arg_min(centre, far) AS centre, min(far) AS far FROM to_centre GROUP BY one)
   JOIN traits t ON t.rowid = one),
 bounds AS (SELECT one, list_max(tenth) AS bound FROM (SELECT a.one, min(array_distance(a.v, b.v), 10) AS tenth FROM grouped a JOIN grouped b USING (centre)
   WHERE a.one <> b.one GROUP BY a.one) WHERE len(tenth) = 10),
@@ -207,11 +208,12 @@ FROM (SELECT zip_code, latitude, longitude,
   unnest(range(floor((longitude - wide) / 0.15)::INTEGER, floor((longitude + wide) / 0.15)::INTEGER + 1))::INTEGER AS x
       FROM (SELECT zip_code, latitude, longitude, 0.1448 / cos(radians(latitude + 0.1448)) AS wide FROM flat WHERE kind = 'zip'));
 CREATE OR REPLACE TEMP TABLE nearby AS
-SELECT zip_code, kind, round(min(miles), 2) AS miles, arg_min(name, miles) FILTER (name IS NOT NULL) AS nearest,
-       min_by({'name': name, 'detail': detail, 'miles': round(miles, 2)}, miles, 5) FILTER (name IS NOT NULL AND NOT outline) AS nearest_five,
-       CASE WHEN counted THEN count(*) FILTER (miles <= 1 AND NOT outline)::INTEGER END AS within_1_mile, CASE WHEN counted THEN count(*)
+-- two at one distance: the first by name, the same in every build
+SELECT zip_code, kind, round(min(miles), 2) AS miles, arg_min(name, (miles, name)) FILTER (name IS NOT NULL) AS nearest,
+       min_by({'name': name, 'detail': detail, 'miles': round(miles, 2)}, (miles, name, detail), 5) FILTER (name IS NOT NULL AND NOT outline) AS nearest_five,
+       CASE WHEN counted THEN count(kind) FILTER (miles <= 1 AND NOT outline)::INTEGER END AS within_1_mile, CASE WHEN counted THEN count(kind)
          FILTER (miles <= 3 AND NOT outline)::INTEGER END AS within_3_miles,
-       CASE WHEN counted THEN count(*) FILTER (miles <= 5 AND NOT outline)::INTEGER END AS within_5_miles, CASE WHEN counted THEN count(*)
+       CASE WHEN counted THEN count(kind) FILTER (miles <= 5 AND NOT outline)::INTEGER END AS within_5_miles, CASE WHEN counted THEN count(kind)
          FILTER (NOT outline)::INTEGER END AS within_10_miles
 FROM (SELECT h.zip_code, kind, name, detail, outline, kind NOT IN ('highway', 'main_road', 'railway', 'lake', 'ocean', 'beach', 'lake_beach') AS counted,
   static_miles(h.latitude, h.longitude, p.latitude, p.longitude) AS miles
@@ -231,7 +233,8 @@ CREATE OR REPLACE TEMP MACRO brand(name) AS regexp_replace(regexp_replace(replac
   '( (pharmacy|supercenter|sc|neighborhood market|wholesale|coffee company|tools|farmers market|donuts|supermarkets?|food market))+$', '', 'i');
 CREATE OR REPLACE TEMP VIEW stores AS SELECT x, y, latitude, longitude, brand(name) AS brand, rtrim(lower(brand(name)), '''') AS key FROM static_points
   WHERE kind IN ('grocery', 'pharmacy', 'coffee_shop', 'gym', 'hardware_store') AND name IS NOT NULL;
-CREATE OR REPLACE TEMP TABLE chains AS SELECT key, arg_max(brand, n) AS chain, sum(n) AS shops FROM (SELECT key, brand, count(*) AS n FROM stores GROUP BY ALL)
+CREATE OR REPLACE TEMP TABLE chains AS SELECT key, arg_max(brand, n) AS chain, sum(n) AS shops
+  FROM (SELECT key, brand, count(latitude) AS n FROM stores GROUP BY ALL)
   GROUP BY key HAVING sum(n) >= 25;
 CREATE OR REPLACE TEMP TABLE shops AS
 WITH wanted AS (
@@ -289,7 +292,7 @@ TO 'db/static/data/ask/places.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUE
 
 -- 7. THE DICTIONARY: what every table and column means. A column without a line here stops the script.
 CREATE OR REPLACE TEMP TABLE said (table_name VARCHAR, column_name VARCHAR, meaning VARCHAR, unit VARCHAR);
-INSERT INTO said VALUES
+INSERT INTO said SELECT unnest([
   ('areas', '*', 'What a place is like. One row for each ZIP code, neighborhood, city, town, county, metro area, school district and state, so always filter '
   'on kind. Start here; every fact, distance and tag is a column.', NULL),
   ('areas', 'id', 'Key of the area, also in ranks.', NULL),
@@ -343,7 +346,7 @@ INSERT INTO said VALUES
   'Chains with a shop within 5 miles, for ZIP codes: supermarkets, pharmacies, coffee shops, gyms and hardware stores. The biggest: '
   || (SELECT string_agg(chain, ', ' ORDER BY chain) FROM (SELECT chain FROM chains ORDER BY shops DESC LIMIT 60)) || '.', NULL),
   ('areas', 'kitchens_within_3_miles', 'Kitchens of the restaurants within 3 miles, for ZIP codes, such as ' || (SELECT string_agg(detail, ', ' ORDER BY detail)
-  FROM (SELECT detail FROM static_points WHERE kind = 'restaurant' AND detail IS NOT NULL GROUP BY detail ORDER BY count(*) DESC LIMIT 40)) || '.', NULL),
+  FROM (SELECT detail FROM static_points WHERE kind = 'restaurant' AND detail IS NOT NULL GROUP BY detail ORDER BY count(detail) DESC LIMIT 40)) || '.', NULL),
   ('nearby', '*', 'What is around each ZIP code: one row for each ZIP code and kind of place, with the nearest by name and how many there are. No row: none '
   'within 10 miles.', NULL),
   ('nearby', 'zip_code', 'ZIP code.', NULL),
@@ -420,7 +423,7 @@ INSERT INTO said VALUES
   ('tags', 'rule', 'The rule over the columns of areas that gives it.', NULL), ('tags', 'zip_codes', 'How many ZIP codes have it.', 'ZIP codes'),
   ('dictionary', '*', 'What every table and column here means.', NULL), ('dictionary', 'table_name', 'The table.', NULL),
   ('dictionary', 'column_name', 'The column, or * for the table itself.', NULL), ('dictionary', 'meaning', 'What it holds.', NULL),
-  ('dictionary', 'unit', 'What it is counted in.', NULL);
+  ('dictionary', 'unit', 'What it is counted in.', NULL)], max_depth := 2);
 INSERT INTO said SELECT 'areas', name, description, unit FROM static_fact_names WHERE (name) NOT IN (SELECT column_name FROM said WHERE table_name = 'areas');
 INSERT INTO said SELECT 'areas', column_name, CASE WHEN column_name LIKE 'miles_to_%' THEN 'Miles in a straight line from where its people live to the nearest '
   || replace(column_name[10:], '_', ' ') || '. NULL when none is within 60 miles. For a city or anything larger: the middle of its neighborhoods.'
@@ -429,7 +432,7 @@ INSERT INTO said SELECT 'areas', column_name, CASE WHEN column_name LIKE 'miles_
                                                 END, CASE WHEN column_name LIKE 'miles_to_%' THEN 'miles' ELSE 'places' END
 FROM (DESCRIBE placed) WHERE (column_name LIKE 'miles_to_%' OR column_name LIKE '%_within_mile')
   AND column_name NOT IN (SELECT column_name FROM said WHERE table_name = 'areas');
-SELECT CASE WHEN count(*) > 0 THEN error('no line in the dictionary for ' || string_agg(table_name || '.' || column_name, ', ')) END
+SELECT CASE WHEN count(column_name) > 0 THEN error('no line in the dictionary for ' || string_agg(table_name || '.' || column_name, ', ')) END
 FROM (SELECT 'areas' AS table_name, column_name FROM (DESCRIBE FROM 'db/static/data/ask/areas.parquet') UNION ALL SELECT 'nearby', column_name
   FROM (DESCRIBE FROM 'db/static/data/ask/nearby.parquet')
       UNION ALL SELECT 'places', column_name FROM (DESCRIBE FROM 'db/static/data/ask/places.parquet') UNION ALL SELECT 'ranks', column_name

@@ -147,8 +147,8 @@ WHERE CASE WHEN class IN ('bus_stop', 'ferry_terminal') THEN true ELSE (class IN
     AND coalesce(tags['station'], '') NOT IN ('miniature', 'funicular')) END;
 CREATE OR REPLACE TEMP TABLE covered AS
 SELECT DISTINCT kind, floor(latitude / cell)::INTEGER + dy AS y, floor(longitude / cell)::INTEGER + dx AS x
-FROM (SELECT *, CASE WHEN kind = 'train_station' THEN 0.006 ELSE 0.003 END AS cell FROM found WHERE source IN ('ntm', 'amtrak')), range(-1, 2) a(dx),
-  range(-1, 2) b(dy);
+FROM (SELECT *, CASE WHEN kind = 'train_station' THEN 0.006 ELSE 0.003 END AS cell FROM found WHERE source IN ('ntm', 'amtrak'))
+  CROSS JOIN range(-1, 2) a(dx) CROSS JOIN range(-1, 2) b(dy);
 INSERT INTO found (kind, name, detail, latitude, longitude, outline, source)
 SELECT kind, name, p.detail, p.latitude, p.longitude, false, 'overture'
 FROM (SELECT kind, name, min({'latitude': latitude, 'longitude': longitude, 'detail': detail}) AS p FROM mapped m
@@ -203,7 +203,7 @@ DROP TABLE listed;
 -- words every resort has, 'deervalley', says which rows are one: within about 10 miles (70 where all of it is the same) the row with the shortest name stays.
 CREATE OR REPLACE TEMP TABLE slopes AS
 WITH ski AS (SELECT rowid AS r, name, latitude, longitude FROM found WHERE kind = 'ski_resort'),
-eateries AS (SELECT r, count() AS eateries FROM ski JOIN found t ON t.kind = 'restaurant' AND abs(t.latitude - ski.latitude) < 0.05
+eateries AS (SELECT r, count(t.kind) AS eateries FROM ski JOIN found t ON t.kind = 'restaurant' AND abs(t.latitude - ski.latitude) < 0.05
   AND abs(t.longitude - ski.longitude) < 0.06 GROUP BY r)
 SELECT r, latitude, longitude, length(name) AS long, regexp_matches(name, '\bski\b|resort', 'i') AS sure,
        regexp_replace(regexp_replace(regexp_replace(lower(name), '(,|-| at | / | \().*$', ''),
@@ -326,13 +326,15 @@ FROM (SELECT kind, arg_min({'name': name, 'detail': detail, 'y': ST_Y(spot), 'x'
 DROP TABLE lines;
 -- A plain beach is one by the sea: the sea's shore within about a mile. One on a lake or a river is a lake_beach.
 UPDATE found SET kind = 'lake_beach' WHERE kind = 'beach' AND (floor(latitude / 0.01)::INTEGER, floor(longitude / 0.01)::INTEGER) NOT IN (
-  SELECT (floor(latitude / 0.01)::INTEGER + dy, floor(longitude / 0.01)::INTEGER + dx) FROM found, range(-1, 2) i(dx), range(-1, 2) j(dy) WHERE kind = 'ocean');
+  SELECT (floor(latitude / 0.01)::INTEGER + dy, floor(longitude / 0.01)::INTEGER + dx) FROM found CROSS JOIN range(-1, 2) i(dx) CROSS JOIN range(-1, 2) j(dy)
+    WHERE kind = 'ocean');
 
 -- What is filed under a kind but is not one: a wrong place does more harm than a missing one.
 -- Pharmacies must say so or be a known chain (a lender, a vitamin shop and a wheelchair supplier did not); a library must be
 -- one that anybody may walk into, so not a school's, a university's or a charity's.
 CREATE OR REPLACE TEMP TABLE campus AS  -- the squares of about 100 metres with a school or college in or beside them
-SELECT DISTINCT floor(latitude / 0.0009)::INTEGER + dy AS cy, floor(longitude / 0.0011)::INTEGER + dx AS cx FROM found, range(-1, 2) i(dx), range(-1, 2) j(dy)
+SELECT DISTINCT floor(latitude / 0.0009)::INTEGER + dy AS cy, floor(longitude / 0.0011)::INTEGER + dx AS cx FROM found CROSS JOIN range(-1, 2) i(dx)
+  CROSS JOIN range(-1, 2) j(dy)
   WHERE kind IN ('school', 'college');
 DELETE FROM found WHERE source = 'overture' AND NOT outline AND CASE WHEN regexp_matches(name, '^www|\.(com|net|org)\b|online', 'i') THEN true ELSE CASE kind
   WHEN 'pharmacy' THEN CASE WHEN NOT regexp_matches(name,
@@ -356,15 +358,15 @@ CREATE OR REPLACE TEMP TABLE us_tiles AS  -- the map tiles with a home or anythi
 SELECT DISTINCT tile_x(longitude) + dx AS x, tile_y(latitude) + dy AS y
   FROM (SELECT INTPTLONG AS longitude, INTPTLAT AS latitude FROM 'data/static/landed/zcta_points.parquet' UNION ALL SELECT LONGITUDE, LATITUDE
   FROM 'data/static/landed/population_centres.parquet' WHERE STATEFP <= '56' UNION ALL SELECT longitude, latitude FROM found
-  WHERE source IN ('nces', 'usda', 'ntm')),
-  range(-1, 2) i(dx), range(-1, 2) j(dy);
+  WHERE source IN ('nces', 'usda', 'ntm'))
+  CROSS JOIN range(-1, 2) i(dx) CROSS JOIN range(-1, 2) j(dy);
 -- the sea, and Mexico and Canada
 DELETE FROM found WHERE outline AND NOT EXISTS (FROM us_tiles t WHERE t.x = tile_x(found.longitude) AND t.y = tile_y(found.latitude));
 -- Flood zones (FEMA, the National Flood Hazard Layer): the ground with a chance of one in a hundred or more to flood in any
 -- year, where a mortgage asks for flood insurance. Kept as the squares of about 100 metres that have buildings and touch
 -- such ground at their middle: kind flood_zone, the zone in detail (V and VE: waves too).
 CREATE OR REPLACE TEMP TABLE building_zones AS
-WITH b AS MATERIALIZED (SELECT row_number() OVER () AS b, * FROM 'data/static/landed/overture_buildings.parquet' b
+WITH b AS (SELECT row_number() OVER () AS b, * FROM 'data/static/landed/overture_buildings.parquet' b
   SEMI JOIN us_tiles t ON t.x = tile_x(b.longitude) AND t.y = tile_y(b.latitude)),
 z AS (SELECT b, max(FLD_ZONE) AS zone FROM b JOIN (SELECT FLD_ZONE, geom::GEOMETRY AS shape FROM 'data/static/landed/flood/*.parquet') f
   ON ST_Intersects(f.shape, ST_Point(longitude, latitude)) GROUP BY b)
@@ -385,7 +387,7 @@ DROP TABLE found;
 CREATE OR REPLACE TEMP TABLE twins AS
 WITH named AS (SELECT n, kind, name, latitude, longitude, floor(latitude / 0.002)::INTEGER AS cy, floor(longitude / 0.002)::INTEGER AS cx FROM places
   WHERE kind IN ('library', 'pharmacy') AND name IS NOT NULL)
-SELECT DISTINCT b.n FROM (SELECT * REPLACE (cy + dy AS cy, cx + dx AS cx) FROM named, range(-1, 2) i(dx), range(-1, 2) j(dy)) a
+SELECT DISTINCT b.n FROM (SELECT * REPLACE (cy + dy AS cy, cx + dx AS cx) FROM named CROSS JOIN range(-1, 2) i(dx) CROSS JOIN range(-1, 2) j(dy)) a
 JOIN named b USING (kind, cy, cx) WHERE a.n < b.n AND same_name(a.name, b.name);
 
 -- 2. AREAS: ZIP codes, cities, states and the country, with their outlines, true to about 100 metres.
@@ -419,7 +421,7 @@ SELECT name, state, latitude, longitude, {'size': CASE class WHEN 'city' THEN 4 
   'people': coalesce(population, 0), 'prominence': prominence} AS weight
 FROM 'data/static/landed/overture_divisions.parquet' WHERE subtype = 'locality';
 CREATE OR REPLACE TEMP TABLE hamlet_cities AS
-WITH spots AS MATERIALIZED (SELECT *, ST_Point(longitude, latitude) AS spot FROM hamlets),
+WITH spots AS (SELECT *, ST_Point(longitude, latitude) AS spot FROM hamlets),
 shapes AS (SELECT ZCTA5CE20 AS zip_code, geom::GEOMETRY AS shape FROM 'data/static/landed/zcta_shapes.parquet')
 SELECT zip_code, arg_max(name, (weight, name)) AS city FROM spots JOIN shapes ON ST_Intersects(shape, spot) GROUP BY zip_code;
 CREATE OR REPLACE TEMP TABLE town_cities AS
@@ -534,10 +536,10 @@ CREATE OR REPLACE TEMP TABLE districts AS SELECT kind, GEOID AS district, NAME A
 CREATE OR REPLACE TEMP TABLE cities AS SELECT GEOID AS place, NAME AS name, NAMELSAD, STUSPS AS state, geom::GEOMETRY AS shape
   FROM 'data/static/landed/place_shapes.parquet' WHERE STATEFP <= '56';
 CREATE OR REPLACE TEMP TABLE located AS
-WITH spots AS MATERIALIZED (SELECT *, ST_Point(longitude, latitude) AS spot FROM places ANTI JOIN twins USING (n)),
+WITH spots AS (SELECT *, ST_Point(longitude, latitude) AS spot FROM places ANTI JOIN twins USING (n)),
 -- a pier or an islet can lie just off the outlines, so the state may be a neighbour's within about three miles; what is
 -- still without one is not in the 50 states or DC. Of the shore, only what is on the land's edge.
-in_state AS MATERIALIZED (SELECT n, min(c.state) AS state FROM spots JOIN counties c ON ST_Intersects(c.shape, spot) GROUP BY n),
+in_state AS (SELECT n, min(c.state) AS state FROM spots JOIN counties c ON ST_Intersects(c.shape, spot) GROUP BY n),
 off_shore AS (SELECT n, arg_min(c.state, ST_Distance(c.shape, spot)) AS state
   FROM (FROM (FROM spots WHERE CASE WHEN outline THEN kind IN ('park', 'nature_reserve') ELSE true END) ANTI JOIN in_state USING (n))
   JOIN counties c ON ST_DWithin(c.shape, spot, 0.05) GROUP BY n),
@@ -568,7 +570,7 @@ SELECT row_number() OVER () AS dot, * FROM (
 );
 DROP TABLE building_zones;
 CREATE OR REPLACE TEMP TABLE dot_areas AS  -- the areas each dot is in
-WITH d AS MATERIALIZED (SELECT dot, ST_Point(longitude, latitude) AS spot FROM dots),
+WITH d AS (SELECT dot, ST_Point(longitude, latitude) AS spot FROM dots),
 t AS (SELECT dot, min(tract) AS tract FROM d JOIN tracts ON ST_Intersects(shape, spot) GROUP BY dot),
 z AS (SELECT dot, min(zip_code) AS zip_code FROM d JOIN zip_shapes ON ST_Intersects(shape, spot) GROUP BY dot),
 c AS (SELECT dot, min(place) AS place FROM d JOIN cities ON ST_Intersects(shape, spot) GROUP BY dot),
@@ -585,7 +587,7 @@ SELECT row_number() OVER (ORDER BY id) AS hood, id, tidy(name) AS name, also_cal
 FROM (SELECT *, CASE WHEN subtype = 'macrohood' THEN 1 ELSE 0.5 END AS miles FROM 'data/static/landed/overture_divisions.parquet' WHERE subtype <> 'locality'
   AND length(name) > 1 AND state IN (SELECT state FROM states));
 CREATE OR REPLACE TEMP TABLE hood_dots AS
-WITH d AS MATERIALIZED (SELECT dot, buildings, ST_Point(longitude, latitude) AS spot FROM dots WHERE of = 'floods')
+WITH d AS (SELECT dot, buildings, ST_Point(longitude, latitude) AS spot FROM dots WHERE of = 'floods')
 SELECT hood, tract, zip_code, place, sum(buildings) AS buildings FROM (SELECT hood, dot, buildings FROM d JOIN hoods ON ST_Intersects(shape, spot))
   JOIN dot_areas USING (dot) GROUP BY ALL;
 CREATE OR REPLACE TEMP TABLE hood_zips AS  -- where it has a tenth of its buildings or half of the ZIP code's; one too small to have any: where its middle is
@@ -615,7 +617,7 @@ WITH st AS (SELECT LATITUDE AS lat, LONGITUDE AS lon, floor(LATITUDE)::INTEGER A
               "ANN-HTDD-NORMAL" AS heating_degree_days, "ANN-CLDD-NORMAL" AS cooling_degree_days
             FROM 'data/static/landed/climate.parquet'),
 around AS (SELECT dot, latitude, longitude, floor(latitude)::INTEGER + dy AS cy, floor(longitude / 1.5)::INTEGER + dx AS cx
-           FROM dots, range(-1, 2) i(dx), range(-1, 2) j(dy) WHERE of = 'people'),
+           FROM dots CROSS JOIN range(-1, 2) i(dx) CROSS JOIN range(-1, 2) j(dy) WHERE of = 'people'),
 within AS (SELECT dot, static_miles(a.latitude, a.longitude, st.lat, st.lon) AS miles, st.* EXCLUDE (lat, lon, cy, cx) FROM around a JOIN st USING (cy, cx)),
 -- the four nearest that have the number are kept while the rows are added up: one row per dot and station, never one per number
 near AS (SELECT dot, min(CASE WHEN COLUMNS(* EXCLUDE (dot, miles)) > -100 THEN {'miles': miles, 'v': COLUMNS(* EXCLUDE (dot, miles))} END, 4) FROM within
@@ -628,7 +630,7 @@ WITH st AS (SELECT LATITUDE AS lat, LONGITUDE AS lon, floor(LATITUDE / 2.5)::INT
   summer_dew_point FROM 'data/static/landed/climate_hourly.parquet' WHERE clear_sky_percent IS NOT NULL),
 within AS (SELECT dot, clear_sky_percent, summer_dew_point, static_miles(d.latitude, d.longitude, st.lat, st.lon) AS miles
            FROM (SELECT dot, latitude, longitude, floor(latitude / 2.5)::INTEGER + dy AS cy, floor(longitude / 4)::INTEGER + dx AS cx
-             FROM dots, range(-1, 2) i(dx), range(-1, 2) j(dy) WHERE of = 'people') d
+             FROM dots CROSS JOIN range(-1, 2) i(dx) CROSS JOIN range(-1, 2) j(dy) WHERE of = 'people') d
            JOIN st USING (cy, cx)),
 near AS (SELECT dot, min({'miles': miles, 'clear': clear_sky_percent, 'dew': summer_dew_point}, 3) AS three FROM within WHERE miles < 150
   GROUP BY dot)
@@ -651,8 +653,8 @@ WITH t AS (SELECT tract, sum(latitude * people) / sum(people) AS latitude, sum(l
   JOIN dot_areas USING (dot) WHERE of = 'people' AND tract IS NOT NULL GROUP BY tract),
 sch AS (SELECT latitude AS lat, longitude AS lon, test_rank, floor(latitude / 0.22)::INTEGER AS cy, floor(longitude / 0.3)::INTEGER AS cx FROM tested_schools)
 SELECT tract, avg(test_rank) AS school_rank FROM (
-  SELECT tract, test_rank FROM (SELECT * , floor(latitude / 0.22)::INTEGER + dy AS cy, floor(longitude / 0.3)::INTEGER + dx AS cx FROM t, range(-1, 2) i(dx),
-    range(-1, 2) j(dy)) t JOIN sch USING (cy, cx)
+  SELECT tract, test_rank FROM (SELECT * , floor(latitude / 0.22)::INTEGER + dy AS cy, floor(longitude / 0.3)::INTEGER + dx AS cx FROM t
+    CROSS JOIN range(-1, 2) i(dx) CROSS JOIN range(-1, 2) j(dy)) t JOIN sch USING (cy, cx)
   QUALIFY static_miles(latitude, longitude, lat, lon) < 15 AND row_number() OVER (PARTITION BY tract ORDER BY static_miles(latitude, longitude, lat, lon),
     test_rank) <= 5)
     GROUP BY tract;
@@ -866,13 +868,13 @@ SELECT geo_id, latitude, longitude FROM likeness WHERE starts_with(geo_id, '1400
   latitude, longitude FROM zips;
 CREATE OR REPLACE TEMP TABLE targets AS SELECT kind, latitude, longitude, outline FROM located WHERE kind <> 'flood_zone';
 CREATE OR REPLACE TEMP MACRO around(wanted, high, wide, reach) AS TABLE
-SELECT geo_id, kind, min(miles) AS miles, count() FILTER (miles <= 1 AND NOT outline) AS within_mile
+SELECT geo_id, kind, min(miles) AS miles, count(kind) FILTER (miles <= 1 AND NOT outline) AS within_mile
 FROM (SELECT m.geo_id, t.kind, t.outline, static_miles(m.latitude, m.longitude, t.latitude, t.longitude) AS miles
       FROM (SELECT w.geo_id, w.kind, latitude, longitude, floor(latitude / high)::INTEGER + dy AS cy, floor(longitude / wide)::INTEGER + dx AS cx
-        FROM query_table(wanted) w JOIN middles USING (geo_id), range(-1, 2) i(dx), range(-1, 2) j(dy)) m
+        FROM query_table(wanted) w JOIN middles USING (geo_id) CROSS JOIN range(-1, 2) i(dx) CROSS JOIN range(-1, 2) j(dy)) m
       JOIN (SELECT *, floor(latitude / high)::INTEGER AS cy, floor(longitude / wide)::INTEGER AS cx FROM targets) t USING (kind, cy, cx))
 WHERE miles <= reach GROUP BY ALL;
-CREATE OR REPLACE TEMP TABLE round_1 AS SELECT geo_id, kind FROM middles, (SELECT DISTINCT kind FROM targets);
+CREATE OR REPLACE TEMP TABLE round_1 AS SELECT geo_id, kind FROM middles CROSS JOIN (SELECT DISTINCT kind FROM targets);
 CREATE OR REPLACE TEMP TABLE found_1 AS FROM around('round_1', 0.0146, 0.036, 1);
 CREATE OR REPLACE TEMP TABLE round_2 AS FROM round_1 ANTI JOIN found_1 USING (geo_id, kind);
 DROP TABLE round_1;
@@ -896,7 +898,7 @@ WITH every AS (
   FROM neighborhoods_in a CROSS JOIN (SELECT DISTINCT kind FROM targets) k LEFT JOIN each_near n ON n.geo_id = '1400000US' || tract AND n.kind = k.kind),
 ranked AS (
   SELECT geo_id, kind, miles, within_mile, row_number() OVER (PARTITION BY geo_id, kind ORDER BY miles) AS by_miles,
-         row_number() OVER (PARTITION BY geo_id, kind ORDER BY within_mile) AS by_count, count() OVER (PARTITION BY geo_id, kind) AS n FROM every),
+         row_number() OVER (PARTITION BY geo_id, kind ORDER BY within_mile) AS by_count, count(kind) OVER (PARTITION BY geo_id, kind) AS n FROM every),
 middle AS (
   SELECT geo_id, kind, avg(miles) FILTER (by_miles IN ((n + 1) // 2, (n + 2) // 2)) AS miles,
          avg(within_mile) FILTER (by_count IN ((n + 1) // 2, (n + 2) // 2)) AS within_mile FROM ranked GROUP BY ALL)
@@ -939,7 +941,7 @@ SET preserve_insertion_order = true;
 COPY (SELECT * REPLACE (latitude::DECIMAL(8, 5) AS latitude, longitude::DECIMAL(9, 5) AS longitude) FROM (
 WITH inside AS (PIVOT (SELECT zip_code, kind FROM located WHERE NOT outline AND zip_code IS NOT NULL)
            ON kind IN ('school', 'college', 'park', 'playground', 'dog_park', 'library', 'grocery', 'small_grocery', 'pharmacy', 'hospital', 'train_station',
-             'bus_stop') USING count() GROUP BY zip_code),
+             'bus_stop') USING count(kind) GROUP BY zip_code),
 far AS (  -- things worth a drive: the nearest within about 100 miles
   SELECT zip_code, kind, {'name': arg_min(name, (miles, name)), 'miles': round(min(miles), 1)} AS nearest
   FROM (SELECT z.zip_code, l.kind, l.name, static_miles(z.latitude, z.longitude, l.latitude, l.longitude) AS miles

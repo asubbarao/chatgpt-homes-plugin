@@ -48,7 +48,7 @@ CREATE OR REPLACE SEMANTIC VIEW areas AS
     a.miles_to_gym AS a.miles_to_gym
   )
   METRICS (
-    a.areas_count AS count(*),
+    a.areas_count AS count(a.id),
     a.total_people AS sum(a.people),
     a.total_homes AS sum(a.homes),
     a.total_homes_for_rent AS sum(a.homes_for_rent),
@@ -117,7 +117,7 @@ CREATE OR REPLACE SEMANTIC VIEW places AS
     z.zip_rent AS z.rent, z.zip_home_value AS z.home_value
   )
   METRICS (
-    p.how_many AS count(*),
+    p.how_many AS count(p.place_kind),
     p.students AS sum(p.students),
     p.students_per_teacher AS avg(p.students_per_teacher)
   );
