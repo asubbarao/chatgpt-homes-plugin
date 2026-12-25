@@ -227,7 +227,7 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 ## 11. Checks, deploy, logs
 
 - **Before every merge (`npm run verify`), and on GitHub by hand or for a tag:** types, lint, tests without the network (the SQL, the search, every tool through a real MCP client, golden places and address pairs), then the real server over HTTP and the map's 96 questions.
-- **Every Monday, once GitHub's free minutes are back:** a few live searches, and MCPJam's checks of the live server as an MCP server and in ChatGPT.
+- **Every Monday, once it is switched on again:** a few live searches, and MCPJam's checks of the live server as an MCP server and in ChatGPT.
 - **On demand:** the golden conversations through a model. An OpenAI model needs a paid key, so a Claude session holds them instead: [48 of the 57 kept for tuning passed](evaluation/prompts-by-claude.md). What ChatGPT itself does with the tools is [tried by hand in ChatGPT](evaluation/in-chatgpt.md).
 - **Code review:** `npm run review` prints leads, and the `code-reviewer` agent proves or drops them.
 - **Deploy:** one container on Railway with a permanent address, put there by `deploy/railway.sh`. DuckDB's extensions are in its image, the map is on a volume. One machine on purpose, so that a list always asks the server that is reading for it.
