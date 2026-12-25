@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [{ "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR/plugin\" && [ -d node_modules ] && npx --no-install tsx review/sql_hook.ts || true", "timeout": 20 }]
+      }
+    ]
+  }
+}
