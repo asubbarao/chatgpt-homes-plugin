@@ -12,7 +12,8 @@ import { createServer } from "./server.js";
 
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1"; // 0.0.0.0 in a container, whose own front door is the only way in
-const allowedHosts = ["localhost", "127.0.0.1", ...(process.env.PUBLIC_HOST ? [process.env.PUBLIC_HOST, "healthcheck.railway.app"] : [])]; // the second is how Railway asks a new version whether it is healthy
+// the second is how Railway asks a new version whether it is healthy
+const allowedHosts = ["localhost", "127.0.0.1", ...(process.env.PUBLIC_HOST ? [process.env.PUBLIC_HOST, "healthcheck.railway.app"] : [])];
 // A request that a web page sends names the page's site. Only our own and ChatGPT's may; ChatGPT's servers and other programs name none.
 const allowedOrigins = [...allowedHosts, "chatgpt.com"];
 process.chdir(fileURLToPath(new URL("../..", import.meta.url))); // the repo folder: db/ holds the SQL, data/ the homes
@@ -28,7 +29,8 @@ const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", pro
 const map = existsSync("db/static/data/ask/places.parquet");
 // Without it the plugin still finds homes but knows no school, station or commute. On the public server that is a fault, not a way to run (Dockerfile).
 if (!map && process.env.MAP === "required") throw new Error("There is no map of the country in db/static/data: is the volume there?");
-// The map of the country, served by Quack API (db/serve_map.sql). Opened twice, each a process of its own: what is outside a home's door never waits behind ChatGPT's questions, nor ends with one.
+// The map of the country, served by Quack API (db/serve_map.sql). Opened twice, each a process of its own:
+// what is outside a home's door never waits behind ChatGPT's questions, nor ends with one.
 const [places, door] = map ? await Promise.all([Places.open(), Places.open()]) : [];
 
 const app = createMcpExpressApp({ host, allowedHosts, allowedOrigins });
@@ -47,7 +49,8 @@ app.post(path, async (req, res) => {
     if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "The server could not answer." }, id: null });
   }
 });
-app.all(path, (_req, res) => { res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }); });
+app.all(path, (_req, res) => { res.status(405).set("Allow", "POST")
+  .json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }); });
 // Healthy is when the homes and both copies of the map answer a question in time. The version says which commit is running, and the
 // deployment which start of it: deploy/railway.sh waits for a new one.
 const about = { "service.version": VERSION, ...(process.env.RAILWAY_DEPLOYMENT_ID ? { deployment: process.env.RAILWAY_DEPLOYMENT_ID } : {}) };

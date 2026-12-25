@@ -22,7 +22,8 @@ export type Plan = { tasks: Task[]; readings: string[]; zips: string[]; named: S
 
 const pageTask = ({ source, name, reading, ...at }: Address, p: Pick<Page, "city" | "state" | "kind">, page: number): Task => ({
   task: `page|${at.url}`, source, area: reading, label: name, place: page,
-  detail: { url: at.url, city: p.city, state: p.state.toUpperCase(), kind: p.kind, page, filters: at.filters, area: at.area, leaves_out: at.leaves_out } satisfies Page,
+  detail: { url: at.url, city: p.city, state: p.state.toUpperCase(), kind: p.kind, page, filters: at.filters, area: at.area,
+    leaves_out: at.leaves_out } satisfies Page,
 });
 
 // The pages of some readings up to `upto` that nobody has asked for yet: the same thing asked of the same site.
@@ -31,7 +32,8 @@ export async function unread(quack: Quack, readings: string[], upto: number): Pr
   return (await Promise.all(lists.map(({ source, first, pages }) => laterPages(quack, source, JSON.parse(first), pages)))).flat();
 }
 async function laterPages(quack: Quack, source: string, p: Page, pages: number[]): Promise<Task[]> {
-  const found = await quack.rows<Address & { page: number }>("/fetch/later_pages", { city: p.city, state: p.state, kind: p.kind, filters: p.filters, source, pages });
+  const found = await quack.rows<Address & { page: number }>("/fetch/later_pages",
+    { city: p.city, state: p.state, kind: p.kind, filters: p.filters, source, pages });
   return found.map((address) => pageTask(address, p, address.page));
 }
 
@@ -50,7 +52,8 @@ export async function plan(quack: Quack, q: Area, filters: Filters): Promise<Pla
   const readings = [...new Set(first.map((a) => a.covered_by ?? a.reading))];
   // Lookups of where homes are that failed, a first page's too: the first page alone would not bring them back.
   const again = await quack.rows<Omit<Task, "detail"> & { detail: string }>("/fetch/again", { readings });
-  const tasks = [...first.filter((a) => !a.covered_by).map(({ covered_by: _, kind, ...a }) => pageTask(a, { ...q, kind }, 1)), ...again.map((t) => ({ ...t, detail: JSON.parse(t.detail) })), ...zipTasks(zips)];
+  const tasks = [...first.filter((a) => !a.covered_by).map(({ covered_by: _, kind, ...a }) => pageTask(a, { ...q, kind }, 1)),
+    ...again.map((t) => ({ ...t, detail: JSON.parse(t.detail) })), ...zipTasks(zips)];
   const named = new Set(tasks.map((t) => t.task));
   return { tasks, readings, zips, named, mine: ({ task, area }) => named.has(task) || (area !== null && readings.includes(area)) };
 }

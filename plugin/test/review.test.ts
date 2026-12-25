@@ -1,13 +1,14 @@
 // Each review check is given a planted fault it must point at, and the sound version of the same thing it must leave alone.
 import { expect, test } from "vitest";
-import { branch, madeUp, type Check, type Lead } from "../review/lib.js";
+import { branch, madeUp, onlyMoved, type Check, type Lead } from "../review/lib.js";
 import { STACK, chosen_stack, direct_duckdb, stack_taken_out } from "../review/checks/architecture.js";
 import * as correctness from "../review/checks/correctness.js";
-import { offerLeads } from "../review/checks/plugin.js";
+import { offer, offerLeads } from "../review/checks/plugin.js";
 import * as security from "../review/checks/security.js";
 import * as sql from "../review/checks/sql.js";
 import * as typescript from "../review/checks/typescript.js";
 import { WIDTH, format, sqlFiles, words } from "../review/format_sql.js";
+import { format as formatTs, meaning, tsFiles } from "../review/format_ts.js";
 
 const SRC = "plugin/src/x.ts", DB = "db/x.sql";
 const key = `ghp_${"a1".repeat(12)}`; // put together here so that no scanner takes it for a real one
@@ -27,6 +28,15 @@ test.each<[string, Check, string, string, string]>([
 ])("%s points at the fault and not at the sound version", async (_, check, path, bad, good) => {
   expect(await check(madeUp({ [path]: bad }))).not.toEqual([]);
   expect(await check(madeUp({ [path]: good }))).toEqual([]);
+});
+
+test("code that changes without a test, a golden row or a limit is pointed at", async () => {
+  expect(await correctness.untested_change(madeUp({ "plugin/src/x.ts": "a();", "db/x.sql": "SELECT 1;" }))).toHaveLength(1);
+  for (const proof of ["plugin/test/x.test.ts", "evals/golden/prompts.jsonl", "plugin/perf/budgets.json"]) expect(await correctness.untested_change(madeUp({ "plugin/src/x.ts": "a();", [proof]: "{}" }))).toEqual([]);
+  expect(await correctness.untested_change(madeUp({ "docs/x.md": "a", "deploy/x.sh": "a" }))).toEqual([]);
+  expect(await correctness.untested_change(madeUp({ "plugin/src/x.ts": "" }, { "plugin/src/x.ts": ["a();"] }))).toHaveLength(1); // taken out
+  expect(await correctness.untested_change(madeUp({ "db/x.sql": "-- a note" }))).toEqual([]);
+  expect(await correctness.untested_change(madeUp({ "plugin/src/x.ts": "a();", "plugin/evals/x.ts": "// a note" }))).toHaveLength(1);
 });
 
 test("gates_weakened sees an assertion that was taken out", async () => {
@@ -65,10 +75,24 @@ test("offerLeads points at what the model is not told, and passes over tools onl
   const described = { properties: { city: { description: "City" } } };
   const texts = offerLeads({ instructions: "i", tools: [
     { name: "sound", inputSchema: described, annotations: { openWorldHint: true }, _meta: status },
-    { name: "vague", inputSchema: { properties: { where: { description: "Where", properties: { zip: {} } }, all: { description: "All", items: { properties: { kind: {} } } } } }, annotations: { openWorldHint: false }, _meta: { ...status, "openai/toolInvocation/invoked": "x".repeat(65) } },
+    { name: "vague", inputSchema: { properties: { where: { description: "Where", properties: { zip: {} } }, all: { description: "All", items: { properties: { sort_of: {} } } } } }, annotations: { openWorldHint: false }, _meta: { ...status, "openai/toolInvocation/invoked": "x".repeat(65) } },
     { name: "hidden", inputSchema: { properties: { a: {} } }, _meta: { ui: { visibility: ["app"] } } },
   ] }).map((l) => l.text);
-  expect(texts).toEqual(["vague: where.zip, all[].kind", "vague: invoked", "vague says openWorldHint: false", "i"]);
+  expect(texts).toEqual(["vague: where.zip, all[].sort_of", "vague: invoked", "vague says openWorldHint: false", "i"]);
+});
+
+test("an input explained in one tool is explained in its copies, and so is the other end of a range; one that takes something else is not", () => {
+  const said = { properties: { limit: { type: "integer", maximum: 12, description: "Areas." }, search: { description: "S", properties: { zip: { type: "string", description: "A ZIP code." }, most: { type: "number", description: "Most." },
+    max_size: { type: "number", description: "Size." }, when: { anyOf: [{ type: "string" }], description: "When." } } } } };
+  const copy = { properties: { limit: { type: "integer", maximum: 25 }, search: { description: "S", properties: { zip: { type: "string" }, most: { type: "string" }, other: { type: "string" }, min_size: { type: "number" }, min_age: { type: "number" },
+    latitude: { type: "number" }, when: { enum: ["now"] }, shown: { type: "string" } } } } };
+  const view = { name: "view", inputSchema: { properties: { shown: { type: "string", description: "Only the view reads this." } } }, _meta: { ui: { visibility: ["app"] } } };
+  const texts = offerLeads({ instructions: "i", tools: [{ name: "first", inputSchema: said }, { name: "second", inputSchema: copy }, view] }).map((l) => l.text).filter((text) => text.startsWith("second: limit"));
+  expect(texts).toEqual(["second: limit, search.most, search.other, search.min_age, search.when, search.shown"]);
+});
+
+test("every input of every tool ChatGPT may call says what it means", async () => {
+  expect((await offer(branch("HEAD"))).filter((lead) => lead.ask.startsWith("B2.4")).map((lead) => lead.text)).toEqual([]);
 });
 
 test("what the routes use is not taken for left over", () => {
@@ -85,6 +109,35 @@ test("a line of SQL that is too long is broken where it reads best, and nothing 
   expect(format(now)).toBe(now);
   expect(words("SELECT 'ab'")).toEqual(words("SELECT 'a'\n  'b'"));
   expect(words("SELECT 'a b'")).not.toEqual(words("SELECT 'a  b'"));
+});
+
+test("a line that was only moved, indented again or broken in two is not taken for one the branch wrote; a part of one on its own is", () => {
+  const was = ['  const text = `one of several values is IN (...). Never write OR. Select zip_code when homes are wanted next`, n = rows.map((r) => r.name)[0];', "}", "  read_text(f);  -- review: allow one small file"];
+  const now = ["x", "  const text = `one of several values is IN (...). Never write OR. ` +", "    `Select zip_code when homes are wanted next`,", "    n = rows.map((r) => r.name)[0];", "    }", "Never write OR.", "read_text(f);"];
+  expect([2, 3, 4, 5].map((at) => onlyMoved(now[at - 1]!, was, now, at))).toEqual([true, true, true, true]);
+  // copied out of a line that was taken out, or left without the comment that allowed it
+  expect([6, 7].map((at) => onlyMoved(now[at - 1]!, was, now, at))).toEqual([false, false]);
+  expect(onlyMoved("const text = `one of several values is IN (...). Write OR.`;", was, ["const text = `one of several values is IN (...). Write OR.`;"], 1)).toBe(false);
+});
+
+test("a line of TypeScript that is too long is broken, a text in two parts with a + between, and the program stays the same", () => {
+  const call = `export const total = (list: number[]) => list.filter((n) => n > 0).map((n) => n * 2).reduce((a, b) => a + b, 0) + ${Array.from({ length: 14 }, (_, i) => `list[${i}]!`).join(" + ")};`;
+  const text = `export const said = (n: number) => \`${"word ".repeat(30)}\${n > 1 ? "many" : "one"} ${"more ".repeat(12)}\`.length;  // ${"why ".repeat(20)}`;
+  const now = formatTs(`${call}\n${text}\nexport const short = 1;\n`);
+  expect(now.split("\n").filter((line) => line.length > WIDTH)).toEqual([]);
+  expect(meaning(now)).toBe(meaning(`${call}\n${text}\nexport const short = 1;\n`));
+  expect(now).toContain("export const short = 1;\n");
+  expect(formatTs(now)).toBe(now);
+  const plain = `export const words = "${"word ".repeat(40)}";\n`;
+  expect(formatTs(plain)).toContain('word " +\n  "word');
+  expect(meaning(formatTs(plain))).toBe(meaning(plain));
+  // .length belongs to the whole text: parting it would count only the last part, so the line is left for a person
+  const bound = `export const n = "${"word ".repeat(40)}".length;\n`;
+  expect(formatTs(bound)).toBe(bound);
+});
+
+test("no line of the plugin's TypeScript is over the width: npm run format breaks them", () => {
+  expect(tsFiles().flatMap(([path, ts]) => ts.split("\n").map((line, i) => (line.length > WIDTH ? `${path}:${i + 1}` : "")).filter(Boolean))).toEqual([]);
 });
 
 test("no line of the repository's SQL is over the width: npm run format breaks them", () => {

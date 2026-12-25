@@ -17,7 +17,8 @@ export class RouteError extends Error {
 export class QuackEnded extends Error {}
 
 const free = () => new Promise<number>((found, failed) => {
-  const probe = createServer().once("error", failed).listen(0, "127.0.0.1", () => { const { port } = probe.address() as AddressInfo; probe.close(() => found(port)); });
+  const probe = createServer().once("error", failed)
+    .listen(0, "127.0.0.1", () => { const { port } = probe.address() as AddressInfo; probe.close(() => found(port)); });
 });
 type Running = { process: ChildProcess; ended: Promise<unknown>; url: string; key: string };
 
@@ -34,9 +35,11 @@ export class Quack {
   private child?: ChildProcess;
   private readonly closed = new WeakSet<ChildProcess>();
   // `serve` is the file that sets the server up, `root` the repo folder it runs in, `env` what that file reads with getenv,
-  // `database` the file it keeps its tables in (in memory if left out). `megabytes` is all the memory the process may ever ask the system for. DuckDB's own limit does not cover every function
+  // `database` the file it keeps its tables in (in memory if left out). `megabytes` is all the memory the
+  // process may ever ask the system for. DuckDB's own limit does not cover every function
   // (len(range(100000000)) alone takes 7 GB); past this one the question fails and the server goes on. A Mac has no such limit.
-  constructor(private readonly serve: string, private readonly set: { root?: string; env?: Record<string, string>; database?: string; megabytes?: number } = {}) {}
+  constructor(private readonly serve: string, private readonly set: { root?: string; env?: Record<string, string>; database?: string;
+    megabytes?: number } = {}) {}
 
   // The folder the files it is given are named from.
   get root() { return resolve(this.set.root ?? "."); }
@@ -76,7 +79,8 @@ export class Quack {
     const allocator: Record<string, string> = megabytes ? { DUCKDB_JE_MALLOC_CONF: "retain:false,dirty_decay_ms:0,muzzy_decay_ms:0" } : {};
     // Its input stays open for as long as this process lives, and it ends when that closes: none is ever left behind.
     const child = spawn("/bin/sh", ["-c", `${limits}exec "$0" -no-agent -batch -noheader -list "$1"`, process.env.DUCKDB ?? "duckdb", database],
-      { cwd: folder, stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, ...allocator, ...env, QUACK_PORT: String(port), QUACK_KEY: key, QUACK_FOLDER: folder, MALLOC_ARENA_MAX: "2" } });
+      { cwd: folder, stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, ...allocator, ...env, QUACK_PORT: String(port), QUACK_KEY: key,
+        QUACK_FOLDER: folder, MALLOC_ARENA_MAX: "2" } });
     let said = "", ended = false, answered = false;
     child.stderr!.on("data", (text: Buffer) => { said = (said + text.toString()).slice(-2000); });
     child.stdin!.on("error", () => {}); // it ended first
@@ -108,7 +112,8 @@ export class Quack {
   async rows<Row>(path: string, body?: unknown): Promise<Row[]> {
     await this.start();
     const { url, key, ended, process: child } = await this.running!;
-    const ask = () => fetch(url + path, { method: body === undefined ? "GET" : "POST", headers: { "X-API-Key": key, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const ask = () => fetch(url + path, { method: body === undefined ? "GET" : "POST", headers: { "X-API-Key": key, "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     let answer: Response, text: string;
     try {
       // A connection kept open may be closed by the server in the same moment it is used again: then once more, on a new one.

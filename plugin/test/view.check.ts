@@ -788,6 +788,28 @@ test("a place pressed on the map draws a circle and lists the homes in it, at th
   await expect(chat.view.locator(".circle, .ring.reach")).toHaveCount(0);
 });
 
+test("an empty circle offers the next two distances, and the map goes with it", async ({ chat }) => {
+  await chat.open("scene=many");
+  await chat.button("Near a place").click();
+  await chat.view.getByRole("textbox", { name: "A place to be near" }).fill("100 Main St"); // miles from every home
+  await chat.button("Find it").click();
+  // How much of the map the circle takes up: about 0.8 when the map was drawn to it, half or twice that when the map stayed.
+  const share = () => chat.view.locator(".ring.reach").evaluate((n) => { const { width, height } = n.closest(".mapbox")!.getBoundingClientRect(); return (2 * parseFloat(getComputedStyle(n).getPropertyValue("--r"))) / Math.min(width, height); });
+  await expect(chat.heading(/^No home/)).toBeVisible();
+  await expect(chat.view.locator(".ring.reach")).toContainText("1 mi");
+  await chat.view.getByRole("combobox", { name: "How far from 100 Main St" }).selectOption("0.5");
+  await expect(chat.view.locator(".ring.reach")).toContainText("0.5 mi");
+  await expect(chat.button(/^Look within /)).toHaveCount(2);
+  await expect.poll(share).toBeGreaterThan(0.6);
+  await chat.button("Look within 1 mi of 100 Main St").click();
+  await expect(chat.view.locator(".ring.reach")).toContainText("1 mi");
+  await expect(chat.heading(/^No home/)).toBeVisible();
+  await expect.poll(share).toBeLessThan(1);
+  await expect.poll(share).toBeGreaterThan(0.6);
+  await chat.button("Look within 2 mi of 100 Main St").click();
+  await expect(chat.heading("1 home fits")).toBeVisible();
+});
+
 test("a place can be written down: by its name, or as an address", async ({ chat }) => {
   await chat.open("scene=many");
   await chat.button("Near a place").click();

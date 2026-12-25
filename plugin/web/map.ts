@@ -27,7 +27,9 @@ export const around = (spots: Spot[]): Box | null => (spots.length ? {
   west: Math.min(...spots.map((s) => s.longitude)), east: Math.max(...spots.map((s) => s.longitude)),
 } : null);
 // The corners of an area's circles, for a view that shows all of it.
-export const corners = (parts: Part[]): Spot[] => parts.flatMap(({ latitude, longitude, miles }) => { const up = miles / DEGREE, along = up / Math.cos((latitude * Math.PI) / 180); return [{ latitude: latitude - up, longitude: longitude - along }, { latitude: latitude + up, longitude: longitude + along }]; });
+export const corners = (parts: Part[]): Spot[] =>
+  parts.flatMap(({ latitude, longitude, miles }) => { const up = miles / DEGREE, along = up / Math.cos((latitude * Math.PI) / 180);
+  return [{ latitude: latitude - up, longitude: longitude - along }, { latitude: latitude + up, longitude: longitude + along }]; });
 const SVG = "http://www.w3.org/2000/svg";
 
 export class HomesMap {
@@ -54,7 +56,8 @@ export class HomesMap {
   private waits = false; // for its size
   private theme: "light" | "dark" = "light";
 
-  constructor(private readonly on: { pick: (id: string) => void; over: (id: string | null) => void; place: (place: MapPlace) => void; rest: (ids: string[]) => void; larger: () => void; moved: (box: Box) => void; link: (url: string) => void }) {
+  constructor(private readonly on: { pick: (id: string) => void; over: (id: string | null) => void; place: (place: MapPlace) => void;
+    rest: (ids: string[]) => void; larger: () => void; moved: (box: Box) => void; link: (url: string) => void }) {
     label(this.element, "Map of the homes").setAttribute("role", "group");
     this.shapes.setAttribute("class", "shapes");
     this.shapes.setAttribute("aria-hidden", "true");
@@ -84,7 +87,8 @@ export class HomesMap {
     if (!lib) { addEventListener("streets", () => { if (!this.streets) this.start(this.theme); }, { once: true }); return; }
     try {
       const { south, west, north, east } = this.view;
-      const streets = new lib.StreetMap({ container: this.ground, style: STYLES[theme], bounds: [west, south, east, north], attributionControl: false, interactive: true, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 18, fadeDuration: 0 });
+      const streets = new lib.StreetMap({ container: this.ground, style: STYLES[theme], bounds: [west, south, east, north], attributionControl: false,
+        interactive: true, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 18, fadeDuration: 0 });
       this.streets = streets;
       streets.touchZoomRotate.disableRotation();
       streets.addControl(new lib.AttributionControl({ compact: true }), "bottom-left");
@@ -119,18 +123,21 @@ export class HomesMap {
   // The map writes the city's name at its middle, where the place asked for often is: then only ours is written.
   private cities() {
     const style: StyleSpecification | undefined = this.streets?.getStyle(); // none until the style has come
-    for (const { id, type } of style?.layers ?? []) if (type === "symbol" && /city|capital/.test(id)) this.streets!.setLayoutProperty(id, "visibility", this.spot ? "none" : "visible");
+    for (const { id, type } of style?.layers ?? []) if (type === "symbol" && /city|capital/.test(id)) this.streets!.setLayoutProperty(id, "visibility",
+      this.spot ? "none" : "visible");
   }
 
   // In the chat the page must scroll past the map, so only full screen can be dragged.
   interactive(on: boolean) {
-    for (const handler of ["dragPan", "scrollZoom", "doubleClickZoom", "touchZoomRotate", "keyboard", "boxZoom"] as const) this.streets?.[handler][on ? "enable" : "disable"]();
+    for (const handler of ["dragPan", "scrollZoom", "doubleClickZoom", "touchZoomRotate", "keyboard", "boxZoom"] as const) this.streets?.[handler][
+      on ? "enable" : "disable"]();
     this.element.classList.toggle("still", !on);
     if (!on) this.touched = false;
     this.reachable();
   }
   // In the chat a place cannot be pressed, so the keyboard passes it by.
-  private reachable() { const still = this.element.classList.contains("still"); for (const node of this.marks.querySelectorAll<HTMLButtonElement>("button.spot")) node.disabled = still; }
+  private reachable() { const still = this.element.classList.contains("still");
+    for (const node of this.marks.querySelectorAll<HTMLButtonElement>("button.spot")) node.disabled = still; }
   bounds(): Box {
     const b = this.streets?.getBounds();
     return b ? { south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() } : this.view;
@@ -139,7 +146,8 @@ export class HomesMap {
   fit(box: Box | null, force = false) {
     if (force) this.touched = false;
     if (!box || this.touched) return;
-    const pad = Math.max(0, 0.012 - (box.north - box.south)) / 2, to = { south: box.south - pad, north: box.north + pad, west: box.west - pad, east: box.east + pad };
+    const pad = Math.max(0, 0.012 - (box.north - box.south)) / 2, to = { south: box.south - pad, north: box.north + pad, west: box.west - pad,
+      east: box.east + pad };
     this.view = to;
     this.frame();
     this.place();
@@ -155,13 +163,16 @@ export class HomesMap {
   private frame(maxZoom = 15) {
     if (!this.sized()) return;
     // What ChatGPT lays over the view, its message box in the full window, covers the foot of a map that is beside the list.
-    const covered = innerWidth < 720 ? 0 : Math.min(this.element.clientHeight / 3, parseFloat(document.documentElement.style.getPropertyValue("--covered")) || 0);
+    const covered = innerWidth < 720 ? 0
+      : Math.min(this.element.clientHeight / 3, parseFloat(document.documentElement.style.getPropertyValue("--covered")) || 0);
     // Room for the credits below and for the buttons over the map: "Open map" below in the chat, the kinds of place above and the zoom at the right
     // in full screen. Areas are
     // large, so in the chat they may run under the button: drawn smaller, they would hardly be seen.
     const { south, west, north, east } = this.view, still = this.element.classList.contains("still");
     this.streets?.resize();
-    this.streets?.fitBounds([west, south, east, north], { padding: { top: still ? (this.areas.length ? 12 : 32) : 72, bottom: still ? (this.areas.length ? 12 : 60) : 56 + covered, left: 48, right: still ? 48 : 84 }, animate: false, maxZoom });
+    this.streets?.fitBounds([west, south, east, north],
+      { padding: { top: still ? (this.areas.length ? 12 : 32) : 72, bottom: still ? (this.areas.length ? 12 : 60) : 56 + covered, left: 48, right: still ? 48
+      : 84 }, animate: false, maxZoom });
   }
   // To one spot, near enough to see the others given around it.
   goTo(spot: Spot, others: Spot[] = []) {
@@ -169,15 +180,18 @@ export class HomesMap {
     if (others.length) { this.view = around([spot, ...others])!; this.frame(); return this.place(); }
     if (this.streets) this.streets.jumpTo({ center: [spot.longitude, spot.latitude], zoom: Math.max(this.streets.getZoom(), 13.5) }); else this.zoomBy(1, spot);
   }
-  zoom(by: 1 | -1) { this.touched = true; if (this.streets) this.streets.zoomTo(this.streets.getZoom() + by, { animate: false }); else this.zoomBy(by === 1 ? 0.6 : 1.7); }
+  zoom(by: 1 | -1) { this.touched = true; if (this.streets) this.streets.zoomTo(this.streets.getZoom() + by, { animate: false });
+    else this.zoomBy(by === 1 ? 0.6 : 1.7); }
   private zoomBy(times: number, spot?: Spot) {
-    const v = this.view, lat = spot?.latitude ?? (v.south + v.north) / 2, lon = spot?.longitude ?? (v.west + v.east) / 2, h = ((v.north - v.south) / 2) * times, w = ((v.east - v.west) / 2) * times;
+    const v = this.view, lat = spot?.latitude ?? (v.south + v.north) / 2, lon = spot?.longitude ?? (v.west + v.east) / 2, h = ((v.north - v.south) / 2) * times,
+      w = ((v.east - v.west) / 2) * times;
     this.view = { south: lat - h, north: lat + h, west: lon - w, east: lon + w };
     this.place();
     this.on.moved(this.view);
   }
 
-  show({ pins, places, rest = [], reach = null, spot, chosen, walk = null, areas = [] }: { rest?: Rest[]; reach?: number | null; areas?: Ground[]; walk?: Walk | null; pins?: Pin[]; places?: MapPlace[]; spot?: (Spot & { label: string }) | null; chosen?: string | null }) {
+  show({ pins, places, rest = [], reach = null, spot, chosen, walk = null, areas = [] }: { rest?: Rest[]; reach?: number | null; areas?: Ground[];
+    walk?: Walk | null; pins?: Pin[]; places?: MapPlace[]; spot?: (Spot & { label: string }) | null; chosen?: string | null }) {
     this.pins = pins ?? this.pins; this.places = places ?? this.places;
     if (rest !== this.rest) { this.rest = rest; this.bunched = ""; }
     if (spot !== undefined && Boolean(spot) !== Boolean(this.spot)) { this.spot = spot; this.cities(); }
@@ -185,22 +199,30 @@ export class HomesMap {
     if (chosen !== undefined) this.chosen = chosen;
     if (JSON.stringify(areas) !== JSON.stringify(this.areas)) {
       this.areas = areas;
-      this.shapes.replaceChildren(...areas.map((a) => { const g = document.createElementNS(SVG, "g"); g.append(...a.parts.map(() => document.createElementNS(SVG, "circle"))); return g; }));
+      this.shapes.replaceChildren(
+        ...areas.map((a) => { const g = document.createElementNS(SVG, "g");
+        g.append(...a.parts.map(() => document.createElementNS(SVG, "circle"))); return g; }));
     }
     areas.forEach((a, i) => this.shapes.children[i]!.classList.toggle("on", a.id === this.chosen));
     const now = new Map<string, { node: HTMLElement; at: Spot }>();
-    const keep = (key: string, at: Spot, make: () => HTMLElement) => { const node = this.drawn.get(key)?.node ?? make(); now.set(key, { node, at }); return node; };
-    if (walk) for (const { miles, text } of RINGS) keep(`ring ${miles} ${walk.from.latitude} ${walk.from.longitude}`, walk.from, () => { const node = el("div", "ring", el("span", "", text)); node.dataset.miles = String(miles); return node; });
+    const keep = (key: string, at: Spot, make: () => HTMLElement) => { const node = this.drawn.get(key)?.node ?? make();
+      now.set(key, { node, at }); return node; };
+    if (walk) for (const { miles, text } of RINGS) keep(`ring ${miles} ${walk.from.latitude} ${walk.from.longitude}`, walk.from,
+      () => { const node = el("div", "ring", el("span", "", text)); node.dataset.miles = String(miles); return node; });
     for (const p of this.places) keep(`place ${p.kind} ${p.latitude} ${p.longitude}`, p, () => {
-      const node = button(`spot ${iconOf(p.kind)}`, () => this.on.place(p), icon(iconOf(p.kind), 12), p.name ? el("span", "", p.name) : null), called = p.name ?? p.kind.replaceAll("_", " ");
+      const node = button(`spot ${iconOf(p.kind)}`, () => this.on.place(p), icon(iconOf(p.kind), 12), p.name ? el("span", "", p.name) : null), called = p.name
+        ?? p.kind.replaceAll("_", " ");
       node.title = called;
       label(node, `Homes near ${called}`);
       return node;
     });
     // How far from the place homes may be. One home's own rings take its place while that home is open.
-    if (reach && this.spot && !walk) { const { latitude, longitude } = this.spot; keep(`ring ${reach} ${latitude} ${longitude} reach`, this.spot, () => { const node = el("div", "ring reach", el("span", "", `${reach} mi`)); node.dataset.miles = String(reach); return node; }); }
+    if (reach && this.spot && !walk) { const { latitude, longitude } = this.spot;
+      keep(`ring ${reach} ${latitude} ${longitude} reach`, this.spot, () => { const node = el("div", "ring reach", el("span", "", `${reach} mi`));
+      node.dataset.miles = String(reach); return node; }); }
     // Last on, first to have room: the nearest is put on last.
-    if (walk) for (const s of walk.steps.toReversed()) keep(`place step ${s.kind} ${s.latitude} ${s.longitude}`, s, () => el("div", "spot step", dot(s.kind), el("span", "", s.name)));
+    if (walk) for (const s of walk.steps.toReversed()) keep(`place step ${s.kind} ${s.latitude} ${s.longitude}`, s,
+      () => el("div", "spot step", dot(s.kind), el("span", "", s.name)));
     if (this.spot) { const { label: text } = this.spot; keep(`near ${text}`, this.spot, () => el("div", "target", el("span", "", text))); }
     for (const [i, p] of this.pins.entries()) {
       const node = keep(`pin ${p.id}`, p, () => {
@@ -214,11 +236,13 @@ export class HomesMap {
       });
       if (node.dataset.number !== p.number) { // none for a home that is not on the list, and it can come onto one
         node.dataset.number = p.number;
-        node.replaceChildren(el("span", "num", p.number || icon("home", 14), el("b", "")), hidden(p.number ? ` Home ${p.number}, ${p.name}` : ` Not for sale, ${p.name}`));
+        node.replaceChildren(el("span", "num", p.number || icon("home", 14), el("b", "")),
+          hidden(p.number ? ` Home ${p.number}, ${p.name}` : ` Not for sale, ${p.name}`));
       }
       node.querySelector("b")!.textContent = p.price;
       node.classList.toggle("on", p.id === this.chosen); node.classList.toggle("saved", p.saved === true); node.classList.toggle("hollow", p.hollow === true);
-      node.style.zIndex = String(p.id === this.chosen ? this.pins.length + 3 : this.pins.length + 2 - i); // where two meet, the one higher in the list is on top
+      // where two meet, the one higher in the list is on top
+      node.style.zIndex = String(p.id === this.chosen ? this.pins.length + 3 : this.pins.length + 2 - i);
     }
     // The first is the best fit, so it is put on last and keeps its words where two would overlap.
     for (const a of areas.toReversed()) if (a.label !== null) {
@@ -252,13 +276,16 @@ export class HomesMap {
   // The rest of the homes that fit, in bunches of those that would lie over each other at this scale. The squares they are gathered by stay
   // where they are on the ground, so that nothing regroups while the map is dragged.
   private bunch(at: (s: Spot) => { x: number; y: number }) {
-    const { latitude, longitude } = this.rest[0]!, wide = at({ latitude, longitude: longitude + 1 }).x - at({ latitude, longitude }).x, step = 2 ** Math.ceil(Math.log2(APART / wide)), key = `${step} ${this.rest.length}`;
+    const { latitude, longitude } = this.rest[0]!, wide = at({ latitude, longitude: longitude + 1 }).x - at({ latitude, longitude })
+      .x, step = 2 ** Math.ceil(Math.log2(APART / wide)), key = `${step} ${this.rest.length}`;
     if (key === this.bunched) return;
     this.bunched = key;
     const squares = Map.groupBy(this.rest, (s) => `${Math.floor(s.longitude / step)} ${Math.floor((mercator(s.latitude) * 180) / Math.PI / step)}`);
     const made: Bunch[] = [], join = (spots: Rest[]): Bunch => {
-      const homes = spots.reduce((n, s) => n + s.homes, 0), mean = (of: (s: Rest) => number) => spots.reduce((sum, s) => sum + of(s) * s.homes, 0) / homes, prices = spots.flatMap((s) => s.price ?? []);
-      return { spots, homes, price: prices.length ? Math.min(...prices) : null, at: { latitude: mean((s) => s.latitude), longitude: mean((s) => s.longitude) } };
+      const homes = spots.reduce((n, s) => n + s.homes, 0), mean = (of: (s: Rest) => number) => spots.reduce((sum, s) => sum + of(s) * s.homes, 0) / homes,
+        prices = spots.flatMap((s) => s.price ?? []);
+      return { spots, homes, price: prices.length ? Math.min(...prices) : null,
+        at: { latitude: mean((s) => s.latitude), longitude: mean((s) => s.longitude) } };
     };
     for (const one of [...squares.values()].map(join).sort((a, b) => b.homes - a.homes)) {
       const p = at(one.at), close = made.findIndex((o) => { const q = at(o.at); return Math.hypot(p.x - q.x, p.y - q.y) < APART; });
@@ -266,8 +293,10 @@ export class HomesMap {
     }
     for (const { node } of this.bunches) node.remove();
     this.bunches = made.map((bunch) => {
-      const from = bunch.price === null ? "" : shortUsd(bunch.price), node = button(`bunch${bunch.homes > 1 ? " many" : ""}`, () => this.into(bunch), el("span", "", bunch.homes > 1 ? `+${bunch.homes.toLocaleString("en-US")}` : from || icon("home", 12)));
-      node.title = bunch.homes > 1 ? `${bunch.homes.toLocaleString("en-US")} more homes that fit${from && `, from ${from}`}` : `One more home that fits${from && `, ${from}`}`;
+      const from = bunch.price === null ? "" : shortUsd(bunch.price), node = button(`bunch${bunch.homes > 1 ? " many" : ""}`, () => this.into(bunch),
+        el("span", "", bunch.homes > 1 ? `+${bunch.homes.toLocaleString("en-US")}` : from || icon("home", 12)));
+      node.title = bunch.homes > 1 ? `${bunch.homes.toLocaleString("en-US")} more homes that fit${from && `, from ${from}`}`
+        : `One more home that fits${from && `, ${from}`}`;
       label(node, node.title);
       return { bunch, node };
     });
@@ -277,12 +306,14 @@ export class HomesMap {
   private into({ spots }: Bunch) {
     if (this.element.classList.contains("still")) return this.on.larger();
     const box = around(spots)!;
-    if (Math.max(box.north - box.south, (box.east - box.west) * Math.cos((box.north * Math.PI) / 180)) * DEGREE < SAME) return this.on.rest(spots.flatMap((s) => s.ids));
+    if (Math.max(box.north - box.south, (box.east - box.west) * Math.cos((box.north * Math.PI) / 180)) * DEGREE < SAME) return this.on.rest(
+      spots.flatMap((s) => s.ids));
     this.touched = true; this.view = box;
     this.frame(17);
     this.place();
   }
-  private placeRest(at: (s: Spot) => { x: number; y: number }, w: number, h: number, pins: { x: number; y: number }[], taken: [number, number, number, number][]) {
+  private placeRest(at: (s: Spot) => { x: number; y: number }, w: number, h: number, pins: { x: number; y: number }[],
+    taken: [number, number, number, number][]) {
     if (!this.rest.length) { for (const { node } of this.bunches) node.remove(); this.bunches = []; return; }
     this.bunch(at);
     for (const { bunch, node } of this.bunches) {
@@ -304,12 +335,14 @@ export class HomesMap {
   private place() {
     if (!this.sized()) return;
     const { clientWidth: w, clientHeight: h } = this.element, v = this.view;
-    const top = mercator(v.north), tall = top - mercator(v.south), wide = ((v.east - v.west) * Math.PI) / 180, scale = Math.min((w - 72) / wide, (h - 80) / tall);
+    const top = mercator(v.north), tall = top - mercator(v.south), wide = ((v.east - v.west) * Math.PI) / 180,
+      scale = Math.min((w - 72) / wide, (h - 80) / tall);
     const at = ({ latitude, longitude }: Spot) => this.streets ? this.streets.project([longitude, latitude])
       : { x: w / 2 + ((longitude - (v.west + v.east) / 2) * Math.PI / 180) * scale, y: h / 2 + (top - tall / 2 - mercator(latitude)) * scale };
     this.areas.forEach((a, i) => a.parts.forEach((p, j) => {
       const { x, y } = at(p), circle = this.shapes.children[i]!.children[j]!;
-      for (const [name, value] of [["cx", x], ["cy", y], ["r", Math.max(3, y - at({ ...p, latitude: p.latitude + p.miles / DEGREE }).y)]] as const) circle.setAttribute(name, value.toFixed(1));
+      for (const [name, value] of [["cx", x], ["cy", y],
+        ["r", Math.max(3, y - at({ ...p, latitude: p.latitude + p.miles / DEGREE }).y)]] as const) circle.setAttribute(name, value.toFixed(1));
     }));
     if (this.glance) this.placeGlance(at, w);
     const home = this.spot && this.pins.find((p) => p.id === this.chosen);
@@ -319,9 +352,11 @@ export class HomesMap {
       for (const [name, value] of [["x1", from.x], ["y1", from.y], ["x2", to.x], ["y2", to.y]] as const) this.way.setAttribute(name, value.toFixed(1));
     }
     // Homes always show. A place's name shows only where it covers nothing: the homes come first, then the places in turn.
-    const taken: [number, number, number, number][] = [], free = (l: number, t: number, r: number, b: number, inside = true) => (!inside || (l > 0 && r < w)) && taken.every(([l2, t2, r2, b2]) => r < l2 || l > r2 || b < t2 || t > b2);
+    const taken: [number, number, number, number][] = [], free = (l: number, t: number, r: number, b: number, inside = true) => (!inside || (l > 0 && r < w))
+      && taken.every(([l2, t2, r2, b2]) => r < l2 || l > r2 || b < t2 || t > b2);
     // A home's number always shows, and its price beside it where that covers no other home's: the best fit is asked first.
-    const pins = this.pins.map((p) => ({ x: at(p).x, y: at(p).y, id: p.id, half: 12 + (p.number.length + p.price.length) * 4.2, price: p.price })).filter((p) => p.x > -20 && p.y > -20 && p.x < w + 20 && p.y < h + 20);
+    const pins = this.pins.map((p) => ({ x: at(p).x, y: at(p).y, id: p.id, half: 12 + (p.number.length + p.price.length) * 4.2, price: p.price }))
+      .filter((p) => p.x > -20 && p.y > -20 && p.x < w + 20 && p.y < h + 20);
     // Where homes lie on top of each other the open one, the saved ones and then the better fit keep their number, and the others are
     // dots until the map is closer or their row is pointed at.
     const whole: typeof pins = [], first = (id: string) => (id === this.chosen ? 0 : this.pins.find((p) => p.id === id)!.saved ? 1 : 2);
@@ -332,22 +367,27 @@ export class HomesMap {
       taken.push([p.x - r, p.y - r, p.x + r, p.y + r]);
     }
     for (const p of whole) {
-      const others = taken.filter(([l, t]) => l !== p.x - 14 || t !== p.y - 14), wide = p.price !== "" && others.every(([l, t, r, b]) => p.x + p.half < l || p.x - p.half > r || p.y + 14 < t || p.y - 14 > b);
+      const others = taken.filter(([l, t]) => l !== p.x - 14 || t !== p.y - 14), wide = p.price !== ""
+        && others.every(([l, t, r, b]) => p.x + p.half < l || p.x - p.half > r || p.y + 14 < t || p.y - 14 > b);
       this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("wide", wide);
       if (wide) taken.push([p.x - p.half, p.y - 14, p.x + p.half, p.y + 14]);
     }
     this.placeRest(at, w, h, whole, taken);
     // Seen from far off, a place is a dot in its colour: whole neighborhoods of names say nothing about one home.
-    const middle = { latitude: (this.bounds().south + this.bounds().north) / 2, longitude: (this.bounds().west + this.bounds().east) / 2 }, far = Math.abs(at(middle).y - at({ ...middle, latitude: middle.latitude + 1 / DEGREE }).y) < FAR;
+    const middle = { latitude: (this.bounds().south + this.bounds().north) / 2, longitude: (this.bounds().west + this.bounds().east) / 2 },
+      far = Math.abs(at(middle).y - at({ ...middle, latitude: middle.latitude + 1 / DEGREE }).y) < FAR;
     this.marks.classList.toggle("far", far);
     for (const [key, { node, at: spot }] of [...this.drawn].reverse()) {
-      const { x, y } = at(spot), out = x < -20 || y < -20 || x > w + 20 || y > h + 20, name = key.startsWith("place") && node.querySelector("span"), place = key.startsWith("place"), dotted = far && place && !key.startsWith("place step");
+      const { x, y } = at(spot), out = x < -20 || y < -20 || x > w + 20 || y > h + 20, name = key.startsWith("place") && node.querySelector("span"),
+        place = key.startsWith("place"), dotted = far && place && !key.startsWith("place step");
       node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
-      if (key.startsWith("ring")) { node.style.setProperty("--r", `${Math.round(y - at({ ...spot, latitude: spot.latitude + Number(node.dataset.miles) / DEGREE }).y)}px`); continue; }
+      if (key.startsWith("ring")) {
+        node.style.setProperty("--r", `${Math.round(y - at({ ...spot, latitude: spot.latitude + Number(node.dataset.miles) / DEGREE }).y)}px`); continue; }
       node.style.visibility = out ? "hidden" : "";
       if (out) continue;
       if (key.startsWith("area")) { // its words where they cover no other's, else a dot that can still be pressed
-        const half = 12 + (node.firstElementChild!.textContent!.length * 7.2) / 2, fits = node.classList.contains("on") || free(x - half + 2, y - 13, x + half - 2, y + 13, false);
+        const half = 12 + (node.firstElementChild!.textContent!.length * 7.2) / 2, fits = node.classList.contains("on")
+          || free(x - half + 2, y - 13, x + half - 2, y + 13, false);
         node.classList.toggle("tiny", !fits);
         taken.push(fits ? [x - half, y - 15, x + half, y + 15] : [x - 8, y - 8, x + 8, y + 8]);
         continue;
