@@ -64,12 +64,14 @@ const nearShape = {
 };
 const nearbyShape = {
   kind: z.enum(KINDS),
-  detail: z.string().optional().describe("As in find_areas: a word its description must contain, e.g. 'high', 'public', 'elementary'."),
+  detail: z.string().optional().describe("As in find_areas: a word of its description, e.g. 'high' or 'public'."),
   name: z.string().optional().describe("Words its name must contain, e.g. 'whole foods'."),
   min_students: z.number().int().min(1).max(100_000).optional()
-    .describe("Schools only, as in find_areas: pass the same numbers here, so that the distance is to a school of that size."),
+    .describe("Schools only: the same numbers as in find_areas."),
   max_students: z.number().int().min(1).max(100_000).optional(),
   max_miles: z.number().positive().max(5).default(1),
+  nice_to_have: z.boolean().optional()
+    .describe("true for a wish: homes without it stay, further down."),
 };
 export type Near = z.infer<z.ZodObject<typeof nearShape>>;
 const placed = (n: Near) => (n.latitude !== undefined && n.longitude !== undefined) || n.address !== undefined,
@@ -88,8 +90,8 @@ export const wantsShape = {
     .describe("More named places it must be close to as well, each with its own limit and the same fields as near: a second workplace, a parent's home. " +
     "near is the first; every one must hold."),
   nearby: z.array(z.object(nearbyShape)).optional()
-    .describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance. school is where a school is, not " +
-    "which one a home is assigned to; having no bus_stop on file is weaker evidence than having one."),
+    .describe("Kinds of place the home must have close by, whether or not its listing says so. Straight-line distance. " +
+    "school is where a school is, not which one a home is assigned to; having no bus_stop on file is weaker evidence than having one."),
   sort: z.enum(["best", "lowest_price", "newest_built", "highest_yield"]).optional()
     .describe("The order among homes that fit equally well. best (left out): the homes most is known about first, then those priced nearest to what is " +
     "typical there for the size. lowest_price: 'cheapest first'. newest_built: by year built. highest_yield: by as_rental.yield_percent, for buying to let."),
@@ -104,7 +106,7 @@ const sameRequirements = z.object(
   { ...unsaid(criteriaShape), features: z.array(oneOf(FEATURES)).optional(), any_features: z.array(oneOf(FEATURES)).min(2).optional() });
 export const sameWants = {
   must_have: sameRequirements.optional()
-    .describe("This, nice_to_have, near, also_near, nearby, sort and other_wishes: the same fields and words as in search_homes."),
+    .describe("This and the fields down to other_wishes: the same as in search_homes."),
   nice_to_have: sameRequirements.optional(),
   near: nearOf(unsaid(nearShape)),
   also_near: z.array(z.object(unsaid(nearShape)).refine(placed, PLACED).refine(limited, LIMITED)).max(3).optional(),
