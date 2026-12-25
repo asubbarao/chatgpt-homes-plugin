@@ -124,7 +124,7 @@ function criteriaFor(asked: Wants): Criterion[] {
       .map(({ ask, max_miles, trip, label, latitude, longitude }) =>
       ({ ask, must_have: true, what: "also_near", most: max_miles, trip, to: label, latitude, longitude })),
     ...(asked.nearby ?? []).map((place, i) => ({
-      ask: `${called(place)} within ${place.max_miles} mi`, must_have: true, what: "nearby", most: place.max_miles, nearby: i + 1,
+      ask: `${called(place)} within ${place.max_miles} mi`, must_have: !place.nice_to_have, what: "nearby", most: place.max_miles, nearby: i + 1,
     })),
     ...requirementCriteria(asked.nice_to_have, false),
     ...(asked.other_wishes ?? []).map((ask) => ({ ask, must_have: false, what: "wish" })),

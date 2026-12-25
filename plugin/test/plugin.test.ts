@@ -112,6 +112,14 @@ test("near a school works though no listing says so; a home with no location is 
   expect(found[0]!.criteria[0]!.detail).toBe("Test School, 0.4 mi");
 });
 
+test("a kind of place that is only nice to have near leaves no home out and puts those that have it first", async () => {
+  const near = (wish: object) => search({ nearby: [{ kind: "school", max_miles: 0.5, ...wish }] }).then((found) => found.homes);
+  const [needed, liked] = [await near({}), await near({ nice_to_have: true })], result = (h: (typeof liked)[number]) => [h.home_id, h.criteria[0]!.result];
+  expect(needed.map(result)).toEqual([["a:1", "met"], ["a:4", "not_known"]]);
+  expect(liked.length).toBeGreaterThan(needed.length);
+  expect([liked[0]!.home_id, liked[0]!.criteria[0]!.must_have, liked.some((h) => h.criteria[0]!.result === "missed")]).toEqual(["a:1", false, true]);
+});
+
 test("features match the wording sites use, and one nobody mentions is not_known", async () => {
   const found = await homes.byIds(["a:1", "a:2"], { must_have: { features: ["garage", "pets_allowed"] } });
   expect(found.map((h) => h.criteria.map((c) => c.result))).toEqual([["met", "met"], ["not_known", "not_known"]]);
@@ -207,6 +215,8 @@ test("giving up one requirement leaves every other as it was", () => {
   expect(without(asked, "within 2 mi of Downtown")).toEqual({ ...asked, near: undefined });
   expect(without(asked, "high school within 1 mi")).toEqual({ ...asked, nearby: [school] });
   expect(without(asked, "yard")).toBeUndefined(); // only a wish: nothing to give up
+  const liked: Wants = { ...asked, nearby: [school, { ...high, nice_to_have: true }] };
+  expect([without(liked, "high school within 1 mi"), without(liked, "high school within 1 mi", false)]).toEqual([undefined, { ...liked, nearby: [school] }]);
 });
 
 test("a search that found nothing is shown as what giving up each requirement would allow", async () => {
