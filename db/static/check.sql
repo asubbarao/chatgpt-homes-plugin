@@ -10,7 +10,7 @@ FROM (SELECT DISTINCT state, kind FROM static_points WHERE kind IN ('school', 'p
 -- Counted in the map of 2026-12-23: a source that came back with half its rows, or a step that threw them away, stops here.
 SELECT must('no kind of place has shrunk by a fifth or doubled: ' || coalesce(string_agg(t.kind || ' ' || coalesce(n, 0) || ' of ' || was, ', ')
   FILTER (NOT coalesce(n BETWEEN 0.8 * was AND 2 * was, false)), ''), bool_and(coalesce(n BETWEEN 0.8 * was AND 2 * was, false)))
-FROM (VALUES ('airport', 500), ('bar', 70563), ('beach', 17879), ('bus_stop', 624000), ('coffee_shop', 102484),
+FROM (SELECT unnest([('airport', 500), ('bar', 70563), ('beach', 17879), ('bus_stop', 624000), ('coffee_shop', 102484),
              ('college', 6265), ('community_center', 13601), ('daycare', 60518), ('dog_park', 7386), ('emergency_room', 1458),
              ('ev_charger', 56716), ('farmers_market', 12802), ('fatal_crash', 112937), ('ferry_terminal', 984),
              ('fire_station', 31688), ('flood_zone', 2412958), ('golf_course', 12324), ('grocery', 40425), ('gym', 94470),
@@ -20,7 +20,7 @@ FROM (VALUES ('airport', 500), ('bar', 70563), ('beach', 17879), ('bus_stop', 62
              ('ocean', 160580), ('park', 854891), ('pharmacy', 49265), ('playground', 149481), ('police_station', 16635),
              ('post_office', 24638), ('railway', 832661), ('railway_crossing', 101559), ('restaurant', 810446),
              ('school', 113915), ('ski_resort', 414), ('small_grocery', 20900), ('special_school', 7282), ('superfund_site', 1316),
-             ('swimming_pool', 7360), ('train_station', 5214), ('urgent_care', 2721), ('veterinarian', 38446)) t(kind, was)
+             ('swimming_pool', 7360), ('train_station', 5214), ('urgent_care', 2721), ('veterinarian', 38446)], max_depth := 2)) t(kind, was)
 LEFT JOIN (SELECT kind, count(*) AS n FROM static_points GROUP BY kind) USING (kind);
 SELECT must('points carry the tile they are in', bool_and(x = floor(longitude / 0.15) AND y = floor(latitude / 0.075))) FROM static_points;
 SELECT must('ZIP codes are unique', count(*) = count(DISTINCT zip_code) AND count(*) > 33000) FROM static_zips;
@@ -61,16 +61,16 @@ SELECT must('New York City and Los Angeles are the biggest school districts', li
 -- What areas are like, against numbers known from elsewhere.
 SELECT must('there is every kind of area', bool_and(n BETWEEN low AND high) AND count(*) = 7)
 FROM (SELECT kind, count(*) AS n FROM static_areas GROUP BY kind)
-JOIN (VALUES ('neighborhood', 83000, 86000), ('zip', 33000, 36000), ('city', 31000, 33000), ('county', 3140, 3150), ('school_district', 13000, 13600),
-  ('state', 51, 51), ('metro', 900, 940)) t(kind, low, high) USING (kind);
+JOIN (SELECT unnest([('neighborhood', 83000, 86000), ('zip', 33000, 36000), ('city', 31000, 33000), ('county', 3140, 3150), ('school_district', 13000, 13600),
+  ('state', 51, 51), ('metro', 900, 940)], max_depth := 2)) t(kind, low, high) USING (kind);
 SELECT must('every ZIP code has the name of a town', count(*) = 0) FROM static_zips WHERE coalesce(post_city, place) IS NULL;
 SELECT must('cities are found by nickname and by the name on the envelope', count(DISTINCT city) = 6) FROM static_city_zips
 WHERE (state, city, zip_code) IN (('DC', 'washington dc', '20001'), ('NY', 'nyc', '10001'), ('NY', 'new york', '10001'), ('CA', 'canoga park', '91303'),
   ('CA', 'sf', '94110'), ('NY', 'the bronx', '10451'));
 SELECT must('neighborhoods are found by name, in the right ZIP code', count(*) = 8)
-FROM (VALUES ('Capitol Hill', 'WA', 'Seattle', '98102'), ('Hyde Park', 'IL', 'Chicago', '60615'), ('Astoria', 'NY', 'Queens', '11102'),
+FROM (SELECT unnest([('Capitol Hill', 'WA', 'Seattle', '98102'), ('Hyde Park', 'IL', 'Chicago', '60615'), ('Astoria', 'NY', 'Queens', '11102'),
   ('SoHo', 'NY', 'New York', '10012'), ('Hyde Park', 'TX', 'Austin', '78751'), ('Wicker Park', 'IL', 'Chicago', '60622'),
-  ('Capitol Hill', 'DC', 'Washington', '20003'), ('Midtown', 'GA', 'Atlanta', '30308')) t(n, s, c, z)
+  ('Capitol Hill', 'DC', 'Washington', '20003'), ('Midtown', 'GA', 'Atlanta', '30308')], max_depth := 2)) t(n, s, c, z)
 WHERE EXISTS (FROM static_named_neighborhoods h WHERE h.state = s AND name_key = city_key(n) AND list_contains(list_append(parts, city), c)
   AND list_contains(h.zip_codes, z));
 SELECT must('there are neighborhoods by name, once for each city, and all with a ZIP code', count(*) BETWEEN 50000 AND 65000

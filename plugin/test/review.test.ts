@@ -6,7 +6,7 @@ import * as correctness from "../review/checks/correctness.js";
 import { offer, offerLeads } from "../review/checks/plugin.js";
 import * as security from "../review/checks/security.js";
 import * as sql from "../review/checks/sql.js";
-import { BLOCK, BUILT, RULES, checks as sqlRules, code, judge, skill } from "../review/checks/sql_rules.js";
+import { BLOCK, RULES, checks as sqlRules, code, judge, skill } from "../review/checks/sql_rules.js";
 import { answer } from "../review/sql_hook.js";
 import { SKILL } from "../review/sql_skill.js";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -253,12 +253,10 @@ test("the hook refuses a .sql file that breaks a rule a merge waits for, notes a
   expect(said("MultiEdit", { file_path: "db/old.sql", edits: [{ old_string: "-- as it was", new_string: "WITH RECURSIVE linked AS (SELECT 1) FROM linked;" }] })!.permissionDecision).toBe("deny");
 });
 
-test("no SQL the server runs breaks a rule a merge waits for", () => {
-  // The steps that build the map wait in test/findings.test.ts, and so does one view the server reads from a file of the map
-  // (static_fact_names in db/static/read.sql, written with VALUES): a change to that file makes the server go back to an older map.
-  const left = sqlFiles().filter(([path]) => path.startsWith("db/") && !BUILT.test(path))
-    .flatMap(([path, text]) => judge(path, text).filter((hit) => hit.level === "block" && !/review: allow \S/.test(hit.text)).map((hit) => `${hit.id} ${path}`));
-  expect(left).toEqual(["values_rows db/static/read.sql"]);
+test("no SQL in db/ breaks a rule a merge waits for: what the server runs, the steps that build the map, its checks and the crawl", () => {
+  const left = sqlFiles().filter(([path]) => path.startsWith("db/"))
+    .flatMap(([path, text]) => judge(path, text).filter((hit) => hit.level === "block" && !/review: allow \S/.test(hit.text)).map((hit) => `${hit.id} ${path}:${hit.line}`));
+  expect(left).toEqual([]);
 });
 
 test("a query broken over lines is the same query to the rules; a number is a measurement only with what it counts", () => {
