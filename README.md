@@ -41,10 +41,10 @@ OpenAI's [help page](https://help.openai.com/articles/12584461) names Business, 
 
 A city nobody has asked for yet is read from the listing sites while you wait, so its first homes take some seconds. The same city again is quick. The server sleeps when nobody uses it, so the very first answer can take a few seconds more. If a card in the chat stays empty, reload the page: ChatGPT sometimes [does not hand a card its content](https://community.openai.com/t/1436818) the first time.
 
-The repository is a plugin marketplace too, laid out like [openai/plugins](https://github.com/openai/plugins). This installs the whole package, with the skill, from a copy of it:
+The repository is a plugin marketplace too, laid out like [openai/plugins](https://github.com/openai/plugins). With OpenAI's Codex command line, this installs the whole package, with the skill:
 
 ```sh
-codex plugin marketplace add .   # in the folder of the copy
+codex plugin marketplace add asubbarao/chatgpt-homes-plugin --sparse .agents/plugins --sparse plugins/homes
 codex plugin add homes@doorstep-homes
 ```
 

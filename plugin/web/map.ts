@@ -318,8 +318,8 @@ export class HomesMap {
   }
   private placeRest(at: (s: Spot) => { x: number; y: number }, w: number, h: number, pins: { x: number; y: number }[],
     taken: Rect[]) {
-    const homes = [...taken];
     if (!this.rest.length) { for (const { node } of this.bunches) node.remove(); this.bunches = []; return; }
+    const homes = [...taken];
     this.bunch(at);
     for (const { bunch, node } of this.bunches) {
       let { x, y } = at(bunch.at);
@@ -327,11 +327,13 @@ export class HomesMap {
       node.style.visibility = out ? "hidden" : "";
       if (out) continue;
       // Beside the homes' marks, never under one: the nearest free spot, asked for first on the side away from the home it would lie on.
-      const half = 9 + node.textContent!.length * 4, near = pins.toSorted((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0],
-        away = near ? Math.atan2(y - near.y, x - near.x || 0.01) : 0, spot = { x, y };
-      const spots = TURNS.map(({ r, turn }) => ({ x: spot.x + r * Math.cos(away + turn), y: spot.y + r * Math.sin(away + turn) }));
-      const open = (all: Rect[]) => spots.find((p) => clear(all, p.x - half, p.y - 14, p.x + half, p.y + 14));
-      ({ x, y } = open(taken) ?? open(homes) ?? spot); // where it is too full for that, on another bunch before on a home
+      const half = 9 + node.textContent!.length * 4, open = (all: Rect[]) => (p: { x: number; y: number }) => clear(all, p.x - half, p.y - 14, p.x + half, p.y + 14);
+      if (!open(taken)({ x, y })) {
+        const near = pins.toSorted((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0], spot = { x, y },
+          away = near ? Math.atan2(y - near.y, x - near.x || 0.01) : 0,
+          spots = TURNS.map(({ r, turn }) => ({ x: spot.x + r * Math.cos(away + turn), y: spot.y + r * Math.sin(away + turn) }));
+        ({ x, y } = spots.find(open(taken)) ?? spots.find(open(homes)) ?? spot); // where it is too full for that, on another bunch before on a home
+      }
       node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
       taken.push([x - half, y - 14, x + half, y + 14]);
     }
