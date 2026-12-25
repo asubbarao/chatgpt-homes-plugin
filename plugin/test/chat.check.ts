@@ -37,7 +37,7 @@ test("1, 3, 4, 5: a search, a question about a home by its number, a change of m
   const next = chat.card("Show homes");
   await next.landed();
   expect(Math.max(...await next.prices())).toBeLessThanOrEqual(300_000);
-  await next.button(/^\d+ filters?$/).click();
+  await next.tap(next.button(/^\d+ filters?$/));
   for (const kept of [/^Garage: give it up/, /^At least 3 bedrooms|^3\+? bed/i, /park/i]) await expect(next.button(kept).first()).toBeVisible();
 
   await chat.plays(...compares(COLUMBUS, cheaper, [1, 2])).say("Compare the first and second side by side");
@@ -51,15 +51,15 @@ test("6: a home is opened, two are saved and compared, and the question which to
   const list = chat.card("Show homes");
   await list.landed();
   const names = (await list.rows().locator(".name").allInnerTexts()).slice(0, 2).map((n) => n.trim());
-  await list.rows().first().getByRole("button", { name: names[0]!, exact: true }).first().click();
+  await list.tap(list.rows().first().getByRole("button", { name: names[0]!, exact: true }).first());
   await expect(list.button("Back").or(list.button("All homes")).first()).toBeVisible(); // in the panel beside the chat
-  await list.button("Back").or(list.button("All homes")).first().click();
-  for (const name of names) await list.button(`Save ${name}`).first().click();
-  await list.button("Compare 2 saved homes").click();
+  await list.tap(list.button("Back").or(list.button("All homes")).first());
+  for (const name of names) await list.tap(list.button(`Save ${name}`).first());
+  await list.tap(list.button("Compare 2 saved homes"));
   await expect(list.view.getByRole("row", { name: /^Price/ }).first()).toBeVisible();
   const before = await chat.messages();
   chat.plays(({ say }) => ({ text: `You asked: ${say}` }));
-  await list.button("Ask ChatGPT to pick").click();
+  await list.tap(list.button("Ask ChatGPT to pick"));
   await chat.answered(before + 1);
   await expect(chat.message()).toContainText("Which would you pick for me, and why");
   await expect(chat.message()).toContainText(names[0]!);
@@ -70,9 +70,9 @@ test("7: homes like one of them come in the card, and the way back is there", as
   await chat.plays(...finds(COLUMBUS, HOUSE)).say(ASK, { named: true });
   const list = chat.card("Show homes");
   await list.landed();
-  await list.button(/^More like this/).first().click();
+  await list.tap(list.button(/^More like this/).first());
   await expect(list.heading(/^[\d,]+ homes? like /)).toBeVisible();
-  await list.button("All homes").click();
+  await list.tap(list.button("All homes"));
   await list.landed();
 });
 
