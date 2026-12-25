@@ -27,9 +27,9 @@ Dropped: item 9, the prompts through a model by script. It needs a paid OpenAI k
 
 ## Before it is sent
 
-The submission review's final word, on 2026-12-23 at 08:29Z, after its own searches on `74f4528` and in ChatGPT: good to send. Nothing built is waited for. Left is alok's: make the repository public, which GitHub lets only its owner confirm, and send it.
+The submission review's final word, on 2026-12-23 at 08:29Z, after its own searches on `74f4528` and in ChatGPT: good to send. Nothing built is waited for. Left is alok's: read `how-it-was-made.md` once more, make the repository public, which GitHub lets only its owner confirm, and send it.
 
-Live is `e1fca5a`. What merged after it (pull requests 84 to 92) is in `main` and not live until the next deploy.
+Live is `e1fca5a`. What merged after it (pull request 84 and later) is in `main` and not live until the next deploy.
 
 ## Next in line after that
 
