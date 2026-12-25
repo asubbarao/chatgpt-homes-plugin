@@ -1,7 +1,5 @@
 # How this was made
 
-> **Draft for alok to approve.** Written from what alok decided in the project chat. It speaks for alok, so it is not finished until alok has read it and changed what is not right.
-
 I was asked for a ChatGPT plugin that finds homes in the US by any criteria, with the experience in ChatGPT as what counts most. I built it with coding agents. I chose what it should be and what it stands on; they wrote nearly all of the code, reviewed it and tested it, and I turned back what I did not agree with.
 
 ## What I decided
