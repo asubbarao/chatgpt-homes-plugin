@@ -64,16 +64,18 @@ export class Card {
   button(name: string | RegExp) { return this.view.getByRole("button", { name }); }
   // Scrolls the chat to it as a thumb does, then taps. Safari does not scroll the chat for a card from another site, and the message
   // box would lie over what is low on the screen.
-  // Not for a button that stays and undoes itself: a page that answers late is pressed again while the button is there.
-  async tap(what: Locator) {
+  // A slow machine can take the press and answer Playwright too late. Pressing again would undo a switch, so it is pressed again only while
+  // the button is there and as it was. A view that is itself slow to answer passes here too.
+  async tap(what: Locator, within = ANSWER) {
     await expect(what).toBeVisible();
-    let pressed = false; // a slow page can take the press and answer Playwright too late; what is gone then was pressed
+    const looks = () => what.evaluateAll(([b]) => b ? `${b.ariaPressed} ${b.ariaExpanded}` : "gone"), before = await looks();
+    let pressed = false;
     await expect(async () => { // again when the chat grew meanwhile
-      if (pressed && (await what.count()) === 0) return;
+      if (pressed && (await looks()) !== before) return;
       const { y } = (await what.boundingBox({ timeout: 2000 }))!;
       await this.frame.page().evaluate((by) => scrollBy(0, by - innerHeight / 3), y);
       await what.click({ timeout: 2000 }).catch((e: Error) => { pressed ||= UNANSWERED.test(stripVTControlCharacters(e.message)); throw e; });
-    }).toPass({ timeout: ANSWER });
+    }).toPass({ timeout: within });
   }
   rows() { return this.view.locator("ol.rows > li:not([aria-hidden])"); }
   // The first price of each row, in dollars.

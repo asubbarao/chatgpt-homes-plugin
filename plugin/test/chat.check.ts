@@ -113,20 +113,21 @@ test.describe("in dark mode", () => {
   });
 });
 
-test("a press that a slow page answers late counts once, though its button is gone", async ({ chat: { page } }) => {
-  await page.setContent(`<iframe></iframe><button onclick="const end = Date.now() + 3000; while (Date.now() < end); document.title += 'x'; this.remove()">Back</button>`);
-  await new Card(page.locator("iframe")).tap(page.getByRole("button", { name: "Back" }));
-  expect(await page.title()).toMatch(/x$/);
-  expect(await page.title()).not.toMatch(/xx$/);
-});
+// A page that takes a press and answers only after 3 s, later than Playwright waits.
+const SLOW = "const end = Date.now() + 3000; while (Date.now() < end); document.title += 'x';";
+for (const [what, then] of [["is gone", "this.remove()"], ["is a switch", "this.ariaPressed = String(this.ariaPressed !== 'true')"]] as const)
+  test(`a press that a slow page answers late counts once, when its button ${what}`, async ({ chat: { page } }) => {
+    await page.setContent(`<iframe></iframe><button aria-pressed="false" onclick="${SLOW} ${then}">Save</button>`);
+    await new Card(page.locator("iframe")).tap(page.getByRole("button", { name: "Save" }));
+    expect(await page.title()).toBe("x");
+  });
 
 test("a press that something else took does not count, even when the button goes", async ({ chat: { page } }) => {
-  test.setTimeout(60_000);
   await page.setContent(`<iframe></iframe><button onclick="document.title += 'x'">Back</button><div style="position: fixed; inset: 0" hidden></div>`);
   await page.evaluate(() => {
     addEventListener("pointermove", () => { document.querySelector("div")!.hidden = false; });
     setTimeout(() => document.querySelector("button")!.remove(), 3500);
   });
-  await expect(new Card(page.locator("iframe")).tap(page.getByRole("button", { name: "Back" }))).rejects.toThrow();
+  await expect(new Card(page.locator("iframe")).tap(page.getByRole("button", { name: "Back" }), 7000)).rejects.toThrow();
   expect(await page.title()).toBe("");
 });

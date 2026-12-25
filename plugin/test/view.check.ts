@@ -84,9 +84,12 @@ for (const away of [false, true])
   });
 
 test("a press whose end is never seen holds nothing up", async ({ chat }) => {
+  const { land, here } = await chat.holds();
   await chat.open("scene=list");
   await expect(chat.rows()).toHaveCount(3);
+  await here;
   await chat.view.locator("body").dispatchEvent("pointerdown");
+  land();
   await chat.landed();
 });
 
@@ -522,9 +525,11 @@ test("homes sorted by what they would bring say so, and how much", async ({ chat
 });
 
 test("a list left while it was filling in takes no numbers from the next one", async ({ chat }) => {
+  const { land } = await chat.holds();
   await chat.open("scene=list");
   await expect(chat.rows().first()).toBeVisible();
   await chat.button(/^Not for sale$/).click(); // homes for rent are still on their way
+  land();
   await expect(chat.rows().first()).toContainText("1505 Garden St");
   await expect(chat.rows().locator(".num").first()).toHaveText("Home 1");
   await chat.button("For rent").click();
