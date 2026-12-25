@@ -9,7 +9,8 @@ WITH pages AS (
   FROM read_parquet(p_file)
 ), unit_lines AS (  -- the line of the stream that holds the units, as a map from a building's id to its units; a town with no units has no such line
   SELECT url, fetched_at,
-         (nullif(regexp_extract(stream, '\n[0-9a-f]+:(\{"status":"success","data":[^\n]*unit_rental_id[^\n]*)', 1), '')::JSON->'data')::MAP(VARCHAR, JSON) AS units_by_rental
+         (nullif(regexp_extract(stream, '\n[0-9a-f]+:(\{"status":"success","data":[^\n]*unit_rental_id[^\n]*)', 1), '')::JSON->'data')::MAP(VARCHAR,
+         JSON) AS units_by_rental
   FROM pages
 ), units AS (
   SELECT url, fetched_at, of_rental.key AS rental_id, unnest(from_json(of_rental.value, '["JSON"]')) AS u

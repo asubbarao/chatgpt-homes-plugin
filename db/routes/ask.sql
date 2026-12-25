@@ -16,8 +16,8 @@ CREATE OR REPLACE MACRO question_problem(p_sql) AS (
 -- Wrapped, so that the limit is ours whatever the question says; the line break keeps the bracket out of a comment it may end
 -- in. How long it may take and how large its answer may be are the server's own limits: 504 and 507 in status.
 CREATE OR REPLACE ROUTE map_ask POST '/ask' GROUP map PARAM sql VARCHAR MIN_LENGTH 1 MAX_LENGTH 4000 PARAM most INTEGER DEFAULT 200 GE 1 LE 200 AS
-WITH asked AS MATERIALIZED (SELECT question_problem($sql::VARCHAR) AS problem),
-ran AS MATERIALIZED (
+WITH asked AS (SELECT question_problem($sql::VARCHAR) AS problem),
+ran AS (
   SELECT problem, CASE WHEN problem IS NULL
     THEN quackapi_selfdispatch(concat('SELECT * FROM (', regexp_replace(trim($sql::VARCHAR), ';\s*$', ''), chr(10), ') LIMIT ', $most::INTEGER + 1)) END AS r
     FROM asked

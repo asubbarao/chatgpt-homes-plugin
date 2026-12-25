@@ -62,7 +62,7 @@ SELECT p.* REPLACE (p.filters::JSON::VARCHAR AS filters), page FROM (SELECT unne
 -- The pages of some readings that nobody has asked for yet, or that failed or went stale since, up to page `upto` of each list, the most
 -- we read of one (fetch_sources.pages) and the last there is. `first` is the task of its first page, which says what its list is of.
 CREATE OR REPLACE ROUTE fetch_unread POST '/unread' GROUP fetch BODY TYPE '{"readings":["VARCHAR"],"upto":"INTEGER"}' AS
-WITH known AS MATERIALIZED (
+WITH known AS (
   SELECT area, source, detail, place, state IN ('done', 'failed') AND due_again <= now() AS over FROM fetch_tasks
   WHERE list_contains($body.readings, area) AND starts_with(task, 'page|')
 ), wanted AS (
@@ -92,9 +92,9 @@ CREATE OR REPLACE ROUTE fetch_records_read POST '/records_read' GROUP fetch BODY
 -- Asks for it and saves it as it came: data/raw/source=<site>/day=<day>/<id>0.parquet. Then what kind of answer it is.
 CREATE OR REPLACE ROUTE fetch_page POST '/page' GROUP fetch
   BODY TYPE '{"source":"VARCHAR","url":"VARCHAR","city":"VARCHAR","state":"VARCHAR","kind":"VARCHAR"}' AS
-WITH named AS MATERIALIZED (SELECT uuid()::VARCHAR AS id, make_timestamp(epoch_us(now()))::DATE::VARCHAR AS day),
-placed AS MATERIALIZED (SELECT id, day, concat('data/raw/source=', $body.source, '/day=', day, '/', id, '0.parquet') AS file FROM named),
-saved AS MATERIALIZED (
+WITH named AS (SELECT uuid()::VARCHAR AS id, make_timestamp(epoch_us(now()))::DATE::VARCHAR AS day),
+placed AS (SELECT id, day, concat('data/raw/source=', $body.source, '/day=', day, '/', id, '0.parquet') AS file FROM named),
+saved AS (
   SELECT answered(quackapi_selfdispatch(concat('COPY (SELECT *, ', quoted($body.source), ' AS source, ', quoted(day), ' AS day FROM page_answer(',
     quoted($body.url), ', ', quoted($body.city), ', ', quoted($body.state), ', ', quoted($body.kind),
     ')) TO ''data/raw'' (FORMAT parquet, PARTITION_BY (source, day), OVERWRITE_OR_IGNORE, FILENAME_PATTERN ', quoted(id), ');

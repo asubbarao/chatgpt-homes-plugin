@@ -45,7 +45,7 @@ CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line,
 -- The homes of some areas as a search keeps them: with `has`, the features above. A line many homes share is read once: names is
 -- not filtered on, because DuckDB would move that filter, and the reading with it, below the DISTINCT.
 CREATE OR REPLACE MACRO homes_merged(p_areas, p_listed, p_zips := NULL::VARCHAR[]) AS TABLE
-WITH homes AS MATERIALIZED (FROM homes_among(p_areas, p_listed, p_zips := p_zips)),
+WITH homes AS (FROM homes_among(p_areas, p_listed, p_zips := p_zips)),
 own_lines AS (SELECT home_id, unnest(features) AS line FROM homes),
 lines AS (SELECT line, features_named(line) AS names FROM (SELECT DISTINCT line FROM own_lines)),
 named AS (SELECT home_id, list_distinct(flatten(list(names))) AS has FROM own_lines JOIN lines USING (line) GROUP BY home_id)

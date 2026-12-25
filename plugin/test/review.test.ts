@@ -252,3 +252,10 @@ test("the hook refuses a .sql file that breaks a rule a merge waits for, notes a
   expect(said("Edit", { file_path: "db/old.sql", old_string: "ORDER BY miles, name\n", new_string: "" })!.permissionDecisionReason).toContain("limit_one");
   expect(said("MultiEdit", { file_path: "db/old.sql", edits: [{ old_string: "-- as it was", new_string: "WITH RECURSIVE linked AS (SELECT 1) FROM linked;" }] })!.permissionDecision).toBe("deny");
 });
+
+test("no SQL the server runs breaks a rule a merge waits for", () => {
+  const built = /^db\/(static\/(\d_\w+|check|questions|semantic)|crawl\/\w+)\.sql$/; // these wait in test/findings.test.ts
+  const left = sqlFiles().filter(([path]) => path.startsWith("db/") && !built.test(path))
+    .flatMap(([path, text]) => judge(path, text).filter((hit) => hit.level === "block" && !/review: allow \S/.test(hit.text)).map((hit) => `${hit.id} ${path}:${hit.line}`));
+  expect(left).toEqual([]);
+});

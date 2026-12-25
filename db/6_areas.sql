@@ -21,35 +21,35 @@ CREATE OR REPLACE MACRO zip_facts_of(people, living, crime, risk, climate, getti
 -- 'Travis County', 'travis' and 'Travis county' are one county.
 CREATE OR REPLACE MACRO county_key(name) AS regexp_replace(lower(trim(name)), '\s+(county|parish|borough|census area|municipality)$', '');
 CREATE OR REPLACE MACRO areas_for(p_state, p_city, p_lat, p_lon, p_within, p_asks, p_facts, p_district, p_county) AS TABLE
-WITH looked_in AS MATERIALIZED (  -- from the small table, so that of the map only these ZIP codes' states are read
+WITH looked_in AS (  -- from the small table, so that of the map only these ZIP codes' states are read
   SELECT zip_code, state, CASE WHEN p_lat IS NOT NULL THEN static_miles(p_lat, p_lon, latitude, longitude) END AS miles FROM zip_middles
   -- around a spot: every ZIP code whose homes can lie within the distance, so its middle may be farther off by as much as it reaches
   WHERE CASE WHEN p_lat IS NOT NULL THEN static_miles(p_lat, p_lon, latitude, longitude) <= p_within + reach
              WHEN p_city IS NOT NULL THEN zip_code IN (SELECT zip_code FROM zips_of(p_city, p_state))
              ELSE state = upper(p_state) END
     AND homes IS DISTINCT FROM 0  -- a campus or an office block: nobody can look for a home there
-), scope AS MATERIALIZED (
+), scope AS (
   SELECT zip_code, state, post_city, place, county, latitude, longitude, homes, sqrt(coalesce(land_sq_miles, 0) / pi()) AS reach, school_district,
          zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank) AS facts,
          round(miles, 1) AS miles_from_spot
   FROM static_zips JOIN looked_in USING (state, zip_code)
-), holding AS MATERIALIZED (  -- what is asked of the ZIP code itself, before any place is looked at
+), holding AS (  -- what is asked of the ZIP code itself, before any place is looked at
   FROM scope WHERE coalesce(contains(lower(school_district), lower(p_district)), p_district IS NULL)
     AND coalesce(county_key(county) = county_key(p_county), p_county IS NULL)
     AND len([f FOR f IN p_facts IF NOT (coalesce(facts[f.fact] >= f.min, f.min IS NULL) AND coalesce(facts[f.fact] <= f.max, f.max IS NULL))]) = 0
-), asks AS MATERIALIZED (
+), asks AS (
   SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name) AS name, coalesce(a.max_miles, 1) AS max_miles,
     coalesce(a.min_count, 1) AS min_count, a.min_students, a.max_students, n
   FROM unnest(p_asks) WITH ORDINALITY AS asked(a, n)
-), circles AS MATERIALIZED (  -- how far from its middle each ZIP code looks: ten miles at most. Things asked for within one distance share a circle
+), circles AS (  -- how far from its middle each ZIP code looks: ten miles at most. Things asked for within one distance share a circle
   SELECT zip_code AS near_zip, latitude AS lat, longitude AS lon, max_miles, least(max_miles + reach, 10) AS within
   FROM holding CROSS JOIN (SELECT DISTINCT max_miles FROM asks)
-), tiles AS MATERIALIZED (  -- the tiles a circle that wide touches, a little to spare. By tile, never by state, as the nearest may be across the line
+), tiles AS (  -- the tiles a circle that wide touches, a little to spare. By tile, never by state, as the nearest may be across the line
   SELECT * EXCLUDE (low_x, high_x), unnest(range(low_x, high_x + 1))::INTEGER AS x FROM (
     SELECT *, tile_x(lon - within / (68 * cos(radians(lat)))) AS low_x, tile_x(lon + within / (68 * cos(radians(lat)))) AS high_x,
       unnest(range(tile_y(lat - within / 68), tile_y(lat + within / 68) + 1))::INTEGER AS y FROM circles)
-), states AS MATERIALIZED (SELECT DISTINCT state FROM tile_states SEMI JOIN tiles USING (x, y)  -- whose files hold them
-), meant AS MATERIALIZED (  -- each place is held against the words of an ask once, not once for every ZIP code near it
+), states AS (SELECT DISTINCT state FROM tile_states SEMI JOIN tiles USING (x, y)  -- whose files hold them
+), meant AS (  -- each place is held against the words of an ask once, not once for every ZIP code near it
   SELECT n, max_miles, p.name, p.detail, outline, students, latitude, longitude, x, y, zip_code
   FROM (SELECT kind, name, detail, outline, students, latitude, longitude, x, y, zip_code FROM static_points
     WHERE state IN (SELECT state FROM states) AND kind IN (SELECT kind FROM asks)) p JOIN asks a ON answers_ask(p, a)
