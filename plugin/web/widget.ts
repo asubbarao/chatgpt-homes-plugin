@@ -836,7 +836,8 @@ function photo(h: Home, slot: string) {
     if (h.photo_url?.startsWith("https://")) {
       made = el("img", `photo ${slot}`);
       made.alt = `Photo of ${words.name(h)}`;
-      made.addEventListener("error", () => { photos.set(key, null); unloaded.add(h.home_id); made!.remove(); if (open && chosen === h.home_id) draw(); });
+      made.addEventListener("error", async () => { await noPress(); photos.set(key, null); unloaded.add(h.home_id); made!.remove();
+        if (open && chosen === h.home_id) draw(); });
       made.src = h.photo_url;
     }
     photos.set(key, made);
@@ -857,7 +858,7 @@ function gallery(h: Home) {
     if (!made) {
       made = el("img", "photo wide");
       Object.assign(made, { loading: "lazy", alt: `Photo ${total - others.length + i + 1} of ${words.name(h)}` });
-      made.addEventListener("error", () => { made!.remove(); if (!strip.querySelector("img")) strip.parentElement?.remove(); });
+      made.addEventListener("error", async () => { await noPress(); made!.remove(); if (!strip.querySelector("img")) strip.parentElement?.remove(); });
       made.src = url;
       pictures.set(url, made);
     }
@@ -1155,8 +1156,8 @@ function stepper(h: Home): Child {
   return el("div", "stepper", el("span", "s", `${at + 1} of ${ids.length}`), to(-1, "Home before"), to(1, "Next home"));
 }
 // What the home costs by the month with a loan. The share paid down and the rate are the person's to change, and stay as they set them.
-// The rate is left alone while it is in use: a new field would not have what was picked out in it, nor what is half typed.
-let typing: HTMLElement | null = null;
+// The two fields are left alone while in use: a new one would not have what was picked out in it, what is half typed, or its open menu.
+let typing: HTMLElement | null = null, owed = false; // owed: news was not drawn meanwhile
 const loan = { down: 20, rate: TYPICAL_RATE.percent, own: false };
 const DOWN = [3, 5, 10, 15, 20, 25, 30, 40, 50, 100];
 function payment(h: Home): Child[] {
@@ -1169,8 +1170,11 @@ function payment(h: Home): Child[] {
   Object.assign(rate, { type: "number", min: "0", max: "25", step: "0.05", value: String(loan.rate), inputMode: "decimal" });
   rate.addEventListener("change", () => { const n = Number(rate.value); if (rate.value && n >= 0 && n <= 25) { loan.rate = n; loan.own = true; } typing = null;
     void noPress().then(draw); });
-  rate.addEventListener("focus", () => { typing = rate; });
-  rate.addEventListener("blur", () => { if (typing === rate) { typing = null; void noPress().then(draw); } });
+  for (const used of [down, rate]) {
+    used.addEventListener("focus", () => { typing = used; });
+    // Once the focus stands where it goes, which may be the other of the two.
+    used.addEventListener("blur", () => { setTimeout(() => { if (typing !== used) return; typing = null; if (owed) void noPress().then(draw); }); });
+  }
   const field = (text: string, node: HTMLElement) => { const l = el("label", "field", el("span", "", text)); l.append(node); return l; },
     missing = sum.parts.filter((p) => p.usd === null).map((p) => p.name.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()));
   return [el("h3", "", "What it costs each month"),
@@ -1347,7 +1351,8 @@ function draw() {
   if (open) unfolded.delete("layers"); // one home's surroundings are drawn in its place
   if (form?.isConnected && form.dataset.full === String(full)) return; // what is being typed is left alone
   if (form) form.dataset.full = String(full);
-  if (typing?.isConnected && full && open && panel?.dataset.page === `home ${chosen}`) return; // likewise the rate of a loan
+  if (typing?.isConnected && full && open && panel?.dataset.page === `home ${chosen}`) { owed = true; return; } // likewise the fields of a loan
+  owed = false;
   const inside = view.contains(document.activeElement), focus = (document.activeElement as HTMLElement | null)?.dataset?.key, page = form ? "form" : open
     ? `home ${chosen}` : comparison ? "compare" : like ? `like ${like.like}` : shown === "areas" ? "areas" : "list";
   if (full) {

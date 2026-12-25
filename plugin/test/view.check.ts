@@ -456,6 +456,42 @@ test("a loan rate can be typed while news of the home arrives, and the next pres
   await expect(chat.view.locator(".detail")).toHaveCount(0);
 });
 
+test("the keyboard and the mouse go from one loan field to the other", async ({ chat }) => {
+  await chat.open("scene=yield&full=1");
+  await chat.view.getByRole("button", { name: "901 Chicon St", exact: true }).click();
+  const rate = chat.view.getByLabel("Loan rate, % a year"), down = chat.view.getByLabel("You pay down");
+  await chat.page.waitForTimeout(1500); // news of the home is in
+  await rate.focus();
+  await chat.page.keyboard.press("Shift+Tab");
+  await expect(down).toBeFocused();
+  await rate.focus();
+  const menu = await down.elementHandle();
+  await down.hover();
+  await chat.page.mouse.down(); // opens its menu, which closes when the field is put in place anew
+  await chat.page.waitForTimeout(200);
+  expect(await menu!.evaluate((field) => field.isConnected)).toBe(true);
+  await chat.page.mouse.up();
+});
+
+test("a press counts when a photo fails at that moment", async ({ chat }) => {
+  let fail = () => {};
+  const pressed = new Promise<void>((is) => { fail = is; });
+  await chat.page.route("https://cdn.apartmentlist.com/**", async (route) => { await pressed; await route.abort(); });
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  await chat.view.getByRole("button", { name: "Larkspur Flats", exact: true }).click();
+  const save = chat.view.locator(".detail").getByRole("button", { name: /^Save / });
+  await save.hover();
+  const failed = chat.page.waitForEvent("requestfailed");
+  await chat.page.mouse.down();
+  fail();
+  await failed;
+  await chat.page.waitForTimeout(150);
+  await chat.page.mouse.up();
+  await expect(save).toHaveAttribute("aria-pressed", "true");
+  await expect(chat.view.locator(".detail img")).toHaveCount(0); // and the photos that failed are gone
+});
+
 test("a pin gives a look at its home, and the arrows lead from one home to the next", async ({ chat }) => {
   await chat.open("scene=list&full=1");
   await chat.landed();
