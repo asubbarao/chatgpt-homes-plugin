@@ -274,6 +274,8 @@ test("a query broken over lines is the same query to the rules; a number is a me
   expect(ids("FROM homes h JOIN zips z ON h.z = z.z, areas a")).toEqual([["join_shape", 1]]);
   expect(ids("FROM homes h JOIN zips z\n  ON true")).toEqual([["join_shape", 2]]);
   expect(ids("FROM homes h\n  , areas a")).toEqual([["join_shape", 2]]);
+  expect(ids("FROM a JOIN b ON a.offset = b.offset, c")).toEqual([["join_shape", 1]]);
+  expect(ids("DELETE FROM t USING a, b WHERE t.k = a.k")).toEqual([["join_shape", 1]]);
   // a hit over several lines is the branch's when the branch wrote any of them
   expect(judge(DB, "FROM homes h\n  , areas a", new Set([2])).map((hit) => hit.line)).toEqual([2]);
   expect(judge(DB, "WITH homes_here AS (SELECT 1),\nt AS (SELECT 2) FROM t", new Set([2])).map((hit) => [hit.id, hit.line])).toEqual([["cte_names", 2]]);
@@ -283,6 +285,9 @@ test("a query broken over lines is the same query to the rules; a number is a me
   expect(ids("SELECT lower('A') k, 1 UNION ALL SELECT 'b', 2")).toEqual([]);
   expect(ids("SELECT extract(year FROM day), a, b IS DISTINCT FROM c, d FROM t")).toEqual([]);
   expect(ids("SELECT a FROM t WHERE a IN (1, 2); SELECT 1, 2")).toEqual([]);
+  expect(ids("SELECT x.from, y FROM x; SELECT $body.from AS f, $body.file AS g")).toEqual([]);
+  for (const said of ["used in 2 places", "top 5 homes of each"])
+    expect(ids(`WITH a_step AS MATERIALIZED (SELECT 1)  -- ${said}\nFROM a_step`)).toEqual([["materialized_reason", 1]]);
   for (const said of ["3 seconds against 40 seconds", "2 minutes", "12 sec", "4M rows read, 20k after", "1.2 GiB peak", "52 files"])
     expect(ids(`WITH a_step AS MATERIALIZED (SELECT 1)  -- ${said}\nFROM a_step`)).toEqual([]);
   expect(ids("SELECT round(a) x, b y FROM t ORDER BY round(a) DESC, b LIMIT 5")).toEqual([]);

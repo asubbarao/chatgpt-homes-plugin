@@ -46,7 +46,7 @@ export const code = (sql: string, texts = false) => parts(sql)[texts ? "texts" :
 const lineAt = (text: string, at: number) => text.slice(0, at).split("\n").length;
 
 // What was measured: a number with what it counts. "step 1" is not one.
-const MEASURED = /\d\s*[kM]?\s*(?:s|sec(?:ond)?s?|ms|min(?:ute)?s?|hours?|[KMG]i?B|rows?|files?|homes|places|times|x|%)(?![\w])/i;
+const MEASURED = /\d\s*[kM]?\s*(?:s|sec(?:ond)?s?|ms|min(?:ute)?s?|hours?|[KMG]i?B|rows?|files?|times|x|%)(?![\w])/i;
 type Custom = (file: { bare: string; notes: string }) => number[];
 // The checks a single line cannot answer. Each gives the numbers of the lines at fault.
 const ENDS_FROM = /^(WHERE|GROUP|ORDER|SELECT|HAVING|QUALIFY|LIMIT|OFFSET|UNION|EXCEPT|INTERSECT|WINDOW|RETURNING|SET)$/i;
@@ -62,6 +62,8 @@ const CUSTOM: Record<string, Custom> = {
       else if (")]}".includes(word)) { if (top > 0) inFrom.pop(); }
       else if (word === ";") inFrom[top] = false;
       else if (word === ",") { if (inFrom[top]) found.push(lineAt(bare, token.index)); }
+      else if (bare[token.index - 1] === ".") { /* a field named from, order or set is no keyword */ }
+      else if (/^USING$/i.test(word)) { if (!/^\s*\(/.test(bare.slice(token.index + 5))) inFrom[top] = true; }
       else if (/^FROM$/i.test(word)) inFrom[top] = !/^(DISTINCT|DELETE|COPY)$/i.test(last) && !(top > 0 && /\b(EXTRACT|TRIM|SUBSTRING|OVERLAY)\s*\([^()]*$/i.test(bare.slice(0, token.index)));
       else if (ENDS_FROM.test(word)) inFrom[top] = false;
       last = word;
