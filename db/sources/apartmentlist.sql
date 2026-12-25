@@ -7,10 +7,13 @@ WITH pages AS (
   SELECT url, fetched_at, body,
          next_stream(body) AS stream
   FROM read_parquet(p_file)
+), unit_lines AS (  -- the line of the stream that holds the units, as a map from a building's id to its units; a town with no units has no such line
+  SELECT url, fetched_at,
+         (nullif(regexp_extract(stream, '\n[0-9a-f]+:(\{"status":"success","data":[^\n]*unit_rental_id[^\n]*)', 1), '')::JSON->'data')::MAP(VARCHAR, JSON) AS units_by_rental
+  FROM pages
 ), units AS (
-  SELECT url, fetched_at, e.key AS rental_id, unnest(from_json(e.value, '["JSON"]')) AS u
-  -- a town with no units has no such line
-  FROM pages, json_each(nullif(regexp_extract(stream, '\n[0-9a-f]+:(\{"status":"success","data":[^\n]*unit_rental_id[^\n]*)', 1), '')::JSON, '$.data') e
+  SELECT url, fetched_at, of_rental.key AS rental_id, unnest(from_json(of_rental.value, '["JSON"]')) AS u
+  FROM unit_lines CROSS JOIN UNNEST(map_entries(units_by_rental)) AS opened(of_rental)
 ), buildings AS (  -- all the page says of a building, and the words it writes about it
   SELECT DISTINCT ON (rental_id) url, l->>'$.rental_id' AS rental_id, l->>'$.slug' AS path, l AS listing, summary
   FROM (SELECT url, CASE WHEN json_valid(w.whole) THEN w.whole ELSE concat(start, '}') END::JSON AS l, CASE WHEN json_valid(w.summary) THEN w.summary::JSON
