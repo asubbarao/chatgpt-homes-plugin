@@ -48,11 +48,11 @@ CREATE OR REPLACE ROUTE homes_rank POST '/rank' GROUP homes
     "must_have":"BOOLEAN","least":"DOUBLE","most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER",
     "latitude":"DOUBLE","longitude":"DOUBLE"}],
     "most":"INTEGER","shown":["VARCHAR"],"sort":"VARCHAR"}' AS
-WITH criteria AS MATERIALIZED (FROM criteria_read($body.criteria)),
+WITH criteria AS (FROM criteria_read($body.criteria)),
 streets AS (  -- the address as a key, if a street was asked for
   SELECT address, street_key(address) AS own_street
     FROM (SELECT DISTINCT address FROM query_table($body.table) WHERE (SELECT bool_or(c.what = 'street') FROM criteria))
-), homes AS MATERIALIZED (  -- what a home is judged and ordered by; the rest of it is read only if it is shown
+), homes AS (  -- what a home is judged and ordered by; the rest of it is read only if it is shown
   SELECT home_id, place_id, status, listing_level, price_kind, price_usd, price_max_usd, price_note, unit_prices, bedrooms, bedrooms_max, bathrooms,
     bathrooms_max, sqft, sqft_max, year_built, lot_sqft, property_type, has, sale, zip_code, latitude, longitude,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, own_street, nearby, map_known, r.fair,
@@ -61,7 +61,7 @@ streets AS (  -- the address as a key, if a street was asked for
          + (photo_url IS NOT NULL)::INTEGER + (latitude IS NOT NULL)::INTEGER AS known_of_it
   FROM homes_with_nearest($body.table, $body.squares) LEFT JOIN streets USING (address) LEFT JOIN zip_rents r USING (zip_code)
     WHERE coalesce(status = $body.status, true)
-), judged AS MATERIALIZED (  -- each home against each criterion, once: the counts below and the checks of the homes shown both read it
+), judged AS (  -- each home against each criterion, once: the counts below and the checks of the homes shown both read it
   SELECT home_id, n, must_have, home_meets(h, c) AS met FROM (SELECT home_id, homes AS h FROM homes) CROSS JOIN criteria
 ), verdicts AS (
   SELECT home_id, count(home_id) FILTER (met) AS met, count(home_id) FILTER (must_have AND NOT met) AS failed,
@@ -87,7 +87,7 @@ streets AS (  -- the address as a key, if a street was asked for
   SELECT *, row_number() OVER (PARTITION BY fails, not_listed, noted, unknowns, wishes_met, near, less_known, zip_code
            ORDER BY asked_order NULLS LAST, from_typical NULLS LAST, price_usd NULLS LAST, miles_to_places NULLS LAST, home_id) AS in_zip
   FROM ranked
-), candidates AS MATERIALIZED (
+), candidates AS (
   -- In the best order, homes as good as each other take turns by ZIP code: the best of each first, then the second best of each.
   -- "Nearest to typical there" alone gave a city's twelve best from one ZIP code, within $5,000 of each other (Raleigh, 2026-12-23).
   SELECT home_id, place_id, failures, first_failed, unknowns,
@@ -95,10 +95,10 @@ streets AS (  -- the address as a key, if a street was asked for
            CASE coalesce($body.sort, 'best') WHEN 'best' THEN in_zip END, asked_order NULLS LAST, from_typical NULLS LAST, price_usd NULLS LAST,
            miles_to_places NULLS LAST, home_id) AS turn
   FROM spread
-), matching AS MATERIALIZED (  -- the places that fit, each with its best home; known: one of its homes certainly does
+), matching AS (  -- the places that fit, each with its best home; known: one of its homes certainly does
   SELECT place_id, arg_min(home_id, turn) AS home_id, min(turn) AS turn, bool_or(unknowns = 0) AS known FROM candidates WHERE failures = 0 GROUP BY place_id
-), best AS MATERIALIZED (FROM matching ORDER BY turn LIMIT $body.most
-), showing AS MATERIALIZED (  -- a home on screen stays, unless a better listing of the same place has taken its row
+), best AS (FROM matching ORDER BY turn LIMIT $body.most
+), showing AS (  -- a home on screen stays, unless a better listing of the same place has taken its row
   SELECT home_id, turn FROM best UNION ALL SELECT home_id, turn FROM candidates ANTI JOIN best USING (place_id) WHERE list_contains($body.shown, home_id)
 ), checked AS (
   SELECT home_id, list(met ORDER BY n) AS checks FROM judged SEMI JOIN showing USING (home_id) GROUP BY home_id
@@ -127,7 +127,7 @@ CREATE OR REPLACE ROUTE homes_by_id POST '/by_id' GROUP homes
     "max_students":"INTEGER"}],"near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE",
     "most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER",
     "latitude":"DOUBLE","longitude":"DOUBLE"}]}' AS
-WITH homes AS MATERIALIZED (
+WITH homes AS (
   SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair,
          monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
@@ -148,10 +148,10 @@ FROM homes LEFT JOIN checked USING (home_id);
 -- What a listing says that is only shown once its home is opened, by the listing's address: its photos (from its own page where that was read,
 -- else Apartment List names them by id, at the same address as the first), how many its own page has, days on the market, and a tour.
 CREATE OR REPLACE ROUTE homes_told POST '/told' GROUP homes BODY TYPE '{"urls":["VARCHAR"]}' AS
-WITH newest AS MATERIALIZED (
+WITH newest AS (
   SELECT source, source_url, photo_url, facts FROM listings SEMI JOIN (SELECT unnest($body.urls) AS source_url) USING (source_url)
   QUALIFY row_number() OVER (PARTITION BY source_url ORDER BY fetched_at DESC, home_id, page) = 1
-), own AS MATERIALIZED (
+), own AS (
   SELECT source_url, from_json(facts::JSON->'$.photos', '["VARCHAR"]')[:24] AS album FROM details
     SEMI JOIN (SELECT unnest($body.urls) AS source_url) USING (source_url)
 ), said AS (SELECT newest.* EXCLUDE (facts), facts::JSON AS facts, nullif(album, []) AS album FROM newest LEFT JOIN own USING (source_url))

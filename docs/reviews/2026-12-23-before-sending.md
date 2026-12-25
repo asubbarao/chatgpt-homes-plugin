@@ -22,7 +22,7 @@ Nine calls straight to the server were answered as they should be: Austin to buy
 
 ## What a reader may still hold against it, worst first
 
-1. **`how-it-was-made.md` says it is a draft.** It speaks for alok, so only alok can take that line away.
+1. **`how-it-was-made.md` says it is a draft.** It speaks for alok, so only alok can take that line away. *Taken away on 12-25, when alok asked for everything left before sending.*
 2. **Rentals on the live server come from one site.** A search to buy reads three.
 3. **A better home can stand below the first ones.** Homes that arrive later join below, and "Sort again" puts the best first. The first homes themselves are put in order by how well they fit once everything is in (since pull request 84), unless the person already uses the list.
 4. **A seller's own words are not read,** so "quiet street" is always not known. The largest gain left.
@@ -32,10 +32,14 @@ Nine calls straight to the server were answered as they should be: Austin to buy
 
 2026-12-24, on `e1fca5a`, houses to buy in Austin with three bedrooms up to $700,000. "zilker park" offered three places by name; around Zilker Metropolitan Park nothing fits within a mile, which took about 30 seconds to say, as the sites were read again for the streets around it. Five miles gave 211 homes in 8 seconds, the nearest at 1.8 miles, with the circle and all of them on the map. A tap on a school moved the circle there within 4 seconds.
 
-Two faults, put right in the pull request that added this part and not live yet:
+Two faults, put right in pull request 86:
 
 1. **An empty circle offered only to give up the place.** It now offers the next two distances as well.
 2. **The map stayed as it was when an empty circle got another size** and was still empty, so the new circle could lie outside it.
+
+On 2026-12-25, with both live (`85f5791`): the empty mile around Zilker Park offered 2 and 3 miles, and 3 miles showed the first homes within 10 seconds. A search in Raleigh with six things asked for put the three homes that fit all six first, in place of the order they came in.
+
+That search showed one more fault. "Groceries within a mile" was named as nice to have, but a kind of place could only be required, so ChatGPT left it out, and "Fits all 6" did not count it. `nearby` now takes `nice_to_have` (in the pull request that added this paragraph, not live yet).
 
 ## Checked
 

@@ -45,7 +45,7 @@ CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line,
 -- The homes of some areas as a search keeps them: with `has`, the features above. A line many homes share is read once: names is
 -- not filtered on, because DuckDB would move that filter, and the reading with it, below the DISTINCT.
 CREATE OR REPLACE MACRO homes_merged(p_areas, p_listed, p_zips := NULL::VARCHAR[]) AS TABLE
-WITH homes AS MATERIALIZED (FROM homes_among(p_areas, p_listed, p_zips := p_zips)),
+WITH homes AS (FROM homes_among(p_areas, p_listed, p_zips := p_zips)),
 own_lines AS (SELECT home_id, unnest(features) AS line FROM homes),
 lines AS (SELECT line, features_named(line) AS names FROM (SELECT DISTINCT line FROM own_lines)),
 named AS (SELECT home_id, list_distinct(flatten(list(names))) AS has FROM own_lines JOIN lines USING (line) GROUP BY home_id)
@@ -57,7 +57,7 @@ CREATE OR REPLACE MACRO criteria_read(p_criteria) AS TABLE
 SELECT n::INTEGER AS n, c.must_have AS must_have, {'what': c.what, 'least': c.least, 'most': c.most, 'low': c.low, 'high': c.high, 'words': c.words,
   'ask': c.ask, 'latitude': c.latitude, 'longitude': c.longitude,
          'street': CASE WHEN c.what = 'street' THEN street_key(c.text) END} AS c
-FROM (SELECT unnest(p_criteria) AS c, generate_subscripts(p_criteria, 1) AS n);
+FROM unnest(p_criteria) WITH ORDINALITY AS asked(c, n);
 
 -- Does home h meet criterion c? NULL is "not known": a missing fact makes a comparison NULL. Some sites list a whole building as a
 -- range. It has a home this large if its largest one is, but if only its cheapest home is in budget we cannot tell whether

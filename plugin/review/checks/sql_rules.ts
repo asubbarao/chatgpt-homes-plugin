@@ -83,6 +83,8 @@ export function judge(path: string, sql: string, only?: Set<number>): Hit[] {
   }
   return hits;
 }
+// The steps that build the map, its checks and questions, the optional semantic layer and the crawl: none of them is run by the server.
+export const BUILT = /^db\/(static\/(\d_\w+|check|questions|semantic)|crawl\/\w+)\.sql$/;
 // A line that ends with `review: allow` and its reason was looked at by a person or carries its measurement.
 export const allowed = (text: string) => /review: allow \S/.test(text);
 

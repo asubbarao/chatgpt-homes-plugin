@@ -42,7 +42,8 @@ SELECT kind, name, CASE WHEN kind = 'zip' THEN coalesce(zip_facts.post_city, zip
        within_mile.park AS parks_within_mile, within_mile.grocery AS groceries_within_mile, within_mile.ev_charger AS ev_chargers_within_mile,
        within_mile.historic_place AS historic_places_within_mile, within_mile.fatal_crash AS fatal_crashes_within_mile
 FROM static_us WHERE geo_id IS NOT NULL;
-CREATE OR REPLACE VIEW static_city_zips AS SELECT state, city_key AS city, rank, unnest(zip_codes) AS zip_code, generate_subscripts(zip_codes, 1) AS turn
+-- The list is opened in the SELECT: opened in a join, with its positions beside it, the scan lost its filter and naming a place took 5.3 s, not 0.7 s.
+CREATE OR REPLACE VIEW static_city_zips AS SELECT state, city_key AS city, rank, unnest(zip_codes) AS zip_code, unnest(range(1, len(zip_codes) + 1)) AS turn
   FROM static_us WHERE kind = 'city_name';
 -- Neighborhoods by the names people use: Capitol Hill in Seattle. zip_codes: the ZIP codes it stands in, the one with most
 -- of it first. outline: false where only its middle is known, and it is taken as a circle of half a mile (a mile for a big
