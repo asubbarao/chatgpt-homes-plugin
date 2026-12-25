@@ -62,10 +62,12 @@ export class Card {
   // box would lie over what is low on the screen.
   async tap(what: Locator) {
     await expect(what).toBeVisible();
+    let pressed = false; // a slow page can take the press and answer Playwright too late; what is gone then was pressed
     await expect(async () => { // again when the chat grew meanwhile
-      const { y } = (await what.boundingBox())!;
+      if (pressed && (await what.count()) === 0) return;
+      const { y } = (await what.boundingBox({ timeout: 2000 }))!;
       await this.frame.page().evaluate((by) => scrollBy(0, by - innerHeight / 3), y);
-      await what.click({ timeout: 2000 });
+      await what.click({ timeout: 2000 }).catch((e: Error) => { pressed ||= e.message.includes("performing click action"); throw e; });
     }).toPass({ timeout: ANSWER });
   }
   rows() { return this.view.locator("ol.rows > li:not([aria-hidden])"); }
