@@ -327,7 +327,8 @@ export class HomesMap {
       node.style.visibility = out ? "hidden" : "";
       if (out) continue;
       // Beside the homes' marks, never under one: the nearest free spot, asked for first on the side away from the home it would lie on.
-      const half = 9 + node.textContent!.length * 4, open = (all: Rect[]) => (p: { x: number; y: number }) => clear(all, p.x - half, p.y - 14, p.x + half, p.y + 14);
+      const half = 9 + node.textContent!.length * 4, open = (all: Rect[]) => (p: { x: number; y: number }) =>
+        clear(all, p.x - half, p.y - 14, p.x + half, p.y + 14);
       if (!open(taken)({ x, y })) {
         const near = pins.toSorted((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0], spot = { x, y },
           away = near ? Math.atan2(y - near.y, x - near.x || 0.01) : 0,
