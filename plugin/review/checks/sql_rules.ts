@@ -46,10 +46,28 @@ export const code = (sql: string, texts = false) => parts(sql)[texts ? "texts" :
 const lineAt = (text: string, at: number) => text.slice(0, at).split("\n").length;
 
 // What was measured: a number with what it counts. "step 1" is not one.
-const MEASURED = /\d\s*(?:s|ms|min|MB|GB|rows?|times|x|%)(?![\w])/i;
+const MEASURED = /\d\s*[kM]?\s*(?:s|sec(?:ond)?s?|ms|min(?:ute)?s?|hours?|[KMG]i?B|rows?|files?|homes|places|times|x|%)(?![\w])/i;
 type Custom = (file: { bare: string; notes: string }) => number[];
 // The checks a single line cannot answer. Each gives the numbers of the lines at fault.
+const ENDS_FROM = /^(WHERE|GROUP|ORDER|SELECT|HAVING|QUALIFY|LIMIT|OFFSET|UNION|EXCEPT|INTERSECT|WINDOW|RETURNING|SET)$/i;
 const CUSTOM: Record<string, Custom> = {
+  // A comma among the tables of a FROM, wherever the lines end and whatever stands before it: a bracketed query, a USING (...), an ON.
+  // Inside its own brackets a FROM starts anew, and the FROM of EXTRACT(year FROM day) or IS DISTINCT FROM is no list of tables.
+  join_shape: ({ bare }) => {
+    const found: number[] = [], inFrom = [false];
+    let last = "";
+    for (const token of bare.matchAll(/\w+|[()[\]{},;]/g)) {
+      const word = token[0], top = inFrom.length - 1;
+      if ("([{".includes(word)) inFrom.push(false);
+      else if (")]}".includes(word)) { if (top > 0) inFrom.pop(); }
+      else if (word === ";") inFrom[top] = false;
+      else if (word === ",") { if (inFrom[top]) found.push(lineAt(bare, token.index)); }
+      else if (/^FROM$/i.test(word)) inFrom[top] = !/^(DISTINCT|DELETE|COPY)$/i.test(last) && !(top > 0 && /\b(EXTRACT|TRIM|SUBSTRING|OVERLAY)\s*\([^()]*$/i.test(bare.slice(0, token.index)));
+      else if (ENDS_FROM.test(word)) inFrom[top] = false;
+      last = word;
+    }
+    return found;
+  },
   // The ORDER BY must be the query's own: back from the LIMIT to where its query starts, passing over whatever stands in brackets (a window
   // has an ORDER BY too).
   limit_one: ({ bare }) => [...bare.matchAll(/\bLIMIT\s+1\b(?!\s*\d)/gi)].flatMap((found) => {
@@ -84,8 +102,14 @@ export function judge(path: string, sql: string, only?: Set<number>): Hit[] {
     // A pattern is held against the whole file, not line by line: a query broken over two lines is the same query. The line is where
     // the match's first word stands.
     const pattern = rule.pattern ? new RegExp(rule.pattern, "gim") : undefined, text = rule.on === "text" ? file.texts : file.bare;
-    const found = [...new Set(pattern ? [...text.matchAll(pattern)].map((m) => lineAt(text, m.index + m[0].search(/\S/))) : CUSTOM[rule.id]!(file))];
-    for (const line of found) if (!only || only.has(line)) hits.push({ id: rule.id, level: rule.level, line, text: raw[line - 1]!.trim().slice(0, 300), say: say(rule) });
+    // A match that runs over lines is the branch's if the branch wrote any of them; the line said is the first of those.
+    const matched = pattern ? [...text.matchAll(pattern)].flatMap((m) => {
+      const first = lineAt(text, m.index + m[0].search(/[^\s,]/)), last = lineAt(text, m.index + m[0].trimEnd().length - 1);
+      const lines = Array.from({ length: last - first + 1 }, (_, i) => first + i).filter((line) => !only || only.has(line));
+      return lines.slice(0, 1);
+    }) : [];
+    const found = [...new Set([...matched, ...(rule.custom ? CUSTOM[rule.id]!(file).filter((line) => !only || only.has(line)) : [])])];
+    for (const line of found) hits.push({ id: rule.id, level: rule.level, line, text: raw[line - 1]!.trim().slice(0, 300), say: say(rule) });
   }
   return hits;
 }
