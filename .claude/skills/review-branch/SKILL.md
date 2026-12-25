@@ -34,4 +34,6 @@ Each finding has four parts, a sentence or two each: where (`file:line`), what h
 3. Add a planted fault and its sound version to `plugin/test/review.test.ts`.
 4. Copy a lens skill to `.claude/skills/review-<name>/SKILL.md`: what to run, then what only a reader can judge. Add it to step 3 above and to `skills:` in `.claude/agents/code-reviewer.md`.
 
+A rule about how SQL is written is not a new check function: it is a row in `plugin/review/sql_rules.json` (a `pattern`, a level, what to write instead), a planted fault in `PLANTED` in `plugin/test/review.test.ts`, and `npm run rules`, which writes the skill `write-sql` again. The hook in `.claude/settings.json` reads the same rows.
+
 Which outside review tools these ideas come from: `docs/research/code-review-tools.md`.

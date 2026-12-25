@@ -7,6 +7,7 @@ import * as correctness from "./checks/correctness.js";
 import * as plugin from "./checks/plugin.js";
 import * as security from "./checks/security.js";
 import * as sql from "./checks/sql.js";
+import { BLOCK, checks as sqlRules } from "./checks/sql_rules.js";
 import * as typescript from "./checks/typescript.js";
 
 // One group per review skill. A new skill is a line here, a file in checks/ and a SKILL.md.
@@ -15,11 +16,11 @@ const GROUPS: Record<string, Record<string, Check>> = {
   correctness: { gates_weakened: correctness.gates_weakened, swallowed_errors: correctness.swallowed_errors, untested_change: correctness.untested_change },
   security: { secrets: security.secrets, code_from_text: security.code_from_text, sql_from_text: security.sql_from_text, commands_in_sql: security.commands_in_sql },
   plugin: { offer: plugin.offer },
-  sql: { null_in_not_in: sql.null_in_not_in, unstable_picks: sql.unstable_picks, or_in_queries: sql.or_in_queries, words_by_pattern: sql.words_by_pattern, whole_files: sql.whole_files, unreached_sql: sql.unreached_sql },
+  sql: { null_in_not_in: sql.null_in_not_in, unstable_picks: sql.unstable_picks, or_in_queries: sql.or_in_queries, words_by_pattern: sql.words_by_pattern, whole_files: sql.whole_files, unreached_sql: sql.unreached_sql, ...sqlRules },
   typescript: { casts: typescript.casts, long_files: typescript.long_files },
 };
 
-const STRICT = ["stack_taken_out", "direct_duckdb", "secrets", "commands_in_sql", "untested_change", "null_in_not_in", "unstable_picks", "or_in_queries", "words_by_pattern", "whole_files"];
+const STRICT = ["stack_taken_out", "direct_duckdb", "secrets", "commands_in_sql", "untested_change", ...BLOCK];
 
 const args = process.argv.slice(2), strict = args.includes("--strict"), broken: string[] = [];
 if (strict) args.splice(args.indexOf("--strict"), 1);

@@ -8,7 +8,7 @@ description: Use when reviewing DuckDB SQL, macros, views, site adapters in db/s
 Run `cd plugin && npm run review -- sql`, then read for these. Line breaks are not a finding: `npm run format` keeps lines within 160 characters and a test checks it. Try each suspicion on `database()` from `plugin/test/database.ts`, which has every table and macro without the network. Report as in `review-branch`.
 
 - **NULL.** It means "the source did not say". Look for `NOT IN` over a column that can be NULL, a comparison that turns unknown into false, `concat` hiding a missing part of a key, and a filter in WHERE that undoes a LEFT JOIN.
-- **Either/or.** No `OR` in a query. One of several labels is `list_has_any(tags, [...])`, all of them `list_has_all`, one of several values `IN (...)`. Look also at what tool descriptions and `db/static` dictionary lines teach ChatGPT to write.
+- **Either/or** (`or_in_queries`). Look also at what tool descriptions and `db/static` dictionary lines teach ChatGPT to write.
 - **Rows multiply.** For every join, what makes the right side unique? Check counts and sums after it.
 - **Same rows, same answer.** Picks (`first`, `any_value`, `LIMIT`) need an ORDER BY that ends in something unique.
 - **Keys.** `street_key`, `city_key`, `building_key` must give one spelling for one place and must not join two different ones. Try an empty string, and one key inside another.
@@ -18,14 +18,17 @@ Run `cd plugin && npm run review -- sql`, then read for these. Line breaks are n
 
 ## The query itself
 
-alok's rules (`asubbarao/duckstack`: `skills/self-dispatch/RULES.md` 7 to 15, `skills/duck/SKILL.md` 5). For every query a branch adds or changes, run `EXPLAIN ANALYZE` on a big city or the whole country, and report time, peak memory and the rows each step reads. A step that reads a hundred times more rows than it passes on is a finding.
+alok's rules are rows in `plugin/review/sql_rules.json`, and the skill `write-sql` lists them with what to write instead. `npm run review -- sql` holds the lines a branch wrote to every rule
+that can check itself; those marked "stops a merge" fail `npm run verify`. **A finding about how a query is written cites one rule id from that file.** A pattern no rule names is not a
+finding: if it should be one, say which row to add. A line that ends with `-- review: allow` and a measured reason is settled, and is not raised again.
 
-- **Reduce first.** The largest table is filtered and cut to the needed columns before it meets anything. Joins are on the keys needed, in the order that makes the rows fewer soonest.
-- **Each table, column and join is needed.** A table that is stored has a reason written beside it; otherwise it is a view or a CTE. Take a join out: if the answer is the same, it goes.
-- **Stream.** `read_json`, `read_ndjson`, `read_csv`, `read_parquet`, with the columns named and the filter where the reader can use it. `read_text` is for one small answer, never a way to use less memory.
-- **No `OR`, no `LIKE`** in a query. Two ways to match are two joins and a `UNION ALL`; "unless it is not known" is `coalesce(a = b, true)`; "only if asked" is `coalesce(x >= least, least IS NULL)`; words are `starts_with`, `ends_with` or `contains`.
-- **No `any_value`, comma join, or `LIMIT 1` without an order that ends in something unique.** `WITH RECURSIVE` only to follow links, and only from the rows that have one.
-- **CTE names say what the rows are.** Nesting that reads inside out becomes named steps.
+What no pattern can see is yours to judge. For every query a branch adds or changes, run `EXPLAIN ANALYZE` on a big city or the whole country, and report time, peak memory and the rows each
+step reads. A step that reads a hundred times more rows than it passes on is a finding.
+
+- `reduce_first`. The largest table is filtered and cut to the needed columns before it meets anything. Joins are on the keys needed, in the order that makes the rows fewer soonest.
+- `needed`. A table that is stored has a reason written beside it; otherwise it is a view or a CTE. Take a join out: if the answer is the same, it goes.
+- `lossless`, `first_cte_declares`, `null_stays_null`. Read for these; nesting that reads inside out becomes named steps.
+- `materialized_reason`. Is the reason beside it a measurement, and does it still hold?
 
 What was slow here, and why (December 2026). Look for these first:
 
