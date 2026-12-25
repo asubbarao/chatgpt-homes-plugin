@@ -37,7 +37,7 @@ CREATE OR REPLACE ROUTE places_zips POST '/zips' GROUP places BODY TYPE '{"zip_c
 CREATE OR REPLACE ROUTE places_zips_of POST '/zips_of' GROUP places 
   BODY TYPE '{"zip_codes":["VARCHAR"],"city":"VARCHAR","state":"VARCHAR","latitude":"DOUBLE","longitude":"DOUBLE"}' AS
 WITH asked AS (
-  SELECT zip_code, turn FROM (SELECT unnest($body.zip_codes) AS zip_code, generate_subscripts($body.zip_codes, 1) AS turn)
+  SELECT zip_code, turn FROM unnest($body.zip_codes) WITH ORDINALITY AS asked(zip_code, turn)
   UNION ALL SELECT zip_code, NULL FROM zips_of($body.city, $body.state) WHERE $body.zip_codes IS NULL
 ), counted AS (
   SELECT zip_code, turn, z.city, z.state, coalesce(z.homes, 0)::INTEGER AS homes, r.home_value,

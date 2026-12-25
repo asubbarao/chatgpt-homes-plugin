@@ -57,7 +57,7 @@ CREATE OR REPLACE MACRO criteria_read(p_criteria) AS TABLE
 SELECT n::INTEGER AS n, c.must_have AS must_have, {'what': c.what, 'least': c.least, 'most': c.most, 'low': c.low, 'high': c.high, 'words': c.words,
   'ask': c.ask, 'latitude': c.latitude, 'longitude': c.longitude,
          'street': CASE WHEN c.what = 'street' THEN street_key(c.text) END} AS c
-FROM (SELECT unnest(p_criteria) AS c, generate_subscripts(p_criteria, 1) AS n);
+FROM unnest(p_criteria) WITH ORDINALITY AS asked(c, n);
 
 -- Does home h meet criterion c? NULL is "not known": a missing fact makes a comparison NULL. Some sites list a whole building as a
 -- range. It has a home this large if its largest one is, but if only its cheapest home is in budget we cannot tell whether

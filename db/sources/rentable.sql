@@ -12,10 +12,9 @@ WITH pages AS (
 ), cards AS (
   SELECT * EXCLUDE (piece, n, asked_for), split_part(piece, 'class="prop-page-link', 1) AS card,  -- the last piece runs on to the end of the page
          n > asked_for AS from_nearby
-  FROM (SELECT * EXCLUDE (body), unnest(string_split(body, 'id="serp-item-property-id-')[2:]) AS piece,
-    generate_subscripts(string_split(body, 'id="serp-item-property-id-')[2:], 1) AS n,
+  FROM (SELECT pages.* EXCLUDE (body), cut.piece, cut.n,
                len(string_split(string_split_regex(body, '<h2 class="[^"]*search-subheader">\s*[^<]* near ')[1], 'id="serp-item-property-id-')) - 1 AS asked_for
-               FROM pages)
+               FROM pages CROSS JOIN UNNEST(string_split(body, 'id="serp-item-property-id-')[2:]) WITH ORDINALITY AS cut(piece, n))
 ), landed AS (  -- step one: everything the card says, with each of its texts, so that a new line on it is kept too
   SELECT fetched_at, url, city AS asked_city, state AS asked_state, CASE WHEN NOT from_nearby THEN asked_zip END AS asked_zip, CASE WHEN NOT from_nearby
     THEN asked_bedrooms END AS asked_bedrooms, without_contacts({

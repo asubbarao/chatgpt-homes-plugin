@@ -137,7 +137,8 @@ SELECT city_key, state, coalesce(named.rent, by_zip.rent) AS rent, by_zip.fair F
 -- put together are the whole; a rule that did would have to end db/routes/homes.sql's merging by ZIP code.
 CREATE OR REPLACE MACRO in_part(p_zips, zip_code) AS coalesce(list_contains(p_zips, coalesce(zip_code, '')), true);
 CREATE OR REPLACE MACRO listed_among(p_areas, p_zips := NULL::VARCHAR[]) AS TABLE
-WITH RECURSIVE l AS MATERIALIZED (FROM listings_among(p_areas) WHERE in_part(p_zips, zip_code)), spots AS MATERIALIZED (
+WITH RECURSIVE  -- review: allow one home is found through a chain of others (a = b, b = c), as long as the longest chain: flat steps cannot follow it
+l AS MATERIALIZED (FROM listings_among(p_areas) WHERE in_part(p_zips, zip_code)), spots AS MATERIALIZED (
   -- every part of a key is worked out here, once for each address: inside a join it would be worked out for every pair. A kind of street
   -- or a direction that nobody gives is NULL.
   SELECT address_key, min(zip_code) AS zip_code,  -- min, not any_value: the same rows must always give the same places
@@ -322,7 +323,7 @@ WHERE in_part(p_zips, zip_code);
 -- out once and kept, and a landing only adds those it brings. p_ids: only the squares of these homes, or NULL for all.
 CREATE OR REPLACE MACRO squares_nearest(p_table, p_asks, p_done, p_ids := NULL::VARCHAR[]) AS TABLE
 WITH asks AS MATERIALIZED (SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask
-  FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS ask)
+  FROM unnest(p_asks) WITH ORDINALITY AS asked(a, ask)
 ), squares AS MATERIALIZED (
   SELECT square, lat, lon, tile_x(lon) AS x, tile_y(lat) AS y, floor(lon / 0.0125)::INTEGER AS cell_x, floor(lat / 0.0125)::INTEGER AS cell_y
   FROM (SELECT map_square(latitude, longitude) AS square, avg(latitude) AS lat, avg(longitude) AS lon FROM query_table(p_table)

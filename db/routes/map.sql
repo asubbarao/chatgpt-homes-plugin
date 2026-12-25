@@ -77,7 +77,7 @@ ORDER BY lower(name) <> lower($body.words),
 -- What is outside each door: the nearest place of each kind within a mile, nearest first. door in the answer counts from 0.
 CREATE OR REPLACE ROUTE map_walks POST '/walks' GROUP map BODY TYPE '{"doors":[{"latitude":"DOUBLE","longitude":"DOUBLE"}],"kinds":["VARCHAR"]}' AS
 WITH doors AS MATERIALIZED (
-  SELECT n - 1 AS door, d.latitude AS la, d.longitude AS lo FROM (SELECT unnest($body.doors[:12]) AS d, generate_subscripts($body.doors[:12], 1) AS n)
+  SELECT n - 1 AS door, d.latitude AS la, d.longitude AS lo FROM unnest($body.doors[:12]) WITH ORDINALITY AS asked(d, n)
 ), near AS (  -- a degree of latitude is 69 miles
   SELECT door, kind, name, p.latitude, p.longitude, static_miles(p.latitude, p.longitude, la, lo) AS miles
   FROM doors JOIN places p ON p.latitude BETWEEN la - 1 / 69 AND la + 1 / 69

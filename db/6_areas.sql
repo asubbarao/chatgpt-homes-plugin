@@ -40,7 +40,7 @@ WITH looked_in AS MATERIALIZED (  -- from the small table, so that of the map on
 ), asks AS MATERIALIZED (
   SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name) AS name, coalesce(a.max_miles, 1) AS max_miles,
     coalesce(a.min_count, 1) AS min_count, a.min_students, a.max_students, n
-  FROM (SELECT unnest(p_asks) AS a, generate_subscripts(p_asks, 1) AS n)
+  FROM unnest(p_asks) WITH ORDINALITY AS asked(a, n)
 ), circles AS MATERIALIZED (  -- how far from its middle each ZIP code looks: ten miles at most. Things asked for within one distance share a circle
   SELECT zip_code AS near_zip, latitude AS lat, longitude AS lon, max_miles, least(max_miles + reach, 10) AS within
   FROM holding CROSS JOIN (SELECT DISTINCT max_miles FROM asks)
