@@ -52,7 +52,7 @@ test("6: a home is opened, two are saved and compared, and the question which to
   await list.landed();
   const names = (await list.rows().locator(".name").allInnerTexts()).slice(0, 2).map((n) => n.trim());
   await list.tap(list.rows().first().getByRole("button", { name: names[0]!, exact: true }).first());
-  await expect(list.view.locator("#view.host")).toBeVisible(); // in the panel beside the chat, and done growing: a tap in between is lost
+  await expect(list.view.locator("#view.host")).toBeVisible(); // in the panel beside the chat
   await list.tap(list.button("Back").or(list.button("All homes")).first());
   for (const name of names) await list.tap(list.button(`Save ${name}`).first());
   await list.tap(list.button("Compare 2 saved homes"));

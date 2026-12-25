@@ -50,6 +50,19 @@ test("the list fills itself in, and a home keeps its number and place while othe
   expect(numbers).toEqual(numbers.map((_, i) => `Home ${i + 1}`));
 });
 
+test("a press that is down while homes land still counts, and the homes are drawn once it is up", async ({ chat }) => {
+  await chat.open("scene=list");
+  await expect(chat.rows()).toHaveCount(3);
+  const save = chat.rows().first().getByRole("button", { name: /^Save / }), { x, y, width, height } = (await save.boundingBox())!;
+  await chat.page.mouse.move(x + width / 2, y + height / 2);
+  await chat.page.mouse.down();
+  for (let n = 0; n < 2; n++) await chat.page.waitForResponse(/\/mcp\//); // more homes, which redraw the whole card
+  await chat.page.waitForTimeout(100);
+  await chat.page.mouse.up();
+  await expect(chat.rows().first().getByRole("button", { name: /^Save |^Saved/ })).toHaveAttribute("aria-pressed", "true");
+  await chat.landed();
+});
+
 test("better homes that land later wait below until the person sorts again, and every home keeps its number", async ({ chat }) => {
   await chat.open("scene=list&full=1");
   await chat.landed();

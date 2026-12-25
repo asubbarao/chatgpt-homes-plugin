@@ -1325,8 +1325,18 @@ function toTop() {
   });
   seen.observe(view);
 }
+// A redraw puts new buttons in the place of the old ones, and a browser clicks only what was both pressed and let go. So while a press is
+// down (homes land all the time) the redraw waits until it is up and its click is through.
+let pressed = false, waits = false;
+const up = () => { if (!pressed) return; pressed = false; setTimeout(() => { if (waits && !pressed) draw(); }); };
+addEventListener("pointerdown", () => { pressed = true; }, true);
+for (const end of ["pointerup", "pointercancel", "dragend"]) addEventListener(end, up, true);
+addEventListener("blur", up); // the window's own: a press also takes the focus from another button, and that is not its end
+addEventListener("pointermove", (e) => { if (!e.buttons) up(); }, true); // let go outside the card
 let panel: HTMLElement | null = null; // kept, so the list stays scrolled where it was when more homes land
 function draw() {
+  waits = pressed;
+  if (pressed) return;
   if (open) unfolded.delete("layers"); // one home's surroundings are drawn in its place
   if (form?.isConnected && form.dataset.full === String(full)) return; // what is being typed is left alone
   if (form) form.dataset.full = String(full);
