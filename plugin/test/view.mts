@@ -90,6 +90,6 @@ export async function serve(port = 3200) {
   app.get(["/chat", "/c/:id"], (_req, res) => { res.type("html").send(readFileSync("test/chat.html", "utf8")); });
   app.get("/sandbox", (_req, res) => { res.type("html").send(readFileSync("test/sandbox.html", "utf8")); });
   app.get("/", (_req, res) => { res.type("html").send(`<!doctype html><meta name="viewport" content="width=device-width"><title>Stand-in</title><style>body{margin:0;font:16px system-ui}body.dark{background:#212121}#chat{max-width:720px;margin:0 auto;padding:16px}iframe{width:100%;border:1px solid #8884;border-radius:16px;display:block}body.full #chat{max-width:none;padding:0}body.full iframe{height:100vh!important;border:0;border-radius:0}</style><div id="chat"></div><script type="module" src="/host.js"></script>`); });
-  return new Promise<{ close: () => void }>((ready) => { const http = app.listen(port, "127.0.0.1", () => ready({ close: () => { http.closeAllConnections(); http.close(); } })); });
+  return new Promise<{ close: () => void }>((ready, no) => { const http = app.listen(port, "127.0.0.1", (taken?: Error) => taken ? no(taken) : ready({ close: () => { http.closeAllConnections(); http.close(); } })); });
 }
 if (process.argv[1]?.endsWith("view.mts")) { await serve(); console.log("http://127.0.0.1:3200/?scene=list"); }

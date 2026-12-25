@@ -8,10 +8,11 @@ rules, and passes messages both ways (the sandbox proxy of the MCP Apps standard
   view.name = "root";
   view.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
   document.body.append(view);
+  // No `return postMessage(...)`: Safari then forgets who called, and the view takes the message for one of its own and ignores it.
   addEventListener("message", ({ source, data }) => {
-    if (source === view.contentWindow) return parent.postMessage(data, "*");
+    if (source === view.contentWindow) { parent.postMessage(data, "*"); return; }
     if (source !== parent) return;
-    if (data.method !== "ui/notifications/sandbox-resource-ready") return view.contentWindow.postMessage(data, "*");
+    if (data.method !== "ui/notifications/sandbox-resource-ready") { view.contentWindow.postMessage(data, "*"); return; }
     const { html, csp } = data.params, from = csp.resourceDomains.join(" ");
     const rules = `default-src 'none'; script-src 'unsafe-inline' blob: ${from}; worker-src blob:; style-src 'unsafe-inline' ${from}; img-src data: blob: ${from}; font-src data: ${from}; connect-src ${csp.connectDomains.join(" ")}`;
     view.srcdoc = html.replace("<head>", () => `<head><meta http-equiv="Content-Security-Policy" content="${rules}">`);

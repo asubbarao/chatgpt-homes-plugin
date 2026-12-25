@@ -58,6 +58,16 @@ export class Card {
   constructor(readonly frame: Locator) { this.view = frame.contentFrame().frameLocator("iframe").first(); }
   heading(name: string | RegExp) { return this.view.getByRole("heading", { name }); }
   button(name: string | RegExp) { return this.view.getByRole("button", { name }); }
+  // Scrolls the chat to it as a thumb does, then taps. Safari does not scroll the chat for a card from another site, and the message
+  // box would lie over what is low on the screen.
+  async tap(what: Locator) {
+    await expect(what).toBeVisible();
+    await expect(async () => { // again when the chat grew meanwhile
+      const { y } = (await what.boundingBox())!;
+      await this.frame.page().evaluate((by) => scrollBy(0, by - innerHeight / 3), y);
+      await what.click({ timeout: 2000 });
+    }).toPass({ timeout: ANSWER });
+  }
   rows() { return this.view.locator("ol.rows > li:not([aria-hidden])"); }
   // The first price of each row, in dollars.
   prices() { return this.rows().locator(".price").allTextContents().then((all) => all.map((t) => Number(/\$([\d,]+)/.exec(t)?.[1]?.replaceAll(",", "")))); }

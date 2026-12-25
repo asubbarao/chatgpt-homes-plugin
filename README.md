@@ -57,6 +57,7 @@ Check it:
 npm run check && npm run lint
 npm test           # the server, the SQL and the tools
 npm run test:view  # the view and whole chats in a real browser, on a computer and a phone
+npm run test:iphone  # the same view in the iPhone Simulator's Safari (a Mac with Xcode)
 ```
 
 ## How it is built

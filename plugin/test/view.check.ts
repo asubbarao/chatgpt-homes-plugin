@@ -34,6 +34,7 @@ const test = base.extend<{ chat: Chat }>({
     await page.route((url) => !["127.0.0.1", "localhost"].includes(url.hostname), (route) => (route.request().resourceType() === "image" ? route.fulfill({ contentType: "image/png", body: DOT }) : route.abort()));
     const chat = new Chat(page);
     await use(chat);
+    await page.unrouteAll({ behavior: "ignoreErrors" }); // an answer may still be on its way when a test is over
     expect(chat.problems).toEqual([]);
   },
 });
@@ -48,6 +49,38 @@ test("the list fills itself in, and a home keeps its number and place while othe
   expect((await chat.rows().locator(".name").allTextContents()).slice(0, 3)).toEqual(first);
   const numbers = await chat.rows().locator(".num").allTextContents();
   expect(numbers).toEqual(numbers.map((_, i) => `Home ${i + 1}`));
+});
+
+for (const away of [false, true])
+  test(`a press that is down while homes land ${away ? "and is let go elsewhere does nothing" : "still counts"}, and what landed is drawn`, async ({ chat }) => {
+    let down = () => {};
+    const pressed = new Promise<void>((is) => { down = is; });
+    await chat.page.route(/\/mcp\//, async (route) => { // the next homes arrive at the very moment
+      if (!route.request().postData()?.includes('"homes_updates"')) return route.fallback();
+      const response = await route.fetch();
+      await pressed;
+      await route.fulfill({ response });
+    });
+    await chat.open("scene=list");
+    await expect(chat.rows()).toHaveCount(3);
+    const save = chat.rows().first().getByRole("button", { name: /^Save / });
+    const landing = chat.page.waitForEvent("requestfinished", (r) => Boolean(r.postData()?.includes('"homes_updates"')));
+    await save.hover();
+    await chat.page.mouse.down();
+    down();
+    await landing;
+    await chat.page.waitForTimeout(100);
+    if (away) await chat.page.mouse.move(1, 1);
+    await chat.page.mouse.up();
+    await expect(save).toHaveAttribute("aria-pressed", String(!away));
+    await chat.landed();
+  });
+
+test("a press whose end is never seen holds nothing up", async ({ chat }) => {
+  await chat.open("scene=list");
+  await expect(chat.rows()).toHaveCount(3);
+  await chat.view.locator("body").dispatchEvent("pointerdown");
+  await chat.landed();
 });
 
 test("better homes that land later wait below until the person sorts again, and every home keeps its number", async ({ chat }) => {
@@ -263,13 +296,14 @@ test("an open home shows every photo its listing gives, and nothing that is not 
 test("the large map gives each home's price, and a row and its pin light up together", async ({ chat }) => {
   await chat.open("scene=list&full=1");
   await chat.landed();
-  const pin = chat.view.locator(".pin", { hasText: "Home 2, 1912 Holly St" });
+  const pin = chat.view.locator(".pin", { hasText: "Home 6" }), row = chat.rows().nth(5); // it stands apart, so that its price has room on the narrowest map too
   await expect(pin).toHaveClass(/wide/);
-  await expect(pin.locator("b")).toHaveText("$2,195");
-  await chat.rows().filter({ hasText: "1912 Holly St" }).hover();
+  await expect(pin.locator("b")).toHaveText("$790");
+  await expect(row).toContainText("$790");
+  await row.hover();
   await expect(pin).toHaveClass(/lit/);
   await pin.hover();
-  await expect(chat.rows().filter({ hasText: "1912 Holly St" })).toHaveClass(/lit/);
+  await expect(row).toHaveClass(/lit/);
 });
 
 test("“More like this” searches again and leaves out the home itself", async ({ chat }) => {
@@ -358,6 +392,7 @@ test("homes that are not for sale are put on the map beside the ones on the list
   await expect(chat.view.locator(".beside-says")).toBeVisible();
   await expect.poll(() => chat.onScreen()).toMatch(/not for sale or for rent.*\n.*1505 Garden St/);
   await chat.view.locator("summary", { hasText: "Near a place" }).click(); // on a phone the open panel lies over that home
+  if (chat.page.viewportSize()!.width < 500) for (let closer = 0; closer < 4 && /tiny/.test((await hollow.getAttribute("class"))!); closer++) await chat.button("Zoom in").click(); // and on a narrow one a numbered home does, until the map is closer
   await hollow.click();
   await expect(chat.view.locator(".detail")).toContainText("Not on the market");
   await expect(chat.view.locator(".detail")).toContainText("Last sold");
@@ -392,6 +427,69 @@ test("a home for sale says what it costs each month, and the loan is the person'
   expect(await dollars()).toBeLessThan(before);
   await chat.view.getByLabel("You pay down").selectOption("100");
   await expect(chat.view.locator(".parts")).not.toContainText("Loan");
+});
+
+test("a loan rate can be typed while news of the home arrives, and the next press counts", async ({ chat }) => {
+  await chat.open("scene=yield&full=1");
+  await expect(chat.rows()).toHaveCount(1);
+  let ready = () => {};
+  const picked = new Promise<void>((is) => { ready = is; });
+  await chat.page.route(/\/mcp\//, async (route) => { // what the view asks about this home is answered once the old rate is picked out
+    const response = await route.fetch();
+    await picked;
+    await route.fulfill({ response });
+  });
+  await chat.view.getByRole("button", { name: "901 Chicon St", exact: true }).click();
+  const rate = chat.view.getByLabel("Loan rate, % a year"), pick = () => expect(() => rate.selectText({ timeout: 1000 })).toPass(); // again if it was just drawn anew
+  await pick();
+  const news = chat.page.waitForEvent("requestfinished");
+  ready();
+  await news;
+  await chat.page.waitForTimeout(300);
+  await chat.page.keyboard.type("6");
+  await chat.page.keyboard.press("Enter");
+  await expect(chat.view.locator(".parts")).toContainText("$2,825");
+  await pick();
+  await chat.page.keyboard.type("7");
+  const back = (await chat.button("All homes").boundingBox())!; // the press that ends the typing is on a button
+  await chat.page.mouse.click(back.x + back.width / 2, back.y + back.height / 2, { delay: 50 });
+  await expect(chat.view.locator(".detail")).toHaveCount(0);
+});
+
+test("the keyboard and the mouse go from one loan field to the other", async ({ chat }) => {
+  await chat.open("scene=yield&full=1");
+  await chat.view.getByRole("button", { name: "901 Chicon St", exact: true }).click();
+  const rate = chat.view.getByLabel("Loan rate, % a year"), down = chat.view.getByLabel("You pay down");
+  await chat.page.waitForTimeout(1500); // news of the home is in
+  await rate.focus();
+  await chat.page.keyboard.press("Shift+Tab");
+  await expect(down).toBeFocused();
+  await rate.focus();
+  const menu = await down.elementHandle();
+  await down.hover();
+  await chat.page.mouse.down(); // opens its menu, which closes when the field is put in place anew
+  await chat.page.waitForTimeout(200);
+  expect(await menu!.evaluate((field) => field.isConnected)).toBe(true);
+  await chat.page.mouse.up();
+});
+
+test("a press counts when a photo fails at that moment", async ({ chat }) => {
+  let fail = () => {};
+  const pressed = new Promise<void>((is) => { fail = is; });
+  await chat.page.route("https://cdn.apartmentlist.com/**", async (route) => { await pressed; await route.abort(); });
+  await chat.open("scene=list&full=1");
+  await chat.landed();
+  await chat.view.getByRole("button", { name: "Larkspur Flats", exact: true }).click();
+  const save = chat.view.locator(".detail").getByRole("button", { name: /^Save / });
+  await save.hover();
+  const failed = chat.page.waitForEvent("requestfailed");
+  await chat.page.mouse.down();
+  fail();
+  await failed;
+  await chat.page.waitForTimeout(150);
+  await chat.page.mouse.up();
+  await expect(save).toHaveAttribute("aria-pressed", "true");
+  await expect(chat.view.locator(".detail img")).toHaveCount(0); // and the photos that failed are gone
 });
 
 test("a pin gives a look at its home, and the arrows lead from one home to the next", async ({ chat }) => {
@@ -449,7 +547,7 @@ test("a new chat offers the searches made before, and they can be cleared", asyn
   await chat.button("New search").click();
   await chat.button("Clear these").click();
   await expect(chat.heading("Go back to a search")).toHaveCount(0);
-  await chat.button("This list").click();
+  await chat.button("This list").press("Enter"); // with the keyboard: in Safari a press with the finger or the mouse gives no button the focus
   await expect(chat.button("New search")).toBeFocused();
 });
 
@@ -721,6 +819,18 @@ test("everything can be reached with the keyboard", async ({ chat }) => {
   await expect(chat.button("Save Larkspur Flats")).toBeVisible();
 });
 
+// Safari on an iPhone zooms the page in, and leaves it so, when a field with letters under 16 pixels is tapped.
+test("on a touch screen every field has letters of 16 pixels or more", async ({ chat }, { project }) => {
+  test.skip(!project.use.hasTouch, "a mouse zooms nothing in");
+  await chat.open("scene=list");
+  await chat.landed();
+  const small = () => chat.view.locator("select, input:not([type=checkbox], [type=radio], [type=range])").evaluateAll((all) => all.filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.outerHTML.slice(0, 80)));
+  await expect(chat.view.locator("select").first()).toBeVisible();
+  expect(await small()).toEqual([]);
+  await chat.button("New search").click();
+  expect(await small()).toEqual([]);
+});
+
 for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1", "crowd&full=1", "list&new", "areas", "compare", "none"])
   test(`no accessibility fault and nothing cut off: ${scene}, ${theme}`, async ({ chat }) => {
     await chat.open(`scene=${scene}&theme=${theme}`);
@@ -734,7 +844,8 @@ for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1
     // Places stand where they stand, as homes do: a target on a map may lie closer to the next one than 24 pixels (WCAG 2.5.8, essential).
     const faults = violations.map((v) => ({ ...v, nodes: v.nodes.filter((n) => v.id !== "target-size" || !/class="spot/.test(n.html)) })).filter((v) => v.nodes.length);
     expect(faults.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`)).toEqual([]);
-    expect(await chat.view.locator("html").evaluate((html) => html.scrollWidth - html.clientWidth), "wider than the screen").toBeLessThanOrEqual(0);
+    // In full screen the page is a .side that scrolls by itself.
+    expect(await chat.view.locator("html, .side").evaluateAll((all) => Math.max(...all.map((e) => e.scrollWidth - e.clientWidth))), "wider than the screen").toBeLessThanOrEqual(0);
   });
 
 // ?scene=many: 174 homes fit and the list holds twelve.

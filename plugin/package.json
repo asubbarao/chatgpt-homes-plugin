@@ -11,6 +11,7 @@
     "lint": "oxlint",
     "test": "node build.mjs && vitest run",
     "test:view": "node build.mjs && playwright test",
+    "test:iphone": "node build.mjs && tsx test/iphone.mts",
     "verify": "npm audit --audit-level=high && npm run check && npm run lint && npm test && npm run perf -- sql plans times && npm run test:view && npm run eval:ci && npm run review -- --strict && npm run map",
     "view": "node build.mjs && tsx test/view.mts",
     "perf": "node build.mjs && tsx perf/run.ts",

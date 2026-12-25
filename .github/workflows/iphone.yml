@@ -1,0 +1,28 @@
+# The view in the real Safari of an iPhone, in Apple's Simulator (plugin/test/iphone.mts). By hand only: Actions > iPhone > Run
+# workflow, before a release or after a change of the layout. A Mac's minute counts as ten of the 2,000 free ones a month, so one
+# run of about ten minutes takes about a hundred.
+name: iPhone
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  safari:
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults: { run: { working-directory: plugin } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm, cache-dependency-path: plugin/package-lock.json }
+      - run: npm ci --no-audit --no-fund
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/duckdb" && export PATH="$RUNNER_TEMP/duckdb/bin:$PATH"
+          sh ../deploy/install_duckdb.sh "$RUNNER_TEMP/duckdb/bin" && npm run extensions
+          echo "$RUNNER_TEMP/duckdb/bin" >> "$GITHUB_PATH"
+      - run: sudo safaridriver --enable
+      - run: npm run test:iphone
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: iphone, path: plugin/dist/iphone, if-no-files-found: ignore }

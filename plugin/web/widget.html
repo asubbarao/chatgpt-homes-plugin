@@ -120,6 +120,7 @@
   @media (max-width: 719px) {
     .panes { flex-direction: column-reverse; } .side { width: 100%; flex: 1 1 0; border: 0; } .panes .mapbox { flex: 0 0 42%; } .one .panes .mapbox { flex-basis: 28%; } .one .layers { display: none; } .host .zoom, .zoom { bottom: 12px; }
   }
+  @media (pointer: coarse) { select { font-size: 1rem; } } /* an iPhone zooms the page in when smaller letters are tapped */
   @media (max-width: 380px) { .controls svg:not(.turns) { display: none; } }
   @media (max-width: 559px) { .row.led .frame { width: 100%; } .row .photo.lead { aspect-ratio: 16 / 10; }  .row.led .about { padding-top: 10px; } .row.led > .heart { position: absolute; top: 22px; right: 8px; margin: 0; background: var(--bg); color: var(--ink); } .row.led > .heart.on { color: var(--saved); } .pad { padding: 12px; } .mapbox.small { height: 190px; } .mapbox.small.tall { height: 280px; } .thumb { width: 84px; height: 84px; } .map.still .maplibregl-ctrl-attrib { font-size: 10px; line-height: 13px; margin: 0 0 6px 6px; } }
 </style>

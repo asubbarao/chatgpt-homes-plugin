@@ -1,5 +1,10 @@
 // The view in a real browser, inside the stand-in for ChatGPT (test/view.mts), and whole chats around it. npm run test:view
-import { defineConfig, devices } from "@playwright/test";
+import { existsSync } from "node:fs";
+import { defineConfig, devices, webkit } from "@playwright/test";
+
+// Safari's engine: npx playwright install webkit. Where it cannot be had, the rest still runs, and says that this did not.
+const safari = existsSync(webkit.executablePath());
+if (!safari && !process.env.TEST_WORKER_INDEX) console.warn("NOT RUN: the iPhone tests, as WebKit is not here (npx playwright install webkit).");
 
 export default defineConfig({
   testDir: "test", testMatch: ["view.check.ts", "chat.check.ts"], outputDir: "dist/view-results",
@@ -12,5 +17,7 @@ export default defineConfig({
     { name: "phone", testIgnore: "chat.check.ts", use: { ...devices["Pixel 7"] } },
     // One pixel to a pixel: Chromium's stand-in for a phone otherwise makes a card from another site 145 pixels wide in place of 380.
     { name: "phone chat", testMatch: "chat.check.ts", use: { ...devices["Pixel 7"], deviceScaleFactor: 1 } },
+    // What every browser on an iPhone draws with. A stand-in all the same: the real Safari is asked by test/iphone.mts.
+    ...(safari ? [{ name: "iphone", use: { ...devices["iPhone 17"], launchOptions: {} } }] : []),
   ],
 });
