@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { PAGES } from "../src/pages.js";
 import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import { database, Homes } from "./database.js";
@@ -114,6 +115,26 @@ test("the portable layout and the older one name the same plugin and the same se
   expect($schema).toMatch(/^https:/);
   expect(read(".codex-plugin/plugin.json")).toMatchObject(portable);
   expect([server.type, server.url]).toEqual(["streamable-http", read(".mcp.json").mcpServers.homes.url]);
+});
+
+// The layout of github.com/openai/plugins: a list at the top of the repository leads to the package.
+test("the marketplace at the top of the repository lists the package by its own name", () => {
+  const { name, interface: shown, plugins } = JSON.parse(readFileSync("../.agents/plugins/marketplace.json", "utf8"));
+  expect(name).toMatch(/^[a-z][a-z0-9-]*$/);
+  const listing = JSON.parse(readFileSync(`${PLUGIN}/.codex-plugin/plugin.json`, "utf8"));
+  expect(shown.displayName).toBe(listing.interface.displayName);
+  expect(plugins).toEqual([{ name: listing.name, source: { source: "local", path: "./plugins/homes" }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: listing.interface.category }]);
+});
+
+// ChatGPT's form starts on OAuth, which this server does not have; the README did not say so until 2026-12-25.
+test("whoever is told how to add the server is told to choose no authentication, and its right address", () => {
+  const url = JSON.parse(readFileSync(`${PLUGIN}/mcp.json`, "utf8")).mcpServers.homes.url;
+  for (const page of ["../README.md", "../docs/evaluation/in-chatgpt.md"]) {
+    const steps = readFileSync(page, "utf8");
+    expect(steps, page).toContain("No authentication");
+    expect(steps, page).toContain(url);
+  }
+  expect(PAGES["/"]).toContain("No authentication");
 });
 
 test("each skill has a name and a description, and names only tools ChatGPT can call", () => {

@@ -9,7 +9,7 @@ Publishing to the store is not needed. It installs from its address, and did on 
 1. On a computer, open [chatgpt.com/plugins](https://chatgpt.com/plugins) in a browser.
 2. Select **Add**, then **Add custom MCP server**.
 3. Name: `Doorstep Homes`. Description: `Find US homes to rent or buy by what matters to you.`
-4. Connection: `https://homes-production-4ce59832.up.railway.app/mcp`. Authentication: none.
+4. Connection: `https://homes-production-4ce59832.up.railway.app/mcp`. Authentication: **No authentication** (the form starts on OAuth).
 5. Read the warning, tick **I understand and want to continue**, then **Create as a plugin**.
 6. Select **Connect Doorstep Homes**, start a **new chat**, type `@Doorstep Homes` and pick it from the list.
 
@@ -83,6 +83,7 @@ Seven of these conversations also run by themselves with [Playwright](https://pl
 | 2026-12-23, 07:51Z to 07:54Z | 5d5f5a5, as its deploy reported | Free, web, Chrome, light | The same purchase in Houston, homes not for sale, the large map and one home's page: all worked, with three small faults of the map, since fixed |
 | 2026-12-23, 08:23Z to 08:26Z | 74f4528, as its deploy reported | Free, web, Chrome, light | Only a purchase in Austin and the three fixes: 21 s to the whole answer, homes not for sale as small houses, no home under the buttons. The photo at a pin still stayed when the pointer jumped straight into the chat |
 | 2026-12-25, about 04:35Z | d54d50c, as its deploy reported | Free, web, Chrome, light | Only "apartments in Jackson, Mississippi up to $950 a month, dog ok", once each way. With the plugin not named, ChatGPT answered from its own web search and did not call it. With the plugin named: 9 s, 20 homes, and the wishes on a home's page were up to $950, apartment, pets allowed, and dogs allowed as a nice to have |
+| 2026-12-25, about 20:20Z | `d54d50c` | Free, web, Chrome, light | The three first messages of the README, a house in Raleigh, and two follow-ups, before sending. With the plugin named, all four new chats drew their card (5 to 23 s of work): Austin to buy 148 homes, Denver four areas, Austin to rent 90, Raleigh 13. "Compare the first and third" drew the two side by side; "Cheaper, and it must have a garage" kept the rest and lowered the limit. Not named, the rental was asked twice: once ChatGPT answered from its own web search, once it called the plugin and **the card stayed empty** until the page was reloaded, as [others report](https://community.openai.com/t/1436818). Found: a "+70" on the map lay under the mark of a home (put right in the pull request that added this line), and the form to add a server starts on OAuth, which the README did not say |
 
 ### A look at ChatGPT's page, 2026-12-23, after 22:00Z
 

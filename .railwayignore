@@ -1,5 +1,4 @@
 # Railway takes uploads of about 100 MB. The map of the country (385 MB) is on a volume mounted at /app/db/static/data instead.
 /db/static/data
 /docs
-/research
 node_modules

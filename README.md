@@ -22,9 +22,14 @@ More examples, and what each one does, are in [docs/design.md](docs/design.md).
 
 ## Try it in ChatGPT
 
-1. Open [chatgpt.com/plugins](https://chatgpt.com/plugins), press **+** and choose **Add custom MCP server**.
-2. Paste `https://homes-production-4ce59832.up.railway.app/mcp`. It needs no sign-in.
-3. Choose **Create as a plugin**, then start a new chat and mention it.
+It is not in ChatGPT's plugin directory, so a search there does not find it. It is added by its address, once, in a browser on a computer:
+
+1. Open [chatgpt.com/plugins](https://chatgpt.com/plugins), press **Add** (a **+** on some accounts) and choose **Add custom MCP server**.
+2. Name: `Doorstep Homes`.
+3. Connection, Server URL: `https://homes-production-4ce59832.up.railway.app/mcp`
+4. Authentication: change **OAuth** to **No authentication**.
+5. Tick **I understand and want to continue** and press **Create as a plugin**. If it then offers **Connect**, press that too.
+6. Start a **new chat**, type `@Doorstep Homes`, pick it from the list and write what you are looking for. Without the `@`, ChatGPT may search the web instead.
 
 Good first messages:
 
@@ -34,7 +39,14 @@ Good first messages:
 
 OpenAI's [help page](https://help.openai.com/articles/12584461) names Business, Enterprise and Edu for this, and Pro for servers that only read, as this one does. A Free account could add it in our own tests, on the web.
 
-A city nobody has asked for yet is read from the listing sites while you wait, so its first homes take some seconds. The same city again is quick.
+A city nobody has asked for yet is read from the listing sites while you wait, so its first homes take some seconds. The same city again is quick. The server sleeps when nobody uses it, so the very first answer can take a few seconds more. If a card in the chat stays empty, reload the page: ChatGPT sometimes [does not hand a card its content](https://community.openai.com/t/1436818) the first time.
+
+The repository is a plugin marketplace too, laid out like [openai/plugins](https://github.com/openai/plugins). With OpenAI's Codex command line, this installs the whole package, with the skill:
+
+```sh
+codex plugin marketplace add asubbarao/chatgpt-homes-plugin --sparse .agents/plugins --sparse plugins/homes
+codex plugin add homes@doorstep-homes
+```
 
 ## Run it yourself
 
@@ -72,7 +84,7 @@ A search narrows the place on the map first and reads the listing sites last, on
 | [`plugin/web`](plugin/web) | the view ChatGPT draws |
 | [`db`](db) | the SQL: site adapters, merging, distances |
 | [`db/static`](db/static) | the map of the country: sources, terms, how to rebuild it |
-| [`plugins/homes`](plugins/homes) | the package ChatGPT installs, with the skill |
+| [`plugins/homes`](plugins/homes) | the package ChatGPT installs, with the skill; [`.agents/plugins`](.agents/plugins/marketplace.json) lists it |
 | [`evals`](evals), [`docs/evaluation`](docs/evaluation) | golden sets, and how every part is measured |
 | [`deploy`](deploy) | hosting: `railway.sh` puts the last commit live, `mac.sh` runs the same server on a Mac |
 

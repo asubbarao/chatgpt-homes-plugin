@@ -15,7 +15,8 @@ const page = (title: string, body: string) =>
 export const PAGES: Record<string, string> = {
   "/": page("Doorstep Homes", `<h1>Doorstep Homes</h1>
 <p>A ChatGPT plugin that finds US homes to buy or rent by whatever matters to you, and tells you what is outside each door.</p>
-<p>In ChatGPT, open Plugins, choose Add, then Add custom MCP server, and give this site's address with <code>/mcp</code> at the end. It needs no sign-in. ` +
+<p>In ChatGPT, open Plugins, choose Add, then Add custom MCP server, and give this site's address with <code>/mcp</code> at the end. ` +
+  `Under Authentication choose No authentication. In a new chat, type @Doorstep Homes and pick it from the list. ` +
   `Then ask, for example: find a 3 bedroom house in Austin under $450,000 near a public elementary school and a park.</p>`),
   "/privacy": page("Privacy, Doorstep Homes", `<h1>Privacy</h1>
 <p>Read on December 23, 2026: this is what the plugin does today.</p>

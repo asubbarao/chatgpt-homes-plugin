@@ -9,6 +9,8 @@ This is the package ChatGPT installs. It follows the layout of the official exam
 - `skills/find-homes/`: the skill that tells ChatGPT how to use the tools well, with a page in `references/` it opens for special cases.
 - `assets/`: icons.
 
+[`.agents/plugins/marketplace.json`](../../.agents/plugins/marketplace.json) at the top of the repository lists this package, as in OpenAI's own.
+
 The address in `mcp.json` and `.mcp.json` is the hosted server's; to work on one of your own, put `http://127.0.0.1:3000/mcp` there. The server needs no sign-in, so there is no `oauth_resource`.
 
 The server itself, with its tools and the list and compare views, is in [`../../plugin`](../../plugin).

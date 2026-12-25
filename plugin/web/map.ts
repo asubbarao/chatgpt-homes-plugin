@@ -16,6 +16,10 @@ type Spot = { latitude: number; longitude: number };
 export type Rest = Spot & { homes: number; price: number | null; ids: string[] };
 type Bunch = { spots: Rest[]; homes: number; price: number | null; at: Spot };
 const APART = 48, SAME = 0.03; // pixels between two bunches at least; miles within which homes cannot be told apart, however close the map is
+type Rect = [left: number, top: number, right: number, bottom: number];
+const clear = (taken: Rect[], l: number, t: number, r: number, b: number) => taken.every(([l2, t2, r2, b2]) => r < l2 || l > r2 || b < t2 || t > b2);
+// Where a bunch may stand when a home's mark is on its spot: there, then ever further off, each time by the smallest turn first.
+const TURNS = [{ r: 0, turn: 0 }, ...[16, 24, 32, 40, 48, 56, 64, 72].flatMap((r) => [0, 1, -1, 2, -2, 3, -3, 4].map((n) => ({ r, turn: (n * Math.PI) / 4 })))];
 export type Walk = { from: Spot; steps: (Spot & { kind: string; name: string })[] };
 const RINGS = [{ miles: 0.25, text: "¼ mi" }, { miles: 0.5, text: "½ mi" }, { miles: 1, text: "1 mi" }], DEGREE = 69; // miles in a degree of latitude
 const FAR = 110; // pixels to a mile, under which places are only dots
@@ -313,19 +317,24 @@ export class HomesMap {
     this.place();
   }
   private placeRest(at: (s: Spot) => { x: number; y: number }, w: number, h: number, pins: { x: number; y: number }[],
-    taken: [number, number, number, number][]) {
+    taken: Rect[]) {
     if (!this.rest.length) { for (const { node } of this.bunches) node.remove(); this.bunches = []; return; }
+    const homes = [...taken];
     this.bunch(at);
     for (const { bunch, node } of this.bunches) {
       let { x, y } = at(bunch.at);
       const out = x < -20 || y < -20 || x > w + 20 || y > h + 20;
       node.style.visibility = out ? "hidden" : "";
       if (out) continue;
-      // Beside a numbered home, never under it.
-      const over = pins.find((p) => Math.hypot(p.x - x, p.y - y) < 30);
-      if (over) { const turn = Math.atan2(y - over.y, x - over.x || 0.01); x = over.x + 30 * Math.cos(turn); y = over.y + 30 * Math.sin(turn); }
+      // Beside the homes' marks, never under one: the nearest free spot, asked for first on the side away from the home it would lie on.
+      const half = 9 + node.textContent!.length * 4, open = (all: Rect[]) => (p: { x: number; y: number }) => clear(all, p.x - half, p.y - 14, p.x + half, p.y + 14);
+      if (!open(taken)({ x, y })) {
+        const near = pins.toSorted((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0], spot = { x, y },
+          away = near ? Math.atan2(y - near.y, x - near.x || 0.01) : 0,
+          spots = TURNS.map(({ r, turn }) => ({ x: spot.x + r * Math.cos(away + turn), y: spot.y + r * Math.sin(away + turn) }));
+        ({ x, y } = spots.find(open(taken)) ?? spots.find(open(homes)) ?? spot); // where it is too full for that, on another bunch before on a home
+      }
       node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
-      const half = 8 + node.textContent!.length * 3.6;
       taken.push([x - half, y - 14, x + half, y + 14]);
     }
   }
@@ -352,8 +361,7 @@ export class HomesMap {
       for (const [name, value] of [["x1", from.x], ["y1", from.y], ["x2", to.x], ["y2", to.y]] as const) this.way.setAttribute(name, value.toFixed(1));
     }
     // Homes always show. A place's name shows only where it covers nothing: the homes come first, then the places in turn.
-    const taken: [number, number, number, number][] = [], free = (l: number, t: number, r: number, b: number, inside = true) => (!inside || (l > 0 && r < w))
-      && taken.every(([l2, t2, r2, b2]) => r < l2 || l > r2 || b < t2 || t > b2);
+    const taken: Rect[] = [], free = (l: number, t: number, r: number, b: number, inside = true) => (!inside || (l > 0 && r < w)) && clear(taken, l, t, r, b);
     // A home's number always shows, and its price beside it where that covers no other home's: the best fit is asked first.
     const pins = this.pins.map((p) => ({ x: at(p).x, y: at(p).y, id: p.id, half: 12 + (p.number.length + p.price.length) * 4.2, price: p.price }))
       .filter((p) => p.x > -20 && p.y > -20 && p.x < w + 20 && p.y < h + 20);
