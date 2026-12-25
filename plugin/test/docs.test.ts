@@ -63,3 +63,11 @@ test("every part of the map is known to the script that watches it, and a good o
   }
   for (const paths of Object.values(PATHS)) for (const path of paths) expect(existsSync(join(root, path)), path).toBe(true);
 });
+
+// The repository is public: a machine in somebody's home keeps its address to itself. (The stand-in in test/deploy.test.ts is example.ts.net.)
+test("no page of the repository names a private machine's Tailscale address", () => {
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", "*.md", "*.ts", "*.sh", "*.json", "*.yml", "*.toml", "*.sql"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 })
+    .split("\0").filter((path) => path && existsSync(join(root, path)));
+  const named = tracked.filter((path) => /\b(?!example\.)[\w-]+\.ts\.net\b/.test(readFileSync(join(root, path), "utf8")));
+  expect(named).toEqual([]);
+});
