@@ -97,7 +97,8 @@
   "rule": "Join on keys: no comma join, no JOIN ... ON true, no LEFT JOIN LATERAL.",
   "instead": "JOIN ... ON the keys; CROSS JOIN UNNEST to open a list.",
   "source": "duckstack hook sql_join_shape",
-  "pattern": "(?<!\\bDISTINCT\\s+)(?<!\\b(EXTRACT|TRIM|SUBSTRING|OVERLAY)\\s*\\([^()]*)\\bFROM\\s+[\\w.]+(\\s*\\([^()]*\\))?(\\s+(AS\\s+)?(?!WHERE\\b|JOIN\\b|GROUP\\b|ORDER\\b|LEFT\\b|CROSS\\b)\\w+(\\s*\\([^()]*\\))?)?\\s*,\\s*[\\w(]|\\bJOIN\\b[^;]*\\bON\\s*\\(?\\s*(true|1\\s*=\\s*1)\\b|\\bLEFT\\s+JOIN\\s+LATERAL\\b"
+  "pattern": "\\bON\\s*\\(?\\s*(true|1\\s*=\\s*1)\\b|\\bLEFT\\s+JOIN\\s+LATERAL\\b",
+  "custom": true
  },
  {
   "id": "scalar_subquery",

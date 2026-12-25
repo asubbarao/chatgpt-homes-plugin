@@ -254,7 +254,47 @@ test("the hook refuses a .sql file that breaks a rule a merge waits for, notes a
 });
 
 test("no SQL the server runs breaks a rule a merge waits for", () => {
-  const left = sqlFiles().filter(([path]) => path.startsWith("db/") && !BUILT.test(path))  // those wait in test/findings.test.ts
-    .flatMap(([path, text]) => judge(path, text).filter((hit) => hit.level === "block" && !/review: allow \S/.test(hit.text)).map((hit) => `${hit.id} ${path}:${hit.line}`));
-  expect(left).toEqual([]);
+  // The steps that build the map wait in test/findings.test.ts, and so does one view the server reads from a file of the map
+  // (static_fact_names in db/static/read.sql, written with VALUES): a change to that file makes the server go back to an older map.
+  const left = sqlFiles().filter(([path]) => path.startsWith("db/") && !BUILT.test(path))
+    .flatMap(([path, text]) => judge(path, text).filter((hit) => hit.level === "block" && !/review: allow \S/.test(hit.text)).map((hit) => `${hit.id} ${path}`));
+  expect(left).toEqual(["values_rows db/static/read.sql"]);
+});
+
+test("a query broken over lines is the same query to the rules; a number is a measurement only with what it counts", () => {
+  const ids = (sql: string) => judge(DB, sql).filter((hit) => hit.level === "block").map((hit) => [hit.id, hit.line]);
+  expect(ids("SELECT 1\nFROM homes h,\n  areas a\nWHERE h.z = a.z")).toEqual([["join_shape", 2]]);
+  expect(ids("FROM (SELECT 1 AS z) h, areas a WHERE h.z = a.z")).toEqual([["join_shape", 1]]);
+  expect(ids("FROM homes h JOIN zips z USING (z), areas a")).toEqual([["join_shape", 1]]);
+  expect(ids("WITH\nRECURSIVE linked AS (SELECT 1) FROM linked")).toEqual([["recursive_cte", 1]]);
+  expect(ids("FROM (VALUES\n  (1), (2)) t(n)")).toEqual([["values_rows", 1]]);
+  expect(ids("FROM (SELECT [1] AS l) h, unnest(h.l) u(v)")).toEqual([["join_shape", 1]]);
+  expect(ids("FROM (SELECT 1) h, (SELECT 2) a")).toEqual([["join_shape", 1]]);
+  expect(ids("SELECT (FROM (SELECT 1) h(z), areas a);")).toEqual([["join_shape", 1]]);
+  expect(ids("FROM homes h JOIN zips z ON h.z = z.z, areas a")).toEqual([["join_shape", 1]]);
+  expect(ids("FROM homes h JOIN zips z\n  ON true")).toEqual([["join_shape", 2]]);
+  expect(ids("FROM homes h\n  , areas a")).toEqual([["join_shape", 2]]);
+  expect(ids("FROM a JOIN b ON a.offset = b.offset, c")).toEqual([["join_shape", 1]]);
+  expect(ids("DELETE FROM t USING a, b WHERE t.k = a.k")).toEqual([["join_shape", 1]]);
+  // a hit over several lines is the branch's when the branch wrote any of them
+  expect(judge(DB, "FROM homes h\n  , areas a", new Set([2])).map((hit) => hit.line)).toEqual([2]);
+  expect(judge(DB, "WITH homes_here AS (SELECT 1),\nt AS (SELECT 2) FROM t", new Set([2])).map((hit) => [hit.id, hit.line])).toEqual([["cte_names", 2]]);
+  // what is no comma join: a list of columns, an order, a window, a FROM that comes first
+  expect(ids("FROM homes SELECT max(price) top, city GROUP BY city")).toEqual([]);
+  expect(ids("FROM homes SELECT DISTINCT ON (zip) zip, price ORDER BY zip, price")).toEqual([]);
+  expect(ids("SELECT lower('A') k, 1 UNION ALL SELECT 'b', 2")).toEqual([]);
+  expect(ids("SELECT extract(year FROM day), a, b IS DISTINCT FROM c, d FROM t")).toEqual([]);
+  expect(ids("SELECT a FROM t WHERE a IN (1, 2); SELECT 1, 2")).toEqual([]);
+  expect(ids("SELECT x.from, y FROM x; SELECT $body.from AS f, $body.file AS g")).toEqual([]);
+  for (const said of ["used in 2 places", "top 5 homes of each"])
+    expect(ids(`WITH a_step AS MATERIALIZED (SELECT 1)  -- ${said}\nFROM a_step`)).toEqual([["materialized_reason", 1]]);
+  for (const said of ["3 seconds against 40 seconds", "2 minutes", "12 sec", "4M rows read, 20k after", "1.2 GiB peak", "52 files"])
+    expect(ids(`WITH a_step AS MATERIALIZED (SELECT 1)  -- ${said}\nFROM a_step`)).toEqual([]);
+  expect(ids("SELECT round(a) x, b y FROM t ORDER BY round(a) DESC, b LIMIT 5")).toEqual([]);
+  expect(ids("SELECT sum(a) OVER (PARTITION BY round(b) ORDER BY c DESC, d) s FROM t JOIN u USING (k) WHERE a IN (1, 2)")).toEqual([]);
+  expect(ids("WITH a_step AS MATERIALIZED (SELECT 1)  -- step 1\nFROM a_step")).toEqual([["materialized_reason", 1]]);
+  expect(ids("WITH a_step AS MATERIALIZED (SELECT 1)  -- 40 ms against 3 s\nFROM a_step")).toEqual([]);
+  // in an E'text' a backslash takes the quote with it, and what follows is SQL again
+  expect(ids("SELECT E'it\\'s' AS a FROM t;\nSELECT count(*) FROM u;  -- '")).toEqual([["star_count", 2]]);
+  expect(ids("SELECT 'there\\' AS a, count(*) FROM u")).toEqual([["star_count", 1]]);
 });

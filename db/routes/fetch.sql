@@ -56,8 +56,9 @@ CREATE OR REPLACE ROUTE fetch_first_pages POST '/first_pages' GROUP fetch
 FROM first_pages($body.city, $body.state, $body.kind, filters_from($body.filters::JSON));
 CREATE OR REPLACE ROUTE fetch_later_pages POST '/later_pages' GROUP fetch
   BODY TYPE '{"city":"VARCHAR","state":"VARCHAR","kind":"VARCHAR","filters":"VARCHAR","source":"VARCHAR","pages":["INTEGER"]}' AS
-SELECT p.* REPLACE (p.filters::JSON::VARCHAR AS filters), page FROM (SELECT unnest($body.pages) AS page),
-  LATERAL (FROM site_pages($body.city, $body.state, $body.kind, page, filters_from($body.filters::JSON))) p WHERE p.source = $body.source ORDER BY page;
+SELECT p.* REPLACE (p.filters::JSON::VARCHAR AS filters), page FROM (SELECT unnest($body.pages) AS page)
+  CROSS JOIN LATERAL (FROM site_pages($body.city, $body.state, $body.kind, page, filters_from($body.filters::JSON))) p WHERE p.source = $body.source
+    ORDER BY page;
 
 -- The pages of some readings that nobody has asked for yet, or that failed or went stale since, up to page `upto` of each list, the most
 -- we read of one (fetch_sources.pages) and the last there is. `first` is the task of its first page, which says what its list is of.
