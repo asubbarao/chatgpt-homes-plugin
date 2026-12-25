@@ -12,7 +12,7 @@ WITH streets AS (  -- the address as a key, if a street was asked for
   SELECT address, street_key(address) AS own_street
     FROM (SELECT DISTINCT address FROM query_table($body.table)
       WHERE (SELECT bool_or(c.what = 'street') FROM criteria_read($body.criteria) WHERE must_have))
-), homes AS MATERIALIZED (  -- what home_meets asks of a home, as in homes_rank
+), homes AS (  -- what home_meets asks of a home, as in homes_rank
   SELECT home_id, place_id, listing_level, price_kind, price_usd, price_max_usd, price_note, unit_prices, bedrooms, bedrooms_max, bathrooms, bathrooms_max,
     sqft, sqft_max, year_built, lot_sqft, property_type, has, sale, latitude, longitude, own_street, nearby, map_known, r.fair,
     miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles
@@ -20,7 +20,7 @@ WITH streets AS (  -- the address as a key, if a street was asked for
   WHERE coalesce(status = $body.status, true)
 ), failed AS (
   SELECT DISTINCT home_id FROM (SELECT home_id, home_meets(h, c) AS met FROM homes h CROSS JOIN criteria_read($body.criteria) WHERE must_have) WHERE NOT met
-), fits AS MATERIALIZED (FROM homes ANTI JOIN failed USING (home_id)
+), fits AS (FROM homes ANTI JOIN failed USING (home_id)
 ), places AS (  -- of a place several sites list, the listing with the lowest price that is no doubtful one
   SELECT place_id, arg_min({'id': home_id, 'latitude': latitude, 'longitude': longitude},
       {'noted': price_note IS NOT NULL, 'price': coalesce(price_usd, 1e12), 'id': home_id}) AS best,

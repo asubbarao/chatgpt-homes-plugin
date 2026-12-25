@@ -15,10 +15,10 @@ SELECT tag, meaning, rule, zip_codes FROM tags ORDER BY tag;
 -- What areas are like. Each is a ZIP code, an id of the areas table, or a city with its state ('Austin, TX'); one that is not on
 -- the map is absent. miles is the circle with as much land as the area; parts are its neighborhoods.
 CREATE OR REPLACE ROUTE map_areas POST '/areas' GROUP map BODY TYPE '{"areas":["VARCHAR"]}' AS
-WITH asked AS MATERIALIZED (
+WITH asked AS (
   SELECT DISTINCT ask, CASE WHEN regexp_full_match(ask, '\d{5}') THEN '860Z200US' || ask ELSE ask END AS id, ask[:-5] AS name, ask[-2:] AS state
     FROM (SELECT unnest($body.areas[:12]) AS ask)
-), chosen AS MATERIALIZED (  -- of the areas' many columns only those the answer has
+), chosen AS (  -- of the areas' many columns only those the answer has
   SELECT ask, id, kind, a.name, city, county, a.state, zip_code, latitude, longitude, people, people_per_sq_mile, rent, home_value, property_tax,
     commute_minutes,
          restaurants_within_mile, coffee_shops_within_mile, parks_within_mile, tags FROM areas a JOIN asked USING (id)
@@ -47,9 +47,9 @@ LEFT JOIN pieces ON pieces.zip_code = c.zip_code AND c.kind = 'zip';
 CREATE OR REPLACE ROUTE map_places POST '/places' GROUP map
   BODY TYPE '{"south":"DOUBLE","west":"DOUBLE","north":"DOUBLE","east":"DOUBLE","asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR",
     "min_students":"INTEGER","max_students":"INTEGER"}]}' AS
-WITH asks AS MATERIALIZED (
+WITH asks AS (
   SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students FROM (SELECT unnest($body.asks) AS a)
-), seen AS MATERIALIZED (  -- the box first: the join on the asks then reads only what is in it
+), seen AS (  -- the box first: the join on the asks then reads only what is in it
   SELECT kind, name, detail, students, latitude, longitude FROM places
   WHERE latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east AND kind IN (SELECT kind FROM asks)
 )
@@ -76,8 +76,8 @@ ORDER BY lower(name) <> lower($body.words),
 
 -- What is outside each door: the nearest place of each kind within a mile, nearest first. door in the answer counts from 0.
 CREATE OR REPLACE ROUTE map_walks POST '/walks' GROUP map BODY TYPE '{"doors":[{"latitude":"DOUBLE","longitude":"DOUBLE"}],"kinds":["VARCHAR"]}' AS
-WITH doors AS MATERIALIZED (
-  SELECT n - 1 AS door, d.latitude AS la, d.longitude AS lo FROM (SELECT unnest($body.doors[:12]) AS d, generate_subscripts($body.doors[:12], 1) AS n)
+WITH doors AS (
+  SELECT n - 1 AS door, d.latitude AS la, d.longitude AS lo FROM unnest($body.doors[:12]) WITH ORDINALITY AS asked(d, n)
 ), near AS (  -- a degree of latitude is 69 miles
   SELECT door, kind, name, p.latitude, p.longitude, static_miles(p.latitude, p.longitude, la, lo) AS miles
   FROM doors JOIN places p ON p.latitude BETWEEN la - 1 / 69 AND la + 1 / 69

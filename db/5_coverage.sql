@@ -31,8 +31,8 @@ FROM pages p LEFT JOIN held h ON h.reading = p.area GROUP BY p.area, p.source;
 -- The first pages a question needs. A site read whole and lately for this or something broader is not asked again: `covered_by`
 -- is that reading, and everything that fits the question is already among its homes.
 CREATE OR REPLACE MACRO first_pages(p_city, p_state, p_kind, p_filters) AS TABLE
-WITH asked AS MATERIALIZED (FROM site_pages(p_city, p_state, p_kind, 1, p_filters)),
-whole AS MATERIALIZED (
+WITH asked AS (FROM site_pages(p_city, p_state, p_kind, 1, p_filters)),
+whole AS (
   SELECT source, reading, zip_codes_known, filters_from(filters) AS broad
   FROM readings_as((SELECT list(s.reading) FROM site_totals s WHERE s.area IN (SELECT area FROM asked)))
   WHERE complete AND fresh AND coalesce(read >= reported / 2, true)

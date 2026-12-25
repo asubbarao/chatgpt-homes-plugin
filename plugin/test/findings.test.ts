@@ -24,11 +24,13 @@ open("no file of TypeScript is over 1,000 lines", () => {
   expect(long).toEqual([]);
 });
 
-// 2026-12-25: alok's SQL rules became rows (review/sql_rules.json) that stop a merge for the lines a branch writes. The SQL written before
-// them still breaks six: AS MATERIALIZED with no measurement beside it (63 lines), count(*) (18), generate_subscripts (17), comma joins (10),
-// one WITH RECURSIVE and one json_each. Each is a rewrite to prove old against new, or a `-- review: allow` with its reason.
-open("no SQL written before the rules breaks one a merge waits for", async () => {
-  const { allowed, judge } = await import("../review/checks/sql_rules.js"), { sqlFiles } = await import("../review/format_sql.js");
-  const left = sqlFiles().filter(([path]) => path.startsWith("db/")).flatMap(([path, text]) => judge(path, text).filter((hit) => hit.level === "block" && !allowed(hit.text)).map((hit) => `${hit.id} ${path}:${hit.line}`));
+// 2026-12-25: alok's SQL rules are rows (review/sql_rules.json) that stop a merge for the lines a branch writes. What the server runs was
+// brought under them that day (test/review.test.ts keeps it so). The steps that build the map and the crawl of the documents still break
+// three: count(*) and count() (18 lines), comma joins (9), AS MATERIALIZED with no measurement beside it (7); the map's checks and questions
+// write rows with VALUES (11). A rewrite there is proved by building the map again, old against new, which takes a computer with spatial.
+open("no step that builds the map breaks a SQL rule a merge waits for", async () => {
+  const { BUILT, allowed, judge } = await import("../review/checks/sql_rules.js"), { sqlFiles } = await import("../review/format_sql.js");
+  const left = sqlFiles().filter(([path]) => path.startsWith("db/") && BUILT.test(path))
+    .flatMap(([path, text]) => judge(path, text).filter((hit) => hit.level === "block" && !allowed(hit.text)).map((hit) => `${hit.id} ${path}:${hit.line}`));
   expect(left).toEqual([]);
 });
