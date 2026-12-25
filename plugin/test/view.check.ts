@@ -359,7 +359,7 @@ test("homes that are not for sale are put on the map beside the ones on the list
   await expect(chat.view.locator(".beside-says")).toBeVisible();
   await expect.poll(() => chat.onScreen()).toMatch(/not for sale or for rent.*\n.*1505 Garden St/);
   await chat.view.locator("summary", { hasText: "Near a place" }).click(); // on a phone the open panel lies over that home
-  for (let closer = 0; closer < 4 && /tiny/.test((await hollow.getAttribute("class"))!); closer++) await chat.button("Zoom in").click(); // and on a narrow one a numbered home does, until the map is closer
+  if (chat.page.viewportSize()!.width < 500) for (let closer = 0; closer < 4 && /tiny/.test((await hollow.getAttribute("class"))!); closer++) await chat.button("Zoom in").click(); // and on a narrow one a numbered home does, until the map is closer
   await hollow.click();
   await expect(chat.view.locator(".detail")).toContainText("Not on the market");
   await expect(chat.view.locator(".detail")).toContainText("Last sold");
@@ -723,6 +723,18 @@ test("everything can be reached with the keyboard", async ({ chat }) => {
   await expect(chat.button("Save Larkspur Flats")).toBeVisible();
 });
 
+// Safari on an iPhone zooms the page in, and leaves it so, when a field with letters under 16 pixels is tapped.
+test("on a touch screen every field has letters of 16 pixels or more", async ({ chat }, { project }) => {
+  test.skip(!project.use.hasTouch, "a mouse zooms nothing in");
+  await chat.open("scene=list");
+  await chat.landed();
+  const small = () => chat.view.locator("select, input:not([type=checkbox], [type=radio], [type=range])").evaluateAll((all) => all.filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.outerHTML.slice(0, 80)));
+  await expect(chat.view.locator("select").first()).toBeVisible();
+  expect(await small()).toEqual([]);
+  await chat.button("New search").click();
+  expect(await small()).toEqual([]);
+});
+
 for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1", "crowd&full=1", "list&new", "areas", "compare", "none"])
   test(`no accessibility fault and nothing cut off: ${scene}, ${theme}`, async ({ chat }) => {
     await chat.open(`scene=${scene}&theme=${theme}`);
@@ -736,7 +748,8 @@ for (const theme of ["light", "dark"]) for (const scene of ["list", "list&full=1
     // Places stand where they stand, as homes do: a target on a map may lie closer to the next one than 24 pixels (WCAG 2.5.8, essential).
     const faults = violations.map((v) => ({ ...v, nodes: v.nodes.filter((n) => v.id !== "target-size" || !/class="spot/.test(n.html)) })).filter((v) => v.nodes.length);
     expect(faults.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`)).toEqual([]);
-    expect(await chat.view.locator("html").evaluate((html) => html.scrollWidth - html.clientWidth), "wider than the screen").toBeLessThanOrEqual(0);
+    // In full screen the page is a .side that scrolls by itself.
+    expect(await chat.view.locator("html, .side").evaluateAll((all) => Math.max(...all.map((e) => e.scrollWidth - e.clientWidth))), "wider than the screen").toBeLessThanOrEqual(0);
   });
 
 // ?scene=many: 174 homes fit and the list holds twelve.
