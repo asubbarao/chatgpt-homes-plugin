@@ -781,7 +781,8 @@ function look(id: string | null) {
   if (id) void lookCloser(id);
   draw();
   void tell();
-  app.requestDisplayMode({ mode: "fullscreen" }).then(async ({ mode }) => { await noPress(); hostFull = mode === "fullscreen"; draw(); }).catch(() => undefined);
+  app.requestDisplayMode({ mode: "fullscreen" }).then(async ({ mode }) => { await noPress(); hostFull = mode === "fullscreen"; draw(); })
+    .catch(() => undefined);
 }
 function close() {
   if (hostFull) void app.requestDisplayMode({ mode: "inline" }).catch(() => undefined);
@@ -1166,7 +1167,8 @@ function payment(h: Home): Child[] {
     o.selected = n === loan.down; down.append(o); }
   down.addEventListener("change", () => { loan.down = Number(down.value); typing = null; void noPress().then(draw); });
   Object.assign(rate, { type: "number", min: "0", max: "25", step: "0.05", value: String(loan.rate), inputMode: "decimal" });
-  rate.addEventListener("change", () => { const n = Number(rate.value); if (rate.value && n >= 0 && n <= 25) { loan.rate = n; loan.own = true; } typing = null; void noPress().then(draw); });
+  rate.addEventListener("change", () => { const n = Number(rate.value); if (rate.value && n >= 0 && n <= 25) { loan.rate = n; loan.own = true; } typing = null;
+    void noPress().then(draw); });
   rate.addEventListener("focus", () => { typing = rate; });
   rate.addEventListener("blur", () => { if (typing === rate) { typing = null; void noPress().then(draw); } });
   const field = (text: string, node: HTMLElement) => { const l = el("label", "field", el("span", "", text)); l.append(node); return l; },
