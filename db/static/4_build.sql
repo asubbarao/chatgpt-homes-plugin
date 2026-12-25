@@ -366,7 +366,8 @@ DELETE FROM found WHERE outline AND NOT EXISTS (FROM us_tiles t WHERE t.x = tile
 -- year, where a mortgage asks for flood insurance. Kept as the squares of about 100 metres that have buildings and touch
 -- such ground at their middle: kind flood_zone, the zone in detail (V and VE: waves too).
 CREATE OR REPLACE TEMP TABLE building_zones AS
-WITH b AS (SELECT row_number() OVER () AS b, * FROM 'data/static/landed/overture_buildings.parquet' b
+WITH b AS MATERIALIZED (  -- review: allow read twice and numbered by row_number() OVER (): numbered once, or zones land on the wrong squares
+  SELECT row_number() OVER () AS b, * FROM 'data/static/landed/overture_buildings.parquet' b
   SEMI JOIN us_tiles t ON t.x = tile_x(b.longitude) AND t.y = tile_y(b.latitude)),
 z AS (SELECT b, max(FLD_ZONE) AS zone FROM b JOIN (SELECT FLD_ZONE, geom::GEOMETRY AS shape FROM 'data/static/landed/flood/*.parquet') f
   ON ST_Intersects(f.shape, ST_Point(longitude, latitude)) GROUP BY b)
