@@ -23,3 +23,12 @@ open("no file of TypeScript is over 1,000 lines", () => {
     .map((file) => [`${folder}/${file}`, readFileSync(`${plugin}${folder}/${file}`, "utf8").split("\n").length] as const)).filter(([, lines]) => lines > 1000);
   expect(long).toEqual([]);
 });
+
+// 2026-12-25: alok's SQL rules became rows (review/sql_rules.json) that stop a merge for the lines a branch writes. The SQL written before
+// them still breaks six: AS MATERIALIZED with no measurement beside it (63 lines), count(*) (18), generate_subscripts (17), comma joins (10),
+// one WITH RECURSIVE and one json_each. Each is a rewrite to prove old against new, or a `-- review: allow` with its reason.
+open("no SQL written before the rules breaks one a merge waits for", async () => {
+  const { allowed, judge } = await import("../review/checks/sql_rules.js"), { sqlFiles } = await import("../review/format_sql.js");
+  const left = sqlFiles().filter(([path]) => path.startsWith("db/")).flatMap(([path, text]) => judge(path, text).filter((hit) => hit.level === "block" && !allowed(hit.text)).map((hit) => `${hit.id} ${path}:${hit.line}`));
+  expect(left).toEqual([]);
+});
