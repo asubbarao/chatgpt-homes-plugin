@@ -165,14 +165,15 @@ export class HomesMap {
     return false;
   }
   // Room around the homes: for the credits below and for the buttons over the map, "Open map" below in the chat, the kinds of place above and
-  // the zoom at the right in full screen. Areas are large, so in the chat they may run under the button: drawn smaller, they would hardly be seen.
+  // the zoom at the right in full screen. Areas that are asked about are large, so in the chat they may run under the button: drawn smaller, they would
+  // hardly be seen. One that is only the ground under its homes has no name, and gives them their room.
   private room() {
     // What ChatGPT lays over the view, its message box in the full window, covers the foot of a map that is beside the list.
     const covered = innerWidth < 720 ? 0
       : Math.min(this.element.clientHeight / 3, parseFloat(document.documentElement.style.getPropertyValue("--covered")) || 0);
-    const still = this.element.classList.contains("still");
+    const still = this.element.classList.contains("still"), named = this.areas.some((a) => a.label !== null);
     const bare = still || (innerWidth < 720 && this.element.closest(".one")); // a small map of one home has no button above
-    return { top: bare ? (this.areas.length ? 12 : 32) : 72, bottom: still ? (this.areas.length ? 12 : 72) : 56 + covered, left: 48, right: still ? 48 : 84 };
+    return { top: bare ? (named ? 12 : 32) : 72, bottom: still ? (named ? 12 : 72) : 56 + covered, left: 48, right: still ? 48 : 84 };
   }
   private frame(maxZoom = 15) {
     if (!this.sized()) return;
@@ -381,10 +382,10 @@ export class HomesMap {
     }
     // Nor does a price cover the place the homes are to be near, or run under "Open map" in the chat, or under the zoom in full screen.
     const near = this.spot && at(this.spot);
-    if (near) taken.push([near.x - 7, near.y - 7, near.x + 7, near.y + 7]);
-    const lid: Rect = this.element.classList.contains("still") ? [w - 128, h - 60, w, h] : [w - 60, h - room.bottom - 56, w, h];
+    const lids: Rect[] = [this.element.classList.contains("still") ? [w - 128, h - 60, w, h] : [w - 60, h - room.bottom - 56, w, h]];
+    if (near) lids.push([near.x - 7, near.y - 7, near.x + 7, near.y + 7]);
     for (const p of whole) {
-      const others = [lid, ...taken.filter(([l, t]) => l !== p.x - 14 || t !== p.y - 14)], wide = p.price !== ""
+      const others = [...lids, ...taken.filter(([l, t]) => l !== p.x - 14 || t !== p.y - 14)], wide = p.price !== ""
         && others.every(([l, t, r, b]) => p.x + p.half < l || p.x - p.half > r || p.y + 14 < t || p.y - 14 > b);
       this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("wide", wide);
       if (wide) taken.push([p.x - p.half, p.y - 14, p.x + p.half, p.y + 14]);

@@ -979,18 +979,21 @@ test("a home that two sites list says where they differ", async ({ chat }) => {
 });
 
 // Found on 2026-12-25 by looking at pictures of every screen, at the width of a phone and of the smallest one.
-for (const width of [320, 390]) test(`on a screen ${width} wide every word and mark can be read and pressed`, async ({ chat, page }) => {
+const STREETS = { json: { version: 8, sources: {}, layers: [] } }; // a street map with nothing on it, which is measured as the real one is
+for (const streets of [false, true]) for (const width of [320, 390]) test(`on a screen ${width} wide every word and mark can be read and pressed, ${streets ? "with" : "without"} streets`, async ({ chat, page }) => {
+  if (streets) await page.route("https://tiles.openfreemap.org/styles/**", (route) => route.fulfill(STREETS));
   await page.setViewportSize({ width, height: 720 });
   type Side = { left: number; right: number; top: number; bottom: number };
   const under = () => chat.view.locator(".map").first().evaluate((map) => {
     const box = (e: Element) => e.getBoundingClientRect(), seen = (what: string) => [...document.querySelectorAll<HTMLElement>(what)].filter((e) => e.checkVisibility({ visibilityProperty: true }));
     const over = (a: Side, b: Side) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
     const lids = [...seen(".mapbox > .layers, .mapbox > .zoom, .mapbox > button"), ...map.querySelectorAll(".target")];
-    return seen(".pin .num").filter((pin) => lids.some((lid) => over(box(pin), box(lid)))).map((pin) => pin.textContent);
+    return seen(".pin .num").filter((pin) => lids.some((lid) => over(box(pin), box(lid))) || box(pin).top < box(map).top).map((pin) => pin.textContent);
   });
   for (const scene of ["list", "crowd", "list&full=1", "crowd&full=1"]) {
     await chat.open(`scene=${scene}`);
     await chat.landed();
+    await expect(chat.view.locator(".ground canvas")).toHaveCount(streets ? 1 : 0);
     await expect.poll(under, `homes under a button or on the place asked for: ${scene}`).toEqual([]);
     const short = await chat.view.locator("body").evaluate((body) => {
       const sort = body.querySelector("select")!, whole = sort.cloneNode() as HTMLSelectElement;
@@ -1007,9 +1010,22 @@ for (const width of [320, 390]) test(`on a screen ${width} wide every word and m
   await chat.view.locator(".layers summary").click();
   const last = chat.button("Groceries"), at = (await last.boundingBox())!, frame = (await page.locator("iframe").boundingBox())!;
   expect(await last.evaluate((b, p) => b.contains(document.elementFromPoint(p.x, p.y)), { x: at.x - frame.x + at.width - 8, y: at.y - frame.y + at.height / 2 })).toBe(true);
+  await chat.open("scene=areas&rent"); // the homes of one area, drawn on its ground
+  await chat.button("See homes to rent in 78702").click();
+  await chat.landed();
+  await expect.poll(under, "homes of an area").toEqual([]);
   if (width < 390) return; // two homes side by side need more than the smallest screen has: there the table is pushed sideways
   await chat.open("scene=compare");
   await expect(chat.view.locator("table")).toBeVisible();
   expect(await chat.view.locator(".scroll").evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
   expect(await chat.view.getByRole("row", { name: /^Price/ }).locator("td > *, td").first().evaluate((e) => e.getClientRects().length)).toBe(1);
+});
+
+test("an area around the very place asked for keeps its name on the map", async ({ chat }) => {
+  await chat.open("scene=areas&inside");
+  const pin = chat.view.locator(".areapin").filter({ hasText: "78702" }), target = chat.view.locator(".target");
+  await expect(pin).toBeVisible();
+  const [a, b] = [(await pin.boundingBox())!, (await target.boundingBox())!];
+  expect(Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2)).toBeLessThan(30); // else this shows nothing
+  await expect(pin).not.toHaveClass(/tiny/);
 });
