@@ -34,6 +34,7 @@ const test = base.extend<{ chat: Chat }>({
     await page.route((url) => !["127.0.0.1", "localhost"].includes(url.hostname), (route) => (route.request().resourceType() === "image" ? route.fulfill({ contentType: "image/png", body: DOT }) : route.abort()));
     const chat = new Chat(page);
     await use(chat);
+    await page.unrouteAll({ behavior: "ignoreErrors" }); // an answer may still be on its way when a test is over
     expect(chat.problems).toEqual([]);
   },
 });
@@ -62,9 +63,9 @@ for (const away of [false, true])
     });
     await chat.open("scene=list");
     await expect(chat.rows()).toHaveCount(3);
-    const save = chat.rows().first().getByRole("button", { name: /^Save / }), { x, y, width, height } = (await save.boundingBox())!;
+    const save = chat.rows().first().getByRole("button", { name: /^Save / });
     const landing = chat.page.waitForEvent("requestfinished", (r) => Boolean(r.postData()?.includes('"homes_updates"')));
-    await chat.page.mouse.move(x + width / 2, y + height / 2);
+    await save.hover();
     await chat.page.mouse.down();
     down();
     await landing;
@@ -426,6 +427,33 @@ test("a home for sale says what it costs each month, and the loan is the person'
   expect(await dollars()).toBeLessThan(before);
   await chat.view.getByLabel("You pay down").selectOption("100");
   await expect(chat.view.locator(".parts")).not.toContainText("Loan");
+});
+
+test("a loan rate can be typed while news of the home arrives, and the next press counts", async ({ chat }) => {
+  await chat.open("scene=yield&full=1");
+  await expect(chat.rows()).toHaveCount(1);
+  let ready = () => {};
+  const picked = new Promise<void>((is) => { ready = is; });
+  await chat.page.route(/\/mcp\//, async (route) => { // what the view asks about this home is answered once the old rate is picked out
+    const response = await route.fetch();
+    await picked;
+    await route.fulfill({ response });
+  });
+  await chat.view.getByRole("button", { name: "901 Chicon St", exact: true }).click();
+  const rate = chat.view.getByLabel("Loan rate, % a year"), pick = () => expect(() => rate.selectText({ timeout: 1000 })).toPass(); // again if it was just drawn anew
+  await pick();
+  const news = chat.page.waitForEvent("requestfinished");
+  ready();
+  await news;
+  await chat.page.waitForTimeout(300);
+  await chat.page.keyboard.type("6");
+  await chat.page.keyboard.press("Enter");
+  await expect(chat.view.locator(".parts")).toContainText("$2,825");
+  await pick();
+  await chat.page.keyboard.type("7");
+  const back = (await chat.button("All homes").boundingBox())!; // the press that ends the typing is on a button
+  await chat.page.mouse.click(back.x + back.width / 2, back.y + back.height / 2, { delay: 50 });
+  await expect(chat.view.locator(".detail")).toHaveCount(0);
 });
 
 test("a pin gives a look at its home, and the arrows lead from one home to the next", async ({ chat }) => {
