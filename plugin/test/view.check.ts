@@ -881,6 +881,21 @@ test("every home that fits is on the map: numbered, or in a bunch that comes apa
   await expect.poll(() => others(chat)).toBe(174 - listed - 12);
 });
 
+// Seen in ChatGPT on 2026-12-25: "+70" stood under a home's number and a dot, and only its 0 could be read.
+test("the number of a bunch is never under a home's mark, near or from far off", async ({ chat }) => {
+  await chat.open("scene=many&full=1");
+  await expect(chat.view.locator(".bunch").first()).toBeAttached();
+  const covered = () => chat.view.locator(".map").first().evaluate((map) => {
+    const seen = (what: string) => [...map.querySelectorAll<HTMLElement>(what)].filter((e) => getComputedStyle(e).visibility === "visible").map((e) => ({ text: e.textContent, box: e.getBoundingClientRect() }));
+    const pins = seen(".pin .num");
+    return seen(".bunch > span").filter(({ box: a }) => pins.some(({ box: b }) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1)).map((b) => b.text);
+  });
+  for (let i = 0; i < 4; i++) {
+    await expect.poll(covered, `after ${i} steps out`).toEqual([]);
+    await chat.button("Zoom out").click();
+  }
+});
+
 test("a home pressed on the map that was not on the list joins it and opens", async ({ chat }) => {
   await chat.open("scene=many&full=1");
   await expect(chat.view.locator(".bunch").first()).toBeAttached();

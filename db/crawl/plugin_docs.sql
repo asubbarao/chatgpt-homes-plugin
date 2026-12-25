@@ -1,5 +1,5 @@
 -- Crawl the ChatGPT plugin docs. From the project folder:
---   duckdb docs.duckdb -c ".read db/crawl/plugin_docs.sql"
+--   mkdir -p .tmp/crawl && duckdb .tmp/docs.duckdb -c ".read db/crawl/plugin_docs.sql"
 -- A page fetched in the last day is not fetched again, so a rerun only picks up what is new.
 .bail on
 .read db/crawl/setup.sql
@@ -78,16 +78,16 @@ CREATE OR REPLACE TABLE web_blocks AS
 SELECT url, unnest(blocks, recursive := true) FROM web_docs;
 
 -- ---------- export ----------
-COPY (SELECT * EXCLUDE (links) FROM web_pages ORDER BY requested_url, fetched_at) TO 'research/crawl/web_pages.parquet' (COMPRESSION zstd);
-COPY (FROM web_links ORDER BY ALL) TO 'research/crawl/web_links.parquet' (COMPRESSION zstd);
-COPY (FROM web_blocks ORDER BY url, element_order) TO 'research/crawl/web_blocks.parquet' (COMPRESSION zstd);
-COPY (SELECT * EXCLUDE (blocks) FROM web_docs ORDER BY url) TO 'research/crawl/web_docs.parquet' (COMPRESSION zstd);
+COPY (SELECT * EXCLUDE (links) FROM web_pages ORDER BY requested_url, fetched_at) TO '.tmp/crawl/web_pages.parquet' (COMPRESSION zstd);
+COPY (FROM web_links ORDER BY ALL) TO '.tmp/crawl/web_links.parquet' (COMPRESSION zstd);
+COPY (FROM web_blocks ORDER BY url, element_order) TO '.tmp/crawl/web_blocks.parquet' (COMPRESSION zstd);
+COPY (SELECT * EXCLUDE (blocks) FROM web_docs ORDER BY url) TO '.tmp/crawl/web_docs.parquet' (COMPRESSION zstd);
 
 -- One markdown file per page, each written by its own dispatched COPY.
 SELECT count(r) FILTER (WHERE r.status = 200) AS files_written, any_value(r.error) AS first_error
 FROM (SELECT dispatch(tera_render(
   $t$COPY (SELECT concat('# ', title, chr(10), chr(10), '<', url, '>', chr(10), chr(10), markdown) FROM web_docs WHERE url = '{{ url }}')
-  TO 'research/crawl/{{ name }}.md' (FORMAT csv, HEADER false, QUOTE '', ESCAPE '', DELIMITER E'\x01')$t$,
+  TO '.tmp/crawl/{{ name }}.md' (FORMAT csv, HEADER false, QUOTE '', ESCAPE '', DELIMITER E'\x01')$t$,
   json_object('url', url, 'name', replace(trim(url_parse(url).pathname, '/'), '/', '-')), autoescape := false)) AS r FROM web_docs);
 
 SELECT (SELECT count(url) FROM due) AS still_due,
