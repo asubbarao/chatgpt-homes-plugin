@@ -263,13 +263,14 @@ test("an open home shows every photo its listing gives, and nothing that is not 
 test("the large map gives each home's price, and a row and its pin light up together", async ({ chat }) => {
   await chat.open("scene=list&full=1");
   await chat.landed();
-  const pin = chat.view.locator(".pin", { hasText: "Home 2, 1912 Holly St" });
+  const pin = chat.view.locator(".pin", { hasText: "Home 6" }), row = chat.rows().nth(5); // it stands apart, so that its price has room on the narrowest map too
   await expect(pin).toHaveClass(/wide/);
-  await expect(pin.locator("b")).toHaveText("$2,195");
-  await chat.rows().filter({ hasText: "1912 Holly St" }).hover();
+  await expect(pin.locator("b")).toHaveText("$790");
+  await expect(row).toContainText("$790");
+  await row.hover();
   await expect(pin).toHaveClass(/lit/);
   await pin.hover();
-  await expect(chat.rows().filter({ hasText: "1912 Holly St" })).toHaveClass(/lit/);
+  await expect(row).toHaveClass(/lit/);
 });
 
 test("“More like this” searches again and leaves out the home itself", async ({ chat }) => {
@@ -358,6 +359,7 @@ test("homes that are not for sale are put on the map beside the ones on the list
   await expect(chat.view.locator(".beside-says")).toBeVisible();
   await expect.poll(() => chat.onScreen()).toMatch(/not for sale or for rent.*\n.*1505 Garden St/);
   await chat.view.locator("summary", { hasText: "Near a place" }).click(); // on a phone the open panel lies over that home
+  for (let closer = 0; closer < 4 && /tiny/.test((await hollow.getAttribute("class"))!); closer++) await chat.button("Zoom in").click(); // and on a narrow one a numbered home does, until the map is closer
   await hollow.click();
   await expect(chat.view.locator(".detail")).toContainText("Not on the market");
   await expect(chat.view.locator(".detail")).toContainText("Last sold");
@@ -449,7 +451,7 @@ test("a new chat offers the searches made before, and they can be cleared", asyn
   await chat.button("New search").click();
   await chat.button("Clear these").click();
   await expect(chat.heading("Go back to a search")).toHaveCount(0);
-  await chat.button("This list").click();
+  await chat.button("This list").press("Enter"); // with the keyboard: in Safari a press with the finger or the mouse gives no button the focus
   await expect(chat.button("New search")).toBeFocused();
 });
 

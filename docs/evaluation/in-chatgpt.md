@@ -52,6 +52,14 @@ Seven of these conversations also run by themselves with [Playwright](https://pl
 - **The model** is played by the test, so every run is the same. The tools, the view and the map are the real ones; the homes are made up.
 - **Not shown by it:** whether ChatGPT picks the plugin and the right tool, and whether its words are honest. That stays with the script above, run in a signed-in browser after a deploy.
 
+**On an iPhone**, in three steps, each nearer to the real thing:
+
+| | What draws it | How | Shows |
+|---|---|---|---|
+| WebKit in Playwright | Safari's engine, at an iPhone's size | Inside `npm run test:view`, once `npx playwright install webkit` was run; without it the tests say that this part did not run | Layout and scripts that Safari does otherwise than Chrome |
+| Apple's Simulator | The real Safari of iOS | `npm run test:iphone` on a Mac with Xcode, or by hand on GitHub's ([iphone.yml](../../.github/workflows/iphone.yml)); [iphone.mts](../../plugin/test/iphone.mts) taps through one conversation and keeps six pictures | A page that zooms in when a field is tapped, taps inside a frame in a frame, a card wider than the screen |
+| An iPhone | ChatGPT's own app | By hand. The Simulator has no App Store, so the app cannot be put there | Whether the app shows the card at all |
+
 **Why not ChatGPT itself.** OpenAI's [terms](https://openai.com/policies/row-terms-of-use/) forbid taking data or output out of ChatGPT automatically and getting around its protections, and by sunpeak's account its bot detection blocks browsers without a window. A test before every merge would rest on somebody's own account.
 
 **How others do it** (read 2026-12-23):
