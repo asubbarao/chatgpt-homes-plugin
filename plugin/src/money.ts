@@ -36,7 +36,7 @@ export const moneyShape = {
   monthly_budget_usd: z.number().positive().max(1e6).optional().describe("Most they will pay a month, tax, insurance and dues included."),
   cash_usd: z.number().positive().max(1e9).optional().describe("All they have for the down payment and buying costs."),
   rate_percent: z.number().min(0).max(25).optional()
-    .describe(`Yearly loan rate. None given: look up this week's 30-year average and say so. Left ` +
+    .describe(`Yearly loan rate. Give this week's 30-year average, and say so, only if you can look it up. Left ` +
     `out: ${TYPICAL_RATE.percent}, the average of ${TYPICAL_RATE.as_of}, is used and said.`),
   down_percent: z.number().min(0).max(100).optional()
     .describe("Left out: what cash_usd leaves, else 20, 25 for a home to let, or the least an FHA (3.5), VA or USDA (0) loan takes."),
