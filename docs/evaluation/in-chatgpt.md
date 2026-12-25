@@ -82,6 +82,7 @@ Seven of these conversations also run by themselves with [Playwright](https://pl
 | 2026-12-23, 05:57Z to 06:03Z | 1d43a2c, as its deploy reported | Free, web, Chrome, light | Only a purchase in Houston: 14 s to the whole answer, and "Look through more homes" went from 197 to 558 homes that fit in about 20 s. **Off market** for the whole city failed: no answer within a minute. The view now looks around the homes on the list instead |
 | 2026-12-23, 07:51Z to 07:54Z | 5d5f5a5, as its deploy reported | Free, web, Chrome, light | The same purchase in Houston, homes not for sale, the large map and one home's page: all worked, with three small faults of the map, since fixed |
 | 2026-12-23, 08:23Z to 08:26Z | 74f4528, as its deploy reported | Free, web, Chrome, light | Only a purchase in Austin and the three fixes: 21 s to the whole answer, homes not for sale as small houses, no home under the buttons. The photo at a pin still stayed when the pointer jumped straight into the chat |
+| 2026-12-25, about 04:35Z | d54d50c, as its deploy reported | Free, web, Chrome, light | Only "apartments in Jackson, Mississippi up to $950 a month, dog ok", once each way. With the plugin not named, ChatGPT answered from its own web search and did not call it. With the plugin named: 9 s, 20 homes, and the wishes on a home's page were up to $950, apartment, pets allowed, and dogs allowed as a nice to have |
 
 ### A look at ChatGPT's page, 2026-12-23, after 22:00Z
 
