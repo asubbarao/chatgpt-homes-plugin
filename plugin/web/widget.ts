@@ -743,7 +743,7 @@ function peek(id: string | null) {
   const h = id && full && !(open && chosen === id) && shown !== "areas" ? home(id) : undefined;
   map.peek(h ? h.home_id : null, h
     && el("div", "peek", photo(h, "glance"), el("div", "", el("p", "price", words.amount(h), words.per(h) && el("span", "per", words.per(h))),
-    el("p", "s", words.name(h)), el("p", "s", [words.facts(h), h.status === "not_listed" && words.sold(h)].filter(Boolean).join(". ")))));
+    el("p", "s", words.name(h)), el("p", "s", [facts(h), h.status === "not_listed" && words.sold(h)].filter(Boolean).join(". ")))));
 }
 // The home that is open in full screen, with what is outside its door: drawn around it on the map as it is told beside it.
 function outside() {
@@ -883,6 +883,7 @@ const money = (h: Home) => el("p", "price", words.amount(h), words.per(h) && el(
 // What put the homes in this order, when that is what they would bring if let.
 const yields = (h: Home) => input.sort === "highest_yield" && h.as_rental
   && el("p", "s", `About ${h.as_rental.yield_percent}% of the price a year if you let it, before costs`);
+const facts = (h: Home) => words.facts(h).replace(/ sq ft/, "\u00a0sq\u00a0ft"); // a number and its unit stay on one line
 const doubt = (h: Home) => { const text = words.doubtShort(h) || words.smallest(h); return text && el("p", "s", text); };
 // A line from the door to a mile away, with the nearest place of each kind on it. The gaps grow with the distance, and the
 // places keep their size and their order however narrow the line is.
@@ -896,10 +897,10 @@ function doorstep(every: Pick<Step, "kind" | "name" | "miles">[] = [], told = wo
     li.title = `${s.name ?? words.KIND[s.kind] ?? s.kind}, ${s.miles} mi`; return li; } })),
     ...MARKS.map((m) => ({ miles: m.miles, node: () => { const li = el("li", "tickmark", m.text); li.setAttribute("aria-hidden", "true"); return li; } }))]
       .sort((a, b) => a.miles - b.miles);
-  let from = 0, label = false; // two distances side by side get room for their words
+  let from = 0, label = false; // two distances side by side get room for their words: the last one's end at the line's end
   for (const { miles, node } of at) { const gap = el("li", "gap"), to = Math.sqrt(miles); gap.setAttribute("aria-hidden", "true");
     gap.style.flexGrow = String(Math.max(0.001, to - from)); const made = node(), next = made.className === "tickmark";
-    if (label && next) gap.style.minWidth = "34px"; label = next; line.append(gap, made); from = to; }
+    if (label && next) gap.style.minWidth = miles === 1 ? "40px" : "34px"; label = next; line.append(gap, made); from = to; }
   return el("div", "door", also ? el("div", "tools", el("p", "", told || ""), also) : told && el("p", "", told), line);
 }
 const RINGS = [["Around the corner", 0.15], ["Within a quarter mile", 0.25], ["Within half a mile", 0.5], ["Within a mile", 1]] as const;
@@ -942,7 +943,7 @@ const likeThis = (h: Home) => keyed(`like ${h.home_id}`, button("quiet likethis"
 function cardRow(h: Home, leaveOut: string[], list: Home[]) {
   const { telling, all: every, text } = words.fit(h, leaveOut), picture = photo(h, "lead"), door = doorstep(walks.get(h.home_id), undefined, likeThis(h));
   return over(h, el("li", `row${picture ? " led" : ""}`, picture && el("div", "frame", picture), num(h),
-    el("div", "about", money(h), doubt(h), yields(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", words.facts(h)),
+    el("div", "about", money(h), doubt(h), yields(h), nameButton(h, () => look(h.home_id)), under(h) && el("p", "s", under(h)), el("p", "s", facts(h)),
       whyLine(h, list, current()), noPin(h, current()),
       text && el("div", "checks", el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h))), !door && likeThis(h)), heart(h), door));
 }
@@ -950,7 +951,7 @@ function sideRow(h: Home, leaveOut: string[], list: Home[]) {
   const { telling, all: every, text } = words.fit(h, leaveOut), id = h.home_id, picture = photo(h, "lead");
   return over(h, el("li", `siderow${id === chosen ? " on" : ""}${picture ? " led" : ""}`, picture && el("div", "frame", picture), num(h),
     el("div", "about", money(h), doubt(h), yields(h), nameButton(h, () => { chosen = id; open = true; draw(); void lookCloser(id); void tell(); }),
-      el("p", "s", words.facts(h)), whyLine(h, list, current()), noPin(h, current()),
+      el("p", "s", facts(h)), whyLine(h, list, current()), noPin(h, current()),
       el("div", "checks", text && el("span", every ? "fit met" : "fit", text), ...telling.map((c) => checkLine(c, h)))),
     heart(h), el("div", "tools", el("p", "", words.outside(walks.get(id) ?? [])), likeThis(h))));
 }
@@ -1206,7 +1207,7 @@ function detail(h: Home): Child[] {
       && el("p", "s", `${words.doubt(h)}. Ask before you count on it.`), words.smallest(h) && el("p", "s", `${words.smallest(h)}.`),
     el("h2", "", `${tag(h.home_id) && `${tag(h.home_id)}. `}${words.name(h)}`), el("p", "s", [h.building_name && words.street(h), h.city, h.state, h.zip_code]
       .filter(Boolean).join(", ")),
-    el("p", "s", [words.facts(h), words.type(h)].filter(Boolean).join(", ")),
+    el("p", "s", [facts(h), words.type(h)].filter(Boolean).join(", ")),
     days && (h.sale?.days_on_market ?? null) === null && el("p", "s", days.days_listed ? `On the market for ${words.count(days.days_listed, "day")}.`
       : "New on the market today."),
     new Set(prices.map((l) => `${l.price_usd} ${l.price_max_usd}`)).size > 1
