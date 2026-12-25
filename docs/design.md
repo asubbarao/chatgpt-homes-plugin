@@ -1,6 +1,6 @@
 # Architecture: finding a US home in ChatGPT
 
-As built on 2026-12-22. This says what the pieces are, how they fit and why.
+As built on 2026-12-22, with its figures brought up to date on 2026-12-25. This says what the pieces are, how they fit and why.
 
 ## 1. In one minute
 
@@ -46,7 +46,7 @@ flowchart LR
 | "I work at the hospital, my husband downtown, 30 minutes each" | `search_homes` with `near` and `also_near`, each with its own limit |
 | "Every home on this street, for sale or not" | `search_homes` with `looking_to: any`, from public home records |
 
-Homes can be asked for by price, bedrooms, bathrooms, size, year built, type, street, 16 features, distance from any named place, and distance to 15 kinds of place. Anything else a person wishes for is kept in their words and reported as not known, so that nothing they said is lost.
+Homes can be asked for by price, bedrooms, bathrooms, size, year built, type, street, 26 features, distance from any named place, and distance to 32 kinds of place. Anything else a person wishes for is kept in their words and reported as not known, so that nothing they said is lost.
 
 ## 3. The order of a search
 
@@ -226,9 +226,9 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 
 ## 11. Checks, deploy, logs
 
-- **Before every merge (`npm run verify`), and on GitHub by hand or for a tag:** types, lint, tests without the network (the SQL, the search, every tool through a real MCP client, golden places and address pairs), then the real server over HTTP and the map's 55 questions.
-- **Every Monday, once GitHub's free minutes are back:** a few live searches, and MCPJam's checks of the live server as an MCP server and in ChatGPT.
-- **On demand:** 74 golden conversations through an OpenAI model. Not run yet: it needs a key.
+- **Before every merge (`npm run verify`), and on GitHub by hand or for a tag:** types, lint, tests without the network (the SQL, the search, every tool through a real MCP client, golden places and address pairs), then the real server over HTTP and the map's 96 questions.
+- **Every Monday, once it is switched on again:** a few live searches, and MCPJam's checks of the live server as an MCP server and in ChatGPT.
+- **On demand:** the golden conversations through a model. An OpenAI model needs a paid key, so a Claude session holds them instead: [48 of the 57 kept for tuning passed](evaluation/prompts-by-claude.md). What ChatGPT itself does with the tools is [tried by hand in ChatGPT](evaluation/in-chatgpt.md).
 - **Code review:** `npm run review` prints leads, and the `code-reviewer` agent proves or drops them.
 - **Deploy:** one container on Railway with a permanent address, put there by `deploy/railway.sh`. DuckDB's extensions are in its image, the map is on a volume. One machine on purpose, so that a list always asks the server that is reading for it.
 - **Logs:** read with DuckDB, like everything else ([telemetry.md](evaluation/telemetry.md)).
@@ -242,7 +242,7 @@ Some questions use far more memory than DuckDB's own limit, so the system caps w
 | Aggregate ahead of time, at every level | ChatGPT asks simple questions of flat tables, and gets them right more often than long ones |
 | Tags as a list on each area | "All of", "any of" and "none of" are each one function, with no OR |
 | Let ChatGPT write SQL over the map | No form can hold every question about a place |
-| DuckDB as a server of its own, behind Quack API routes | **alok, 12-22 and 12-23:** never call DuckDB directly, and use Quack API where it does what the rest cannot, inside a design that holds up as a whole. See [architecture-quack.md](architecture-quack.md) |
+| DuckDB as a server of its own, behind Quack API routes | **Decided on 12-22 and 12-23:** never call DuckDB directly, and use Quack API where it does what the rest cannot, inside a design that holds up as a whole. See [architecture-quack.md](architecture-quack.md) |
 | One adapter per site, joined by `UNION ALL` | A site that changes breaks one file, and a new one adds one |
 | Official TypeScript MCP SDK 2 and MCP Apps 2 | The standards ChatGPT implements; other MCP clients work too |
 

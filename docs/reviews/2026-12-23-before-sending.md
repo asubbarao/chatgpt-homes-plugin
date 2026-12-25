@@ -39,7 +39,9 @@ Two faults, put right in pull request 86:
 
 On 2026-12-25, with both live (`85f5791`): the empty mile around Zilker Park offered 2 and 3 miles, and 3 miles showed the first homes within 10 seconds. A search in Raleigh with six things asked for put the three homes that fit all six first, in place of the order they came in.
 
-That search showed one more fault. "Groceries within a mile" was named as nice to have, but a kind of place could only be required, so ChatGPT left it out, and "Fits all 6" did not count it. `nearby` now takes `nice_to_have` (in the pull request that added this paragraph, not live yet).
+That search showed one more fault. "Groceries within a mile" was named as nice to have, but a kind of place could only be required, so ChatGPT left it out, and "Fits all 6" did not count it. `nearby` takes `nice_to_have` since pull request 98.
+
+The same search again on 2026-12-25, on `bd484f2`: "Grocery within 1 mi" stood among the seven filters. A home's own table had it too, marked as nice to have, with the shop and its distance. 177 homes fit, as many as when the wish was not counted. The home at the top fitted all seven.
 
 ## Checked
 
