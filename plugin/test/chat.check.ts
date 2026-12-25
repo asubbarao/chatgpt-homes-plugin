@@ -119,3 +119,14 @@ test("a press that a slow page answers late counts once, though its button is go
   expect(await page.title()).toMatch(/x$/);
   expect(await page.title()).not.toMatch(/xx$/);
 });
+
+test("a press that something else took does not count, even when the button goes", async ({ chat: { page } }) => {
+  test.setTimeout(60_000);
+  await page.setContent(`<iframe></iframe><button onclick="document.title += 'x'">Back</button><div style="position: fixed; inset: 0" hidden></div>`);
+  await page.evaluate(() => {
+    addEventListener("pointermove", () => { document.querySelector("div")!.hidden = false; });
+    setTimeout(() => document.querySelector("button")!.remove(), 3500);
+  });
+  await expect(new Card(page.locator("iframe")).tap(page.getByRole("button", { name: "Back" }))).rejects.toThrow();
+  expect(await page.title()).toBe("");
+});
