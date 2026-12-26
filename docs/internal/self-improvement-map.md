@@ -2,7 +2,7 @@
 
 One page that answers "where are we?". **Good** means built, in `main` and shown to work by the thing named beside it, at the commit it names: `npm run map` lists the good rows whose code has changed since, and those are looked at again. **Nearly** means it works and something named is missing. **Open** means it does not work yet.
 
-As of 2026-12-26 22:40Z. Sent on 2026-12-26. Live: `7eb6879`.
+As of 2026-12-26 22:20Z. Sent on 2026-12-26. Live: `7eb6879`.
 
 **In one line: 10 of 12 parts are good, 2 are nearly there and none is open.** Of the 22 items the [three reviews](../reviews/2026-12-22-merged.md) asked for, 18 are in `main`, 2 are in `main` in part, 1 is left (17) and 1 is dropped. In part: 6, the README's prompts have not each passed twice in ChatGPT on one version, and there is no recording; 10, searches near an address were not timed on the live version.
 
