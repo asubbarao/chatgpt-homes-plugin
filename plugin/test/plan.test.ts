@@ -127,12 +127,16 @@ built("S1 twelve ZIP codes hold the homes that each of them holds", async () => 
 }, 90_000);
 
 built("S2 home records that are not on the market do not slow a search for ones that are", async () => {
-  const load = new Homes(await database(true)), ask = () => load.search({ city: "Austin", state: "TX", looking_to: "rent" }, PARK, 12);
-  await list(load, crowd(600));
-  const without = await quickest(ask);
-  await load.query(`INSERT INTO records BY NAME SELECT concat('r', i) AS record_id, now() AS fetched_at, concat(9000 + i, ' Oak Avenue') AS street, 'Austin' AS city, 'TX' AS state, '78704' AS zip_code, 'austin' AS city_key,
+  // Two of the same, one of them with the records, asked in turn: a machine that is slow for a while is slow for both.
+  const [bare, full] = [new Homes(await database(true)), new Homes(await database(true))];
+  for (const load of [bare, full]) await list(load, crowd(600));
+  await full.query(`INSERT INTO records BY NAME SELECT concat('r', i) AS record_id, now() AS fetched_at, concat(9000 + i, ' Oak Avenue') AS street, 'Austin' AS city, 'TX' AS state, '78704' AS zip_code, 'austin' AS city_key,
     concat(9000 + i, ' oak ave - -|78704') AS address_key, 30.2 + (i % 997) / 5000 AS latitude, -97.8 + (i % 991) / 5000 AS longitude, 3 AS bedrooms FROM range(60000) t(i)`);
-  expect((await quickest(ask)) / without).toBeLessThan(1.6);
+  const took = async (load: Homes) => { const from = performance.now(); await load.search({ city: "Austin", state: "TX", looking_to: "rent" }, PARK, 12); return performance.now() - from; };
+  await took(bare); await took(full); // the first of each reads what later ones find ready
+  let [without, having] = [Infinity, Infinity];
+  for (let i = 0; i < 15; i++) { without = Math.min(without, await took(bare)); having = Math.min(having, await took(full)); }
+  expect(having / without).toBeLessThan(1.6);
 }, 90_000);
 
 built("S3 a home record places an address at once, and the Census Bureau is still asked, as a record's point can be off", async () => {
