@@ -121,11 +121,11 @@ test("after bursts of heavy questions the map has its room back, and answers as 
   const of = (file: string) => readFileSync(`/proc/${((real as unknown as { quack: Quack }).quack.answering as ChildProcess).pid}/${file}`, "utf8");
   const room = () => Number(/VmSize:\s+(\d+)/.exec(of("status"))![1]) / 1000; // MB of addresses
   const before = process.platform === "linux" ? room() : 0;
-  // Without these the C library keeps what a burst used only now and then, too seldom for the bursts below to show it every time.
+  // Without these the C library now and then keeps what a burst used, too seldom for the bursts below to show it every time.
   if (before) for (const name of ["TRIM", "MMAP"]) expect(of("environ")).toContain(`MALLOC_${name}_THRESHOLD_=131072`);
   for (let burst = 0; burst < 3; burst++) await Promise.allSettled(Array.from({ length: 16 }, (_, i) => real.ask(heavy[i % heavy.length]!)));
   expect((await real.ask("SELECT 1 AS answer")).rows).toEqual([{ answer: 1 }]);
-  if (before) expect(room() - before, `MB more than before; the C library's heap: ${/.*\[heap\]/.exec(of("maps"))?.[0]}`).toBeLessThan(200);
+  if (before) expect(room() - before, `MB more than before; the C library's main heap: ${/.*\[heap\]/.exec(of("maps"))?.[0]}`).toBeLessThan(200);
   await vi.waitFor(async () => expect((await real.ask(large)).rows).toEqual([{ n: 150000000 }]), { timeout: 15_000, interval: 1000 });
   real.close();
 }, 90_000);
