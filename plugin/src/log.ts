@@ -32,6 +32,20 @@ export function memoryHeld(file = "/sys/fs/cgroup/memory.stat"): number | undefi
   try { return Math.round(Number(/^anon (\d+)$/m.exec(readFileSync(file, "utf8"))![1]) / 1e6); } catch { return undefined; }
 }
 
+// The database processes that run now, by number, with the part of the server each is (src/quack.ts).
+export const PARTS = new Map<number, "homes" | "map">();
+// The same memory by part: which one grows cannot be told from the whole. Nothing where the system does not say.
+export function memoryByPart(status = (pid: number) => readFileSync(`/proc/${pid}/status`, "utf8")): Record<string, number> {
+  const held: Record<string, number> = {};
+  for (const [pid, part] of [[process.pid, "front"], ...PARTS] as const) {
+    try {
+      const field = `memory_${part}_mb`, kb = Number(/^RssAnon:\s+(\d+) kB$/m.exec(status(pid))![1]);
+      held[field] = (held[field] ?? 0) + Math.round(kb * 1024 / 1e6);
+    } catch { /* it ended just now, or this is a Mac */ }
+  }
+  return held;
+}
+
 // The SDK turns whatever a tool throws into an ordinary answer. This tells `threw` first, so that our own mistakes can be told apart.
 export function noteThrows(server: McpServer, threw: (request: RequestId, error: unknown) => void) {
   const register = server.registerTool.bind(server) as (name: string, config: object, handler: (...given: any[]) => unknown) => unknown;
@@ -75,7 +89,7 @@ export function watch(body: unknown, transport: Transport, client: string | unde
       "error.type": how === "exception" ? kindOf(threw.get(id)) : how === "tool_error"
         ? (answer?.error ? String(answer.error.code) : result?.content?.[0]?.text?.startsWith("Input validation error") ? "-32602" : "_OTHER") : undefined,
       "homes.asked": Object.keys(asked.params?.arguments ?? {}).filter((field) => /^[a-z_]{1,30}$/.test(field)),
-      memory_mb: memoryHeld(),
+      memory_mb: memoryHeld(), ...memoryByPart(),
       ...(how === "ok" ? numbers(result?.structuredContent) : {}),
     }, how === "exception" ? "ERROR" : how === "tool_error" ? "WARN" : "INFO");
   };

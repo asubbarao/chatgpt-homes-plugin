@@ -1043,8 +1043,29 @@ test("the arrow of the sort menu stands clear of its edge, and the wishes clear 
 
 const CREDITED = { json: { version: 8, layers: [{ id: "x", type: "line", source: "x" }],
   sources: { x: { type: "geojson", attribution: "OpenFreeMap © OpenMapTiles Data from OpenStreetMap", data: { type: "FeatureCollection", features: [] } } } } };
+test("the sort menu shows that it opens in forced colours, and its order whole where the menu cannot size itself", async ({ chat, page }) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  await chat.open("scene=many");
+  const sort = chat.view.getByRole("combobox", { name: "Sort" });
+  expect(await sort.evaluate((e) => getComputedStyle(e).appearance)).toBe("auto");
+  await page.emulateMedia({ forcedColors: "none" });
+  await page.setViewportSize({ width: 390, height: 720 });
+  // An older browser: the rules below @supports (field-sizing: content) are not there.
+  const cut = await sort.evaluate((e: HTMLSelectElement) => {
+    for (const sheet of document.styleSheets) for (let i = sheet.cssRules.length - 1; i >= 0; i--) if (sheet.cssRules[i] instanceof CSSSupportsRule
+      && sheet.cssRules[i]!.cssText.includes("field-sizing")) sheet.deleteRule(i);
+    const whole = e.cloneNode() as HTMLSelectElement;
+    whole.append(new Option(e.selectedOptions[0]!.text)); whole.style.cssText = "position:absolute;min-width:0;max-width:none;width:max-content";
+    e.after(whole);
+    const by = whole.offsetWidth - e.offsetWidth;
+    whole.remove();
+    return by;
+  });
+  expect(cut).toBeLessThanOrEqual(0);
+});
+
 for (const width of [390, 647]) test(`no count of homes lies under the map's credits on a map ${width} wide`, async ({ chat, page }) => {
-  await page.route("https://tiles.openfreemap.org/styles/**", (route) => route.fulfill(CREDITED));
+  await page.route("https://tiles.openfreemap.org/styles/**", async (route) => { await new Promise((go) => setTimeout(go, 2500)); await route.fulfill(CREDITED); }); // after the homes
   await page.setViewportSize({ width, height: 630 });
   await chat.open("scene=many&full=1");
   await expect(chat.view.locator(".maplibregl-ctrl-attrib")).toBeVisible();
@@ -1055,6 +1076,11 @@ for (const width of [390, 647]) test(`no count of homes lies under the map's cre
       const b = e.getBoundingClientRect(); return b.left < c.right - 1 && b.right > c.left + 1 && b.top < c.bottom - 1 && b.bottom > c.top + 1; }).map((e) => e.textContent);
   });
   for (let near = 0; near < 5; near++) { await expect.poll(under, `${near} times closer`).toEqual([]); await chat.button("Zoom in").click(); }
+  const fold = chat.view.locator(".maplibregl-ctrl-attrib-button");
+  await fold.click();
+  await chat.button("Zoom out").click();
+  await fold.click();
+  await expect.poll(under, "opened again").toEqual([]);
 });
 
 test("a home that two sites list says where they differ", async ({ chat }) => {

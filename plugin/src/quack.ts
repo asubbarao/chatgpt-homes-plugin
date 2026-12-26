@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { basename, dirname, resolve } from "node:path";
-import { log, reason } from "./log.js";
+import { log, PARTS, reason } from "./log.js";
 
 // The route answered, and said no. The status is Quack API's: 422 for a value of the wrong type or SQL that cannot run, 504 for
 // a question stopped for taking too long, 507 for an answer larger than the server sends.
@@ -87,9 +87,11 @@ export class Quack {
     let said = "", ended = false, answered = false;
     child.stderr!.on("data", (text: Buffer) => { said = (said + text.toString()).slice(-2000); });
     child.stdin!.on("error", () => {}); // it ended first
+    if (child.pid) PARTS.set(child.pid, database === ":memory:" ? "map" : "homes");
     child.once("error", (error) => { said = error.message; ended = true; });
     const gone = new Promise((end) => child.once("exit", (code, signal) => {
       ended = true;
+      PARTS.delete(child.pid!);
       // One that ends by itself while in use is started again at the next question, so nobody would ever hear of it. SIGKILL means the system took its memory.
       if (answered && !this.closed.has(child)) log("data.ended", { serve: basename(this.serve), exit_code: code, signal }, "ERROR");
       if (this.child === child) {

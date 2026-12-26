@@ -99,6 +99,9 @@ export class HomesMap {
       this.streets = streets;
       streets.touchZoomRotate.disableRotation();
       streets.addControl(new lib.AttributionControl({ compact: true }), "bottom-left");
+      // Its words come with the street style, maybe after the homes, and whoever folds it can open it again: the counts then move aside.
+      const credits = this.ground.querySelector(".maplibregl-ctrl-attrib");
+      if (credits) new ResizeObserver(() => this.place()).observe(credits);
       streets.on("move", () => this.place());
       streets.on("moveend", () => this.on.moved(this.bounds()));
       streets.on("dragstart", () => { this.touched = true; });
