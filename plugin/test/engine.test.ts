@@ -10,7 +10,8 @@ import { expect, test, vi } from "vitest";
 import { Refused, taskRunner, type Task } from "../src/runner.js";
 import { fetchWith } from "../src/fetch.js";
 import * as words from "../src/words.js";
-import { database, Homes, webbed, type Data } from "./database.js";
+import { Quack } from "../src/quack.js";
+import { Data, database, Homes, webbed } from "./database.js";
 
 type Running = { task: string; end: (error?: unknown) => void; ask: (tasks: Task[]) => Promise<void> };
 // Fetches that run until told to end. `started` settles once `n` have ever started.
@@ -1075,3 +1076,27 @@ test("Apartment List's units are read by building; a line of another shape bring
   for (const odd of ['[{"unit_rental_id":"u1"}]', '"unit_rental_id"', '{"b1":[{"unit_rental_id":"u1"}],"b1":[{"unit_rental_id":"u2"}]}']) expect(await units(line(odd))).toEqual([]);
   expect(await units("no such line")).toEqual([]);
 });
+
+// Found on 2026-12-26 on the live server: the homes' process held 30 MB more after each city and handed nothing back while nobody searched.
+test("once nobody asks anything the homes' process hands back what it only kept in case, and may use as much as before", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "quiet-"));
+  const data = new Data(`plugin/test/${webbed ? "with" : "without"}_webbed.sql`, { root: fileURLToPath(new URL("../..", import.meta.url)),
+    env: { REAL_MAP: "no" }, database: join(folder, "homes.duckdb"), quiet: { path: "/homes/give_back", after: 1500 } });
+  const kept = async () => (await data.query<{ mb: number }>("SELECT (sum(memory_usage_bytes) / 1e6)::INTEGER AS mb FROM duckdb_memory()"))[0]!.mb;
+  const allowed = async () => (await data.query<{ mb: number }>("SELECT (parse_formatted_bytes(current_setting('memory_limit')) / 1e6)::INTEGER AS mb"))[0]!.mb;
+  try {
+    await data.start();
+    const before = await allowed();
+    await data.query("CREATE TABLE much AS SELECT hash(n) AS h FROM range(30000000) t(n)");
+    await data.query("CHECKPOINT");
+    const read = () => data.query("SELECT max(h) AS most, min(h) AS least FROM much"), first = await read();
+    expect(await kept()).toBeGreaterThan(200);
+    await new Promise((go) => setTimeout(go, 2500));
+    expect(await kept()).toBeLessThan(130);
+    expect(Math.abs(await allowed() / before - 1)).toBeLessThan(0.02); // DuckDB names its limit rounded, as 10.6 GiB
+    // One that is asked while memory is handed back waits for it, and is answered.
+    const giving = vi.spyOn(data as unknown as { answer: Quack["rows"] }, "answer");
+    await vi.waitFor(() => expect(giving).toHaveBeenCalledWith("/homes/give_back", {}), { timeout: 4000, interval: 1 });
+    expect(await read()).toEqual(first);
+  } finally { data.close(); rmSync(folder, { recursive: true, force: true }); }
+}, 40_000);

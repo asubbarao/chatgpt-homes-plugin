@@ -34,12 +34,16 @@ export class Quack {
   private running?: Promise<Running>;
   private child?: ChildProcess;
   private readonly closed = new WeakSet<ChildProcess>();
+  private asking = 0;
+  private quiet?: NodeJS.Timeout;
+  private giving?: Promise<unknown>;
   // `serve` is the file that sets the server up, `root` the repo folder it runs in, `env` what that file reads with getenv,
   // `database` the file it keeps its tables in (in memory if left out). `megabytes` is all the memory the
   // process may ever ask the system for. DuckDB's own limit does not cover every function
   // (len(range(100000000)) alone takes 7 GB); past this one the question fails and the server goes on. A Mac has no such limit.
+  // `quiet` is a route asked once nothing has been under way for `after` milliseconds, to hand back memory that is only kept in case.
   constructor(private readonly serve: string, private readonly set: { root?: string; env?: Record<string, string>; database?: string;
-    megabytes?: number } = {}) {}
+    megabytes?: number; quiet?: { path: string; after: number } } = {}) {}
 
   // The folder the files it is given are named from.
   get root() { return resolve(this.set.root ?? "."); }
@@ -115,6 +119,25 @@ export class Quack {
 
   // The rows of a route. With a body it is a POST.
   async rows<Row>(path: string, body?: unknown): Promise<Row[]> {
+    this.asking++;
+    clearTimeout(this.quiet);
+    try {
+      await this.giving; // for its few milliseconds a question would have too little memory
+      return await this.answer<Row>(path, body);
+    } finally { if (--this.asking === 0) this.whenQuiet(); }
+  }
+  private whenQuiet() {
+    const { quiet } = this.set;
+    if (!quiet) return;
+    clearTimeout(this.quiet);
+    this.quiet = setTimeout(() => {
+      if (this.asking || !this.child) return; // one that ended has nothing to hand back, and is not started for this
+      this.giving = this.answer(quiet.path, {}).catch((error: unknown) => log("data.give_back", { serve: basename(this.serve), "error.type": reason(error) },
+        "WARN")).finally(() => { this.giving = undefined; });
+    }, quiet.after).unref();
+  }
+
+  private async answer<Row>(path: string, body?: unknown): Promise<Row[]> {
     await this.start();
     const { url, key, ended, process: child } = await this.running!;
     const ask = () => fetch(url + path, { method: body === undefined ? "GET" : "POST", headers: { "X-API-Key": key, "Content-Type": "application/json" },
@@ -133,6 +156,7 @@ export class Quack {
   }
 
   close() {
+    clearTimeout(this.quiet);
     if (!this.child) return;
     this.closed.add(this.child);
     this.child.kill("SIGKILL");
