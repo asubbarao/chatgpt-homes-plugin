@@ -57,6 +57,7 @@ Every line has `timestamp` (ISO 8601, UTC), `severity_text`, `event_name` and `s
 | `homes.zip_codes_fitting` | `find_areas` only: how many ZIP codes fit |
 
 | `memory_mb` | What the whole container held in memory when the call ended, all its processes together. Left out where there is no container |
+| `memory_homes_mb`, `memory_map_mb`, `memory_front_mb` | The same by part: the homes' process, both processes of the map together, and the server itself |
 
 A number is left out when the tool's answer has no such number.
 

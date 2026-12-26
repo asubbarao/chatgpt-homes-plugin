@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
-import { crashed, memoryHeld, reason, watch } from "../src/log.js";
+import { crashed, memoryByPart, memoryHeld, PARTS, reason, watch } from "../src/log.js";
 import { Refused, taskRunner } from "../src/runner.js";
 import { createServer } from "../src/server.js";
 import { database, Homes } from "./database.js";
@@ -96,4 +96,15 @@ test("the memory a container holds is read from its own count, and is left out w
   writeFileSync(stat, "file 900000000\nanon 512000000\nkernel 1\n");
   expect(memoryHeld(stat)).toBe(512);
   expect(memoryHeld("/nowhere")).toBeUndefined();
+});
+
+// Found on 2026-12-26: the live server held 921 MB after six cities, and its log could not say which process did.
+test("the memory is told by part, both copies of the map together", () => {
+  const before = [...PARTS], kb: Record<number, number> = { [process.pid]: 100_000, 11: 400_000, 12: 50_000, 13: 30_000 };
+  PARTS.clear();
+  for (const [pid, part] of [[11, "homes"], [12, "map"], [13, "map"], [14, "map"]] as const) PARTS.set(pid, part);
+  try {
+    expect(memoryByPart((pid) => { if (!kb[pid]) throw new Error("it ended"); return `VmRSS:\t 1 kB\nRssAnon:\t  ${kb[pid]} kB\n`; }))
+      .toEqual({ memory_front_mb: 102, memory_homes_mb: 410, memory_map_mb: 82 });
+  } finally { PARTS.clear(); for (const [pid, part] of before) PARTS.set(pid, part); }
 });
