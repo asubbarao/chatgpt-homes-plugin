@@ -31,6 +31,9 @@ document.getElementById("chat")!.append(frame);
 
 const hostContext: McpUiHostContext = { theme, displayMode: "inline", availableDisplayModes: query.get("only") ? ["inline"] : ["inline", "fullscreen"] };
 const keeps = query.has("keep"), full = query.has("full"); // ?keep: remembers what the view saves, as an app that offers it does. ?full: starts in full screen
+// The width of words is another on each device. Two fonts for a test, each with a second name of the same widths, so that nearly every machine has it.
+const FONTS: Record<string, string> = { usual: 'Arial, "Liberation Sans"', wide: 'Verdana, "DejaVu Sans"' }, font = FONTS[query.get("font") ?? ""];
+if (font) hostContext.styles = { variables: { "--font-sans": font } as NonNullable<NonNullable<McpUiHostContext["styles"]>["variables"]> };
 if (keeps) hostContext.viewState = JSON.parse(sessionStorage.getItem("kept") ?? "null");
 if (full) { hostContext.displayMode = "fullscreen"; document.body.classList.add("full"); hostContext["openai/occludingRects"] = [{ x: innerWidth / 2 - 320, y: innerHeight - 90, width: 640, height: 74 }]; }
 const bridge = new AppBridge(client, { name: "stand-in", version: "0" }, { openLinks: {}, serverTools: {}, updateModelContext: { text: {} }, message: { text: {} }, ...(keeps ? { viewState: { maxBytes: 16_000 } } : {}) }, { hostContext });

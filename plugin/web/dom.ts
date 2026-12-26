@@ -15,6 +15,19 @@ export function button(className: string, onClick: () => void, ...children: Chil
 export const label = <T extends Element>(node: T, text: string) => { node.setAttribute("aria-label", text); return node; };
 export const hidden = (text: string) => el("span", "sr", text);
 
+// How wide words come out in the font they are drawn in, which is another on each device and may be given by ChatGPT: `rem` is their size.
+const pen = document.createElement("canvas").getContext("2d")!, widths = new Map<string, number>();
+document.fonts.addEventListener("loadingdone", () => widths.clear());
+export function measure() {
+  const face = getComputedStyle(document.body).fontFamily, em = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  return (text: string, rem: number, weight = 400) => {
+    const font = `${weight} ${rem * em}px ${face}`, key = `${font} ${text}`;
+    let wide = widths.get(key);
+    if (wide === undefined) { pen.font = font; widths.set(key, wide = pen.measureText(text).width); }
+    return wide;
+  };
+}
+
 const PATH = {
   met: "M6 12.6l4.1 4.1L18.2 7.7", missed: "M7 7l10 10M17 7L7 17", not_known: "M8.9 9.1a3.1 3.1 0 1 1 4.4 2.9c-.9.5-1.3 1.1-1.3 2M12 17.5v.01",
   heart: "M12 20C7 16.3 4 13.2 4 9.4A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 8 2.4c0 3.8-3 6.9-8 10.6z",
