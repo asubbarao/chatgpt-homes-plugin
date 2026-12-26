@@ -1406,8 +1406,10 @@ function follow(change: McpUiHostContext | undefined) {
   const theme = host.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   applyDocumentTheme(theme);
   map.setTheme(theme);
+  const face = () => getComputedStyle(document.body).fontFamily, was = face();
   if (change?.styles?.variables) applyHostStyleVariables(change.styles.variables);
   if (change?.styles?.css?.fonts) applyHostFonts(change.styles.css.fonts);
+  if (shown !== "waiting" && face() !== was) draw(); // the words are as wide as the new font makes them
   const foot = `${covered(host["openai/occludingRects"], innerHeight)}px`, moved = foot !== document.documentElement.style.getPropertyValue("--covered");
   document.documentElement.style.setProperty("--covered", foot);
   if (moved) map.again();

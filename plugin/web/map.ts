@@ -383,16 +383,22 @@ export class HomesMap {
     // dots until the map is closer or their row is pointed at.
     const whole: typeof pins = [], first = (id: string) => (id === this.chosen ? 0 : this.pins.find((p) => p.id === id)!.saved ? 1 : 2);
     for (const p of pins.toSorted((a, b) => first(a.id) - first(b.id))) {
-      const tiny = whole.some((o) => Math.abs(o.x - p.x) < 24 && Math.abs(o.y - p.y) < 24), r = tiny ? 6 : p.small;
+      const tiny = whole.some((o) => Math.abs(o.x - p.x) < Math.max(24, o.small + p.small - 4) && Math.abs(o.y - p.y) < 24), r = tiny ? 6 : p.small;
       this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("tiny", tiny);
       if (tiny) this.drawn.get(`pin ${p.id}`)?.node.classList.remove("wide"); else whole.push(p);
       p.own = [p.x - r, p.y - (tiny ? 6 : 14), p.x + r, p.y + (tiny ? 6 : 14)];
       taken.push(p.own);
     }
-    // Nor does a price cover the place the homes are to be near, or run under "Open map" in the chat, or under the zoom in full screen.
-    const near = this.spot && at(this.spot);
+    // Nor does a price cover the place the homes are to be near, its words or the miles on a circle, or run under "Open map" in the chat, or
+    // under the zoom in full screen.
+    const near = this.spot && at(this.spot), asked = this.spot ? 4 + long(this.spot.label, 0.75, 600) / 2 : 0;
     const lids: Rect[] = [this.element.classList.contains("still") ? [w - 128, h - 60, w, h] : [w - 60, h - Math.max(56, room.bottom) - 56, w, h]];
-    if (near) lids.push([near.x - 7, near.y - 7, near.x + 7, near.y + 7]);
+    if (near) lids.push([near.x - asked, near.y - 30, near.x + asked, near.y + 7]);
+    for (const { node, at: spot } of this.drawn.values()) if (node.dataset.miles) {
+      const { x, y } = at(spot), up = y - at({ ...spot, latitude: spot.latitude + Number(node.dataset.miles) / DEGREE }).y,
+        half = 6 + long(node.textContent!, 0.75, 600) / 2;
+      lids.push([x - half, y - up - 11, x + half, y - up + 11]);
+    }
     for (const p of whole) {
       const others = [...lids, ...taken.filter((o) => o !== p.own)], wide = p.price !== ""
         && others.every(([l, t, r, b]) => p.x + p.half < l || p.x - p.half > r || p.y + 14 < t || p.y - 14 > b);
@@ -400,15 +406,6 @@ export class HomesMap {
       if (wide) taken.push([p.x - p.half, p.y - 14, p.x + p.half, p.y + 14]);
     }
     this.placeRest(at, w, h, whole, taken, long);
-    // The name of an area may stand anywhere on its own ground, so it moves aside there for the place asked for, the words on its circle and the buttons.
-    const kept: Rect[] = [...lids], asked = this.spot ? 4 + long(this.spot.label, 0.75, 600) / 2 : 0;
-    if (near) {
-      const ring = this.marks.querySelector<HTMLElement>(".ring.reach"),
-        up = ring && near.y - at({ ...this.spot!, latitude: this.spot!.latitude + Number(ring.dataset.miles) / DEGREE }).y;
-      kept.push([near.x - asked, near.y - 30, near.x + asked, near.y + 7]);
-      const said = ring ? 6 + long(ring.textContent!, 0.75, 600) / 2 : 0;
-      if (up !== null) kept.push([near.x - said, near.y - up - 11, near.x + said, near.y - up + 11]);
-    }
     // Seen from far off, a place is a dot in its colour: whole neighborhoods of names say nothing about one home.
     const middle = { latitude: (this.bounds().south + this.bounds().north) / 2, longitude: (this.bounds().west + this.bounds().east) / 2 },
       far = Math.abs(at(middle).y - at({ ...middle, latitude: middle.latitude + 1 / DEGREE }).y) < FAR;
@@ -422,13 +419,14 @@ export class HomesMap {
       node.style.visibility = out ? "hidden" : "";
       if (out) continue;
       if (key.startsWith("area")) { // its words where they cover no other's, else a dot that can still be pressed
+        // They may stand anywhere on its own ground, so they move aside there for the place asked for, the words on its circle and the buttons.
         const half = 13 + long(node.firstElementChild!.textContent!, 0.8125, 600) / 2,
           room = (rects: Rect[]) => ([a, b]: readonly [number, number]) => clear(rects, x + a - half, y + b - 15, x + a + half, y + b + 15),
           ground = this.areas.find((o) => key === `area ${o.id} ${o.label}`)?.parts.map(
             (p) => ({ x: at(p).x, y: at(p).y, r: at(p).y - at({ ...p, latitude: p.latitude + p.miles / DEGREE }).y })) ?? [],
           own = ([a, b]: readonly [number, number]) => (a === 0 && b === 0) || (x + a > 16 && x + a < w - 16 && y + b > 14 && y + b < h - 14
             && ground.some((g) => Math.hypot(g.x - x - a, g.y - y - b) <= g.r)),
-          aside = ASIDE.find((to) => own(to) && room([...kept, ...taken])(to)), fits = aside !== undefined || node.classList.contains("on"),
+          aside = ASIDE.find((to) => own(to) && room([...lids, ...taken])(to)), fits = aside !== undefined || node.classList.contains("on"),
           [a, b] = aside ?? [0, 0];
         if (a !== 0 || b !== 0) node.style.transform = `translate(${Math.round(x + a)}px, ${Math.round(y + b)}px)`;
         node.classList.toggle("tiny", !fits);

@@ -708,7 +708,7 @@ test("a site that could not be read is named", async ({ chat }) => {
 
 // What a list as long as a real one looks like: one line for the sites, one for the controls, and a map on which numbers can be read.
 test("a long list keeps its head short, and no two numbers on the map cover each other", async ({ chat }) => {
-  await chat.open("scene=crowd&full=1");
+  await chat.open("scene=crowd&full=1&font=usual"); // in a wide font the controls take two lines on a phone
   await chat.landed();
   const tops = await chat.view.locator(".controls > *").evaluateAll((all) => all.map((node) => Math.round(node.getBoundingClientRect().top + node.getBoundingClientRect().height / 2)));
   expect(tops).toHaveLength(3);
@@ -896,6 +896,61 @@ for (const font of ["usual", "wide"]) test(`the number of a bunch is never under
     await expect.poll(covered, `after ${i} steps out`).toEqual([]);
     await chat.button("Zoom out").click();
   }
+});
+
+// What lies over what on the map: numbers, prices, counts, names and distances, each by the box it is drawn in.
+// Numbers and counts have an edge of 2 pixels, so two of them may meet by those and by the pixel their places are rounded to.
+const onTop = (chat: Chat, full = false) => chat.view.locator(".mapbox").first().evaluate((map, full) => {
+  const seen = (kind: string, what: string) => [...map.querySelectorAll<HTMLElement>(what)].filter((e) => e.checkVisibility({ visibilityProperty: true })).map((e) => ({ kind, says: `${kind} ${e.textContent}`, box: e.getBoundingClientRect() }));
+  const all = [...seen("number", ".pin:not(.tiny, .wide) .num"), ...seen("price", ".pin.wide .num"), ...seen("count", ".bunch > span"), ...seen("name", ".spot > span:not([hidden])"), ...seen("asked", ".target span"), ...seen("miles", ".ring span"), ...seen("area", ".areapin:not(.tiny) > span:first-child")];
+  // A number always shows, so it may lie on the words of the place asked for or of a circle; where no spot is free near its homes, a count lies on another one or on a home.
+  const may = new Set(["number asked", "number miles", "count count", "asked miles", ...(full ? ["number count", "price count"] : [])]);
+  const mark = /number|price|count/, over = (a: typeof all[number], b: typeof all[number]) => { const by = mark.test(a.kind) && mark.test(b.kind) ? 5.5 : 1;
+    return a.box.left < b.box.right - by && a.box.right > b.box.left + by && a.box.top < b.box.bottom - by && a.box.bottom > b.box.top + by; };
+  return all.flatMap((a, i) => all.slice(i + 1).filter((b) => !may.has(`${a.kind} ${b.kind}`) && over(a, b)).map((b) => `${a.says} on ${b.says}`));
+}, full);
+for (const font of ["usual", "wide"]) test(`numbers of three figures, prices, counts and names stay clear of each other on a full map, in ${font} letters`, async ({ chat, page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await chat.open(`scene=many&full=1&font=${font}`);
+  await expect(chat.view.locator(".bunch").first()).toBeAttached();
+  await expect.poll(() => onTop(chat), "twelve homes").toEqual([]);
+  // Words a quarter larger, as a person may have set, are as wide as no font makes them.
+  if (font === "wide") await chat.view.locator("html").evaluate((e) => { e.style.fontSize = "20px"; });
+  for (const step of ["Zoom in", "Zoom in", "Zoom in"]) { await chat.button(step).click(); await expect.poll(() => onTop(chat), "twelve homes, closer").toEqual([]); }
+  for (const step of ["Zoom out", "Zoom out", "Zoom out"]) await chat.button(step).click();
+  const more = chat.button(/^Show \d+ more/);
+  for (let n = 0; (n = await chat.rows().count()) < 120;) { await more.click(); await expect.poll(() => chat.rows().count()).toBeGreaterThan(n); }
+  await expect.poll(() => onTop(chat, true), "120 homes").toEqual([]);
+  await chat.button("Zoom in").click();
+  await expect.poll(() => onTop(chat, true), "120 homes, closer").toEqual([]);
+});
+
+test("the places around an open home, and their distances, stay clear of prices in wide letters", async ({ chat, page }) => {
+  await page.setViewportSize({ width: 390, height: 720 });
+  await chat.open("scene=crowd&full=1&font=wide");
+  await chat.landed();
+  await chat.rows().first().locator(".name").click();
+  await expect(chat.view.locator(".detail")).toBeVisible();
+  await expect(chat.view.locator(".ring span").first()).toBeAttached();
+  await expect.poll(() => onTop(chat)).toEqual([]);
+  await chat.view.locator("html").evaluate((e) => { e.style.fontSize = "20px"; }); // as in the test above
+  for (const step of ["Zoom out", "Zoom in", "Zoom in"]) { await chat.button(step).click(); await expect.poll(() => onTop(chat), step).toEqual([]); }
+});
+
+test("the map places its words again when their font changes, and when one comes late", async ({ chat, page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await chat.open("scene=areas&full=1&font=usual");
+  await expect(chat.view.locator(".areapin")).toHaveCount(5);
+  await expect.poll(() => onTop(chat)).toEqual([]);
+  const wide = () => chat.view.locator(".areapin:not(.tiny) > span:first-child").first().evaluate((e) => e.getBoundingClientRect().width), narrow = await wide();
+  await page.evaluate(() => (window as unknown as { letters: (face: string) => unknown }).letters('Verdana, "DejaVu Sans"'));
+  await expect.poll(wide).toBeGreaterThan(narrow + 4); // else this shows nothing
+  await expect.poll(() => onTop(chat), "another font").toEqual([]);
+  await page.evaluate(() => (window as unknown as { letters: (face: string) => unknown }).letters('Late, Arial, "Liberation Sans"'));
+  await expect.poll(wide).toBeLessThan(narrow + 1);
+  await chat.view.locator("body").evaluate(() => { const face = new FontFace("Late", 'local("Verdana"), local("DejaVu Sans")'); document.fonts.add(face); return face.load().then(() => undefined); });
+  await expect.poll(wide).toBeGreaterThan(narrow + 4);
+  await expect.poll(() => onTop(chat), "a font that came late").toEqual([]);
 });
 
 test("a home pressed on the map that was not on the list joins it and opens", async ({ chat }) => {
