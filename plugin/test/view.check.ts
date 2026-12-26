@@ -1055,6 +1055,7 @@ for (const how of DRAWN) for (const width of [320, 390]) test(`on a screen ${wid
     await chat.landed();
     await expect(chat.view.locator(".ground canvas")).toHaveCount(streets ? 1 : 0);
     await expect.poll(under, `homes under a button or on the place asked for: ${scene}`).toEqual([]);
+    expect(await chat.view.locator("html").evaluate((e) => e.scrollWidth - e.clientWidth), `the page moves sideways: ${scene}`).toBe(0);
     const short = await chat.view.locator("body").evaluate((body) => {
       const sort = body.querySelector("select")!, whole = sort.cloneNode() as HTMLSelectElement;
       whole.append(new Option(sort.selectedOptions[0]!.text)); whole.style.cssText = "position:absolute;max-width:none;width:max-content";
