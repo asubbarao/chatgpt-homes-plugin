@@ -1029,3 +1029,39 @@ test("an area around the very place asked for keeps its name on the map", async 
   expect(Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2)).toBeLessThan(30); // else this shows nothing
   await expect(pin).not.toHaveClass(/tiny/);
 });
+
+// Found on 2026-12-25 on the second look at every picture.
+for (const streets of [false, true]) for (const [width, height] of [[320, 640], [390, 844], [648, 640]] as const) test(`the names of areas cover neither each other, the place asked for nor a button, ${width} wide, ${streets ? "with" : "without"} streets`, async ({ chat, page }) => {
+  if (streets) await page.route("https://tiles.openfreemap.org/styles/**", (route) => route.fulfill(STREETS));
+  await page.setViewportSize({ width, height });
+  for (const scene of ["areas", "areas&full=1"]) {
+    await chat.open(`scene=${scene}`);
+    await expect(chat.view.locator(".areapin")).toHaveCount(5);
+    await expect(chat.view.locator(".ground canvas")).toHaveCount(streets ? 1 : 0);
+    await expect.poll(() => chat.view.locator(".mapbox").first().evaluate((map) => {
+      const seen = (what: string) => [...map.querySelectorAll<HTMLElement>(what)].filter((e) => e.checkVisibility({ visibilityProperty: true })).map((e) => ({ words: e.textContent, box: e.getBoundingClientRect() }));
+      const names = seen(".areapin:not(.tiny) > span:first-child"), rest = [...names, ...seen(".target, .target span, .ring.reach span, .layers, .zoom"), ...seen(".mapbox > button")];
+      return { dots: map.querySelectorAll(".areapin.tiny").length, over: names.flatMap((a) => rest.filter((b) => a !== b && a.box.left < b.box.right - 1 && a.box.right > b.box.left + 1 && a.box.top < b.box.bottom - 1 && a.box.bottom > b.box.top + 1).map((b) => `${a.words} on ${b.words}`)) };
+    }), scene).toEqual({ dots: width === 320 && scene !== "areas" ? expect.any(Number) : 0, over: [] }); // the smallest screen has no room for all five names
+    if (scene === "areas") continue;
+    const away = () => chat.view.locator(".mapbox").first().evaluate((map) => { // a name off the map, or on another area's ground
+      const all = map.getBoundingClientRect(), grounds = [...map.querySelectorAll("svg g")].filter((g) => g.querySelector("circle")).reverse(); // the first area is drawn last
+      return [...map.querySelectorAll<HTMLElement>(".areapin")].flatMap((pin, i) => {
+        if (pin.classList.contains("tiny") || !pin.checkVisibility({ visibilityProperty: true })) return [];
+        const b = pin.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
+        const own = [...grounds[i]!.querySelectorAll("circle")].some((c) => { const r = c.getBoundingClientRect(); return Math.hypot(r.left + r.width / 2 - x, r.top + r.height / 2 - y) <= r.width / 2 + 2; });
+        return own && x > all.left && x < all.right && y > all.top && y < all.bottom ? [] : [pin.textContent];
+      });
+    });
+    expect(await away(), "as it opens").toEqual([]);
+    await chat.button("Zoom out").click();
+    await expect.poll(away, "from further off").toEqual([]);
+  }
+});
+
+test("a card in the chat has one ground, also behind the names of the rows that stay in sight", async ({ chat }) => {
+  await chat.open("scene=compare&theme=dark");
+  await expect(chat.view.locator("table")).toBeVisible();
+  const [ground, names] = await chat.view.locator("body").evaluate((body) => [getComputedStyle(body).backgroundColor, getComputedStyle(body.querySelector("tbody th")!).backgroundColor]);
+  expect(ground).toBe(names);
+});

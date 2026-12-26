@@ -18,6 +18,9 @@ type Bunch = { spots: Rest[]; homes: number; price: number | null; at: Spot };
 const APART = 48, SAME = 0.03; // pixels between two bunches at least; miles within which homes cannot be told apart, however close the map is
 type Rect = [left: number, top: number, right: number, bottom: number];
 const clear = (taken: Rect[], l: number, t: number, r: number, b: number) => taken.every(([l2, t2, r2, b2]) => r < l2 || l > r2 || b < t2 || t > b2);
+// Where the name of an area may stand instead of on its middle, the nearest first.
+const ASIDE = [0, 8, 16, 24, 32, 40, 48, 56].flatMap((r) => [0, -r, r].flatMap((a) => [0, -r, r].map((b) => [a, b] as const)))
+  .toSorted((p, q) => Math.hypot(...p) - Math.hypot(...q));
 // Where a bunch may stand when a home's mark is on its spot: there, then ever further off, each time by the smallest turn first.
 const TURNS = [{ r: 0, turn: 0 }, ...[16, 24, 32, 40, 48, 56, 64, 72].flatMap((r) => [0, 1, -1, 2, -2, 3, -3, 4].map((n) => ({ r, turn: (n * Math.PI) / 4 })))];
 export type Walk = { from: Spot; steps: (Spot & { kind: string; name: string })[] };
@@ -173,6 +176,8 @@ export class HomesMap {
       : Math.min(this.element.clientHeight / 3, parseFloat(document.documentElement.style.getPropertyValue("--covered")) || 0);
     const still = this.element.classList.contains("still"), named = this.areas.some((a) => a.label !== null);
     const bare = still || (innerWidth < 720 && this.element.closest(".one")); // a small map of one home has no button above
+    // A low map gives areas most of the room for its buttons: they stand in the corners, where a circle does not come, but above on a phone.
+    if (named && !bare && innerWidth < 720) return { top: innerWidth < 560 ? 72 : 28, bottom: 28, left: 48, right: 84 };
     return { top: bare ? (named ? 12 : 32) : 72, bottom: still ? (named ? 12 : 72) : 56 + covered, left: 48, right: still ? 48 : 84 };
   }
   private frame(maxZoom = 15) {
@@ -382,7 +387,7 @@ export class HomesMap {
     }
     // Nor does a price cover the place the homes are to be near, or run under "Open map" in the chat, or under the zoom in full screen.
     const near = this.spot && at(this.spot);
-    const lids: Rect[] = [this.element.classList.contains("still") ? [w - 128, h - 60, w, h] : [w - 60, h - room.bottom - 56, w, h]];
+    const lids: Rect[] = [this.element.classList.contains("still") ? [w - 128, h - 60, w, h] : [w - 60, h - Math.max(56, room.bottom) - 56, w, h]];
     if (near) lids.push([near.x - 7, near.y - 7, near.x + 7, near.y + 7]);
     for (const p of whole) {
       const others = [...lids, ...taken.filter(([l, t]) => l !== p.x - 14 || t !== p.y - 14)], wide = p.price !== ""
@@ -391,6 +396,14 @@ export class HomesMap {
       if (wide) taken.push([p.x - p.half, p.y - 14, p.x + p.half, p.y + 14]);
     }
     this.placeRest(at, w, h, whole, taken);
+    // The name of an area may stand anywhere on its own ground, so it moves aside there for the place asked for, the words on its circle and the buttons.
+    const kept: Rect[] = [...lids];
+    if (near) {
+      const half = 4 + this.spot!.label.length * 3.4, ring = this.marks.querySelector<HTMLElement>(".ring.reach"),
+        up = ring && near.y - at({ ...this.spot!, latitude: this.spot!.latitude + Number(ring.dataset.miles) / DEGREE }).y;
+      kept.push([near.x - half, near.y - 30, near.x + half, near.y + 7]);
+      if (up !== null) kept.push([near.x - 22, near.y - up - 11, near.x + 22, near.y - up + 11]);
+    }
     // Seen from far off, a place is a dot in its colour: whole neighborhoods of names say nothing about one home.
     const middle = { latitude: (this.bounds().south + this.bounds().north) / 2, longitude: (this.bounds().west + this.bounds().east) / 2 },
       far = Math.abs(at(middle).y - at({ ...middle, latitude: middle.latitude + 1 / DEGREE }).y) < FAR;
@@ -404,17 +417,24 @@ export class HomesMap {
       node.style.visibility = out ? "hidden" : "";
       if (out) continue;
       if (key.startsWith("area")) { // its words where they cover no other's, else a dot that can still be pressed
-        const half = 12 + (node.firstElementChild!.textContent!.length * 7.2) / 2, fits = node.classList.contains("on")
-          || free(x - half + 2, y - 13, x + half - 2, y + 13, false);
+        const half = 12 + (node.firstElementChild!.textContent!.length * 7.2) / 2,
+          room = (rects: Rect[]) => ([a, b]: readonly [number, number]) => clear(rects, x + a - half, y + b - 15, x + a + half, y + b + 15),
+          ground = this.areas.find((o) => key === `area ${o.id} ${o.label}`)?.parts.map(
+            (p) => ({ x: at(p).x, y: at(p).y, r: at(p).y - at({ ...p, latitude: p.latitude + p.miles / DEGREE }).y })) ?? [],
+          own = ([a, b]: readonly [number, number]) => (a === 0 && b === 0) || (x + a > 16 && x + a < w - 16 && y + b > 14 && y + b < h - 14
+            && ground.some((g) => Math.hypot(g.x - x - a, g.y - y - b) <= g.r)),
+          aside = ASIDE.find((to) => own(to) && room([...kept, ...taken])(to)), fits = aside !== undefined || node.classList.contains("on"),
+          [a, b] = aside ?? [0, 0];
+        if (a !== 0 || b !== 0) node.style.transform = `translate(${Math.round(x + a)}px, ${Math.round(y + b)}px)`;
         node.classList.toggle("tiny", !fits);
-        taken.push(fits ? [x - half, y - 15, x + half, y + 15] : [x - 8, y - 8, x + 8, y + 8]);
+        taken.push(fits ? [x + a - half, y + b - 15, x + a + half, y + b + 15] : [x - 8, y - 8, x + 8, y + 8]);
         continue;
       }
       // Two places on top of each other cannot be read: the first stays. One that is told beside the map always shows.
       if (place && !key.startsWith("place step") && !free(x - 7, y - 7, x + 7, y + 7, false)) { node.style.visibility = "hidden"; continue; }
       if (dotted) { if (name) name.hidden = true; taken.push([x - 4, y - 4, x + 4, y + 4]); continue; }
       if (name) {
-        const right = x + 14 + name.textContent!.length * 6.6, fits = free(x + 10, y - 9, right, y + 9);
+        const right = x + 14 + name.textContent!.length * 6.6, fits = free(x + 10, y - 9, right, y + 9) && clear(lids.slice(0, 1), x + 10, y - 9, right, y + 9);
         name.hidden = !fits;
         if (fits) taken.push([x - 9, y - 9, right, y + 9]);
       } else if (key.startsWith("near")) taken.push([x - 36, y - 28, x + 36, y + 6]);
