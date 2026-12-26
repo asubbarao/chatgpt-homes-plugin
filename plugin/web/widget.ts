@@ -474,7 +474,7 @@ function further(): Child {
 const seeker = el("input");
 seeker.dataset.key = "seek";
 let hits: MapPlace[] = [], noHit = "";
-Object.assign(seeker, { type: "text", placeholder: "Work, a school, any address", autocomplete: "off", enterKeyHint: "search" });
+Object.assign(seeker, { type: "text", placeholder: "Work, school, any address", autocomplete: "off", enterKeyHint: "search" });
 seeker.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) void seek(); });
 async function seek() {
   const text = seeker.value.trim(), s = input.search;
