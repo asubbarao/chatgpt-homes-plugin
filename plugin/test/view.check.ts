@@ -708,7 +708,7 @@ test("a site that could not be read is named", async ({ chat }) => {
 
 // What a list as long as a real one looks like: one line for the sites, one for the controls, and a map on which numbers can be read.
 test("a long list keeps its head short, and no two numbers on the map cover each other", async ({ chat }) => {
-  await chat.open("scene=crowd&full=1");
+  await chat.open("scene=crowd&full=1&font=usual"); // in a wide font the controls take two lines on a phone
   await chat.landed();
   const tops = await chat.view.locator(".controls > *").evaluateAll((all) => all.map((node) => Math.round(node.getBoundingClientRect().top + node.getBoundingClientRect().height / 2)));
   expect(tops).toHaveLength(3);
@@ -882,8 +882,10 @@ test("every home that fits is on the map: numbered, or in a bunch that comes apa
 });
 
 // Seen in ChatGPT on 2026-12-25: "+70" stood under a home's number and a dot, and only its 0 could be read.
-test("the number of a bunch is never under a home's mark, near or from far off", async ({ chat }) => {
-  await chat.open("scene=many&full=1");
+// Each device draws the words in its own font, so what may not be covered is looked at in a wide one too. Found on 2026-12-26, when these
+// tests first ran on a machine with such a font: the map took every letter to be as wide as the average one of a narrow font.
+for (const font of ["usual", "wide"]) test(`the number of a bunch is never under a home's mark, near or from far off, in ${font} letters`, async ({ chat }) => {
+  await chat.open(`scene=many&full=1&font=${font}`);
   await expect(chat.view.locator(".bunch").first()).toBeAttached();
   const covered = () => chat.view.locator(".map").first().evaluate((map) => {
     const seen = (what: string) => [...map.querySelectorAll<HTMLElement>(what)].filter((e) => getComputedStyle(e).visibility === "visible").map((e) => ({ text: e.textContent, box: e.getBoundingClientRect() }));
@@ -896,11 +898,67 @@ test("the number of a bunch is never under a home's mark, near or from far off",
   }
 });
 
+// What lies over what on the map: numbers, prices, counts, names and distances, each by the box it is drawn in.
+// Numbers and counts have an edge of 2 pixels, so two of them may meet by those and by the pixel their places are rounded to.
+const onTop = (chat: Chat, full = false) => chat.view.locator(".mapbox").first().evaluate((map, full) => {
+  const seen = (kind: string, what: string) => [...map.querySelectorAll<HTMLElement>(what)].filter((e) => e.checkVisibility({ visibilityProperty: true })).map((e) => ({ kind, says: `${kind} ${e.textContent}`, box: e.getBoundingClientRect() }));
+  const all = [...seen("number", ".pin:not(.tiny, .wide) .num"), ...seen("price", ".pin.wide .num"), ...seen("count", ".bunch > span"), ...seen("name", ".spot > span:not([hidden])"), ...seen("asked", ".target span"), ...seen("miles", ".ring span"), ...seen("area", ".areapin:not(.tiny) > span:first-child")];
+  // A number always shows, so it may lie on the words of the place asked for or of a circle; where no spot is free near its homes, a count lies on another one or on a home.
+  const may = new Set(["number asked", "number miles", "count count", "asked miles", ...(full ? ["number count", "price count"] : [])]);
+  const mark = /number|price|count/, over = (a: typeof all[number], b: typeof all[number]) => { const by = mark.test(a.kind) && mark.test(b.kind) ? 5.5 : 1;
+    return a.box.left < b.box.right - by && a.box.right > b.box.left + by && a.box.top < b.box.bottom - by && a.box.bottom > b.box.top + by; };
+  return all.flatMap((a, i) => all.slice(i + 1).filter((b) => !may.has(`${a.kind} ${b.kind}`) && over(a, b)).map((b) => `${a.says} on ${b.says}`));
+}, full);
+for (const font of ["usual", "wide"]) test(`numbers of three figures, prices, counts and names stay clear of each other on a full map, in ${font} letters`, async ({ chat, page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await chat.open(`scene=many&full=1&font=${font}`);
+  await expect(chat.view.locator(".bunch").first()).toBeAttached();
+  await expect.poll(() => onTop(chat), "twelve homes").toEqual([]);
+  // Words a quarter larger, as a person may have set, are as wide as no font makes them.
+  if (font === "wide") await chat.view.locator("html").evaluate((e) => { e.style.fontSize = "20px"; });
+  for (const step of ["Zoom in", "Zoom in", "Zoom in"]) { await chat.button(step).click(); await expect.poll(() => onTop(chat), "twelve homes, closer").toEqual([]); }
+  for (const step of ["Zoom out", "Zoom out", "Zoom out"]) await chat.button(step).click();
+  const more = chat.button(/^Show \d+ more/);
+  for (let n = 0; (n = await chat.rows().count()) < 120;) { await more.click(); await expect.poll(() => chat.rows().count()).toBeGreaterThan(n); }
+  await expect.poll(() => onTop(chat, true), "120 homes").toEqual([]);
+  await chat.button("Zoom in").click();
+  await expect.poll(() => onTop(chat, true), "120 homes, closer").toEqual([]);
+});
+
+test("the places around an open home, and their distances, stay clear of prices in wide letters", async ({ chat, page }) => {
+  await page.setViewportSize({ width: 390, height: 720 });
+  await chat.open("scene=crowd&full=1&font=wide");
+  await chat.landed();
+  await chat.rows().first().locator(".name").click();
+  await expect(chat.view.locator(".detail")).toBeVisible();
+  await expect(chat.view.locator(".ring span").first()).toBeAttached();
+  await expect.poll(() => onTop(chat)).toEqual([]);
+  await chat.view.locator("html").evaluate((e) => { e.style.fontSize = "20px"; }); // as in the test above
+  for (const step of ["Zoom out", "Zoom in", "Zoom in"]) { await chat.button(step).click(); await expect.poll(() => onTop(chat), step).toEqual([]); }
+});
+
+test("the map places its words again when their font changes, and when one comes late", async ({ chat, page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await chat.open("scene=areas&full=1&font=usual");
+  await expect(chat.view.locator(".areapin")).toHaveCount(5);
+  await expect.poll(() => onTop(chat)).toEqual([]);
+  const wide = () => chat.view.locator(".areapin:not(.tiny) > span:first-child").first().evaluate((e) => e.getBoundingClientRect().width), narrow = await wide();
+  await page.evaluate(() => (window as unknown as { letters: (face: string) => unknown }).letters('Verdana, "DejaVu Sans"'));
+  await expect.poll(wide).toBeGreaterThan(narrow + 4); // else this shows nothing
+  await expect.poll(() => onTop(chat), "another font").toEqual([]);
+  await page.evaluate(() => (window as unknown as { letters: (face: string) => unknown }).letters('Late, Arial, "Liberation Sans"'));
+  await expect.poll(wide).toBeLessThan(narrow + 1);
+  await chat.view.locator("body").evaluate(() => { const face = new FontFace("Late", 'local("Verdana"), local("DejaVu Sans")'); document.fonts.add(face); return face.load().then(() => undefined); });
+  await expect.poll(wide).toBeGreaterThan(narrow + 2); // its bold is made from the regular letters, which not every machine widens as much
+  await expect.poll(() => onTop(chat), "a font that came late").toEqual([]);
+});
+
 test("a home pressed on the map that was not on the list joins it and opens", async ({ chat }) => {
   await chat.open("scene=many&full=1");
   await expect(chat.view.locator(".bunch").first()).toBeAttached();
-  const listed = await chat.rows().count();
-  await chat.view.locator(".bunch:not(.many)").first().dispatchEvent("click");
+  const listed = await chat.rows().count(), alone = chat.view.locator(".bunch:not(.many)");
+  for (let i = 0; i < 4 && !(await alone.count()); i++) await chat.button("Zoom in").click(); // on a low screen all are in bunches at first
+  await alone.first().dispatchEvent("click");
   await expect(chat.view.locator(".detail")).toBeVisible();
   await chat.button("All homes").click();
   await expect(chat.rows()).toHaveCount(listed + 1);
@@ -931,19 +989,19 @@ test("an empty circle offers the next two distances, and the map goes with it", 
   await chat.button("Near a place").click();
   await chat.view.getByRole("textbox", { name: "A place to be near" }).fill("100 Main St"); // miles from every home
   await chat.button("Find it").click();
-  // How much of the map the circle takes up: about 0.8 when the map was drawn to it, half or twice that when the map stayed.
+  // How much of the map the circle takes up: 0.55 on the lowest screen to 0.8 when the map was drawn to it, half or twice that when the map stayed.
   const share = () => chat.view.locator(".ring.reach").evaluate((n) => { const { width, height } = n.closest(".mapbox")!.getBoundingClientRect(); return (2 * parseFloat(getComputedStyle(n).getPropertyValue("--r"))) / Math.min(width, height); });
   await expect(chat.heading(/^No home/)).toBeVisible();
   await expect(chat.view.locator(".ring.reach")).toContainText("1 mi");
   await chat.view.getByRole("combobox", { name: "How far from 100 Main St" }).selectOption("0.5");
   await expect(chat.view.locator(".ring.reach")).toContainText("0.5 mi");
   await expect(chat.button(/^Look within /)).toHaveCount(2);
-  await expect.poll(share).toBeGreaterThan(0.6);
+  await expect.poll(share).toBeGreaterThan(0.5);
   await chat.button("Look within 1 mi of 100 Main St").click();
   await expect(chat.view.locator(".ring.reach")).toContainText("1 mi");
   await expect(chat.heading(/^No home/)).toBeVisible();
   await expect.poll(share).toBeLessThan(1);
-  await expect.poll(share).toBeGreaterThan(0.6);
+  await expect.poll(share).toBeGreaterThan(0.5);
   await chat.button("Look within 2 mi of 100 Main St").click();
   await expect(chat.heading("1 home fits")).toBeVisible();
 });
@@ -980,7 +1038,9 @@ test("a home that two sites list says where they differ", async ({ chat }) => {
 
 // Found on 2026-12-25 by looking at pictures of every screen, at the width of a phone and of the smallest one.
 const STREETS = { json: { version: 8, sources: {}, layers: [] } }; // a street map with nothing on it, which is measured as the real one is
-for (const streets of [false, true]) for (const width of [320, 390]) test(`on a screen ${width} wide every word and mark can be read and pressed, ${streets ? "with" : "without"} streets`, async ({ chat, page }) => {
+const DRAWN = [{ streets: false, font: "usual" }, { streets: true, font: "own" }, { streets: false, font: "wide" }], drawn = ({ streets, font }: typeof DRAWN[number]) => `${streets ? "with" : "without"} streets, in ${font} letters`;
+for (const how of DRAWN) for (const width of [320, 390]) test(`on a screen ${width} wide every word and mark can be read and pressed, ${drawn(how)}`, async ({ chat, page }) => {
+  const { streets, font } = how;
   if (streets) await page.route("https://tiles.openfreemap.org/styles/**", (route) => route.fulfill(STREETS));
   await page.setViewportSize({ width, height: 720 });
   type Side = { left: number; right: number; top: number; bottom: number };
@@ -991,10 +1051,11 @@ for (const streets of [false, true]) for (const width of [320, 390]) test(`on a 
     return seen(".pin .num").filter((pin) => lids.some((lid) => over(box(pin), box(lid))) || box(pin).top < box(map).top).map((pin) => pin.textContent);
   });
   for (const scene of ["list", "crowd", "list&full=1", "crowd&full=1"]) {
-    await chat.open(`scene=${scene}`);
+    await chat.open(`scene=${scene}&font=${font}`);
     await chat.landed();
     await expect(chat.view.locator(".ground canvas")).toHaveCount(streets ? 1 : 0);
     await expect.poll(under, `homes under a button or on the place asked for: ${scene}`).toEqual([]);
+    expect(await chat.view.locator("html").evaluate((e) => e.scrollWidth - e.clientWidth), `the page moves sideways: ${scene}`).toBe(0);
     const short = await chat.view.locator("body").evaluate((body) => {
       const sort = body.querySelector("select")!, whole = sort.cloneNode() as HTMLSelectElement;
       whole.append(new Option(sort.selectedOptions[0]!.text)); whole.style.cssText = "position:absolute;max-width:none;width:max-content";
@@ -1005,17 +1066,17 @@ for (const streets of [false, true]) for (const width of [320, 390]) test(`on a 
         return at.slice(1).map((r, i) => r.left - at[i]!.right); });
       return { sort: Math.max(0, cut), lines: new Set([...body.querySelectorAll(".controls > *")].map((e) => Math.round(e.getBoundingClientRect().top / 20))).size, wide: [...body.querySelectorAll(".pad *, .side *")].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).length, miles: words.filter((gap) => gap < 2).length, switch: [...body.querySelectorAll(".kind")].filter((k) => (k as HTMLElement).offsetHeight > 46).length };
     });
-    expect(short, scene).toEqual({ sort: 0, lines: width === 390 && scene.endsWith("full=1") ? 1 : expect.any(Number), wide: 0, miles: 0, switch: 0 });
+    expect(short, scene).toEqual({ sort: 0, lines: font === "usual" && width === 390 && scene.endsWith("full=1") ? 1 : expect.any(Number), wide: 0, miles: 0, switch: 0 });
   }
   await chat.view.locator(".layers summary").click();
   const last = chat.button("Groceries"), at = (await last.boundingBox())!, frame = (await page.locator("iframe").boundingBox())!;
   expect(await last.evaluate((b, p) => b.contains(document.elementFromPoint(p.x, p.y)), { x: at.x - frame.x + at.width - 8, y: at.y - frame.y + at.height / 2 })).toBe(true);
-  await chat.open("scene=areas&rent"); // the homes of one area, drawn on its ground
+  await chat.open(`scene=areas&rent&font=${font}`); // the homes of one area, drawn on its ground
   await chat.button("See homes to rent in 78702").click();
   await chat.landed();
   await expect.poll(under, "homes of an area").toEqual([]);
   if (width < 390) return; // two homes side by side need more than the smallest screen has: there the table is pushed sideways
-  await chat.open("scene=compare");
+  await chat.open(`scene=compare&font=${font}`);
   await expect(chat.view.locator("table")).toBeVisible();
   expect(await chat.view.locator(".scroll").evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
   expect(await chat.view.getByRole("row", { name: /^Price/ }).locator("td > *, td").first().evaluate((e) => e.getClientRects().length)).toBe(1);
@@ -1031,11 +1092,12 @@ test("an area around the very place asked for keeps its name on the map", async 
 });
 
 // Found on 2026-12-25 on the second look at every picture.
-for (const streets of [false, true]) for (const [width, height] of [[320, 640], [390, 844], [648, 640]] as const) test(`the names of areas cover neither each other, the place asked for nor a button, ${width} wide, ${streets ? "with" : "without"} streets`, async ({ chat, page }) => {
+for (const how of DRAWN) for (const [width, height] of [[320, 640], [390, 844], [648, 640]] as const) test(`the names of areas cover neither each other, the place asked for nor a button, ${width} wide, ${drawn(how)}`, async ({ chat, page }) => {
+  const { streets, font } = how;
   if (streets) await page.route("https://tiles.openfreemap.org/styles/**", (route) => route.fulfill(STREETS));
   await page.setViewportSize({ width, height });
   for (const scene of ["areas", "areas&full=1"]) {
-    await chat.open(`scene=${scene}`);
+    await chat.open(`scene=${scene}&font=${font}`);
     await expect(chat.view.locator(".areapin")).toHaveCount(5);
     await expect(chat.view.locator(".ground canvas")).toHaveCount(streets ? 1 : 0);
     await expect.poll(() => chat.view.locator(".mapbox").first().evaluate((map) => {

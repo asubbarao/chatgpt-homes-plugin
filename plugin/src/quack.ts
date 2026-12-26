@@ -76,7 +76,10 @@ export class Quack {
     // DuckDB's allocator keeps memory it was given back, and the limit counts addresses, used or not: after heavy questions at once the
     // process stood at 2,800 of 3,000 MB with 250 MB in use, and refused what a new one answers. Zero decay gives memory back the moment
     // it is free, and retain:false its addresses too: it then stays under 650 MB.
-    const allocator: Record<string, string> = megabytes ? { DUCKDB_JE_MALLOC_CONF: "retain:false,dirty_decay_ms:0,muzzy_decay_ms:0" } : {};
+    // The C library's allocator now and then kept 50 MB after a burst, and maybe 500 once; with both its thresholds held low it did not in
+    // 144 bursts.
+    const allocator: Record<string, string> = megabytes ? { DUCKDB_JE_MALLOC_CONF: "retain:false,dirty_decay_ms:0,muzzy_decay_ms:0",
+      MALLOC_TRIM_THRESHOLD_: "131072", MALLOC_MMAP_THRESHOLD_: "131072" } : {};
     // Its input stays open for as long as this process lives, and it ends when that closes: none is ever left behind.
     const child = spawn("/bin/sh", ["-c", `${limits}exec "$0" -no-agent -batch -noheader -list "$1"`, process.env.DUCKDB ?? "duckdb", database],
       { cwd: folder, stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, ...allocator, ...env, QUACK_PORT: String(port), QUACK_KEY: key,

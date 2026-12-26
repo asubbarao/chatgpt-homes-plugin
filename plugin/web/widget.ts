@@ -9,7 +9,7 @@ import * as words from "../src/words.js";
 import { areaRow, areasSay } from "./areas.js";
 import { covered, kept, type Kept } from "./host.js";
 import { similar, type Search } from "./like.js";
-import { button, dot, el, hidden, icon, iconOf, label, type Child } from "./dom.js";
+import { button, dot, el, hidden, icon, iconOf, label, onLetters, wide, type Child } from "./dom.js";
 import { around, corners, HomesMap, type Rest } from "./map.js";
 import { ago, forget, nameOf, past, placeIn, placeName, remember, SIDES, titleOf, turned, type Question, type Side } from "./searches.js";
 
@@ -897,10 +897,12 @@ function doorstep(every: Pick<Step, "kind" | "name" | "miles">[] = [], told = wo
     li.title = `${s.name ?? words.KIND[s.kind] ?? s.kind}, ${s.miles} mi`; return li; } })),
     ...MARKS.map((m) => ({ miles: m.miles, node: () => { const li = el("li", "tickmark", m.text); li.setAttribute("aria-hidden", "true"); return li; } }))]
       .sort((a, b) => a.miles - b.miles);
-  let from = 0, label = false; // two distances side by side get room for their words: the last one's end at the line's end
+  // Two distances side by side get room for their words, which stand on the middle of their marks: the last one's end at the line's end.
+  const half = (text: string) => wide(text, 0.75) / (text === MARKS.at(-1)!.text ? 1 : 2);
+  let from = 0, before = "";
   for (const { miles, node } of at) { const gap = el("li", "gap"), to = Math.sqrt(miles); gap.setAttribute("aria-hidden", "true");
-    gap.style.flexGrow = String(Math.max(0.001, to - from)); const made = node(), next = made.className === "tickmark";
-    if (label && next) gap.style.minWidth = miles === 1 ? "40px" : "34px"; label = next; line.append(gap, made); from = to; }
+    gap.style.flexGrow = String(Math.max(0.001, to - from)); const made = node(), next = made.className === "tickmark" ? made.textContent! : "";
+    if (before && next) gap.style.minWidth = `${Math.ceil(half(before) + half(next) + 5)}px`; before = next; line.append(gap, made); from = to; }
   return el("div", "door", also ? el("div", "tools", el("p", "", told || ""), also) : told && el("p", "", told), line);
 }
 const RINGS = [["Around the corner", 0.15], ["Within a quarter mile", 0.25], ["Within half a mile", 0.5], ["Within a mile", 1]] as const;
@@ -1466,6 +1468,7 @@ app.ontoolresult = async (result) => {
 };
 app.onteardown = () => { alive = false; return {}; };
 app.onhostcontextchanged = async (change) => { await noPress(); follow(change); };
+onLetters(async () => { await noPress(); draw(); });
 let wasNarrow = narrow();
 addEventListener("resize", () => { document.documentElement.style.setProperty("--covered", `${covered(host["openai/occludingRects"], innerHeight)}px`);
   if (narrow() !== wasNarrow) { wasNarrow = narrow(); draw(); } });

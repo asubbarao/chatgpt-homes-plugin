@@ -27,6 +27,7 @@
   a { color: inherit; } button, input { font: inherit; color: inherit; } button { cursor: pointer; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .rulers { position: absolute; top: 0; left: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; } .rulers > span { position: absolute; white-space: pre; line-height: 1; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .s { color: var(--soft); font-size: .875rem; line-height: 1.25rem; } .per { font-size: .875rem; font-weight: 400; }
   body:has(> #view.card) { background: var(--bg); } #view.card { scroll-margin-top: 64px; } .pad { padding: 16px; } .head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; }
@@ -121,6 +122,7 @@
     .panes { flex-direction: column-reverse; } .side { width: 100%; flex: 1 1 0; border: 0; } .panes .mapbox { flex: 0 0 42%; } .one .panes .mapbox { flex-basis: 28%; } .one .layers { display: none; } .host .zoom, .zoom { bottom: 12px; }
   }
   @media (pointer: coarse) { select { font-size: 1rem; } .controls > select { min-width: 125px; padding: 0 4px 0 11px; } } /* an iPhone zooms the page in when smaller letters are tapped */
+  @supports (field-sizing: content) { .controls > select { field-sizing: content; flex: 0 1 auto; min-width: 0; max-width: 100%; } } /* as wide as the order it is on, in any font */
   @media (max-width: 380px) { .controls svg:not(.turns) { display: none; } }
   @media (max-width: 559px) { th, td { padding-right: 8px; } thead th:first-child { width: 25%; min-width: 0; } .row.led .frame { width: 100%; } .row .photo.lead { aspect-ratio: 16 / 10; }  .row.led .about { padding-top: 10px; } .row.led > .heart { position: absolute; top: 22px; right: 8px; margin: 0; background: var(--bg); color: var(--ink); } .row.led > .heart.on { color: var(--saved); } .pad { padding: 12px; } .mapbox.small { height: 190px; } .mapbox.small.tall { height: 280px; } .thumb { width: 84px; height: 84px; } .map.still .maplibregl-ctrl-attrib { font-size: 10px; line-height: 13px; margin: 0 0 6px 6px; } }
 </style>

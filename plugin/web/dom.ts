@@ -15,6 +15,43 @@ export function button(className: string, onClick: () => void, ...children: Chil
 export const label = <T extends Element>(node: T, text: string) => { node.setAttribute("aria-label", text); return node; };
 export const hidden = (text: string) => el("span", "sr", text);
 
+// How wide words come out in the font they are drawn in, which is another on each device and may be given by ChatGPT: `rem` is their size.
+// Letters are measured in the page itself, each once, and added up. A canvas is not asked: it need not draw a font as the page does.
+const ruler = el("span"), rulers = el("div", "rulers", ruler), widths = new Map<string, number>();
+rulers.setAttribute("aria-hidden", "true");
+export function wide(text: string, rem: number, weight = 400) {
+  let sum = 0;
+  for (const letter of text) {
+    const key = `${rem} ${weight} ${letter}`;
+    let one = widths.get(key);
+    if (one === undefined) {
+      if (!rulers.isConnected) document.body.append(rulers);
+      ruler.style.fontSize = `${rem}rem`;
+      ruler.style.fontWeight = String(weight);
+      ruler.textContent = letter;
+      one = ruler.getBoundingClientRect().width;
+      if (one) widths.set(key, one); // a card that is off the page has no size
+    }
+    sum += one;
+  }
+  return sum;
+}
+// Tells when words come out wider or narrower than before: another font, one that came late, or larger letters.
+export function onLetters(changed: () => void) {
+  const sample = el("span", "", ...[400, 500, 600]
+    .map((weight) => { const b = el("b", "", "Homes 0123456789"); b.style.fontWeight = String(weight); return b; }));
+  rulers.append(sample); // in each weight that is measured, as each can come in a file of its own
+  document.body.append(rulers);
+  let was = sample.getBoundingClientRect().width;
+  new ResizeObserver(() => {
+    const now = sample.getBoundingClientRect().width;
+    if (!now || now === was) return;
+    was = now;
+    widths.clear();
+    changed();
+  }).observe(sample);
+}
+
 const PATH = {
   met: "M6 12.6l4.1 4.1L18.2 7.7", missed: "M7 7l10 10M17 7L7 17", not_known: "M8.9 9.1a3.1 3.1 0 1 1 4.4 2.9c-.9.5-1.3 1.1-1.3 2M12 17.5v.01",
   heart: "M12 20C7 16.3 4 13.2 4 9.4A4.4 4.4 0 0 1 12 7a4.4 4.4 0 0 1 8 2.4c0 3.8-3 6.9-8 10.6z",
