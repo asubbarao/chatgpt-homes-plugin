@@ -328,7 +328,12 @@ export class HomesMap {
   private placeRest(at: (s: Spot) => { x: number; y: number }, w: number, h: number, pins: { x: number; y: number }[],
     taken: Rect[]) {
     if (!this.rest.length) { for (const { node } of this.bunches) node.remove(); this.bunches = []; return; }
-    const homes = [...taken];
+    // Nor under the map's credits, which can be folded away and are as wide as their words.
+    const ground = this.element.getBoundingClientRect(), credits = this.ground.querySelector(".maplibregl-ctrl-attrib")?.getBoundingClientRect();
+    const lid: Rect[] = credits?.width
+      ? [[credits.left - ground.left, credits.top - ground.top, credits.right - ground.left, credits.bottom - ground.top]] : [];
+    const homes = [...taken, ...lid];
+    taken.push(...lid);
     this.bunch(at);
     for (const { bunch, node } of this.bunches) {
       let { x, y } = at(bunch.at);

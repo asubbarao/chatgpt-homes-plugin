@@ -1029,6 +1029,34 @@ test("when far more fit than fit on a list, one more wish leaves as many as it s
   await expect(chat.heading(`${left} homes fit`)).toBeVisible();
 });
 
+// Found on 2026-12-26 in ChatGPT, on the version that was sent.
+test("the arrow of the sort menu stands clear of its edge, and the wishes clear of the button above them", async ({ chat }) => {
+  await chat.open("scene=many");
+  const sort = chat.view.getByRole("combobox", { name: "Sort" }), look = await sort.evaluate((e) => {
+    const s = getComputedStyle(e); return { own: s.appearance, room: parseFloat(s.paddingRight), arrow: s.backgroundImage.includes("gradient") }; });
+  expect(look.own, "a browser draws its own arrow on the round edge").toBe("none");
+  expect(look.arrow).toBe(true);
+  expect(look.room).toBeGreaterThanOrEqual(26);
+  const more = (await chat.button(/^Show \d+ more/).boundingBox())!, next = (await chat.view.getByText("One more wish leaves fewer:").boundingBox())!;
+  expect(next.y - more.y - more.height).toBeGreaterThanOrEqual(12);
+});
+
+const CREDITED = { json: { version: 8, layers: [{ id: "x", type: "line", source: "x" }],
+  sources: { x: { type: "geojson", attribution: "OpenFreeMap © OpenMapTiles Data from OpenStreetMap", data: { type: "FeatureCollection", features: [] } } } } };
+for (const width of [390, 647]) test(`no count of homes lies under the map's credits on a map ${width} wide`, async ({ chat, page }) => {
+  await page.route("https://tiles.openfreemap.org/styles/**", (route) => route.fulfill(CREDITED));
+  await page.setViewportSize({ width, height: 630 });
+  await chat.open("scene=many&full=1");
+  await expect(chat.view.locator(".maplibregl-ctrl-attrib")).toBeVisible();
+  await expect(chat.view.locator(".bunch").first()).toBeAttached();
+  const under = () => chat.view.locator(".map").first().evaluate((map) => {
+    const c = map.querySelector(".maplibregl-ctrl-attrib")!.getBoundingClientRect();
+    return [...map.querySelectorAll<HTMLElement>(".bunch > span")].filter((e) => e.checkVisibility({ visibilityProperty: true })).filter((e) => {
+      const b = e.getBoundingClientRect(); return b.left < c.right - 1 && b.right > c.left + 1 && b.top < c.bottom - 1 && b.bottom > c.top + 1; }).map((e) => e.textContent);
+  });
+  for (let near = 0; near < 5; near++) { await expect.poll(under, `${near} times closer`).toEqual([]); await chat.button("Zoom in").click(); }
+});
+
 test("a home that two sites list says where they differ", async ({ chat }) => {
   await chat.open("scene=many&full=1");
   await chat.rows().first().locator(".name").click();
