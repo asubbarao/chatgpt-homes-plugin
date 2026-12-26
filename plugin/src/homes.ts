@@ -289,7 +289,7 @@ export class Homes {
 
   // `path` is the database file. Live: also asks the listing sites.
   static async open(path: string, live = false): Promise<Homes> {
-    const quack = new Quack("db/serve_homes.sql", { database: path });
+    const quack = new Quack("db/serve_homes.sql", { database: path, quiet: { path: "/homes/give_back", after: 3000 } });
     await quack.start();
     return new Homes(quack, live ? liveRunner(quack) : undefined);
   }

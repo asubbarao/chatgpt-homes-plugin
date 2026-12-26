@@ -8,6 +8,9 @@ SET threads = getvariable('threads');
 -- A question gone wrong fails when it has filled this much of the disk, not when it has filled the disk.
 SET VARIABLE memory = coalesce(nullif(getenv('HOMES_MEMORY'), ''), '3GB');
 SET memory_limit = getvariable('memory');
+-- A saved page is read a few times as it lands and never again, and DuckDB kept every one in memory: 4 MB with each city searched. Without
+-- that a search is no slower (14 cities on GitHub's machine, 8 to 11 s each against 10 to 14).
+SET GLOBAL enable_external_file_cache = false;
 .shell mkdir -p data/raw data/records data/addresses
 SET temp_directory = 'data/landed.duckdb.tmp';
 SET max_temp_directory_size = '2GB';
