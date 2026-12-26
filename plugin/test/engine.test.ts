@@ -1095,8 +1095,20 @@ test("once nobody asks anything the homes' process hands back what it only kept 
     expect(await kept()).toBeLessThan(130);
     expect(Math.abs(await allowed() / before - 1)).toBeLessThan(0.02); // DuckDB names its limit rounded, as 10.6 GiB
     // One that is asked while memory is handed back waits for it, and is answered.
-    const giving = vi.spyOn(data as unknown as { answer: Quack["rows"] }, "answer");
-    await vi.waitFor(() => expect(giving).toHaveBeenCalledWith("/homes/give_back", {}), { timeout: 4000, interval: 1 });
-    expect(await read()).toEqual(first);
+    const inner = data as unknown as { answer: Quack["rows"] }, answer = inner.answer.bind(data), asked: string[] = [];
+    let begun = () => {}, letGo = () => {};
+    const giving = new Promise<void>((go) => { begun = go; }), held = new Promise<void>((go) => { letGo = go; });
+    inner.answer = async (path: string, body?: unknown) => {
+      asked.push(path);
+      if (path === "/homes/give_back") { begun(); await held; }
+      return answer(path, body) as never;
+    };
+    await giving;
+    const waiting = read();
+    await new Promise((go) => setTimeout(go, 100));
+    expect(asked).toEqual(["/homes/give_back"]);
+    letGo();
+    expect(await waiting).toEqual(first);
+    expect(asked).toEqual(["/homes/give_back", "/test/run"]);
   } finally { data.close(); rmSync(folder, { recursive: true, force: true }); }
 }, 40_000);

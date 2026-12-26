@@ -176,7 +176,8 @@ CREATE OR REPLACE ROUTE homes_settings GET '/settings' GROUP homes AS SELECT cur
   current_setting('memory_limit') AS memory;
 
 -- DuckDB keeps what it read in memory until its limit is reached: after nine cities 185 MB of it, on top of 250 MB it does not count, while
--- nobody searched. A lower limit makes it hand that back (444 MB became 378), and the old one is there again for the next search.
+-- nobody searched. A lower limit makes it hand that back, and the old one is there again for the next search: after 14 cities the process held
+-- 458 MB in place of 574, and no longer grew.
 -- plugin/src/quack.ts asks for this when nothing else is under way. Where so much is in use that it cannot, DuckDB refuses and nothing changes.
 CREATE OR REPLACE TABLE memory_allowed AS SELECT current_setting('memory_limit') AS most;
 CREATE OR REPLACE ROUTE homes_give_back POST '/give_back' GROUP homes AS
