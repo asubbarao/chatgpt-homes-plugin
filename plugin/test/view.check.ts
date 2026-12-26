@@ -949,7 +949,7 @@ test("the map places its words again when their font changes, and when one comes
   await page.evaluate(() => (window as unknown as { letters: (face: string) => unknown }).letters('Late, Arial, "Liberation Sans"'));
   await expect.poll(wide).toBeLessThan(narrow + 1);
   await chat.view.locator("body").evaluate(() => { const face = new FontFace("Late", 'local("Verdana"), local("DejaVu Sans")'); document.fonts.add(face); return face.load().then(() => undefined); });
-  await expect.poll(wide).toBeGreaterThan(narrow + 4);
+  await expect.poll(wide).toBeGreaterThan(narrow + 2); // its bold is made from the regular letters, which not every machine widens as much
   await expect.poll(() => onTop(chat), "a font that came late").toEqual([]);
 });
 
