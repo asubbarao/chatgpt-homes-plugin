@@ -9,7 +9,7 @@ import * as words from "../src/words.js";
 import { areaRow, areasSay } from "./areas.js";
 import { covered, kept, type Kept } from "./host.js";
 import { similar, type Search } from "./like.js";
-import { button, dot, el, hidden, icon, iconOf, label, measure, type Child } from "./dom.js";
+import { button, dot, el, hidden, icon, iconOf, label, onLetters, wide, type Child } from "./dom.js";
 import { around, corners, HomesMap, type Rest } from "./map.js";
 import { ago, forget, nameOf, past, placeIn, placeName, remember, SIDES, titleOf, turned, type Question, type Side } from "./searches.js";
 
@@ -898,7 +898,7 @@ function doorstep(every: Pick<Step, "kind" | "name" | "miles">[] = [], told = wo
     ...MARKS.map((m) => ({ miles: m.miles, node: () => { const li = el("li", "tickmark", m.text); li.setAttribute("aria-hidden", "true"); return li; } }))]
       .sort((a, b) => a.miles - b.miles);
   // Two distances side by side get room for their words, which stand on the middle of their marks: the last one's end at the line's end.
-  const long = measure(), half = (text: string) => long(text, 0.75) / (text === MARKS.at(-1)!.text ? 1 : 2);
+  const half = (text: string) => wide(text, 0.75) / (text === MARKS.at(-1)!.text ? 1 : 2);
   let from = 0, before = "";
   for (const { miles, node } of at) { const gap = el("li", "gap"), to = Math.sqrt(miles); gap.setAttribute("aria-hidden", "true");
     gap.style.flexGrow = String(Math.max(0.001, to - from)); const made = node(), next = made.className === "tickmark" ? made.textContent! : "";
@@ -1406,10 +1406,8 @@ function follow(change: McpUiHostContext | undefined) {
   const theme = host.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   applyDocumentTheme(theme);
   map.setTheme(theme);
-  const face = () => getComputedStyle(document.body).fontFamily, was = face();
   if (change?.styles?.variables) applyHostStyleVariables(change.styles.variables);
   if (change?.styles?.css?.fonts) applyHostFonts(change.styles.css.fonts);
-  if (shown !== "waiting" && face() !== was) draw(); // the words are as wide as the new font makes them
   const foot = `${covered(host["openai/occludingRects"], innerHeight)}px`, moved = foot !== document.documentElement.style.getPropertyValue("--covered");
   document.documentElement.style.setProperty("--covered", foot);
   if (moved) map.again();
@@ -1470,8 +1468,7 @@ app.ontoolresult = async (result) => {
 };
 app.onteardown = () => { alive = false; return {}; };
 app.onhostcontextchanged = async (change) => { await noPress(); follow(change); };
-// Words that were measured before their font came are placed again.
-document.fonts.addEventListener("loadingdone", async () => { await noPress(); draw(); });
+onLetters(async () => { await noPress(); draw(); });
 let wasNarrow = narrow();
 addEventListener("resize", () => { document.documentElement.style.setProperty("--covered", `${covered(host["openai/occludingRects"], innerHeight)}px`);
   if (narrow() !== wasNarrow) { wasNarrow = narrow(); draw(); } });

@@ -5,7 +5,7 @@ import type { Part } from "../src/areas.js";
 import type { Box, MapPlace } from "../src/places.js";
 import type { Streets } from "./streets.js";
 import { shortUsd } from "../src/words.js";
-import { button, dot, el, hidden, icon, iconOf, label, measure } from "./dom.js";
+import { button, dot, el, hidden, icon, iconOf, label, wide as long } from "./dom.js";
 
 const library = () => (globalThis as { streets?: Streets }).streets;
 export type Pin = { id: string; number: string; price: string; name: string; latitude: number; longitude: number; saved?: boolean; hollow?: boolean };
@@ -326,7 +326,7 @@ export class HomesMap {
     this.place();
   }
   private placeRest(at: (s: Spot) => { x: number; y: number }, w: number, h: number, pins: { x: number; y: number }[],
-    taken: Rect[], long: ReturnType<typeof measure>) {
+    taken: Rect[]) {
     if (!this.rest.length) { for (const { node } of this.bunches) node.remove(); this.bunches = []; return; }
     const homes = [...taken];
     this.bunch(at);
@@ -375,7 +375,7 @@ export class HomesMap {
     // Homes always show. A place's name shows only where it covers nothing: the homes come first, then the places in turn.
     const taken: Rect[] = [], free = (l: number, t: number, r: number, b: number, inside = true) => (!inside || (l > 0 && r < w)) && clear(taken, l, t, r, b);
     // A home's number always shows, and its price beside it where that covers no other home's: the best fit is asked first.
-    const long = measure(), pins = this.pins.map((p) => { const { x, y } = at(p), number = p.number ? long(p.number, 0.8125, 600) : 14;
+    const pins = this.pins.map((p) => { const { x, y } = at(p), number = p.number ? long(p.number, 0.8125, 600) : 14;
       return { x, y, id: p.id, own: [0, 0, 0, 0] as Rect, small: Math.max(14, 7 + number / 2), price: p.price,
         half: 11 + (number + 5 + long(p.price, 0.8125, 500)) / 2 }; })
       .filter((p) => p.x > -20 && p.y > -20 && p.x < w + 20 && p.y < h + 20);
@@ -405,7 +405,7 @@ export class HomesMap {
       this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("wide", wide);
       if (wide) taken.push([p.x - p.half, p.y - 14, p.x + p.half, p.y + 14]);
     }
-    this.placeRest(at, w, h, whole, taken, long);
+    this.placeRest(at, w, h, whole, taken);
     // Seen from far off, a place is a dot in its colour: whole neighborhoods of names say nothing about one home.
     const middle = { latitude: (this.bounds().south + this.bounds().north) / 2, longitude: (this.bounds().west + this.bounds().east) / 2 },
       far = Math.abs(at(middle).y - at({ ...middle, latitude: middle.latitude + 1 / DEGREE }).y) < FAR;

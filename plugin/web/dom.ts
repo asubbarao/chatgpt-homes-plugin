@@ -16,16 +16,38 @@ export const label = <T extends Element>(node: T, text: string) => { node.setAtt
 export const hidden = (text: string) => el("span", "sr", text);
 
 // How wide words come out in the font they are drawn in, which is another on each device and may be given by ChatGPT: `rem` is their size.
-const pen = document.createElement("canvas").getContext("2d")!, widths = new Map<string, number>();
-document.fonts.addEventListener("loadingdone", () => widths.clear());
-export function measure() {
-  const face = getComputedStyle(document.body).fontFamily, em = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  return (text: string, rem: number, weight = 400) => {
-    const font = `${weight} ${rem * em}px ${face}`, key = `${font} ${text}`;
-    let wide = widths.get(key);
-    if (wide === undefined) { pen.font = font; widths.set(key, wide = pen.measureText(text).width); }
-    return wide;
-  };
+// Letters are measured in the page itself, each once, and added up. A canvas is not asked: it need not draw a font as the page does.
+const ruler = el("span", "ruler"), widths = new Map<string, number>();
+ruler.setAttribute("aria-hidden", "true");
+export function wide(text: string, rem: number, weight = 400) {
+  let sum = 0;
+  for (const letter of text) {
+    const key = `${rem} ${weight} ${letter}`;
+    let one = widths.get(key);
+    if (one === undefined) {
+      if (!ruler.isConnected) document.body.append(ruler);
+      ruler.style.fontSize = `${rem}rem`;
+      ruler.style.fontWeight = String(weight);
+      ruler.textContent = letter;
+      widths.set(key, one = ruler.getBoundingClientRect().width);
+    }
+    sum += one;
+  }
+  return sum;
+}
+// Tells when words come out wider or narrower than before: another font, one that came late, or larger letters.
+export function onLetters(changed: () => void) {
+  const sample = el("span", "ruler", "Homes 0123456789 ", el("b", "", "Homes 0123456789"));
+  sample.setAttribute("aria-hidden", "true");
+  document.body.append(sample);
+  let was = sample.getBoundingClientRect().width;
+  new ResizeObserver(() => {
+    const now = sample.getBoundingClientRect().width;
+    if (!now || now === was) return; // a card that is off the page has no size
+    was = now;
+    widths.clear();
+    changed();
+  }).observe(sample);
 }
 
 const PATH = {
