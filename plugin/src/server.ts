@@ -97,7 +97,7 @@ function registerPlaces(server: McpServer, places: Places) {
     _meta: { "openai/toolInvocation/invoking": "Reading the map's dictionary…", "openai/toolInvocation/invoked": "Dictionary read" },
   }, async ({ tables: wanted }) => {
     const columns = places.dictionary.filter((c) => wanted.includes(c.table_name)), missing = wanted.filter((t) => !tables.has(t));
-    if (!columns.length) return problem(`No such table. Tables: ${[...tables.keys()].join(", ")}.`);
+    if (!columns.length) return problem("no_such_table", `No such table. Tables: ${[...tables.keys()].join(", ")}.`);
     return { structuredContent: { columns },
       content: [{ type: "text",
       text: `${columns.length} columns of ${wanted.filter((t) => tables.has(t)).join(", ")}.${missing.length
@@ -127,7 +127,7 @@ function registerPlaces(server: McpServer, places: Places) {
         text: `${answer.rows.length} row${answer.rows.length === 1 ? "" : "s"}${answer.more
         ? `, the first ${MOST_ROWS} of more: narrow it or aggregate` : ""}.` }] };
     } catch (error) {
-      if (error instanceof BadQuery) return problem(error.message);
+      if (error instanceof BadQuery) return problem(error.why, error.message);
       throw error;
     }
   });
@@ -161,7 +161,7 @@ function registerAreas(server: McpServer, places: Places, uri: string) {
     const known = new Set((await places.rows<{ tag: string }>("/tags")).map((r) => r.tag)), unknown = (asked.tags ?? []).filter((t) => !known.has(t)),
       found = await areasOf(places, wanted);
     asked.tags = asked.tags?.filter((t) => known.has(t));
-    if (!found.length) return problem(
+    if (!found.length) return problem("unknown_area",
       "None of those areas is on the map. Pass ZIP codes from find_areas, ids from the areas table, or a city as 'Austin, TX'.");
     const line = (a: Area) => {
       const checks = words.areaChecks(a, asked);
@@ -180,13 +180,14 @@ function registerAreas(server: McpServer, places: Places, uri: string) {
   });
 }
 
-function problem(text: string) {
-  return { isError: true, content: [{ type: "text" as const, text }] };
+// `why` is one of a few fixed words, for the log: the text can quote what was asked.
+function problem(why: string, text: string) {
+  return { isError: true, content: [{ type: "text" as const, text }], _meta: { why } };
 }
 // A search that names nowhere to look is turned down in words ChatGPT can act on.
 const somewhere = <In, Ctx, Out>(answer: (input: In, ctx: Ctx) => Promise<Out>) => async (input: In, ctx: Ctx) => {
   try { return await answer(input, ctx); } catch (error) {
-    if (error instanceof NoPlace) return { ...problem(error.message), _meta: { said: error.said } }; throw error; }
+    if (error instanceof NoPlace) return { ...problem(error.why, error.message), _meta: { why: error.why, said: error.said } }; throw error; }
 };
 
 // ChatGPT gets one short line per home, with the number the person sees beside it. The homes in full go to the view alone.
@@ -236,7 +237,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     _meta: { "openai/toolInvocation/invoking": "Searching homes…", "openai/toolInvocation/invoked": "Homes searched" },
   }, somewhere(async ({ city, state, zip_code, zip_codes, looking_to, limit, round, ...wants }, ctx) => {
     const asked = await homes.settle(wants); // where an address is, once, for everything below
-    if (!city && !zip_code && !zip_codes?.length) return problem("Say where: a city, a zip_code, or the zip_codes from find_areas.");
+    if (!city && !zip_code && !zip_codes?.length) return problem("nowhere_named", "Say where: a city, a zip_code, or the zip_codes from find_areas.");
     // Says what is still on its way each time something lands, to hosts that asked to be told.
     const progressToken = ctx.mcpReq._meta?.progressToken;
     let progress = 0;
@@ -330,7 +331,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     annotations: readOnly,
     _meta: { "openai/toolInvocation/invoking": "Looking at the map…", "openai/toolInvocation/invoked": "Areas found" },
   }, async ({ state, city, county, around, places, facts, school_district, limit }) => {
-    if (!state && !around) return problem("Say where to look: a state, a city and its state, or around a place.");
+    if (!state && !around) return problem("nowhere_named", "Say where to look: a state, a city and its state, or around a place.");
     const found = await homes.findAreas({ state, city, county, around }, places, limit, facts, school_district);
     const scope = around ? `within ${around.within_miles} mi of ${around.label}` : city ? `in ${city}, ${state}` : county
       ? `in ${county.replace(/\s+county$/i, "")} County, ${state}` : `in ${state}`;
@@ -354,7 +355,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     _meta: { "openai/toolInvocation/invoking": "Opening the home…", "openai/toolInvocation/invoked": "Home opened" },
   }, somewhere(async ({ home_id, search }, ctx) => {
     const [found] = await homes.recall([home_id], {}, search, ctx.mcpReq.signal);
-    if (!found) return problem(`No home with id ${home_id} on file. ${NOT_ON_FILE}`);
+    if (!found) return problem("not_on_file", `No home with id ${home_id} on file. ${NOT_ON_FILE}`);
     return { structuredContent: { home: onlyKnown(found) },
       content: [{ type: "text", text: `${found.address ?? "Address not known"}, from ${found.source}, read ${found.as_of}.${words.costs(found)
       ? ` ${words.costs(found)}.` : ""}${words.letting(found) ? ` ${words.letting(found)}.` : ""}${words.sale(found)
@@ -378,26 +379,27 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
         const found = (await homes.recall(home_ids, {}, search, ctx.mcpReq.signal))
           .filter((h) => h.status === "for_sale" && h.price_usd !== null && !h.price_note);
         left = home_ids.length - found.length;
-        if (!found.length) return problem(`None of those homes is on file with an asking price. ${NOT_ON_FILE}`);
+        if (!found.length) return problem("not_on_file", `None of those homes is on file with an asking price. ${NOT_ON_FILE}`);
         const zips = [...new Set(found.map((h) => h.zip_code ?? ""))],
           locals = new Map(await Promise.all(zips.map(async (zip) => [zip, await homes.local(zip ? [zip] : [])] as const)));
         answer = workOut(found.map(
           (home) => ({ home, price: home.price_usd!, bedrooms: home.bedrooms, units: home.property_type === "multi-family", dues: ["condo", "townhouse"]
           .includes(home.property_type ?? ""), local: locals.get(home.zip_code ?? "")! })), ask);
       } else {
-        if (!zip_codes?.length && !(city && state)) return problem("Say where: zip_codes, or a city and its state. Tax and insurance depend on it.");
+        if (!zip_codes?.length && !(city && state)) return problem(
+          "nowhere_named", "Say where: zip_codes, or a city and its state. Tax and insurance depend on it.");
         // A neighborhood's name does for a city's, as in search_homes; one name in several cities does not.
         const named = city && state && !zip_codes?.length ? await homes.placeNamed(city, state) : undefined, hood = named?.kind === "neighborhood"
           && named.found.length === 1 ? named.found[0]!.zip_codes : null;
         const local = await homes.local(zip_codes?.length ? zip_codes : hood, city, state);
-        if (!local.zips) return problem("The map has no figures for that place. Check the spelling, or pass a ZIP code.");
+        if (!local.zips) return problem("unknown_place", "The map has no figures for that place. Check the spelling, or pass a ZIP code.");
         answer = price === undefined ? workOutHighest(local, ask) : workOut([{ price, bedrooms: ask.bedrooms ?? null, local }], ask);
       }
       return { structuredContent: answer,
         content: [{ type: "text",
         text: `${sumsSaid(answer, ask)}${left ? ` ${words.count(left, "home was", "homes were")} left out: not for sale, not on file, or no sure asking price.`
         : ""}` }] };
-    } catch (error) { if (error instanceof NoSum) return problem(error.message); throw error; }
+    } catch (error) { if (error instanceof NoSum) return problem("no_sum", error.message); throw error; }
   }));
 
   registerAppTool(server, "show_homes", {
@@ -421,7 +423,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const { marker: _, ...where } = search;
     const fresh = !home_ids.length ? await homes.search(where, asked, 12, { signal: ctx.mcpReq.signal }) : null;
     const found = fresh?.homes ?? await homes.recall(home_ids, asked, where, ctx.mcpReq.signal);
-    if (!found.length && !fresh) return problem(`Those homes are not on file. ${NOT_ON_FILE}`);
+    if (!found.length && !fresh) return problem("not_on_file", `Those homes are not on file. ${NOT_ON_FILE}`);
     const extra = { ...await beside(door, found), near: spotOf(asked) }, missing = Math.max(0, home_ids.length - found.length);
     return {
       structuredContent: { view: "list" as const, homes: lines(found, extra.walks) },
@@ -447,7 +449,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     _meta: { ui: { resourceUri: WIDGET_URI }, "openai/toolInvocation/invoking": "Comparing homes…", "openai/toolInvocation/invoked": "Homes compared" },
   }, somewhere(async ({ home_ids, search, ...wants }, ctx) => {
     const asked = await homes.settle(wants), found = await homes.recall(home_ids, asked, search, ctx.mcpReq.signal, 2);
-    if (found.length < 2) return problem(`Fewer than two of those homes are on file. ${NOT_ON_FILE}`);
+    if (found.length < 2) return problem("not_on_file", `Fewer than two of those homes are on file. ${NOT_ON_FILE}`);
     const extra = { ...await beside(door, found), near: spotOf(asked) };
     return { structuredContent: { view: "compare" as const, homes: lines(found, extra.walks).map(({ number: _, ...rest }) => rest) },
       _meta: { homes: found, ...extra },

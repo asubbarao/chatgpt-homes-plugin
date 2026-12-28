@@ -15,9 +15,9 @@ import { HOME_KINDS, areaFound, home, requirements, type AreasFound, type Covera
 
 export * from "./shapes.js";
 // What was asked cannot be searched as it stands: an ordinary answer to the person, not a fault of the server.
-// The message is for the model. `said` is the same for the person, when the search was made in the view.
+// The message is for the model. `said` is the same for the person, when the search was made in the view, and `why` is for the log.
 export class NoPlace extends Error {
-  constructor(message: string, readonly said = "The map has no such place. Check the spelling, or give a ZIP code.") { super(message); }
+  constructor(readonly why: string, message: string, readonly said = "The map has no such place. Check the spelling, or give a ZIP code.") { super(message); }
 }
 // The address has no sign-in, and each new city is read from every listing site. So many new ones a minute and no more, whoever asks;
 // a city read in the last hour is not new. By caller it cannot be counted: everybody who comes through ChatGPT has the same address.
@@ -95,7 +95,7 @@ const BY = { foot: "on foot", bike: "by bike", car: "by car" };
 // The place to be near, once it is known where it is (Homes.settle): undefined when nothing was asked.
 const spot = ({ near }: Wants): Spot | undefined => near && spotFrom(near);
 function spotFrom(near: Near): Spot {
-  if (near.latitude === undefined || near.longitude === undefined) throw new NoPlace(`Nobody has looked up where ${near.address} is.`);
+  if (near.latitude === undefined || near.longitude === undefined) throw new NoPlace("unknown_address", `Nobody has looked up where ${near.address} is.`);
   const label = near.label ?? near.address ?? `${near.latitude.toFixed(3)}, ${near.longitude.toFixed(3)}`, by = near.by ?? "car";
   const max_miles = near.max_miles ?? Math.max(0.1, Math.round(near.max_minutes! / 60 * PACE[by] / DETOUR * 10) / 10); // a minute on foot is not no way at all
   const ask = near.max_miles !== undefined ? `within ${max_miles} mi of ${label}`
@@ -432,7 +432,7 @@ export class Homes {
     let held = this.spots.get(address);
     if (!held) {
       held = this.quack.rows<{ latitude: number; longitude: number }>("/places/address", { address }).then(([found]) => {
-        if (!found) throw new NoPlace(
+        if (!found) throw new NoPlace("unknown_address",
           `The Census Bureau's map has no address "${address}". Check it, give the city and state with it, or pass the place's latitude and longitude.`);
         return found;
       });
@@ -459,21 +459,21 @@ export class Homes {
   private async areas(where: Where, asked: Wants = {}): Promise<Area[]> {
     const { looking_to } = where, city = where.city ?? "";
     let zip_codes = where.zip_codes?.length ? where.zip_codes : where.zip_code && !city ? [where.zip_code] : [];
-    if (!zip_codes.length && !city.trim()) throw new NoPlace(
+    if (!zip_codes.length && !city.trim()) throw new NoPlace("nowhere_named",
       "Name a city or a ZIP code: a state alone is too wide to search for homes. find_areas narrows a state to ZIP codes.");
     if (!zip_codes.length && !where.zip_code) {
       // A county is not a city: no site has a page for it, and the map knows its ZIP codes.
       const place = await this.placeNamed(city, where.state);
-      if (place?.kind === "county") throw new NoPlace(
+      if (place?.kind === "county") throw new NoPlace("county_for_city",
         `${city} is a county, not a city. Call find_areas with state ${where.state} and county "${city.replace(
         /\s+county$/i, "")}" for its ZIP codes, then search_homes with those zip_codes.`, `${city} is a county. Name a city in it, or a ZIP code.`);
       // A misspelt city is answered at once, before any site is asked about a place that is not there.
-      if (place?.kind === "like") throw new NoPlace(
+      if (place?.kind === "like") throw new NoPlace("city_misspelt",
         `The map has no place called "${city}" in ${where.state}. Did they mean ${place.city}? Search again with city ` +
         `"${place.city}", and say that you took it to be that.`, `The map has no ${city} in ${where.state}. Did you mean ${place.city}?`);
       // A neighborhood is searched by the ZIP codes it stands in; one name in several cities is a question for the person.
       if (place?.kind === "neighborhood") {
-        if (place.found.length > 1) throw new NoPlace(
+        if (place.found.length > 1) throw new NoPlace("several_cities",
           `${city} is a neighborhood of several cities in ${where.state}: ${place.found.map((n) => n.city)
           .join(", ")}. Ask which one, then search with that city's name and the neighborhood's ZIP codes: ${place.found.map(
           (n) => `${n.city} ${n.zip_codes.join(" ")}`).join("; ")}.`,
@@ -491,7 +491,7 @@ export class Homes {
       .map((z) => [z.zip_code, z]));
     // A ZIP code nobody knows, with no city beside it, would be asked of the sites as a whole state.
     const unknown = zip_codes.filter((zip_code) => !known.has(zip_code) && !city.trim());
-    if (unknown.length) throw new NoPlace(`No place is known for ZIP code ${unknown.join(", ")}. Check the number, or name the city.`);
+    if (unknown.length) throw new NoPlace("unknown_zip_code", `No place is known for ZIP code ${unknown.join(", ")}. Check the number, or name the city.`);
     return [...new Set(zip_codes)]
       .map((zip_code) => ({ city: known.get(zip_code)?.city ?? city, state: known.get(zip_code)?.state ?? where.state, zip_code, looking_to }));
   }
@@ -643,7 +643,7 @@ export class Homes {
     const now = Date.now(), wanted = new Set(areas.map((a) => `${a.city}, ${a.state}`.toLowerCase()));
     for (const [city, at] of this.cities) if (now - at > 3_600_000) this.cities.delete(city);
     const fresh = [...wanted].filter((city) => !this.cities.has(city)), lately = [...this.cities.values()].filter((at) => now - at < 60_000).length;
-    if (fresh.length && lately + fresh.length > NEW_CITIES) throw new NoPlace(
+    if (fresh.length && lately + fresh.length > NEW_CITIES) throw new NoPlace("too_many_cities",
       "Many people are searching new cities right now, so this one was not read. Nothing is wrong with the search: make the same one again in a minute.",
       "Many people are searching new cities right now. Try this one again in a minute.");
     for (const city of fresh) this.cities.set(city, now);

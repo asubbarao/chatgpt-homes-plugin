@@ -36,7 +36,19 @@ test("a call that answers leaves one line, with its counts and the names of the 
 test("input that does not fit the schema, input we turn down, and our own mistake are told apart", async () => {
   expect((await ask({ name: "search_homes", arguments: { state: 5 } }))[0]).toMatchObject({ outcome: "tool_error", "error.type": "-32602", severity_text: "WARN" });
   vi.restoreAllMocks();
-  expect((await ask({ name: "get_home", arguments: { home_id: "nope" } }))[0]).toMatchObject({ outcome: "tool_error", "error.type": "_OTHER" });
+  // which fields, never what was in them
+  const [line] = await ask({ name: "search_homes", arguments: { city: "Secretville", state: "TX", must_have: { min_bedrooms: "secret, city: three" } } });
+  expect(line["homes.refused"].toSorted()).toEqual(["looking_to", "must_have"]);
+  expect(JSON.stringify(line)).not.toMatch(/secret/i);
+  for (const key of ["a, secretville: b", "redfin-123/x"]) { // the caller chooses the keys of `shown`
+    vi.restoreAllMocks();
+    expect((await ask({ name: "homes_updates", arguments: { search: { city: "Austin", state: "TX", looking_to: "buy", marker: 0 }, shown: { [key]: 5 } } }))[0]["homes.refused"])
+      .toEqual(["shown"]);
+  }
+  vi.restoreAllMocks();
+  expect((await ask({ name: "search_homes", arguments: { state: "TX", looking_to: "buy" } }))[0]).toMatchObject({ outcome: "tool_error", "error.type": "nowhere_named" });
+  vi.restoreAllMocks();
+  expect((await ask({ name: "get_home", arguments: { home_id: "nope" } }))[0]).toMatchObject({ outcome: "tool_error", "error.type": "not_on_file" });
   vi.restoreAllMocks();
   const broken = new Homes({} as never);
   expect((await ask({ name: "get_home", arguments: { home_id: "a" } }, broken))[0]).toMatchObject({ outcome: "exception", "error.type": "TypeError", severity_text: "ERROR" });

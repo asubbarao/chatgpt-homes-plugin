@@ -44,7 +44,7 @@ test("a SELECT over the map is answered, with its columns, and never more than t
 });
 
 test("an answer too large to send is refused inside the map, and a question may end in a comment", async () => {
-  await expect(places.ask("SELECT repeat('x', 2000000) AS big FROM range(200)")).rejects.toThrow(/thousand characters/);
+  await expect(places.ask("SELECT repeat('x', 2000000) AS big FROM range(200)")).rejects.toMatchObject({ message: expect.stringMatching(/thousand characters/), why: "answer_too_large" });
   await expect(places.ask("SELECT repeat('x', 500000000) AS huge FROM range(5)")).rejects.toBeInstanceOf(BadQuery);
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas -- how many")).rows).toEqual([{ n: 500 }]);
   await expect(places.ask("SELECT 1 AS answer, repeat('x', 3000000) AS big FROM range(20)")).rejects.toThrow(/thousand characters/); // whatever its columns are called
@@ -106,7 +106,7 @@ test("a question that asks for more memory than there is, or runs too long, fail
 test("a question asked as the map's process ends is answered with words, and the next one by a new process", async () => {
   const map = await Places.open(root), asked = map.ask("SELECT count(*) FROM range(100000000000) a, range(1000) b");
   setTimeout(() => map.close(), 300);
-  await expect(asked).rejects.toThrow(/stopped and started again/);
+  await expect(asked).rejects.toMatchObject({ message: expect.stringMatching(/stopped and started again/), why: "map_stopped" });
   expect((await map.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
   map.close();
 });

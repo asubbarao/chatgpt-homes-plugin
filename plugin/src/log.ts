@@ -49,14 +49,23 @@ export function memoryByPart(status = (pid: number) => readFileSync(`/proc/${pid
 // The SDK turns whatever a tool throws into an ordinary answer. This tells `threw` first, so that our own mistakes can be told apart.
 export function noteThrows(server: McpServer, threw: (request: RequestId, error: unknown) => void) {
   const register = server.registerTool.bind(server) as (name: string, config: object, handler: (...given: any[]) => unknown) => unknown;
-  server.registerTool = ((name: string, config: object, handler: (...given: any[]) => unknown) => register(name, config, async (...given: any[]) => {
-    try { return await handler(...given); } catch (error) { threw(given.at(-1).mcpReq.id, error); throw error; }
-  })) as typeof server.registerTool;
+  server.registerTool = ((name: string, config: { inputSchema?: { shape: object } }, handler: (...given: any[]) => unknown) => {
+    FIELDS.set(name, Object.keys(config.inputSchema?.shape ?? {}));
+    return register(name, config, async (...given: any[]) => {
+      try { return await handler(...given); } catch (error) { threw(given.at(-1).mcpReq.id, error); throw error; }
+    });
+  }) as typeof server.registerTool;
 }
 
 type Asked = { id?: RequestId; method?: string; params?: { name?: unknown; arguments?: object; clientInfo?: { name?: unknown } } };
 const short = (name: unknown) => (typeof name === "string" ? name.slice(0, 80) : undefined); // the caller chooses it
 const size = (list: unknown) => (Array.isArray(list) ? list.length : undefined);
+
+// The fields the SDK found wrong, from its "field.part: what is wrong, other: ...": only names the tool itself has, since the rest can quote
+// what was asked.
+const FIELDS = new Map<string, string[]>();
+const wrong = (tool: string | undefined, text = "") => [...new Set([...text.matchAll(/[:,] (\w+)(?:\.[^:]*)?: /g)].map(([, field]) => field!))]
+  .filter((field) => FIELDS.get(tool ?? "")?.includes(field));
 
 // The numbers in a tool's answer that say how it went. A tool without one of them has no such field.
 function numbers(found: Record<string, any> = {}): Event {
@@ -82,12 +91,14 @@ export function watch(body: unknown, transport: Transport, client: string | unde
     if (asked.method !== "tools/call") return log("mcp.request", { ...about, outcome: outcome ?? (answer?.error ? "error" : "ok"), "error.type": answer?.error
       && String(answer.error.code) });
     const result = answer?.result, failed = answer?.error || result?.isError, broke = threw.has(id);
+    const said: string | undefined = result?.content?.[0]?.text, misfit = !result?._meta?.why && said?.startsWith("Input validation error");
     const how = outcome ?? (!failed ? "ok" : broke ? "exception" : "tool_error");
     log("mcp.tool_call", {
       ...about, "gen_ai.tool.name": short(asked.params?.name), outcome: how,
-      // The SDK's own refusals, such as input that does not match the schema, are the code they stand for; ours are _OTHER.
+      // The SDK's own refusals, such as input that does not match the schema, are the code they stand for; ours say why in a fixed word.
       "error.type": how === "exception" ? kindOf(threw.get(id)) : how === "tool_error"
-        ? (answer?.error ? String(answer.error.code) : result?.content?.[0]?.text?.startsWith("Input validation error") ? "-32602" : "_OTHER") : undefined,
+        ? (answer?.error ? String(answer.error.code) : misfit ? "-32602" : result?._meta?.why ?? "_OTHER") : undefined,
+      "homes.refused": how === "tool_error" && misfit ? wrong(short(asked.params?.name), said) : undefined,
       "homes.asked": Object.keys(asked.params?.arguments ?? {}).filter((field) => /^[a-z_]{1,30}$/.test(field)),
       memory_mb: memoryHeld(), ...memoryByPart(),
       ...(how === "ok" ? numbers(result?.structuredContent) : {}),

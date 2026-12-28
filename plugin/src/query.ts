@@ -6,7 +6,11 @@ import { detail, Quack, QuackEnded, RouteError } from "./quack.js";
 export const MOST_ROWS = 200, MOST_CHARACTERS = 200_000;
 
 // The question cannot be answered as written. What it says goes back to ChatGPT, so that it can ask again.
-export class BadQuery extends Error {}
+export class BadQuery extends Error {
+  // For the log: whether the query was wrong, or the map could not do it.
+  get why() { return { [TOO_LONG]: "query_too_long", [TOO_LARGE]: "answer_too_large", [TOO_MUCH]: "out_of_memory", [STOPPED]: "map_stopped" }[
+    this.message] ?? "bad_query"; }
+}
 
 export type Column = { table_name: string; column_name: string; meaning: string | null; unit: string | null };
 export type Answer = { columns: { name: string; type: string }[]; rows: Record<string, unknown>[]; more: boolean };
