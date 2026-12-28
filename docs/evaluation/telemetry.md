@@ -46,16 +46,16 @@ Every line has `timestamp` (ISO 8601, UTC), `severity_text`, `event_name` and `s
 | `gen_ai.tool.name` | The tool, such as `search_homes` |
 | `duration_ms` | From call to answer. For `homes_updates` this is mostly waiting, by design: it answers when the next page lands |
 | `outcome` | `ok`; `tool_error` (we answered with a message saying what to fix); `exception` (our code threw); `cancelled` (the caller left) |
-| `error.type` | Only on failure. The class of the exception; `-32602` when the input did not match the tool's schema or there is no such tool; `_OTHER` for another tool error, as the conventions ask |
+| `error.type` | Only on failure. The class of the exception; `-32602` when the input did not match the tool's schema or there is no such tool; else a fixed word for why we turned it down, such as `city_misspelt`, `county_for_city`, `nowhere_named`, `too_many_cities` or `not_on_file` |
 | `client.name` | Which program called: the first word of its user agent, so that ChatGPT can be told from our own tests |
 | `request_id` | Ties together the lines of one request. It does not identify a conversation or a person |
 | `homes.asked` | Names of the argument fields used, never their values |
+| `homes.refused` | With `-32602`: names of the fields that were missing or wrong, never what was in them |
 | `homes.returned`, `homes.total_matches` | Homes sent back, and homes that fit |
 | `homes.still_loading` | How many things were still on their way when we answered |
 | `homes.could_not_read` | How many sources failed for this answer |
 | `homes.partial` | True when the answer is not everything there is. Also true while pages are loading |
 | `homes.zip_codes_fitting` | `find_areas` only: how many ZIP codes fit |
-
 | `memory_mb` | What the whole container held in memory when the call ended, all its processes together. Left out where there is no container |
 | `memory_homes_mb`, `memory_map_mb`, `memory_front_mb` | The same by part: the homes' process, both processes of the map together, and the server itself |
 

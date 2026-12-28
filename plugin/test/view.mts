@@ -31,7 +31,7 @@ class Landing extends Homes {
   }
   // Off the market takes longer than anything on its way for the list before, as it does live.
   override search: Homes["search"] = async (where, ...rest) => {
-    if (this.mode === "busy" && rest[1] === 12) throw new NoPlace("Too many new cities.", "Many people are searching new cities right now. Try this one again in a minute."); // the view's own searches, not what fills the list
+    if (this.mode === "busy" && rest[1] === 12) throw new NoPlace("too_many_cities", "Too many new cities.", "Many people are searching new cities right now. Try this one again in a minute."); // the view's own searches, not what fills the list
     if (where.looking_to === "off_market") await new Promise((resume) => setTimeout(resume, 1200)); return Homes.prototype.search.call(this, where, ...rest);
   };
   override updates: Homes["updates"] = async (where, asked, limit, marker, shown, { round = 1 } = {}) => {

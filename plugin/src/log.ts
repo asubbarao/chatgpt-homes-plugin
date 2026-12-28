@@ -58,6 +58,9 @@ type Asked = { id?: RequestId; method?: string; params?: { name?: unknown; argum
 const short = (name: unknown) => (typeof name === "string" ? name.slice(0, 80) : undefined); // the caller chooses it
 const size = (list: unknown) => (Array.isArray(list) ? list.length : undefined);
 
+// The fields the SDK found wrong, from its "field.part: what is wrong, other: ...": the names alone, since the rest can quote what was asked.
+const wrong = (text = "") => [...new Set([...text.matchAll(/[:,] ([a-z_]{1,30})(?:\.\w+)*: /g)].map(([, field]) => field!))];
+
 // The numbers in a tool's answer that say how it went. A tool without one of them has no such field.
 function numbers(found: Record<string, any> = {}): Event {
   return {
@@ -82,12 +85,14 @@ export function watch(body: unknown, transport: Transport, client: string | unde
     if (asked.method !== "tools/call") return log("mcp.request", { ...about, outcome: outcome ?? (answer?.error ? "error" : "ok"), "error.type": answer?.error
       && String(answer.error.code) });
     const result = answer?.result, failed = answer?.error || result?.isError, broke = threw.has(id);
+    const said: string | undefined = result?.content?.[0]?.text, misfit = said?.startsWith("Input validation error");
     const how = outcome ?? (!failed ? "ok" : broke ? "exception" : "tool_error");
     log("mcp.tool_call", {
       ...about, "gen_ai.tool.name": short(asked.params?.name), outcome: how,
-      // The SDK's own refusals, such as input that does not match the schema, are the code they stand for; ours are _OTHER.
+      // The SDK's own refusals, such as input that does not match the schema, are the code they stand for; ours say why in a fixed word.
       "error.type": how === "exception" ? kindOf(threw.get(id)) : how === "tool_error"
-        ? (answer?.error ? String(answer.error.code) : result?.content?.[0]?.text?.startsWith("Input validation error") ? "-32602" : "_OTHER") : undefined,
+        ? (answer?.error ? String(answer.error.code) : misfit ? "-32602" : result?._meta?.why ?? "_OTHER") : undefined,
+      "homes.refused": how === "tool_error" && misfit ? wrong(said) : undefined,
       "homes.asked": Object.keys(asked.params?.arguments ?? {}).filter((field) => /^[a-z_]{1,30}$/.test(field)),
       memory_mb: memoryHeld(), ...memoryByPart(),
       ...(how === "ok" ? numbers(result?.structuredContent) : {}),
