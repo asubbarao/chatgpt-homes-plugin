@@ -40,6 +40,11 @@ test("input that does not fit the schema, input we turn down, and our own mistak
   const [line] = await ask({ name: "search_homes", arguments: { city: "Secretville", state: "TX", must_have: { min_bedrooms: "secret, city: three" } } });
   expect(line["homes.refused"].toSorted()).toEqual(["looking_to", "must_have"]);
   expect(JSON.stringify(line)).not.toMatch(/secret/i);
+  for (const key of ["a, secretville: b", "redfin-123/x"]) { // the caller chooses the keys of `shown`
+    vi.restoreAllMocks();
+    expect((await ask({ name: "homes_updates", arguments: { search: { city: "Austin", state: "TX", looking_to: "buy", marker: 0 }, shown: { [key]: 5 } } }))[0]["homes.refused"])
+      .toEqual(["shown"]);
+  }
   vi.restoreAllMocks();
   expect((await ask({ name: "search_homes", arguments: { state: "TX", looking_to: "buy" } }))[0]).toMatchObject({ outcome: "tool_error", "error.type": "nowhere_named" });
   vi.restoreAllMocks();

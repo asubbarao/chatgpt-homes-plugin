@@ -127,7 +127,7 @@ function registerPlaces(server: McpServer, places: Places) {
         text: `${answer.rows.length} row${answer.rows.length === 1 ? "" : "s"}${answer.more
         ? `, the first ${MOST_ROWS} of more: narrow it or aggregate` : ""}.` }] };
     } catch (error) {
-      if (error instanceof BadQuery) return problem("bad_query", error.message);
+      if (error instanceof BadQuery) return problem(error.why, error.message);
       throw error;
     }
   });

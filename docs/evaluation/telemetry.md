@@ -46,7 +46,7 @@ Every line has `timestamp` (ISO 8601, UTC), `severity_text`, `event_name` and `s
 | `gen_ai.tool.name` | The tool, such as `search_homes` |
 | `duration_ms` | From call to answer. For `homes_updates` this is mostly waiting, by design: it answers when the next page lands |
 | `outcome` | `ok`; `tool_error` (we answered with a message saying what to fix); `exception` (our code threw); `cancelled` (the caller left) |
-| `error.type` | Only on failure. The class of the exception; `-32602` when the input did not match the tool's schema or there is no such tool; else a fixed word for why we turned it down, such as `city_misspelt`, `county_for_city`, `nowhere_named`, `too_many_cities` or `not_on_file` |
+| `error.type` | Only on failure. The class of the exception; `-32602` when the input did not match the tool's schema or there is no such tool; else a fixed word for why we turned it down, such as `city_misspelt`, `county_for_city`, `nowhere_named`, `too_many_cities` or `not_on_file`; for `query_places`, `bad_query` when the query was wrong and `map_stopped`, `out_of_memory`, `query_too_long` or `answer_too_large` when the map could not do it |
 | `client.name` | Which program called: the first word of its user agent, so that ChatGPT can be told from our own tests |
 | `request_id` | Ties together the lines of one request. It does not identify a conversation or a person |
 | `homes.asked` | Names of the argument fields used, never their values |
