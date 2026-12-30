@@ -21,10 +21,8 @@ const free = () => new Promise<number>((found, failed) => {
   const probe = createServer().once("error", failed)
     .listen(0, "127.0.0.1", () => { const { port } = probe.address() as AddressInfo; probe.close(() => found(port)); });
 });
-type Used = { mb: number; on_disk_mb: number };
-// What /server/monitor answers (db/routes/server.sql).
-type Monitor = { used_for: (Used & { tag: string })[] | null; statements: (Used & { connection: number })[] | null; tables: number;
-  table_rows: number; connections: number };
+// A row of /server/monitor (db/routes/server.sql).
+type Taken = { what: "use" | "statement" | "kept table"; name: string; mb: number | null; on_disk_mb: number | null; table_rows: number | null };
 type Running = { process: ChildProcess; ended: Promise<unknown>; url: string; key: string };
 
 // What a refusal says, without the wrapping: {"detail": [{"loc": …, "msg": …}]} or {"detail": "…"}.
@@ -198,8 +196,10 @@ export class Quack {
 
   // Which DuckDB and which Quack API answer, and how they are set. A question of the log's own is not one of the plugin's, so it is not counted.
   private async tellStart(running: Running, how: { duration_ms: number; allocator?: string }) {
-    const [found] = await this.put<{ duckdb: string; quackapi: string; settings: string[] }>(running, "/server/settings").catch(() => []);
-    log("data.start", { serve: basename(this.serve), pid: running.process.pid, ...how, ...found });
+    const set = await this.put<{ name: string; value: string | null }>(running, "/server/settings").catch(() => []);
+    const { duckdb, quackapi, ...settings } = Object.fromEntries(set.map((s) => [s.name, s.value]));
+    log("data.start", { serve: basename(this.serve), pid: running.process.pid, ...how, duckdb, quackapi,
+      settings: Object.entries(settings).map(([name, value]) => `${name} ${value ?? "as it comes"}`) });
   }
   // What the memory is used for, in DuckDB's own words, and which statement took it. A DuckDB that refused a question for want of memory still
   // answers this one. After such a refusal once in five seconds is enough.
@@ -207,14 +207,15 @@ export class Quack {
     if (short && performance.now() - this.toldMemory < 5000) return;
     if (short) this.toldMemory = performance.now();
     const seen = { part: this.part, pid: running.process.pid, ...memoryByPart(), under_way: routesUnderWay() }, open = statements.byConnection();
-    const [found] = await this.put<Monitor>(running, "/server/monitor").catch(() => []);
+    const taken = await this.put<Taken>(running, "/server/monitor").catch(() => undefined), of = (what: Taken["what"]) => taken?.filter((t) => t.what === what);
     // What the process holds beyond what DuckDB counts: its memory_limit cannot keep that down.
-    const held = memoryOf(running.process.pid), counted = found?.used_for?.reduce((sum, u) => sum + u.mb, 0);
-    const size = (s: Used) => `${s.mb} MB${s.on_disk_mb ? `, ${s.on_disk_mb} on disk` : ""}`;
-    log(short ? "data.out_of_memory" : "data.memory", { ...seen, held_mb: held, counted_mb: counted, uncounted_mb: held !== undefined && counted !== undefined
-      ? held - counted : undefined, used_for: found?.used_for?.map((u) => `${u.tag} ${size(u)}`),
-      statements: found?.statements?.flatMap((s) => (open.has(s.connection) ? [`${size(s)}: ${open.get(s.connection)}`] : [])),
-      kept_tables: found?.tables, kept_rows: found?.table_rows, connections: found?.connections }, short ? "ERROR" : "INFO");
+    const held_mb = memoryOf(running.process.pid), counted_mb = of("use")?.reduce((sum, u) => sum + (u.mb ?? 0), 0);
+    const size = (t: Taken) => `${t.mb ?? 0} MB${t.on_disk_mb ? `, ${t.on_disk_mb} on disk` : ""}`;
+    log(short ? "data.out_of_memory" : "data.memory", { ...seen, held_mb, counted_mb,
+      uncounted_mb: held_mb !== undefined && counted_mb !== undefined ? held_mb - counted_mb : undefined,
+        used_for: of("use")?.map((u) => `${u.name} ${size(u)}`),
+      statements: of("statement")?.flatMap((s) => (open.has(Number(s.name)) ? [`${size(s)}: ${open.get(Number(s.name))}`] : [])),
+      kept_tables: of("kept table")?.length, kept_rows: of("kept table")?.reduce((sum, t) => sum + (t.table_rows ?? 0), 0) }, short ? "ERROR" : "INFO");
   }
 
   close() {
