@@ -9,5 +9,5 @@
   {"source": "papers", "reader": "pdf", "places": [".tmp/loop/notes/*.pdf"]},
   {"source": "pull requests", "reader": "pulls", "places": ["repos/{owner}/{repo}/pulls?state=closed&per_page=100&page=1", "repos/{owner}/{repo}/pulls?state=closed&per_page=100&page=2"]},
   {"source": "outside", "reader": "web_markdown", "places": ["https://developers.openai.com/plugins/changelog.md", "https://developers.openai.com/plugins/plugin-guidelines.md", "https://developers.openai.com/plugins/guides/optimize-metadata.md"]},
-  {"source": "outside", "reader": "web_html", "places": ["https://help.openai.com/en/articles/6825453-chatgpt-release-notes"]}
+  {"source": "ChatGPT releases", "reader": "web_html", "places": ["https://help.openai.com/en/articles/6825453-chatgpt-release-notes"]}
 ]

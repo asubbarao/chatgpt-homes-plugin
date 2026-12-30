@@ -5,6 +5,6 @@
    "question": "Somebody is looking for a home through ChatGPT. Where do they wait, get a wrong or thin answer, or give up, and what one change would they notice first?"},
   {"lens": "repeats", "budget": 90000, "reads": ["notes", "pull requests", "reviews", "the loop itself"],
    "question": "What has gone wrong more than once? Find two or more cases with the same cause, name the cause, and say what would have stopped all of them."},
-  {"lens": "outside", "budget": 90000, "reads": ["outside", "notes", "papers", "research", "the loop itself"],
+  {"lens": "outside", "budget": 90000, "reads": ["outside", "ChatGPT releases", "notes", "papers", "research", "the loop itself"],
    "question": "What changed outside since the last round (ChatGPT, its plugin rules, DuckDB) that breaks something here, makes a part of it unnecessary, or allows what was not possible?"}
 ]
