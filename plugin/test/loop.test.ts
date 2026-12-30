@@ -115,6 +115,8 @@ describe.skipIf(!extensions)("a whole round", () => {
     refused([{ ...good, test: "no run is empty" }, kept], [lost], `${id} bets on a test that was there before`);
     put("plugin/test/findings.test.ts", '// open("Houston is quick" comes later\n');
     refused([good, kept], [lost], `${id} needs its own failing test`);
+    put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\nopen("no run is empty", () => {});\n');
+    refused([good, kept], [{ ...lost, state: "won" }], "old-1 cannot be won: its test still fails in the queue");
     put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\n');
     const closed = run("close");
     expect(closed.says).toMatch(/\| 1 +\| NULL +\| 1 +\|/); // one round, no win yet
@@ -130,6 +132,8 @@ describe.skipIf(!extensions)("a whole round", () => {
 
   test("the next round marks only what is new", () => {
     put("docs/a.md", read("docs/a.md").replace("921", "655"));
-    expect(run("read").says).toMatch(/\| pages +\| 1 +\| 2 +\| 1 /);
+    const { says } = run("read");
+    expect(says).toMatch(/\| pages +\| 1 +\| 2 +\| 1 /);
+    expect(says).toMatch(/\| long +\| 1 +\| 1 +\| 1 /); // it did not fit on the page the last time, so nobody has read it
   }, 120_000);
 });

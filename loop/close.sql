@@ -25,7 +25,7 @@ WITH queue AS (
 ), queue_before AS (                            -- as it was when this round began to read
     SELECT line FROM documents CROSS JOIN UNNEST(string_split(text, E'\n')) AS u(line) WHERE place = 'plugin/test/findings.test.ts'
 ), open_before AS (
-    SELECT id, due::DATE AS due FROM read_json('loop/ledger.jsonl') WHERE state = 'open'
+    SELECT id, due::DATE AS due, concat('open("', test, '"') AS starts FROM read_json('loop/ledger.jsonl') WHERE state = 'open'
 ), new_bets AS (
     SELECT id, test, due, concat('open("', test, '"') AS starts FROM ideas JOIN choices USING (id) WHERE len(faults) = 0 AND state = 'open'
 )
@@ -36,6 +36,7 @@ UNION ALL SELECT concat(id, ' has more than one result') FROM results GROUP BY i
 UNION ALL SELECT concat('no idea of this round is called ', id) FROM choices ANTI JOIN ideas USING (id)
 UNION ALL SELECT concat('no open bet is called ', id) FROM results ANTI JOIN open_before USING (id)
 UNION ALL SELECT concat(id, ' has a result that does not say won, lost or open, or not why') FROM results WHERE NOT coalesce(state IN ('won', 'lost', 'open') AND trim(result) <> '', false)
+UNION ALL SELECT concat(id, ' cannot be won: its test still fails in the queue') FROM results JOIN open_before USING (id) WHERE state = 'won' AND EXISTS (FROM queue WHERE starts_with(line, starts))
 UNION ALL SELECT concat(id, ' is due and has no result') FROM open_before ANTI JOIN results USING (id) WHERE due <= current_date
 UNION ALL SELECT 'a round was written down today already: one round a day' FROM read_csv('loop/rounds.csv', header := true) WHERE round::DATE = current_date
 UNION ALL SELECT concat(count(id), ' bets are open, and two is the most') FROM next_ledger WHERE state = 'open' HAVING count(id) > 2
@@ -60,9 +61,12 @@ COPY (
 ) TO '.tmp/loop/rounds.csv' (HEADER true);
 -- What could not be read this time, or answered with nothing, keeps what was known of it, so that it is not all new the next time. The notes are
 -- private and written afresh for each round: not even their fingerprints are kept.
+-- A section that stood on no page is not read: it is new again in the next round.
 COPY (
-    SELECT DISTINCT source, section FROM sections
+    SELECT DISTINCT source, section FROM sections SEMI JOIN (FROM its_sections WHERE so_far <= budget) USING (source, section)
     WHERE source NOT IN ('notes', 'papers')
+    UNION
+    SELECT source, section FROM read_csv('loop/seen.csv', header := true, all_varchar := true) SEMI JOIN sections USING (source, section)
     UNION
     SELECT source, section FROM read_csv('loop/seen.csv', header := true, all_varchar := true) SEMI JOIN (FROM reads WHERE status <> 200) USING (source)
     UNION
