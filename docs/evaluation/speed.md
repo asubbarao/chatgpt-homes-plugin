@@ -114,8 +114,8 @@ On 2026-12-30 all 164 settings of DuckDB 2.0.1 (`duckdb_settings()`), its pragma
 
 | Setting | From, to | Measured |
 |---|---|---|
-| `keep_alive_timeout_sec` of both processes | 10, 1 | A connection kept open holds a worker while nobody asks anything. With more questions at once than workers the rest waited for those: five rounds of 16 questions to the map took 33 s, and take 4 |
-| The allocator of the homes' process (`DUCKDB_JE_MALLOC_CONF`) | freed memory given back at once; after 30 ms, by a thread of its own, from two arenas in place of four | Together with one thread, 18 searches at once took 27 to 31 s in place of 42 to 47, and 51 to 59 s of processor time in place of 77 to 87. The most memory held was 395 to 437 MB in place of 328 to 359 |
+| `keep_alive_timeout_sec` of both processes | 10, 1 | A connection kept open holds a worker while nobody asks anything. With as many questions at once as workers, or more, some waited for those: five rounds of 16 questions to the map, seven of them over the whole country, took 33 s, and take 4. At 1, Node opens a connection for each request, which costs nothing to notice on the same machine |
+| The allocator of the homes' process (`DUCKDB_JE_MALLOC_CONF`) | freed memory given back at once; after 30 ms, by a thread of its own, from two arenas in place of four | Seven searches, one thread before and after: 27 and 30 s, and 19. Together with one thread, 18 searches at once took 27 to 31 s in place of 42 to 47, and 51 to 59 s of processor time in place of 77 to 87. The most memory held was 395 to 437 MB in place of 328 to 359 |
 | `threads` of the homes' process | 2, 1 | Single searches as fast, about a tenth less processor time. With too little memory on purpose (170 MB) 6 of 36 searches failed, with two threads 16 of 48 |
 | `threads` of the map's process | 2, 1 | Of 45 questions in five bursts, 0 ran out of memory in place of 2 to 5. A count over the whole country took 390 ms in place of 540 |
 

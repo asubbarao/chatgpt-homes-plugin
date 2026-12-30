@@ -122,3 +122,14 @@ test("the backup on a Mac sees the homes and the map, and nothing else of its ow
   expect(mac("off").stdout).toContain("Off");
   expect(existsSync(agent)).toBe(false);
 });
+
+// jemalloc only warns of a word it does not know and goes on without it, so the health check of the image would not notice a wrong one.
+test("the image sets one thread for each question of the homes, and an allocator line that every word of is understood", () => {
+  const image = readFileSync(join(REPO, "Dockerfile"), "utf8"), line = /DUCKDB_JE_MALLOC_CONF=(\S+)/.exec(image)?.[1] ?? "";
+  expect(image).toMatch(/ HOMES_THREADS=1 /);
+  const words = Object.fromEntries(line.split(",").map((word) => word.split(":")));
+  expect(words).toMatchObject({ dirty_decay_ms: "30", background_thread: "true", retain: "false" });
+  const said = spawnSync(process.env.DUCKDB ?? "duckdb", ["-no-agent", "-c", "SELECT 1"], { encoding: "utf8", env: { ...process.env, DUCKDB_JE_MALLOC_CONF: line } });
+  expect(said.status).toBe(0);
+  expect(said.stderr).not.toMatch(/Invalid conf|Malformed conf|jemalloc/i);
+});

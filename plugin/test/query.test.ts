@@ -16,7 +16,7 @@ beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "map-"));
   const db = resolve("../db"), data = join(root, "db/static/data/ask");
   mkdirSync(data, { recursive: true });
-  for (const name of ["serve_map.sql", "asks.sql", "routes", "static/ask.sql"]) symlinkSync(join(db, name), join(root, "db", name));
+  for (const name of ["serve_map.sql", "log.sql", "asks.sql", "routes", "static/ask.sql"]) symlinkSync(join(db, name), join(root, "db", name));
   symlinkSync(join(db, "static/data/us"), join(root, "db/static/data/us"));
   outside = join(root, "db/static/data/secret.csv");
   writeFileSync(outside, "a\n1\n");
@@ -107,7 +107,7 @@ test("a question that asks for more memory than there is, or runs too long, fail
 test("more questions at once than the map has workers are all answered at once, time after time", async () => {
   const map = await Places.open(root), began = performance.now();
   for (let round = 0; round < 3; round++) await Promise.all(Array.from({ length: 40 }, () => map.ask("SELECT 1 AS answer")));
-  expect(performance.now() - began).toBeLessThan(4000); // 25 to 30 seconds before
+  expect(performance.now() - began).toBeLessThan(4000); // half a minute or more before
   map.close();
   // The homes' own process has more workers, and more is asked of it at once.
   expect(readFileSync("../db/serve_homes.sql", "utf8")).toContain("keep_alive_timeout_sec := 1,");

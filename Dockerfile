@@ -25,9 +25,10 @@ RUN node build.mjs && npm prune --omit=dev --no-audit --no-fund
 # One thread for each question, because several are nearly always under way and each has a worker of its own: with two a search was no faster, cost a
 # tenth more processor time, and ran out of memory sooner (docs/evaluation/speed.md, "Every setting of DuckDB").
 ENV HOST=0.0.0.0 PORT=8000 HOMES_MEMORY=400MB MAP_MEMORY=180MB HOMES_THREADS=1 HOMES_RECORDS_AT_ONCE=4 HOMES_CLOSED_SOURCES=apartmentlist
-# Memory that was freed goes back to the system after 30 ms, by a thread of the allocator's own. At once (0) cost a third of all processor time: 18
-# searches took 46 s in place of 30, and held 50 MB less. Without any of this the homes process grew to 830 MB on three big searches at once and the
-# system ended it, though its DuckDB had a limit of 300 MB; with it, it stayed under 600 MB. The first is for DuckDB's allocator, the others for the C library's.
+# Memory that was freed goes back to the system after 30 ms, by a thread of the allocator's own. At once (0) cost a third of all processor time: seven
+# searches took 27 to 30 s in place of 19, one thread each, and held about 45 MB less. Without any of this the homes process grew to 830 MB on three big
+# searches at once and the system ended it, though its DuckDB had a limit of 300 MB. With it, eight real searches held at most 472 MB. The first is for
+# DuckDB's allocator, the others for the C library's.
 ENV DUCKDB_JE_MALLOC_CONF=dirty_decay_ms:30,muzzy_decay_ms:0,narenas:2,retain:false,background_thread:true MALLOC_TRIM_THRESHOLD_=131072 MALLOC_MMAP_THRESHOLD_=131072
 # The server is started once here and asked whether it is healthy. If it is not there is no image, and the version that is live stays live:
 # Railway stops it before it starts a new one, because both need the volume. The map is on that volume, so an empty one with the same columns stands in for it.

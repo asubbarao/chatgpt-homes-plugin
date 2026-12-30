@@ -25,6 +25,7 @@ LOAD quackapi;
 .read db/routes/places.sql
 .read db/routes/fetch.sql
 .read db/routes/sitemap.sql
+.read db/routes/server.sql
 SELECT subject FROM quackapi_add_api_key('plugin', getenv('QUACK_KEY'), 'plugin');
 SET VARIABLE port = getenv('QUACK_PORT')::INTEGER;
 -- worker_threads: every request under way holds one, and a fetch is a request for as long as its site takes. So as many as all sources that are read
@@ -36,3 +37,4 @@ SET VARIABLE workers = (SELECT sum(at_once)::INTEGER + 16 FROM fetch_sources WHE
 SELECT listen_url FROM quackapi_serve(getvariable('port'), host := '127.0.0.1', worker_threads := getvariable('workers'),
   max_pending_requests := 1024, keep_alive_timeout_sec := 1, query_timeout_ms := 120000, max_response_bytes := 67108864, access_log := 'false',
   http_client := 'httplib');
+.read db/log.sql
