@@ -33,7 +33,7 @@ ZSTD at its usual level takes as long to write as Snappy (0.13 s against 0.16 fo
 | Plans of a search, addresses looked up | 50 and 1,000 | after ten minutes, and the oldest first | keep: small |
 | DuckDB's own copy of the pages of its file | up to the memory limit | after 3 quiet seconds (`/homes/give_back`) | keep |
 | Headers of Parquet files | 2 to 7 MB for the states asked | at a restart | keep: every question to the map would read them again |
-| Copies of Parquet files | nothing | | off in the homes' process: a page is read as it lands and never again. Left on in the map's processes, where switching it off changed neither memory nor time |
+| Copies of Parquet files | nothing | | off in the homes' process: a page is read as it lands and never again. Left on in the map's processes, where switching it off changed neither memory nor time: DuckDB 2.0.1 copies local files only when `cache_local_files` is on, and with that on they hold more and are no faster |
 
 ## Work that is still done again
 
