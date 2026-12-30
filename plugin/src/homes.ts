@@ -1,12 +1,15 @@
 // Everything the tools ask of the homes. They live in a Quack API process of their own (db/serve_homes.sql); this file calls its
 // routes (db/routes/homes.sql, places.sql, fetch.sql) and puts what they answer in words. All matching happens there, in SQL.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { resolve } from "node:path";
 import { z } from "zod";
 import { detailTasks, liveRunner } from "./fetch.js";
 import { log, reason } from "./log.js";
 import type { Local } from "./money.js";
 import { onRecord, planAll, STATUS, unread, zipTasks, type Area, type Filters, type LookingTo, type Plan, type Where } from "./plan.js";
 import { Quack } from "./quack.js";
+import { Places } from "./query.js";
 import type { Runner } from "./runner.js";
 import * as words from "./words.js";
 
@@ -229,6 +232,7 @@ export type SearchResult = Omit<Loading, "done" | "first_round" | "lists_landing
   known_matches: number;  // and every requirement is known to be met
   homes_in_area: number;
   if_you_drop: { ask: string; homes: number }[];
+  homes_table: string;   // the search's short name (Homes.saved)
 };
 export type Update = Omit<Loading, "first_round" | "lists_landing"> & {
   homes: Home[];    // the ones that are new or changed
@@ -267,7 +271,7 @@ type AreaRows = ReturnType<typeof areaRows>;
 // longer, as they were, the merges of one city's forty landings filled the memory, and the next searches were turned down.
 type Merge = { areas: AreaRows; whole: number; stamps: Map<string, string>; table: Promise<string>; readers: number; gone: boolean };
 type Store = { kept: Map<string, Merge>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; ranked: Map<string,
-  Promise<Ranked>>; tables: number };
+  Promise<Ranked>>; saved: Map<string, Promise<{ name: string; homes: number }>>; tables: number };
 type Ranked = { homes_in_area: number; total_matches: number; known_matches: number; one_away: { criterion: number; homes: number }[]; found: Row[];
   replaced: { was: string; now: string }[] };
 const STORES = new WeakMap<object, Store>();
@@ -295,6 +299,8 @@ function together(listed: Ranked, unlisted: Ranked, criteria: Criterion[], limit
     found: [...found.flatMap((rows) => rows.filter(fits)), ...found.flatMap((rows) => rows.filter((row) => !fits(row)))],
   };
 }
+const KEPT_SEARCHES = 500; // a few hundred bytes each
+const KEPT_SAVED = 24; // files of homes for ChatGPT's SQL, a few hundred kB each
 const NO_SQUARES = "merged.no_squares";
 
 export class Homes {
@@ -308,6 +314,8 @@ export class Homes {
     return new Homes(quack, live ? liveRunner(quack) : undefined);
   }
   close() { this.quack.close(); }
+  // The map, which this process serves too, and the process for SQL that ChatGPT writes. `root` is the repo folder.
+  places(root = "."): Promise<Places> { return Places.open(this.quack, root); }
 
   // How many threads the homes are worked out on. Fails when the database does not answer.
   async threads(): Promise<number> { return (await this.quack.rows<{ threads: number }>("/homes/settings"))[0]!.threads; }
@@ -315,7 +323,7 @@ export class Homes {
   private async store(): Promise<Store> {
     await this.quack.start();
     const process = this.quack.answering!;
-    if (!STORES.has(process)) STORES.set(process, { kept: new Map(), near: new Map(), ranked: new Map(), tables: 0 });
+    if (!STORES.has(process)) STORES.set(process, { kept: new Map(), near: new Map(), ranked: new Map(), saved: new Map(), tables: 0 });
     return STORES.get(process)!;
   }
 
@@ -582,7 +590,7 @@ export class Homes {
   // Every home that fits among what has been read, for the map of a list that shows only the best. Asks no site for anything.
   async onMap(where: Where, wants: Wants, shown: string[]): Promise<OnMap> {
     const asked = await this.settle(wants), near = spot(asked), asks = nearbyAsks(asked), groups = triesFor(asked, where.looking_to);
-    const areas = this.runner ? (await this.planned(where, asked)).areas : await this.areas(where, asked), tries = groups.flat()
+    const areas = await this.areasRead(where, asked), tries = groups.flat()
       .map((must) => ({ ...asked, must_have: { ...asked.must_have, ...must } }));
     const added = groups.flat()
       .map((must) => requirementCriteria(
@@ -603,6 +611,50 @@ export class Homes {
       return mine.slice(0, 1).map((i) => ({ ask: added[i]!.ask, homes: homes.get(i)!, wants: tries[i]! }));
     });
     return { ...found, narrower: narrower.slice(0, NARROWER) };
+  }
+
+  // The searches made lately, each by a short name by which a later question can ask about its homes, with the areas it looked through: one of
+  // what is on record goes through a city in parts, and a later question must not start at the first again. Only which homes fit
+  // matters to the name, not their order.
+  private readonly searches = new Map<string, { where: Where; asked: Wants; areas: Area[] }>();
+  private nameOf({ city, state, zip_code, zip_codes, looking_to }: Where, { must_have, near, also_near, nearby }: Wants): string {
+    return createHash("md5").update(JSON.stringify([city, state, zip_code, zip_codes, looking_to, must_have, near, also_near, nearby])).digest("hex")
+      .slice(0, 12);
+  }
+  private keep(where: Where, asked: Wants, areas: Area[]): string {
+    const id = this.nameOf(where, asked), held = this.searches.get(id);
+    this.searches.delete(id); // so that the newest is last
+    this.searches.set(id, { where, asked, areas: held && held.areas.length > areas.length ? held.areas : areas });
+    for (const old of [...this.searches.keys()].slice(0, -KEPT_SEARCHES)) this.searches.delete(old);
+    return id;
+  }
+  private async areasRead(where: Where, asked: Wants): Promise<Area[]> {
+    return this.searches.get(this.nameOf(where, asked))?.areas ?? (this.runner ? (await this.planned(where, asked)).areas : await this.areas(where, asked));
+  }
+
+  // Every home that fits among what has been read, as a file that ChatGPT's own SQL can ask (Places.ask): its name, and how many homes are in
+  // it. Asks no site for anything. The same question over the same homes has the same file. Nothing if the server has started since that search.
+  async saved(id: string): Promise<{ name: string; homes: number } | undefined> {
+    const search = this.searches.get(id);
+    if (!search) return undefined;
+    const { where, asked, areas } = search, near = spot(asked), asks = nearbyAsks(asked);
+    const every = areaRows(areas), records = onRecord(where.looking_to) ? every : null;
+    return this.merged(every, async (table) => {
+      const question = { table, areas: records, squares: asks.length ? await this.withNearest(table, records, asks) : NO_SQUARES,
+        status: STATUS[where.looking_to],
+        near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: asRows(criteriaFor(asked)) }, key = JSON.stringify(question);
+      const { saved } = await this.store(), held = saved.get(key); // of the process that has just merged them
+      if (held) return held;
+      const name = randomBytes(16).toString("hex"), made = this.quack.rows<{ homes: number }>("/homes/save", { name, ...question })
+        .then(([one]) => ({ name, homes: one!.homes }));
+      saved.set(key, made);
+      made.catch(() => { if (saved.get(key) === made) saved.delete(key); });
+      // The oldest go a minute later, when no question can still be reading them.
+      for (const [old, was] of [...saved.entries()].slice(0, -KEPT_SAVED)) { saved.delete(old);
+        void was.then((one) => setTimeout(() => void rm(resolve(this.quack.root, `data/asked/${one.name}.parquet`), { force: true }), 60_000)
+          .unref(), () => undefined); }
+      return made;
+    });
   }
 
   // How the question's tasks stand, and how much of what there is they have brought.
@@ -847,7 +899,7 @@ export class Homes {
       // Answered at the first homes, whoever asked may never ask again: the lists that have yet to land are followed as far as the round goes all the same.
       if (!first_round) void this.follow(where, asked, async (later) => later.first_round || undefined, { round })
         .catch((error: unknown) => log("search.follow", { outcome: "error", "error.type": reason(error) }, "WARN"));
-      return { ...found, ...rest };
+      return { ...found, ...rest, homes_table: this.keep(where, asked, areas) };
     }, { signal, round });
   }
 
@@ -864,6 +916,7 @@ export class Homes {
       // lands has the whole list made again. Not every home on screen: one that better homes have overtaken stays there. The list hears of each.
       const begun = lists_landing ? [] : (await more(homes.slice(0, Math.min(limit, TOLD_MORE)))).loading;
       if (begun.length) Object.assign(loading, { done: false, still_loading: withMore(loading.still_loading, begun) });
+      this.keep(where, asked, areas); // the list may have gone further than the search did, and its map goes as far
       return { ...loading, total_matches, known_matches, replaced, order: homes.map((h) => h.home_id),
         homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
     }, { signal, round });

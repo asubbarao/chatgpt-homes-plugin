@@ -2,7 +2,6 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { beforeAll, expect, test } from "vitest";
 import type { OnMap, SearchResult } from "../src/homes.js";
-import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import { database, Homes } from "./database.js";
 
@@ -17,7 +16,7 @@ beforeAll(async () => {
   await homes.query(`INSERT INTO listings BY NAME SELECT 'b:7' AS home_id, '107 Oak Street' AS address, 30.014 AS latitude, -97.0 AS longitude, 4 AS bedrooms, 2.5 AS bathrooms, 1180 AS sqft, 265000 AS price_usd, 'b' AS source, 'https://b.example/7' AS source_url,
       'for_sale' AS status, 'unit' AS listing_level, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code, 'list' AS price_kind, now() AS fetched_at, '1' AS page`);
   const [near, far] = InMemoryTransport.createLinkedPair();
-  await createServer(homes, undefined, await Places.open("..")).connect(far);
+  await createServer(homes, undefined, await homes.places("..")).connect(far);
   client = new Client({ name: "test", version: "0" });
   await client.connect(near);
 }, 120_000);

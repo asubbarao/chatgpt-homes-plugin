@@ -35,18 +35,18 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
   mkdirSync(`${root}/plugin/dist/perf`, { recursive: true });
   const types = bodyTypes(`${root}/db/routes`);
   const data = new Watched(plans, types, "plugin/perf/serve_homes.sql", { root });
-  const map = new Watched(plans, types, "plugin/perf/serve_map.sql", { root, megabytes: 3000 });
+  const sql = new Watched(plans, types, "plugin/perf/serve_sql.sql", { root, megabytes: 3000 });
   const steps: Seen["steps"] = [];
   try {
-    await Promise.all([data.routes(), map.routes()]);
+    await Promise.all([data.routes(), sql.routes()]);
     const homes = new Homes(data, taskRunner(data, async () => undefined)); // what a search asks the sites for has always just been read
-    const places = await Places.over(map);
+    const places = await Places.over(data, sql);
     const [near, far] = InMemoryTransport.createLinkedPair(), client = new Client({ name: "perf", version: "0" });
     await createServer(homes, undefined, places).connect(far);
     await client.connect(near);
 
     const step = async <T>(name: string, doing: () => Promise<T>): Promise<T> => {
-      data.step = map.step = name;
+      data.step = sql.step = name;
       const began = performance.now(), answer = await doing();
       steps.push({ step: name, ms: performance.now() - began });
       return answer;
@@ -93,6 +93,7 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
     await tool("twelve with their search", "show_homes", { home_ids: ids, search: { ...AUSTIN, looking_to: "rent", marker: 0 }, ...WANTS });
     await tool("every one that fits", "homes_on_map", { search: { ...AUSTIN, looking_to: "rent" }, shown: ids, ...WANTS });
     await tool("every home to rent in a city", "homes_on_map", { search: { ...AUSTIN, looking_to: "rent" }, shown: [] });
+    await tool("a question about the homes that fit", "query_places", { homes_table: found.homes_table, sql: "SELECT h.zip_code, count(h.home_id) AS homes, median(h.price_usd) AS rent, max(a.rent) AS typical FROM homes h JOIN areas a ON a.zip_code = h.zip_code AND a.kind = 'zip' GROUP BY ALL ORDER BY rent, h.zip_code" });
     await tool("three", "compare_homes", { home_ids: ids.slice(0, 3), ...WANTS });
     await tool("one", "get_home", { home_id: ids[0]! });
     await tool("twelve in full", "home_details", { home_ids: ids, ...WANTS });
@@ -120,8 +121,8 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
     ];
     await step("routes no tool reached", async () => { for (const [path, body] of rest) await data.rows(path, body); });
 
-    const reached = new Set([...data.calls, ...map.calls].map((c) => c.path));
-    const missed = [...await data.routes(), ...await map.routes()].map(([path]) => path).filter((path) => !/^\/healthz?$/.test(path) && !reached.has(path));
-    return { calls: [...data.calls, ...map.calls], steps, profiles: [...data.profiles, ...map.profiles], missed, unprofiled: [...data.unprofiled, ...map.unprofiled] };
-  } finally { data.close(); map.close(); }
+    const reached = new Set([...data.calls, ...sql.calls].map((c) => c.path));
+    const missed = [...await data.routes(), ...await sql.routes()].map(([path]) => path).filter((path) => !/^\/healthz?$/.test(path) && !reached.has(path));
+    return { calls: [...data.calls, ...sql.calls], steps, profiles: [...data.profiles, ...sql.profiles], missed, unprofiled: [...data.unprofiled, ...sql.unprofiled] };
+  } finally { data.close(); sql.close(); }
 }

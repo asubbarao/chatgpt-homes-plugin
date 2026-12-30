@@ -146,6 +146,14 @@ built("S8 homes that no site lists are read where they lie: a merge holds none o
   const map = await load.onMap(off, wants, ids(found.homes));
   expect([map.total, map.spots.reduce((n, s) => n + s.homes, 0)]).toEqual([19, 7]);
   expect((await load.byIds([ids(all.homes)[15]!, "xome:7"], wants)).map((h) => [h.status, h.nearby.some((n) => n.kind === "park")])).toEqual([["not_listed", true], ["for_sale", true]]);
+  // ChatGPT's own SQL gets the same homes, of both kinds, with the same verdicts
+  for (const [from, wish, fits] of [[off, wants, 19], [where, both, 20]] as const) {
+    const search = await load.search(from, wish, 100), saved = (await load.saved(search.homes_table))!;
+    const rows = await load.query(`SELECT home_id, status, fits_for_sure FROM read_parquet('data/asked/${saved.name}.parquet')`);
+    expect([saved.homes, rows.length, rows.filter((row) => row.fits_for_sure).length]).toEqual([fits, search.total_matches, search.known_matches]);
+    expect(rows.map((row) => row.home_id).toSorted()).toEqual(ids(search.homes).toSorted());
+    expect(new Set(rows.map((row) => row.status))).toEqual(new Set(search.homes.map((h) => h.status)));
+  }
   const asked = vi.spyOn(instance, "rows"); // one that nobody holds any more is looked for once, and in no merge
   expect([await load.byIds(["record:gone"], wants), asked.mock.calls.map(([path]) => path)]).toEqual([[], ["/homes/areas_of"]]);
   asked.mockRestore();

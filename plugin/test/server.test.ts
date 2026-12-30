@@ -27,7 +27,8 @@ test("health asks the databases and names the version; a taken port ends the sec
   for (const [path, says] of [["/", "Doorstep Homes"], ["/privacy", "What reaches us"], ["/terms", "as it is"]] as const) expect(await fetch(`http://127.0.0.1:${PORT}${path}`).then((r) => r.text())).toContain(says);
   expect((await fetch(`http://127.0.0.1:${PORT}/icon.png`)).headers.get("content-type")).toBe("image/png");
   const maps = existsSync("/proc") ? childrenOf(first.child.pid!) : [];
-  if (existsSync("/proc")) expect(maps.length).toBeGreaterThan(2);
+  // One database for the plugin's own work, one for SQL that ChatGPT writes, and no third.
+  if (existsSync("/proc")) expect(maps.filter((pid) => readFileSync(`/proc/${pid}/comm`, "utf8").trim() === "duckdb")).toHaveLength(2);
   first.child.kill("SIGTERM");
   expect(await first.ended).toBe(0);
   await expect.poll(() => maps.filter(alive)).toEqual([]);
@@ -36,7 +37,7 @@ test("health asks the databases and names the version; a taken port ends the sec
 test("homes that were saved and cannot be read are put aside, and the server starts without them", async () => {
   const kept = join(mkdtempSync(join(tmpdir(), "homes-")), "h.duckdb");
   writeFileSync(kept, "not a database".repeat(1000));
-  start({ HOMES_DB: kept, MAP: existsSync("../db/static/data/ask/places.parquet") ? "required" : "" });
+  start({ HOMES_DB: kept });
   await expect.poll(health, { timeout: 30_000 }).toMatchObject({ status: "ok" });
   expect(readFileSync(`${kept}.broken`, "utf8")).toContain("not a database");
 }, 60_000);

@@ -9,7 +9,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import { grade, type Call, type Turn } from "./grade.js";
 import { MadeUpHomes } from "./homes.js";
@@ -23,7 +22,7 @@ const cut = (answer: unknown, most: number) => { const text = JSON.stringify(ans
 
 const [how, file] = process.argv.slice(2);
 let out = ""; // written whole before the process ends: a pipe takes 64 KB at a time, and an exit cuts off the rest
-const homes = await MadeUpHomes.create(), places = await Places.open(ROOT);
+const homes = await MadeUpHomes.create(), places = await homes.places(ROOT);
 async function connect() {
   const [near, far] = InMemoryTransport.createLinkedPair(), client = new Client({ name: "evals", version: "0" });
   await createServer(homes, undefined, places).connect(far);

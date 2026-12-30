@@ -123,6 +123,7 @@ describe.skipIf(!extensions)("a whole round", () => {
     expect(ledger.map((row) => row.state).sort()).toEqual(["fell", "fell", "fell", "fell", "kept", "kept", "lost", "open"]);
     expect(read("loop/rounds.csv")).toMatch(/^round,ideas,bets,won,lost\n\S+,6,1,0,1\n$/);
     expect(read("docs/internal/what-was-tried.md")).toContain("| lost | Count the runs that found nothing. | Still 3. |");
+    expect(read("loop/seen.csv")).not.toMatch(/^(notes|papers),/m);
     for (const file of ["loop/ledger.jsonl", "loop/seen.csv", "docs/internal/what-was-tried.md"]) expect(read(file), file).not.toContain(SECRET);
     expect(run("close").says).toContain("one round a day");
   }, 120_000);

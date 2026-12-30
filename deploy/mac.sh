@@ -56,7 +56,6 @@ cat > "$AGENT" <<IN
 <key>PATH</key><string>$(dirname "$DUCKDB"):/usr/bin:/bin</string>
 <key>HOST</key><string>127.0.0.1</string><key>PORT</key><string>$PORT</string>
 <key>PUBLIC_HOST</key><string>$PUBLIC</string><key>SERVICE_VERSION</key><string>$VERSION</string>
-<key>MAP</key><string>required</string>
 <key>DUCKDB</key><string>$APP/logs/duckdb</string>
 $SET
 </dict>
