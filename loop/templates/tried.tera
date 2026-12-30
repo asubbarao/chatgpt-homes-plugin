@@ -1,0 +1,13 @@
+# What was tried, and what became of it
+
+Written by `sh loop/run.sh close` from [the ledger](../../loop/ledger.jsonl): do not edit it here. [How the loop works](../../loop/README.md).
+
+| Lens | Ideas | Open | Won | Lost |
+|---|---|---|---|---|
+{{ lenses }}
+
+"before" is what was tried before the loop kept count. {{ fell }} more ideas fell to a check of their evidence or their number and are only in the ledger.
+
+| Round | State | Idea | What came of it |
+|---|---|---|---|
+{{ ideas }}

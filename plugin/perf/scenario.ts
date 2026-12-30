@@ -84,8 +84,8 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
     await tool("four ZIP codes by a station", "search_homes", { state: "IL", zip_codes: ["60614", "60657", "60647", "60622"], looking_to: "rent", nearby: [{ kind: "train_station", max_miles: 0.5 }] });
     await tool("near an address", "search_homes", { ...AUSTIN, looking_to: "rent", near: { address: "1100 Congress Ave, Austin", max_miles: 3 } });
     await tool("any home on record in a city", "search_homes", { ...AUSTIN, looking_to: "any", must_have: { min_bedrooms: 3 } });
-    const off = await tool("homes no site lists, in a city", "search_homes", { ...AUSTIN, looking_to: "off_market", must_have: { min_bedrooms: 3 }, nearby: WANTS.nearby });
-    await tool("every home no site lists", "homes_on_map", { search: { ...AUSTIN, looking_to: "off_market" }, shown: (off.homes as { home_id: string }[]).map((h) => h.home_id), must_have: { min_bedrooms: 3 }, nearby: WANTS.nearby });
+    const off = await tool("homes no site lists, in two ZIP codes", "search_homes", { state: "TX", zip_codes: ["78704", "78745"], looking_to: "off_market", must_have: { min_bedrooms: 3 }, nearby: WANTS.nearby });
+    await tool("every home no site lists", "homes_on_map", { search: { state: "TX", zip_codes: ["78704", "78745"], looking_to: "off_market" }, shown: (off.homes as { home_id: string }[]).map((h) => h.home_id), must_have: { min_bedrooms: 3 }, nearby: WANTS.nearby });
     await tool("a budget in a city", "work_out_costs", { city: "Dallas", state: "TX", monthly_budget_usd: 2900, cash_usd: 30_000, rate_percent: 7 });
     await tool("within reach of two places", "search_homes", { ...AUSTIN, looking_to: "buy", near: { label: "the Capitol", latitude: 30.2747, longitude: -97.7404, max_miles: 8 }, also_near: [{ label: "the airport", latitude: 30.1975, longitude: -97.6664, max_miles: 10 }] });
     const ids = (found.homes as { home_id: string }[]).map((h) => h.home_id);
@@ -115,7 +115,7 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
       ["/fetch/again", { readings }], ["/fetch/unread", { readings, upto: 9 }], ["/fetch/later_pages", { ...AUSTIN, kind: "rent", filters, source: "rentable", pages: Array.from({ length: 39 }, (_, i) => i + 2) }], ["/fetch/site_says", { reading: "perf", area: "perf", source: "rentable", filters, reported: 1, pages: 1 }],
       ["/fetch/give_up", { task: "zip|78704", error: "none" }], ["/fetch/close", { source: "fsbo", until, why: "none" }], ["/fetch/refuse", { source: "fsbo", until, why: "none" }],
       ["/fetch/no_answer", { asked: ["nowhere"] }], ["/fetch/none_lost", {}],
-      ["/fetch/times"], ["/fetch/errors"], ["/homes/settings"], ["/homes/give_back", {}], ["/homes/areas_of", { ids: ids.slice(0, 3) }], ["/homes/drop", { table: "merged.homes_1" }],
+      ["/fetch/times"], ["/fetch/errors"], ["/homes/settings"], ["/server/monitor"], ["/server/settings"], ["/homes/give_back", {}], ["/homes/areas_of", { ids: ids.slice(0, 3) }], ["/homes/drop", { table: "merged.homes_1" }],
       ["/places/zips_of", { ...AUSTIN, zip_codes: null, latitude: null, longitude: null }], ["/places/zips_around", { latitude: 30.27, longitude: -97.74, miles: 10, most: 13 }],
     ];
     await step("routes no tool reached", async () => { for (const [path, body] of rest) await data.rows(path, body); });

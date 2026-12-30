@@ -159,6 +159,18 @@ built("S8 a home on record at the address a place is named by is that place, tho
   expect(await load.search({ state: "TX", zip_codes: [zip], looking_to: "any" }, {}, 12)).toMatchObject({ homes_in_area: 1, homes: [{ home_id: "xome:house" }] });
 }, 90_000);
 
+// Found before it was merged: DuckDB replaces no macro that a trigger uses, so a database file started again failed, and was put aside for an empty one.
+built("S8 what the home records' features name is written down as they land, and its SQL can be read again over a database that has it", async () => {
+  const load = await database(true), named = () => load.query("SELECT DISTINCT unnest(has) AS name FROM record_features ORDER BY 1");
+  const land = (id: string, feature: string) => load.query("INSERT INTO records BY NAME SELECT ?::VARCHAR AS record_id, ?::VARCHAR AS address_key, [?::VARCHAR] AS features", [id, id, feature]);
+  await land("a", "Community pool");
+  await land("b", "Community pool");
+  expect([await named(), (await load.query("SELECT has FROM record_features")).length]).toEqual([[{ name: "pool" }], 1]);
+  await load.rows("/test/run", { sql: readFileSync(new URL("../../db/7_criteria.sql", import.meta.url), "utf8") });
+  await land("c", "Elevator");
+  expect(await named()).toEqual([{ name: "elevator" }, { name: "pool" }]);
+}, 90_000);
+
 built("S1 twelve ZIP codes hold the homes that each of them holds", async () => {
   const load = new Homes(await database(true));
   await list(load, crowd(120));

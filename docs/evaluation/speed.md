@@ -95,13 +95,16 @@ Measured on 2026-12-30 with the live settings (400 MB, 2 threads), on 683,380 re
 
 | At once | Before | After |
 |---|---|---|
-| 1 search, one ZIP code of 42,016 homes: making the table, ranking, map | 72, 45 to 53 and 53 MB more | 11, 12 and 19 MB more |
-| 5 people | 413 MB, slowest answer 3.0 s, 18 MB written to disk for want of room | 237 MB, 2.6 s, nothing written |
-| 8 people | 433 MB, 6.7 s | 287 MB, 4.4 s |
+| 1 search, one ZIP code of 42,016 homes: making the table, ranking, map | 72, 45 to 53 and 53 MB more | 10, 22 and 14 MB more |
+| 5 people | 413 MB, slowest answer 3.0 s, 18 MB written to disk for want of room | 234 MB, 1.9 s, nothing written |
+| 8 people | 433 MB, 6.7 s | 273 MB, 2.9 s |
+| 1 person, all of Austin (363,728 homes), school and park near by, by itself | 10.9 s, asked again 3.3 s | 6.4 s, 2.5 s |
 
-What it costs: one person's ranking alone takes longer, because the records are read again for each question: for 42,000 homes 0.8 s in place of 0.5, and 1.2 s where homes for sale are wanted too. The same question asked again is answered from what was kept, as before. Searches of homes for sale or to rent did not change.
+Two lookups were wrong besides. Every search read all the records of its ZIP codes once more only to find out which features they name, though 683,380 homes have 64 different lists of features between them. What each list names is now stored in a small table, `record_features`, and a trigger adds to it when records land. And the records were looked through twice, by ZIP code and by city; the small table `record_zips` now says first which ZIP codes a city means. With both, ranking 42,016 homes takes 0.30 s, from 0.45 without them and 0.31 to 0.43 before the change.
 
-88 searches in two places were asked of both versions, each with its map and with a later look at the same list, 272 answers in all: 266 are the same to the letter. In five, one spot of the map lies 0.00001 degrees (about a meter) off, because an average was added up in another order. In one, homes kept on screen past the best twelve come in another order.
+What it costs: opening one home that no site lists reads the records of its ZIP code, 0.55 s in place of 0.45. Records of a ZIP code land about 5% more rows of work, for the trigger. Where homes for sale and others are wanted at once, two statements are asked in place of one: 0.86 s in place of 0.53 for 44,000 homes, asked of a table already made. Searches of homes for sale or to rent did not change.
+
+88 searches in two places were asked of both versions, each with its map and with a later look at the same list, 272 answers in all: 264 are the same to the letter. In seven, one spot of the map lies 0.00001 degrees (about a meter) off, because an average was added up in another order. In one, homes kept on screen past the best twelve come in another order.
 
 ## Every query, before and after
 

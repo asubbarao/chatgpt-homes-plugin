@@ -58,7 +58,18 @@ There is no Fastify. It would add a second web server between ChatGPT and the fi
 
 ## Why MCP is not a Quack API route
 
-Quack API has an unmerged branch, `feat/native-mcp`, that serves tools at `POST /mcp` straight from routes. Read on 2026-12-22 it returns text only and answers `resources/list` with "Method not found". ChatGPT needs both of the missing parts here: the structured answer, and the page (a resource) that draws the list and the map. The official SDK has them, so MCP stays in Node.
+DuckDB can speak MCP by itself in two ways, and there is a ready-made server beside it. On 2026-12-30 one small tool, homes under a price, was served in the first two ways and by the official SDK, and the official MCP client asked each. MotherDuck's server was read, not run.
+
+| | Structured answer | The page in the chat | Data only through Quack API |
+|---|---|---|---|
+| **Node with the official SDK**, as here | yes | yes | yes |
+| **Quack API's own `MCP TOOL`** on a route (its main branch at `4dcafcc`, not in a release yet) | no, one block of text | no: `resources/read` is "Method not found" | yes |
+| **`duckdb_mcp`**, a community extension (`c348158`, after 2.5.0) | no, one block of text | it serves the page, but a tool cannot say which page draws its answer, nor the page which hosts it may load from | no: its own server and port |
+| **MotherDuck's server** (1.1.1) | JSON inside one string | no | no: it opens the file itself, with DuckDB 1.5.6, for any SQL, read-only by default |
+
+ChatGPT needs the first two columns: `structuredContent` for the model, and `_meta.ui.resourceUri` on a tool to draw the list and the map ([reference](https://developers.openai.com/apps-sdk/reference)). So MCP stays in Node. It would stay even with both filled in: `search_homes` starts fetches, waits for them, reports progress and words the answer, which is more than one SQL statement.
+
+Look again when Quack API's tools return `structuredContent` and carry `_meta`, and it serves resources. The tools that are little more than one route (`describe_places`, `map_places`) could then move first.
 
 ## What calling DuckDB directly had cost
 
@@ -98,7 +109,7 @@ Before these changes DuckDB was a library loaded into the Node process (`@duckdb
    Of a big city only a part is read at first: `/fetch/unread` gives the first few pages of each list. A site puts its list in no order that says which home is better, so these are a fair sample. The next round, three times as deep, is read when fewer than 48 homes fit, when somebody asks for more (`round`), or at once for an order by price or age. No round is started by a clock. The answer says how many pages of how many were read.
 4. Homes without a point on the map are looked up at the Census Bureau, up to 300 addresses in one request. Every page asks, one lookup takes the addresses of all of them, and those still in line end when none is left.
 5. `/homes/merge` makes one table of the homes on the market in those ZIP codes, shared by everybody who looks there, and `/homes/rank` answers the question from it. At a landing `/homes/stamps` says which ZIP codes changed; only those are merged again and the rest is taken from the table before. A list whose homes did not change is not ranked again.
-   Homes that no site lists are not in that table. A ZIP code has up to 45,000 of them, they are the same for every search, and each is a place of its own, so there is nothing to put together. `/homes/rank_unlisted` judges and counts them while it reads them from the saved records, and keeps only the best few; the map and an opened home read them there too. Node puts the two lists together. Copying them into every search's table is what ran the server out of memory on 2026-12-29 ([measured](evaluation/speed.md#homes-not-for-sale-several-people-at-once)).
+   Homes that no site lists are not in that table. A ZIP code has up to 45,000 of them, they are the same for every search, and each is a place of its own, so there is nothing to put together. `/homes/rank_unlisted` judges and counts them while it reads them from the saved records, and keeps only the best few; the map and an opened home read them there too. What their features name is worked out once, when they land: a trigger on `records` writes it into the small table `record_features`. Node puts the two lists together. Copying them into every search's table is what ran the server out of memory on 2026-12-29 ([measured](evaluation/speed.md#homes-not-for-sale-several-people-at-once)).
 
 What a home must have goes to `/homes/rank` as typed rows (`{"what":"max_price","most":2000}`) and is judged by one macro, `home_meets` in `db/7_criteria.sql`. Before, Node wrote that part of the SQL as text for every question.
 

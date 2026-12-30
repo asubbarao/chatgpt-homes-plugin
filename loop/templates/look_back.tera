@@ -1,0 +1,12 @@
+# Look back: what became of the open bets
+
+For each bet, read the command, run it if it only reads or measures, and see whether its test has left `plugin/test/findings.test.ts` for the file it belongs in.
+Write one line of JSON for each bet that is due, and for any other that has ended, to `.tmp/loop/results.jsonl`:
+
+{"id": "...", "state": "won | lost | open", "result": "the number now, and what made it so, in one sentence"}
+
+The result is published with the repository.
+
+Won: the target is reached. Lost: it is due and not reached. A bet stays open past its day only if somebody is at work on it; say who.
+
+{{ bets }}

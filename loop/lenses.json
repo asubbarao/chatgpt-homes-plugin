@@ -1,0 +1,10 @@
+[
+  {"lens": "chain", "budget": 90000, "reads": ["notes", "the loop itself", "known faults", "pull requests", "reviews"],
+   "question": "How does this loop itself get better? Look at what it found and what it missed, what it costs, what it does when nothing merges, and which of its steps nobody would notice if they stopped."},
+  {"lens": "seeker", "budget": 90000, "reads": ["notes", "measurements", "front page", "research", "known faults"],
+   "question": "Somebody is looking for a home through ChatGPT. Where do they wait, get a wrong or thin answer, or give up, and what one change would they notice first?"},
+  {"lens": "repeats", "budget": 90000, "reads": ["notes", "pull requests", "reviews", "the loop itself"],
+   "question": "What has gone wrong more than once? Find two or more cases with the same cause, name the cause, and say what would have stopped all of them."},
+  {"lens": "outside", "budget": 90000, "reads": ["outside", "ChatGPT releases", "notes", "papers", "research", "the loop itself"],
+   "question": "What changed outside since the last round (ChatGPT, its plugin rules, DuckDB) that breaks something here, makes a part of it unnecessary, or allows what was not possible?"}
+]

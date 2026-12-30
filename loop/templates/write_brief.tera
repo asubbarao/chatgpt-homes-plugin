@@ -1,0 +1,1 @@
+COPY (SELECT brief FROM briefs WHERE lens = '{{ lens }}') TO '.tmp/loop/briefs/{{ lens }}.md' (FORMAT csv, HEADER false, QUOTE '', DELIMITER '\0', ESCAPE '')
