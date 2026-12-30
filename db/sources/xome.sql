@@ -3,16 +3,24 @@
 -- Its long remarks are kept only as whether they speak of a share.
 CREATE OR REPLACE MACRO xome_homes(p_file) AS TABLE
 WITH pages AS (
-  SELECT fetched_at,
-         next_stream(body) AS stream
-  FROM read_parquet(p_file)
-), listings AS (
-  SELECT fetched_at, unnest(from_json(regexp_extract(stream,
-    '(?s)"prefetchedTraditionalListings":\{"data":\{[^\[]*"items":(\[.*?\]),"hasPreviousPage"', 1), '["JSON"]')) AS l
+  SELECT fetched_at, next_stream(body) AS stream FROM read_parquet(p_file)
+), long_texts AS (  -- a longer text stands apart as '12f:T5a3,' and 0x5a3 bytes of it, and the listing says only "$12f"
+  SELECT fetched_at, stream, list_transform(list_zip(regexp_extract_all(stream, '([0-9a-f]+):T([0-9a-f]+),', 1),
+      regexp_extract_all(stream, '([0-9a-f]+):T([0-9a-f]+),', 2), string_split_regex(stream, '[0-9a-f]+:T[0-9a-f]+,')[2:]),
+    lambda t: {'id': t[1], 'bytes': TRY_CAST(concat('0x', t[2]) AS INTEGER), 'text': t[3]}) AS texts
   FROM pages
-), landed AS (  -- step one: everything the site says of a listing
-  SELECT fetched_at, without_contacts(l) AS facts, is_share(concat_ws(' ', l->>'$.unstructuredAddress', l->>'$.publicRemarks')) AS share
+), listings AS (
+  SELECT fetched_at, texts, unnest(from_json(regexp_extract(stream,
+    '(?s)"prefetchedTraditionalListings":\{"data":\{[^\[]*"items":(\[.*?\]),"hasPreviousPage"', 1), '["JSON"]')) AS l
+  FROM long_texts
+), told AS (  -- what the seller writes. The text before may end in a letter that looks like part of the name: the shortest name that fits is its own
+  SELECT fetched_at, l, l->>'$.publicRemarks' AS remarks, CASE WHEN regexp_full_match(remarks, '\$[0-9a-f]+') THEN
+    list_min(list_transform(list_filter(texts, lambda t: ends_with(t.id, remarks[2:])),
+      lambda t: {'name': length(t.id), 'text': decode(encode(t.text)[:t.bytes])})).text ELSE remarks END AS words
   FROM listings
+), landed AS (  -- step one: everything the site says of a listing
+  SELECT fetched_at, without_contacts(l) AS facts, is_share(concat_ws(' ', l->>'$.unstructuredAddress', words)) AS share
+  FROM told
 ), parsed AS (  -- step two: the columns read from it
   SELECT fetched_at, share, facts, facts AS l, regexp_extract(l->>'$.bathroomsText', '(\d+) Full', 1) AS full_baths,
          regexp_extract(l->>'$.bathroomsText', '(\d+) Half', 1) AS half_baths
