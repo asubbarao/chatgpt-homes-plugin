@@ -6,8 +6,10 @@ Every place where the server keeps something so as not to work it out or fetch i
 
 | What | How it is stored | Changes | Why |
 | --- | --- | --- | --- |
-| The map of the country (`db/static/data`) | Parquet with ZSTD, shipped with the server | when it is built again, every few months | far more than fits in memory, and a question reads only the columns and tiles it needs |
-| Pages of the sites (`data/raw`), home records as published (`data/records`) | Parquet with ZSTD, one file each | never: a page is added, not changed | a better reader can be run on them without asking the site again. Nothing reads them after they land, so they take no memory |
+| The map of the country (`db/static/data`) | Parquet with ZSTD (two lists of 21 KB aside), shipped with the server | when it is built again, every few months | far more than fits in memory, and a question reads only the columns and tiles it needs |
+| Pages of the sites (`data/raw`) | Parquet with ZSTD, one file each | never: a page is added, not changed | a better reader can be run on them without asking the site again. Nothing reads them after they land, so they take no memory |
+| Home records as published (`data/records`) | Parquet with ZSTD, one file for each ZIP code | replaced when it is read again, after 30 days | as above |
+| Site maps (`data/sitemaps`) and the towns found in them (`site_towns`) | as they came, and a table | when they are read again | a site that has its own address for each town is asked by it |
 | Listings, own pages, records, places of addresses | tables in the database file | with every page that lands | they are changed a page at a time, which a Parquet file cannot do |
 | `tile_states`, `zip_middles`, `zip_rents`, `city_rents` | tables in the database file | with the map | every search asks them, and the map itself takes ten times as long |
 
@@ -24,17 +26,17 @@ ZSTD at its usual level takes as long to write as Snappy (0.13 s against 0.16 fo
 
 | What | How much | Dropped | Verdict |
 | --- | --- | --- | --- |
-| Merged lists (`merged.homes_N`, `Store.kept` in `plugin/src/homes.ts`) | up to 12 | the oldest first, with its last reader | keep: one search asks its list many times, and a landing remakes only its ZIP codes |
-| The nearest places of a list (`merged.squares_N`) | up to 24 | as above | keep |
-| Ranked answers | up to 24 | as above | keep |
-| What is outside a door (`KEPT` in `plugin/src/walk.ts`) | up to 2,000 doors | the oldest first, and at a restart | **new**: a conversation asked the map for the same doors 8 times in 10 |
-| Plans of a search, addresses looked up, the list of cities | 50, 1,000 and one | after ten minutes, the oldest first, after an hour | keep: small |
+| Merged lists (`merged.homes_N`, `Store.kept` in `plugin/src/homes.ts`) | up to 12 | the oldest first, with its last reader | keep: one search asks its list many times, and a landing remakes only its ZIP codes. It is made whole again when ten minutes old |
+| The nearest places of a list (`merged.squares_N`) | up to 24 | the oldest first, a minute later | keep |
+| Ranked answers | up to 24 | the oldest first | keep |
+| What is outside a door (`KEPT` in `plugin/src/walk.ts`) | up to 2,000 doors | the oldest first, and at a restart | **new**: a conversation asked the map 10 times, 8 of them for the same doors |
+| Plans of a search, addresses looked up | 50 and 1,000 | after ten minutes, and the oldest first | keep: small |
 | DuckDB's own copy of the pages of its file | up to the memory limit | after 3 quiet seconds (`/homes/give_back`) | keep |
 | Headers of Parquet files | 2 to 7 MB for the states asked | at a restart | keep: every question to the map would read them again |
-| Copies of Parquet files | nothing | | off in the homes' process: a page is read as it lands and never again |
+| Copies of Parquet files | nothing | | off in the homes' process: a page is read as it lands and never again. Left on in the map's processes, where switching it off changed neither memory nor time |
 
 ## Work that is still done again
 
 - **The nearest places of a home on the screen**: `/homes/by_id` works them out at every showing, 8 times in one conversation, 175 ms each.
 - **"Has anything landed since?"**: `/homes/stamps` reads the listings each time, 14 times in one conversation, 58 ms each.
-- **The four small tables from the map** are made at every start, also after a sleep, when they are still in the database file: 1.4 s, and memory goes from 74 to 256 MB while it does.
+- **The four small tables from the map** are made at every start: 1.4 s, and memory goes from 74 to 256 MB while it does. The cause is the map's 52 files, each opened for them. With the map in two files, which is being built, the same tables took 0.17 s in place of 0.6 on another machine and the peak was 88 MB in place of 223, so they need not be shipped or kept from one start to the next.

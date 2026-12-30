@@ -7,7 +7,7 @@ import { WALK_KINDS } from "./words.js";
 export type Step = { kind: string; name: string | null; miles: number; latitude: number; longitude: number };
 const STEPS = 9; // more than this do not fit on one line
 const DOORS = 12; // that one question answers for (db/routes/map.sql)
-export const KEPT_DOORS = 2000; // about 3 MB; the oldest go first
+export const KEPT_DOORS = 2000; // about 4 MB; the oldest go first
 // By place, for as long as the server runs: neither a door nor the map moves. A conversation asks about the same homes five times or more, when
 // they are found, listed, opened and compared, and each time cost 60 to 70 ms of the map.
 const KEPT = new WeakMap<Places, Map<string, Promise<Step[]>>>();
