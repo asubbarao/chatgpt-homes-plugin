@@ -14,6 +14,6 @@ Checked 2026-12-23.
 | Official TypeScript MCP SDK | The MCP server | Used |
 | `us_address_standardizer` | One spelling for an address | A checker: a key made from it matches 81 of 98 known pairs of addresses, ours 95. What it did better showed gaps in our rules, now fixed in `db/addresses.sql` ([measured](../research/extensions-trial.md)) |
 | FineType | Telling what kind of value a column holds | Tried: it goes by the column's name and calls prices in a column named address an address. A second opinion in tests, not built yet ([measured](../research/extensions-trial.md)) |
-| `duckdb_mcp` | None yet | Kept for later. Tried on 2026-12-30 as the plugin's MCP server: it answers in text only and a tool cannot name the page that draws its answer, so the official SDK keeps that job ([compared](../architecture-quack.md#why-mcp-is-not-a-quack-api-route)) |
+| `duckdb_mcp` | None yet | Kept for later. Tried on 2026-12-30 with one small tool, as a stand-in for the plugin's MCP server: it answers in text only and a tool cannot name the page that draws its answer, so the official SDK keeps that job ([compared](../architecture-quack.md#why-mcp-is-not-a-quack-api-route)) |
 
 What this page taught: a review once listed "the server loads `quackapi` and calls nothing in it" as a fault of the loading. It should have asked why nothing called it. A review that checks the code only against itself cannot see a piece that is missing, so every review now also checks it against this list.

@@ -65,11 +65,11 @@ DuckDB can speak MCP by itself in two ways, and there is a ready-made server bes
 | **Node with the official SDK**, as here | yes | yes | yes |
 | **Quack API's own `MCP TOOL`** on a route (its main branch at `4dcafcc`, not in a release yet) | no, one block of text | no: `resources/read` is "Method not found" | yes |
 | **`duckdb_mcp`**, a community extension (`c348158`, after 2.5.0) | no, one block of text | it serves the page, but a tool cannot say which page draws its answer, nor the page which hosts it may load from | no: its own server and port |
-| **MotherDuck's server** (1.1.1) | no, JSON inside one string | no | no: it opens the file itself, with DuckDB 1.5.6, for SQL of any kind |
+| **MotherDuck's server** (1.1.1) | JSON inside one string | no | no: it opens the file itself, with DuckDB 1.5.6, for any SQL, read-only by default |
 
 ChatGPT needs the first two columns: `structuredContent` for the model, and `_meta.ui.resourceUri` on a tool to draw the list and the map ([reference](https://developers.openai.com/apps-sdk/reference)). So MCP stays in Node. It would stay even with both filled in: `search_homes` starts fetches, waits for them, reports progress and words the answer, which is more than one SQL statement.
 
-Look again when Quack API's tools return `structuredContent` and carry `_meta`, and it serves resources. The tools that are little more than one route (`query_places`, `describe_places`, `map_places`, `homes_on_map`) could then move first.
+Look again when Quack API's tools return `structuredContent` and carry `_meta`, and it serves resources. The tools that are little more than one route (`describe_places`, `map_places`) could then move first.
 
 ## What calling DuckDB directly had cost
 
