@@ -117,6 +117,7 @@ describe.skipIf(!extensions)("a whole round", () => {
     refused([good, kept], [lost], `${id} needs its own failing test`);
     put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\nopen("no run is empty", () => {});\n');
     refused([good, kept], [{ ...lost, state: "won" }], "old-1 cannot be won: its test still fails in the queue");
+    put(".tmp/loop/results.jsonl", lines(lost));
     put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\n');
     const closed = run("close");
     expect(closed.says).toMatch(/\| 1 +\| NULL +\| 1 +\|/); // one round, no win yet
