@@ -50,7 +50,9 @@ SELECT p_url AS url, p_city AS city, p_state AS state, p_kind AS kind, now() AS 
 .read db/routes/sitemap.sql
 CREATE GROUP test WITH (prefix='/test', auth=plugin);
 CREATE ROUTE test_run POST '/run' GROUP test BODY TYPE '{"sql":"VARCHAR"}' AS SELECT answered(quackapi_selfdispatch($body.sql)) AS rows;
+.read db/routes/server.sql
 SELECT subject FROM quackapi_add_api_key('plugin', getenv('QUACK_KEY'), 'plugin');
 SET VARIABLE port = getenv('QUACK_PORT')::INTEGER;
 SELECT listen_url FROM quackapi_serve(getvariable('port'), host := '127.0.0.1', worker_threads := 64, max_pending_requests := 1024,
   query_timeout_ms := 120000, max_response_bytes := 67108864, access_log := 'false', http_client := 'httplib');
+.read db/log.sql

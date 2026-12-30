@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Homes } from "./homes.js";
-import { crashed, log, reason, VERSION, watch } from "./log.js";
+import { crashed, log, memoryHeld, reason, VERSION, watch } from "./log.js";
+import { endNotes, keepNotes, tellQuick } from "./recorder.js";
 import { ICON, PAGES } from "./pages.js";
 import { createServer } from "./server.js";
 
@@ -20,12 +21,17 @@ process.chdir(fileURLToPath(new URL("../..", import.meta.url))); // the repo fol
 let listens = false;
 process.on("uncaughtException", (error) => {
   crashed(error);
+  endNotes(); // it was told why
   if (!listens) console.error(error.message);
   process.exit(1);
 });
+process.on("exit", (code) => { tellQuick(); log("server.exit", { code, up_s: Math.round(process.uptime()), memory_mb: memoryHeld() },
+  code ? "ERROR" : "INFO"); });
 if (!existsSync("db/static/data/ask/places.parquet")) throw new Error("There is no map of the country in db/static/data: is the volume there?");
+const saved = process.env.HOMES_DB ?? "data/landed.duckdb";
+keepNotes(`${saved}.running.json`);
 // READ_SITES=no answers from the homes already saved, for work without the network.
-const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", process.env.READ_SITES !== "no");
+const homes = await Homes.open(saved, process.env.READ_SITES !== "no");
 // SQL that ChatGPT writes runs in a second process (db/serve_sql.sql): it never holds up a search, nor ends one.
 const places = await homes.places();
 
@@ -79,6 +85,7 @@ const listening = app.listen(port, host, (error?: Error) => {
 function end(code: number) {
   homes.close();
   places.close();
+  endNotes();
   process.exit(code);
 }
 // Asked to stop: no new questions, the answers under way are finished, and what takes longer than ten seconds is left.

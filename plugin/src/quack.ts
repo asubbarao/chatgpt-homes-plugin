@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { basename, dirname, resolve } from "node:path";
-import { log, PARTS, reason } from "./log.js";
+import { log, memoryByPart, PARTS, reason } from "./log.js";
+import { asking, atHeight, endedForMemory, lastSeen, lastWords, memoryOf, routesUnderWay, Statements } from "./recorder.js";
 
 // The route answered, and said no. The status is Quack API's: 422 for a value of the wrong type or SQL that cannot run, 504 for
 // a question stopped for taking too long, 507 for an answer larger than the server sends.
@@ -20,6 +21,8 @@ const free = () => new Promise<number>((found, failed) => {
   const probe = createServer().once("error", failed)
     .listen(0, "127.0.0.1", () => { const { port } = probe.address() as AddressInfo; probe.close(() => found(port)); });
 });
+// A row of /server/monitor (db/routes/server.sql).
+type Taken = { what: "use" | "statement" | "kept table"; name: string; mb: number | null; on_disk_mb: number | null; table_rows: number | null };
 type Running = { process: ChildProcess; ended: Promise<unknown>; url: string; key: string };
 
 // What a refusal says, without the wrapping: {"detail": [{"loc": …, "msg": …}]} or {"detail": "…"}.
@@ -38,6 +41,7 @@ export class Quack {
   private asking = 0;
   private quiet?: NodeJS.Timeout;
   private giving?: Promise<unknown>;
+  private toldMemory = -Infinity;
   // `serve` is the file that sets the server up, `root` the repo folder it runs in, `env` what that file reads with getenv,
   // `database` the file it keeps its tables in (in memory if left out). `megabytes` is all the memory the
   // process may ever ask the system for. DuckDB's own limit does not cover every function
@@ -48,6 +52,9 @@ export class Quack {
 
   // The folder the files it is given are named from.
   get root() { return resolve(this.set.root ?? "."); }
+
+  // Which part of the server it is, as the log names it.
+  private get part() { return (this.set.database ?? ":memory:") === ":memory:" ? "sql" as const : "homes" as const; }
 
   // The process that answers now. What is kept in its memory goes with it: another one knows nothing of it.
   get answering(): object | undefined { return this.child; }
@@ -75,7 +82,7 @@ export class Quack {
 
   private async begin(): Promise<Running> {
     const { env = {}, database = ":memory:", megabytes } = this.set;
-    const port = await free(), key = randomUUID(), folder = this.root;
+    const port = await free(), key = randomUUID(), folder = this.root, began = performance.now(), endedBefore = endedForMemory() ?? 0;
     const limits = megabytes ? `ulimit -v ${megabytes * 1000} 2>/dev/null; echo 1000 2>/dev/null >/proc/$$/oom_score_adj; ` : "";
     if (database !== ":memory:") mkdirSync(dirname(resolve(folder, database)), { recursive: true });
     // DuckDB's allocator keeps memory it was given back, and the limit counts addresses, used or not: after heavy questions at once the
@@ -86,21 +93,29 @@ export class Quack {
     const allocator: Record<string, string> = megabytes ? { DUCKDB_JE_MALLOC_CONF: "retain:false,dirty_decay_ms:0,muzzy_decay_ms:0",
       MALLOC_TRIM_THRESHOLD_: "131072", MALLOC_MMAP_THRESHOLD_: "131072" } : {};
     // Its input stays open for as long as this process lives, and it ends when that closes: none is ever left behind.
+    const DUCKDB_JE_MALLOC_CONF = allocator.DUCKDB_JE_MALLOC_CONF ?? process.env.DUCKDB_JE_MALLOC_CONF;
     const child = spawn("/bin/sh", ["-c", `${limits}exec "$0" -no-agent -batch -noheader -list "$1"`, process.env.DUCKDB ?? "duckdb", database],
-      { cwd: folder, stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, ...allocator, ...env, QUACK_PORT: String(port), QUACK_KEY: key,
+      { cwd: folder, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...allocator, ...env, QUACK_PORT: String(port), QUACK_KEY: key,
         QUACK_FOLDER: folder, MALLOC_ARENA_MAX: "2" } });
-    let said = "", ended = false, answered = false;
+    let said = "", ended = false, answered = false, running: Running | undefined;
     child.stderr!.on("data", (text: Buffer) => { said = (said + text.toString()).slice(-2000); });
+    // What DuckDB logs of its statements (db/log.sql). The process "sql" runs what ChatGPT wrote, so of that not even the shape is told.
+    const statements = new Statements(this.part, this.part === "homes", () => { if (running) void this.tellMemory(running, statements, true); });
+    const tellHeight = () => { if (running) void this.tellMemory(running, statements, false); };
+    child.stdout!.setEncoding("utf8").on("data", (text: string) => { statements.read(text); });
     child.stdin!.on("error", () => {}); // it ended first
-    if (child.pid) PARTS.set(child.pid, database === ":memory:" ? "sql" : "homes");
+    if (child.pid) PARTS.set(child.pid, this.part);
     child.once("error", (error) => { said = error.message; ended = true; });
     const gone = new Promise((end) => child.once("exit", (code, signal) => {
       ended = true;
       PARTS.delete(child.pid!);
+      atHeight.delete(tellHeight);
       // One that ends by itself while in use is started again at the next question, so nobody would ever hear of it. SIGKILL means the system took its memory,
       // unless it was ended here for a fault of DuckDB's own.
-      const why = this.faulty.has(child) ? { why: "fatal fault" } : {};
-      if (answered && !this.closed.has(child)) log("data.ended", { serve: basename(this.serve), exit_code: code, signal, ...why }, "ERROR");
+      const killed = (endedForMemory() ?? 0) - endedBefore;
+      const why = this.faulty.has(child) ? { why: "fatal fault" } : signal === "SIGKILL" && killed > 0 ? { why: "out of memory: the system ended it" } : {};
+      if (answered && !this.closed.has(child)) log("data.ended", { serve: basename(this.serve), exit_code: code, signal, ...why, last_words: lastWords(said),
+        ...lastSeen(child.pid), under_way: routesUnderWay(), statements: statements.underWay(), up_ms: Math.round(performance.now() - began) }, "ERROR");
       if (this.child === child) {
         this.child = undefined;
         if (answered) this.running = undefined; // one that never answered is still being started, and start() says how that ends
@@ -109,11 +124,17 @@ export class Quack {
     }));
     this.child = child;
     child.stdin!.write(`.read ${this.serve}\n`);
-    const running = { process: child, ended: gone, url: `http://127.0.0.1:${port}`, key };
+    const begun: Running = { process: child, ended: gone, url: `http://127.0.0.1:${port}`, key };
     for (let waited = 0; waited < 60_000; waited += 25) {
       if (this.closed.has(child)) throw new Error(`${this.serve} was closed while it started`);
       if (ended) throw new Error(`${this.serve} did not start: ${said.trim().split("\n").slice(-4).join(" ")}`);
-      if (await fetch(`${running.url}/health`).then((answer) => answer.ok, () => false)) { answered = true; return running; }
+      if (await fetch(`${begun.url}/health`).then((answer) => answer.ok, () => false)) {
+        answered = true;
+        running = begun;
+        atHeight.add(tellHeight);
+        void this.tellStart(begun, { duration_ms: Math.round(performance.now() - began), allocator: DUCKDB_JE_MALLOC_CONF });
+        return begun;
+      }
       await new Promise((go) => setTimeout(go, 25));
     }
     child.kill("SIGKILL");
@@ -142,7 +163,15 @@ export class Quack {
 
   private async answer<Row>(path: string, body?: unknown): Promise<Row[]> {
     await this.start();
-    const { url, key, ended, process: child } = await this.running!;
+    const running = await this.running!, told = asking(this.part, path, () => running.process.pid);
+    try {
+      const rows = await this.put<Row>(running, path, body);
+      told();
+      return rows;
+    } catch (error) { told(error, error instanceof RouteError ? error.status : undefined); throw error; }
+  }
+
+  private async put<Row>({ url, key, ended, process: child }: Running, path: string, body?: unknown): Promise<Row[]> {
     const ask = () => fetch(url + path, { method: body === undefined ? "GET" : "POST", headers: { "X-API-Key": key, "Content-Type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     let answer: Response, text: string;
@@ -163,6 +192,30 @@ export class Quack {
       throw new QuackEnded(`${this.serve} had a fatal fault before ${path}`);
     }
     throw new RouteError(answer.status, detail(text));
+  }
+
+  // Which DuckDB and which Quack API answer, and how they are set. A question of the log's own is not one of the plugin's, so it is not counted.
+  private async tellStart(running: Running, how: { duration_ms: number; allocator?: string }) {
+    const set = await this.put<{ name: string; value: string | null }>(running, "/server/settings").catch(() => []);
+    const { duckdb, quackapi, ...settings } = Object.fromEntries(set.map((s) => [s.name, s.value]));
+    log("data.start", { serve: basename(this.serve), pid: running.process.pid, ...how, duckdb, quackapi,
+      settings: Object.entries(settings).map(([name, value]) => `${name} ${value ?? "as it comes"}`) });
+  }
+  // What the memory is used for, in DuckDB's own words, and which statement took it. A DuckDB that refused a question for want of memory still
+  // answers this one. After such a refusal once in five seconds is enough.
+  private async tellMemory(running: Running, statements: Statements, short: boolean) {
+    if (short && performance.now() - this.toldMemory < 5000) return;
+    if (short) this.toldMemory = performance.now();
+    const seen = { part: this.part, pid: running.process.pid, ...memoryByPart(), under_way: routesUnderWay() }, open = statements.byConnection();
+    const taken = await this.put<Taken>(running, "/server/monitor").catch(() => undefined), of = (what: Taken["what"]) => taken?.filter((t) => t.what === what);
+    // What the process holds beyond what DuckDB counts: its memory_limit cannot keep that down.
+    const held_mb = memoryOf(running.process.pid), counted_mb = of("use")?.reduce((sum, u) => sum + (u.mb ?? 0), 0);
+    const size = (t: Taken) => `${t.mb ?? 0} MB${t.on_disk_mb ? `, ${t.on_disk_mb} on disk` : ""}`;
+    log(short ? "data.out_of_memory" : "data.memory", { ...seen, held_mb, counted_mb,
+      uncounted_mb: held_mb !== undefined && counted_mb !== undefined ? held_mb - counted_mb : undefined,
+        used_for: of("use")?.map((u) => `${u.name} ${size(u)}`),
+      statements: of("statement")?.flatMap((s) => (open.has(Number(s.name)) ? [`${size(s)}: ${open.get(Number(s.name))}`] : [])),
+      kept_tables: of("kept table")?.length, kept_rows: of("kept table")?.reduce((sum, t) => sum + (t.table_rows ?? 0), 0) }, short ? "ERROR" : "INFO");
   }
 
   close() {
