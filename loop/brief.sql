@@ -1,0 +1,36 @@
+-- Step 2. One page for each lens: its question, what was tried before and how it ended, what is new since the last round in full, and the
+-- names of the rest. A lens is a row of lenses.json; the page is brief.tera.
+.read loop/setup.sql
+CREATE OR REPLACE TABLE briefs AS
+WITH lenses AS (
+    SELECT lens, question, budget, reads FROM read_json('loop/lenses.json')
+), its_sections AS (                            -- new ones first, then in the order the lens names its sources; pull requests newest first (their `at` is below 0)
+    SELECT lens, budget, s.*, sum(length(text) + length(place) + 40) OVER (PARTITION BY lens ORDER BY new DESC, rank, least(at, 0), place, at, section) AS so_far
+    FROM lenses CROSS JOIN UNNEST(reads) WITH ORDINALITY AS u(source, rank) JOIN sections AS s USING (source)
+), shown AS (
+    SELECT lens, string_agg(tera_render('section.tera', {place: place, heading: heading, text: text, mark: CASE WHEN new THEN ' (new)' ELSE '' END}::JSON,
+                                        autoescape := false, template_path := 'loop/templates/*.tera'), E'\n' ORDER BY so_far) AS sections
+    FROM its_sections WHERE so_far <= budget GROUP BY lens
+), left_out AS (
+    SELECT lens, string_agg(concat('- ', place, ': ', sections, ' sections', CASE WHEN new_ones > 0 THEN concat(', ', new_ones, ' of them new') ELSE '' END), E'\n' ORDER BY place) AS places
+    FROM (SELECT lens, place, count(section) AS sections, count(section) FILTER (new) AS new_ones FROM its_sections WHERE so_far > budget GROUP BY lens, place) GROUP BY lens
+), unread AS (
+    SELECT lens, string_agg(concat('- ', place, ': ', left(error, 200)), E'\n' ORDER BY place) AS places
+    FROM lenses CROSS JOIN UNNEST(reads) AS u(source) JOIN reads USING (source) WHERE status <> 200 GROUP BY lens
+), results AS (
+    FROM read_json('.tmp/loop/results.jsonl', format := 'newline_delimited', columns := {id: 'VARCHAR', state: 'VARCHAR', result: 'VARCHAR'})
+), tried AS (
+    SELECT string_agg(concat('- ', id, ' (', coalesce(results.state, l.state), '): ', idea, coalesce(concat(' Result: ', coalesce(results.result, l.result)), '')), E'\n' ORDER BY id) AS ideas
+    FROM read_json('loop/ledger.jsonl') AS l LEFT JOIN results USING (id)
+), pages AS (
+    SELECT lens, question, ideas AS tried, coalesce(shown.sections, 'Nothing.') AS sections, coalesce(left_out.places, 'Nothing.') AS left_out, coalesce(unread.places, 'Nothing.') AS unread
+    FROM lenses CROSS JOIN tried LEFT JOIN shown USING (lens) LEFT JOIN left_out USING (lens) LEFT JOIN unread USING (lens)
+)
+SELECT lens, tera_render('brief.tera', p::JSON, autoescape := false, template_path := 'loop/templates/*.tera') AS brief FROM pages AS p;
+
+WITH statements AS (
+    SELECT lens, length(brief) AS characters, tera_render('write_brief.tera', {lens: lens}::JSON, autoescape := false, template_path := 'loop/templates/*.tera') AS statement FROM briefs
+), done AS (
+    SELECT lens, characters, array_agg(quackapi_selfdispatch(statement)) AS receipts FROM statements GROUP BY ALL
+)
+SELECT concat('.tmp/loop/briefs/', lens, '.md') AS brief, characters, receipt.status, receipt.error FROM done CROSS JOIN UNNEST(receipts) AS r(receipt) ORDER BY brief;

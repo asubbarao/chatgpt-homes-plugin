@@ -1,0 +1,4 @@
+## {{ id }} ({{ when_due }}, {{ due }})
+{{ idea }}
+- Number: `{{ command }}` printed {{ now }}, aimed at {{ target }}
+- Its test in the queue: {{ test }}

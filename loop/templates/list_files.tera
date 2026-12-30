@@ -1,0 +1,1 @@
+SELECT coalesce(list(file ORDER BY file), []) AS files FROM glob({{ place }})

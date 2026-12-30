@@ -1,0 +1,53 @@
+-- Step 3. Holds every idea against the documents before anybody weighs it: a quote that is not there, a number that was not measured or an
+-- idea that was had before falls here, with the reason. What holds goes to whoever chooses, in choose.md.
+.read loop/setup.sql
+CREATE OR REPLACE TABLE ideas AS
+WITH written AS (
+    SELECT parse_filename(filename, true) AS lens, i.* EXCLUDE (filename), row_number() OVER (PARTITION BY filename ORDER BY idea) AS nth
+    FROM read_json('.tmp/loop/ideas/*.jsonl', format := 'newline_delimited', filename := true, columns := {idea: 'VARCHAR', why: 'VARCHAR',
+        evidence: 'STRUCT(place VARCHAR, quote VARCHAR)[]', command: 'VARCHAR', now: 'DOUBLE', target: 'DOUBLE', first_step: 'VARCHAR'}) AS i
+), named AS (
+    SELECT concat(current_date, '-', lens, '-', nth) AS id, * EXCLUDE (nth) FROM written
+), places_read AS (                             -- spacing and the signs of Markdown do not count when a quote is looked for
+    SELECT place, string_agg(array_to_string(list_filter(string_split(translate(replace(text, E'\n', ' '), '*`_\', ''), ' '), lambda word: word <> ''), ' '), ' ' ORDER BY at, section) AS text
+    FROM sections GROUP BY place
+), quotes AS (
+    SELECT id, e.place, e.quote, array_to_string(list_filter(string_split(translate(replace(e.quote, E'\n', ' '), '*`_\', ''), ' '), lambda word: word <> ''), ' ') AS bare
+    FROM named CROSS JOIN UNNEST(evidence) AS u(e)
+), quotes_missing AS (
+    SELECT id, string_agg(concat('"', left(quote, 80), '" is not in ', q.place), '; ' ORDER BY quote) AS missing
+    FROM quotes AS q LEFT JOIN places_read USING (place) WHERE NOT coalesce(length(bare) >= 20 AND contains(places_read.text, bare), false) GROUP BY id
+), had_before AS (
+    SELECT n.id, string_agg(concat('had before as ', l.id, ' (', l.state, ')'), '; ' ORDER BY l.id) AS earlier
+    FROM named AS n JOIN read_json('loop/ledger.jsonl') AS l ON jaro_winkler_similarity(lower(n.idea), lower(l.idea)) > 0.93 GROUP BY n.id
+)
+SELECT named.*, list_filter([
+        CASE WHEN coalesce(len(evidence), 0) = 0 THEN 'no evidence' END, missing, earlier,
+        CASE WHEN coalesce(trim(command), '') = '' THEN 'no command that prints the number' END,
+        CASE WHEN now IS NULL THEN 'the number today is missing' END,
+        CASE WHEN target IS NULL THEN 'the number aimed at is missing' END,
+        CASE WHEN now = target THEN 'the target is reached already' END], lambda fault: fault IS NOT NULL) AS faults
+FROM named LEFT JOIN quotes_missing USING (id) LEFT JOIN had_before USING (id);
+
+COPY (
+    WITH held AS (
+        SELECT string_agg(tera_render('idea.tera', {id: id, idea: idea, why: why, command: command, now: now, target: target, first_step: first_step,
+                quotes: array_to_string(list_transform(evidence, lambda e: concat('  - ', e.place, ': "', e.quote, '"')), E'\n')}::JSON,
+                autoescape := false, template_path := 'loop/templates/*.tera'), E'\n' ORDER BY id) AS ideas
+        FROM ideas WHERE len(faults) = 0
+    ), fell AS (
+        SELECT string_agg(concat('- ', id, ': ', idea, ' Why it fell: ', array_to_string(faults, '; ')), E'\n' ORDER BY id) AS fallen FROM ideas WHERE len(faults) > 0
+    ), earlier AS (
+        SELECT string_agg(concat('- ', id, ' (', state, '): ', idea, coalesce(concat(' Result: ', result), '')), E'\n' ORDER BY id) AS tried, count(id) FILTER (state = 'open') AS open_bets
+        FROM read_json('loop/ledger.jsonl')
+    ), results AS (                             -- a bet that was found won or lost in this round makes room for another
+        SELECT count(id) AS ended
+        FROM read_json('.tmp/loop/results.jsonl', format := 'newline_delimited', columns := {id: 'VARCHAR', state: 'VARCHAR', result: 'VARCHAR'}) WHERE state IN ('won', 'lost')
+    ), page AS (
+        SELECT coalesce(ideas, 'None.') AS ideas, coalesce(fallen, 'None.') AS fallen, tried, greatest(2 - open_bets + ended, 0) AS room, (current_date + 7)::VARCHAR AS latest
+        FROM held CROSS JOIN fell CROSS JOIN earlier CROSS JOIN results
+    )
+    SELECT tera_render('choose.tera', p::JSON, autoescape := false, template_path := 'loop/templates/*.tera') FROM page AS p
+) TO '.tmp/loop/choose.md' (FORMAT csv, HEADER false, QUOTE '', DELIMITER '\0', ESCAPE '');
+
+SELECT id, len(faults) = 0 AS holds, array_to_string(faults, '; ') AS why_not, left(idea, 100) AS idea FROM ideas ORDER BY id;

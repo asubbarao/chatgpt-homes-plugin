@@ -1,0 +1,4 @@
+{# A PDF, in the pieces the reader cuts it into, each under the heading it found. #}
+INSERT INTO documents BY NAME
+SELECT {{ source }} AS source, {{ place }} AS place, concat_ws(', ', heading, concat('page ', page_start)) AS heading, chunk_idx AS at, text
+FROM read_pdf({{ place }}, grain := 'chunk')

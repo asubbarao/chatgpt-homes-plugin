@@ -1,0 +1,8 @@
+{# A web page: HTML to blocks, blocks to Markdown, Markdown to sections. #}
+INSERT INTO documents BY NAME
+WITH page AS (
+    SELECT string_agg(content, '' ORDER BY line_number)::HTML AS body
+    FROM read_lines($src$curl -sSL --fail --compressed --max-time 30 --proto =https {{ word }} |$src$)
+)
+SELECT {{ source }} AS source, {{ place }} AS place, s.title AS heading, s.start_line AS at, s.content::VARCHAR AS text
+FROM page CROSS JOIN UNNEST(md_extract_sections(duck_blocks_to_md(html_to_duck_blocks(body)))) AS u(s)

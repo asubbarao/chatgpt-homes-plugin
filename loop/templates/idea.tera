@@ -1,0 +1,7 @@
+## {{ id }}
+{{ idea }}
+- Why: {{ why }}
+- Number: `{{ command }}` prints {{ now }}, aim {{ target }}
+- First step: {{ first_step }}
+- Seen in:
+{{ quotes }}

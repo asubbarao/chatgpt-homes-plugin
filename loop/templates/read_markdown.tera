@@ -1,0 +1,4 @@
+{# A Markdown file, a row for each heading with what stands under it and not under the next one. #}
+INSERT INTO documents BY NAME
+SELECT {{ source }} AS source, {{ place }} AS place, title AS heading, start_line AS at, content::VARCHAR AS text
+FROM read_markdown_sections({{ place }}, content_mode := 'minimal')

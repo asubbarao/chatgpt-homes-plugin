@@ -1,0 +1,13 @@
+[
+  {"source": "the loop itself", "reader": "markdown", "places": ["docs/internal/*.md", "loop/README.md", "CLAUDE.md", ".claude/skills/step-back/*.md", ".claude/skills/improve-to-goal/*.md", ".claude/skills/review-branch/*.md"]},
+  {"source": "known faults", "reader": "lines", "places": ["plugin/test/findings.test.ts"]},
+  {"source": "measurements", "reader": "markdown", "places": ["docs/evaluation/*.md"]},
+  {"source": "reviews", "reader": "markdown", "places": ["docs/reviews/*.md"]},
+  {"source": "research", "reader": "markdown", "places": ["docs/research/*.md", "docs/plan.md", "docs/design.md", "docs/architecture-quack.md"]},
+  {"source": "front page", "reader": "markdown", "places": ["README.md", "docs/for-hiringcafe.md", "docs/how-it-was-made.md"]},
+  {"source": "notes", "reader": "markdown", "places": [".tmp/loop/notes/*.md"]},
+  {"source": "papers", "reader": "pdf", "places": [".tmp/loop/notes/*.pdf"]},
+  {"source": "pull requests", "reader": "pulls", "places": ["repos/{owner}/{repo}/pulls?state=closed&per_page=100&page=1", "repos/{owner}/{repo}/pulls?state=closed&per_page=100&page=2"]},
+  {"source": "outside", "reader": "web_markdown", "places": ["https://developers.openai.com/plugins/changelog.md", "https://developers.openai.com/plugins/plugin-guidelines.md", "https://developers.openai.com/plugins/guides/optimize-metadata.md"]},
+  {"source": "outside", "reader": "web_html", "places": ["https://help.openai.com/en/articles/6825453-chatgpt-release-notes"]}
+]

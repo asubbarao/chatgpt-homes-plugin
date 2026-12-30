@@ -1,0 +1,3 @@
+<section place="{{ place }}" heading="{{ heading }}"{{ mark }}>
+{{ text }}
+</section>

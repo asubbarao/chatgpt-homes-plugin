@@ -1,0 +1,7 @@
+{# Merged pull requests, newest first: `at` is the number below zero. The lines that only say who asked are left out. #}
+INSERT INTO documents BY NAME
+SELECT {{ source }} AS source, concat('pull request ', number) AS place, title AS heading, -number AS at,
+       concat('Merged ', merged_at, E'.\n', array_to_string(list_filter(string_split(replace(coalesce(body, ''), E'\r', ''), E'\n'),
+           lambda line: NOT starts_with(line, '<!--') AND NOT starts_with(line, '_Requested by') AND NOT contains(line, 'claude.ai/code')), E'\n')) AS text
+FROM read_json($src$gh api {{ word }} |$src$)
+WHERE merged_at IS NOT NULL
