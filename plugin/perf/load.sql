@@ -39,6 +39,7 @@ CREATE OR REPLACE MACRO placed_addresses(p_answer) AS TABLE
 SELECT asked, 30.3 AS latitude, -97.7 AS longitude, zip_code, now() AS looked_up_at, 'census' AS placed_by FROM read_csv(replace(p_answer, '.answer', ''), header = false, all_varchar = true, names = ['asked', 'street', 'city', 'state', 'zip_code']);
 .read plugin/perf/homes.sql
 .read db/routes/plugin.sql
+.read db/routes/server.sql
 .read db/routes/homes.sql
 .read db/routes/on_map.sql
 .read db/routes/places.sql
