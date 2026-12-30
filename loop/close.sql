@@ -61,7 +61,8 @@ COPY (
 -- What could not be read this time, or answered with nothing, keeps what was known of it, so that it is not all new the next time. The notes are
 -- private and written afresh for each round: not even their fingerprints are kept.
 COPY (
-    SELECT DISTINCT source, section FROM sections WHERE source <> 'notes'
+    SELECT DISTINCT source, section FROM sections
+    WHERE source NOT IN ('notes', 'papers')
     UNION
     SELECT source, section FROM read_csv('loop/seen.csv', header := true, all_varchar := true) SEMI JOIN (FROM reads WHERE status <> 200) USING (source)
     UNION
