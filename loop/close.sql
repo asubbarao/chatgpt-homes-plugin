@@ -45,6 +45,7 @@ UNION ALL SELECT concat(id, ' has to be due within seven days') FROM new_bets WH
 UNION ALL SELECT concat(id, ' needs its own failing test in plugin/test/findings.test.ts, called: ', coalesce(test, 'nothing yet'))
     FROM new_bets WHERE NOT (coalesce(trim(test), '') <> '' AND EXISTS (FROM queue WHERE starts_with(line, starts)))
 UNION ALL SELECT concat(id, ' bets on a test that was there before: ', test) FROM new_bets WHERE EXISTS (FROM queue_before WHERE starts_with(line, starts))
+UNION ALL SELECT 'plugin/test/findings.test.ts was not among what was read, so nobody can say which tests are new' WHERE NOT EXISTS (FROM queue_before)
 UNION ALL SELECT concat('two bets on one test: ', test) FROM next_ledger WHERE state = 'open' GROUP BY test HAVING count(id) > 1;
 SELECT fault FROM faults ORDER BY fault;
 SELECT error('The round is not closed: put the above right and run this step again.') FROM faults HAVING count(fault) > 0;

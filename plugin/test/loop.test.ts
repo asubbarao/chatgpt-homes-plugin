@@ -56,7 +56,7 @@ describe.skipIf(!extensions)("a whole round", () => {
   put(".tmp/loop/notes/asked.md", `# Asked\n\n${SECRET}, he wrote.\n`);
   put("loop/ledger.jsonl", lines(bet, { ...bet, id: "old-2", idea: "Keep the pages of a city for a day.", state: "kept", reason: "Needs room on the disk first." }));
   put("loop/lenses.json", JSON.stringify([{ lens: "chain", budget: 1000, reads: ["notes", "pages", "long", "papers", "outside"], question: "What is slow?" }]));
-  put("loop/sources.json", JSON.stringify([{ source: "notes", reader: "markdown", places: [".tmp/loop/notes/*.md"] }, { source: "pages", reader: "markdown", places: ["docs/*.md", "nowhere/*.md"] }, { source: "long", reader: "lines", places: ["long.txt"] },
+  put("loop/sources.json", JSON.stringify([{ source: "notes", reader: "markdown", places: [".tmp/loop/notes/*.md"] }, { source: "pages", reader: "markdown", places: ["docs/*.md", "nowhere/*.md"] }, { source: "long", reader: "lines", places: ["long.txt"] }, { source: "queue", reader: "lines", places: ["plugin/test/*.ts"] },
     { source: "papers", reader: "pdf", places: ["*.pdf"] }, { source: "outside", reader: "web_markdown", places: ["http://127.0.0.1:9/it's gone"] }]));
   put("docs/a.md", "# Speed\n\nThe search in **Houston**\ntakes 12 seconds, and it's {{ slow }}.\n\n## Memory\n\nIt peaked at 921 MB.\n");
   put("docs/internal/kept", "");
