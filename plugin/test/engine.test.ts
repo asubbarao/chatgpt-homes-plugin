@@ -194,6 +194,18 @@ test("a database that refuses every question after a fatal fault is started agai
 });
 
 // Review of 2026-12-22, item 12: a site closed with HOMES_CLOSED_SOURCES went through the words of a site that failed, so every answer apologised.
+// Found on 2026-12-30: two databases started at once were given the same port, Quack API let both listen on it, and a question
+// reached the one that has another key: "Invalid authentication credentials".
+test("the port of a database is given to no other one for as long as it runs", async () => {
+  const { heldPort } = await import("../src/quack.js");
+  const data = await database();
+  await data.query("SELECT 1");
+  const port = Number(new URL((await (data as unknown as { running: Promise<{ url: string }> }).running).url).port);
+  await expect(heldPort(port)).rejects.toMatchObject({ code: "EADDRINUSE" });
+  data.close();
+  await vi.waitFor(async () => (await heldPort(port)).release()); // and then it is free again
+});
+
 test("a site this server is set not to ask has not failed, and a site that refuses has", async () => {
   const { homes, lists, started, end } = await city();
   await homes.query("UPDATE fetch_sources SET closed_until = now() + INTERVAL 10 YEARS, closed_because = 'not read from this host' WHERE source = 'apartmentlist'"); // as db/carry_on.sql does
