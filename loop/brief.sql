@@ -4,8 +4,8 @@
 CREATE OR REPLACE TABLE briefs AS
 WITH lenses AS (
     SELECT lens, question, budget, reads FROM read_json('loop/lenses.json')
-), its_sections AS (                            -- new ones first, then in the order the lens names its sources; pull requests newest first (their `at` is below 0)
-    SELECT lens, budget, s.*, sum(length(text) + length(place) + 40) OVER (PARTITION BY lens ORDER BY new DESC, rank, least(at, 0), place, at, section) AS so_far
+), its_sections AS (                            -- new ones first, then in the order the lens names its sources; pull requests newest first (their `nth` is below 0)
+    SELECT lens, budget, s.*, sum(length(text) + length(place) + 40) OVER (PARTITION BY lens ORDER BY new DESC, rank, least(nth, 0), place, nth, section) AS so_far
     FROM lenses CROSS JOIN UNNEST(reads) WITH ORDINALITY AS u(source, rank) JOIN sections AS s USING (source)
 ), shown AS (
     SELECT lens, string_agg(tera_render('section.tera', {place: place, heading: heading, text: text, mark: CASE WHEN new THEN ' (new)' ELSE '' END}::JSON,

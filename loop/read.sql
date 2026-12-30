@@ -1,7 +1,7 @@
 -- Step 1. Every document there is, cut into sections, in one table. Each row of sources.json is a reader and its places; the reader's
 -- name is the template that writes its statement. A place that cannot be read is a row in `reads` with its error, and the rest go on.
 .read loop/setup.sql
-CREATE OR REPLACE TABLE documents (source VARCHAR, place VARCHAR, heading VARCHAR, at BIGINT, text VARCHAR);
+CREATE OR REPLACE TABLE documents (source VARCHAR, place VARCHAR, heading VARCHAR, nth BIGINT, text VARCHAR);
 
 CREATE OR REPLACE TABLE reads AS
 WITH asked AS (

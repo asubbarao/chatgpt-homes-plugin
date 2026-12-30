@@ -3,13 +3,13 @@
 .read loop/setup.sql
 CREATE OR REPLACE TABLE ideas AS
 WITH written AS (
-    SELECT parse_filename(filename, true) AS lens, i.* EXCLUDE (filename), row_number() OVER (PARTITION BY filename ORDER BY idea) AS nth
+    SELECT parse_filename(filename, true) AS lens, i.* EXCLUDE (filename), row_number() OVER (PARTITION BY filename ORDER BY idea) AS number
     FROM read_json('.tmp/loop/ideas/*.jsonl', format := 'newline_delimited', filename := true, columns := {idea: 'VARCHAR', why: 'VARCHAR',
         evidence: 'STRUCT(place VARCHAR, quote VARCHAR)[]', command: 'VARCHAR', now: 'DOUBLE', target: 'DOUBLE', first_step: 'VARCHAR'}) AS i
 ), named AS (
-    SELECT concat(current_date, '-', lens, '-', nth) AS id, * EXCLUDE (nth) FROM written
+    SELECT concat(current_date, '-', lens, '-', number) AS id, * EXCLUDE (number) FROM written
 ), places_read AS (                             -- spacing and the signs of Markdown do not count when a quote is looked for
-    SELECT place, string_agg(array_to_string(list_filter(string_split(translate(replace(text, E'\n', ' '), '*`_\', ''), ' '), lambda word: word <> ''), ' '), ' ' ORDER BY at, section) AS text
+    SELECT place, string_agg(array_to_string(list_filter(string_split(translate(replace(text, E'\n', ' '), '*`_\', ''), ' '), lambda word: word <> ''), ' '), ' ' ORDER BY nth, section) AS text
     FROM sections GROUP BY place
 ), quotes AS (
     SELECT id, e.place, e.quote, array_to_string(list_filter(string_split(translate(replace(e.quote, E'\n', ' '), '*`_\', ''), ' '), lambda word: word <> ''), ' ') AS bare
