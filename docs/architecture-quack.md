@@ -58,7 +58,18 @@ There is no Fastify. It would add a second web server between ChatGPT and the fi
 
 ## Why MCP is not a Quack API route
 
-Quack API has an unmerged branch, `feat/native-mcp`, that serves tools at `POST /mcp` straight from routes. Read on 2026-12-22 it returns text only and answers `resources/list` with "Method not found". ChatGPT needs both of the missing parts here: the structured answer, and the page (a resource) that draws the list and the map. The official SDK has them, so MCP stays in Node.
+DuckDB can speak MCP by itself in two ways, and there is a ready-made server beside it. On 2026-12-30 one small tool, homes under a price, was served in the first two ways and by the official SDK, and the official MCP client asked each. MotherDuck's server was read, not run.
+
+| | Structured answer | The page in the chat | Data only through Quack API |
+|---|---|---|---|
+| **Node with the official SDK**, as here | yes | yes | yes |
+| **Quack API's own `MCP TOOL`** on a route (its main branch at `4dcafcc`, not in a release yet) | no, one block of text | no: `resources/read` is "Method not found" | yes |
+| **`duckdb_mcp`**, a community extension (`c348158`, after 2.5.0) | no, one block of text | it serves the page, but a tool cannot say which page draws its answer, nor the page which hosts it may load from | no: its own server and port |
+| **MotherDuck's server** (1.1.1) | no, JSON inside one string | no | no: it opens the file itself, with DuckDB 1.5.6, for SQL of any kind |
+
+ChatGPT needs the first two columns: `structuredContent` for the model, and `_meta.ui.resourceUri` on a tool to draw the list and the map ([reference](https://developers.openai.com/apps-sdk/reference)). So MCP stays in Node. It would stay even with both filled in: `search_homes` starts fetches, waits for them, reports progress and words the answer, which is more than one SQL statement.
+
+Look again when Quack API's tools return `structuredContent` and carry `_meta`, and it serves resources. The tools that are little more than one route (`query_places`, `describe_places`, `map_places`, `homes_on_map`) could then move first.
 
 ## What calling DuckDB directly had cost
 
