@@ -116,9 +116,16 @@ describe.skipIf(!extensions)("a whole round", () => {
     put("plugin/test/findings.test.ts", '// open("Houston is quick" comes later\n');
     refused([good, kept], [lost], `${id} needs its own failing test`);
     put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\nopen("no run is empty", () => {});\n');
-    refused([good, kept], [{ ...lost, state: "won" }], "old-1 cannot be won: its test still fails in the queue");
+    refused([good, kept], [{ ...lost, state: "won" }], "old-1 cannot be won");
+    put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\n'); // nor by taking its test away
+    refused([good, kept], [{ ...lost, state: "won" }], "old-1 cannot be won");
     put(".tmp/loop/results.jsonl", lines(lost));
     put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\n');
+    // Read in an earlier round, and on no page of this one: it stays read.
+    const known = spawnSync(DUCKDB, ["-init", "/dev/null", "-no-agent", "-csv", "-noheader", ".tmp/loop/round.duckdb", "SELECT source, section FROM sections WHERE source = 'queue'"],
+      { cwd: root, encoding: "utf8" }).stdout.trim();
+    expect(known).toMatch(/^queue,\w+$/);
+    put("loop/seen.csv", `source,section\n${known}\n`);
     const closed = run("close");
     expect(closed.says).toMatch(/\| 1 +\| NULL +\| 1 +\|/); // one round, no win yet
     expect(closed.ok).toBe(true);
@@ -126,6 +133,7 @@ describe.skipIf(!extensions)("a whole round", () => {
     expect(ledger.map((row) => row.state).sort()).toEqual(["fell", "fell", "fell", "fell", "kept", "kept", "lost", "open"]);
     expect(read("loop/rounds.csv")).toMatch(/^round,ideas,bets,won,lost\n\S+,6,1,0,1\n$/);
     expect(read("docs/internal/what-was-tried.md")).toContain("| lost | Count the runs that found nothing. | Still 3. |");
+    expect(read("loop/seen.csv")).toContain(known);
     expect(read("loop/seen.csv")).not.toMatch(/^(notes|papers),/m);
     for (const file of ["loop/ledger.jsonl", "loop/seen.csv", "docs/internal/what-was-tried.md"]) expect(read(file), file).not.toContain(SECRET);
     expect(run("close").says).toContain("one round a day");

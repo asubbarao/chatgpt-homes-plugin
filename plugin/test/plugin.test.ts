@@ -496,14 +496,14 @@ test("what a seller writes is read on Xome where the page sends it apart from th
     city: "Testville", stateOrProvinceCode: "TX", zipCode: "00001", numberBedrooms: 3, listPriceHigh: 90000, publicRemarks: remarks });
   const apart = (name: string, text: string) => `${name}:T${Buffer.byteLength(text).toString(16)},${text}`;
   const plain = `Café with a view — ${"big rooms and light, ".repeat(20)}room to add`; // letters of two and three bytes, and an end that could belong to the next name
-  const stream = `0:["x"]\n${apart("1a1", plain)}${apart("1a2", `${"Sunny. ".repeat(40)}This price is for a 1/8th share, fractional ownership.`)}${apart("1a3", plain)}`
-    + `3:{"prefetchedTraditionalListings":{"data":{"totalItems":5,"items":${JSON.stringify([home(1, "$1a1"), home(2, "$1a2"), home(3, "$1a3"), home(4, "Fractional ownership."), home(5, "$fff")])},"hasPreviousPage":false}}}\n`;
+  const stream = `0:["x"]\n${apart("1a1", plain)}${apart("1a2", `${"Sunny. ".repeat(40)}The price is for a 1/8th share`)}${apart("1a3", plain)}${apart("e1a6", "Fractional ownership")}`
+    + `1a7:T3,é—\\n3:{"prefetchedTraditionalListings":{"data":{"totalItems":7,"items":${JSON.stringify([home(1, "$1a1"), home(2, "$1a2"), home(3, "$1a3"), home(4, "Fractional ownership."), home(5, "$fff"), home(6, "$1a6"), home(7, "$1a7")])},"hasPreviousPage":false}}}\n`;
   const cut = [stream.slice(0, 300), stream.slice(300)].map((part) => `<script>self.__next_f.push(${JSON.stringify([1, part])})</script>`).join("");
   await load.query(`COPY (SELECT 'https://www.xome.com/realestate/tx/testville' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [cut]);
   expect(await load.query(`SELECT home_id, price_usd, features FROM xome_homes('${file}') ORDER BY home_id`)).toEqual([
     { home_id: "xome:1", price_usd: 90000, features: null }, { home_id: "xome:2", price_usd: null, features: ["Price is for a share of the home"] },
     { home_id: "xome:3", price_usd: 90000, features: null }, { home_id: "xome:4", price_usd: null, features: ["Price is for a share of the home"] },
-    { home_id: "xome:5", price_usd: 90000, features: null }]);
+    { home_id: "xome:5", price_usd: 90000, features: null }, { home_id: "xome:6", price_usd: 90000, features: null }, { home_id: "xome:7", price_usd: 90000, features: null }]);
 });
 
 test("the unions give a page's own site's homes and numbers, and read the page for no other", async () => {
