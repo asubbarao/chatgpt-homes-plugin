@@ -105,7 +105,8 @@ export class Places {
   }
 
   private async answer(sql: string, homes?: string): Promise<Answer> {
-    const failed = (status: number, said: string) => homes && said.includes("No files found") ? new HomesGone(GONE) : new BadQuery(status === 504 ? TOO_LONG : status === 507 ? TOO_LARGE : said.startsWith("Out of Memory")
+    const failed = (status: number, said: string) => homes && said.includes("No files found") ? new HomesGone(GONE)
+      : new BadQuery(status === 504 ? TOO_LONG : status === 507 ? TOO_LARGE : said.startsWith("Out of Memory")
       ? TOO_MUCH : `${said.split("\n")[0]}${this.nearest(said, homes)}`);
     try {
       const [asked] = await this.sql.rows<Asked>("/sql", { sql, homes: homes ?? "" });

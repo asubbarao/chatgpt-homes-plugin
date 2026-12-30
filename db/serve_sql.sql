@@ -1,7 +1,7 @@
--- The Quack API process for SQL that ChatGPT writes. Beside what it tells of itself it has two routes: what can be
--- asked, and POST /sql (db/routes/sql.sql). It is a process of its own because the worst question may end it: it holds no homes and none of the plugin's own work, and can read the map's files and the
--- homes that a search saved for it, nothing else. plugin/src/quack.ts starts it from the repo folder. QUACK_KEY is the key a request must
--- carry, QUACK_PORT where it listens, QUACK_FOLDER the repo folder.
+-- The Quack API process for SQL that ChatGPT writes. Beside what it tells of itself it has two routes: what can be asked, and POST /sql
+-- (db/routes/sql.sql). It is a process of its own because the worst question may end it: it holds no homes and none of the plugin's own
+-- work, and can read the map's files and the homes that a search saved for it, nothing else. plugin/src/quack.ts starts it from the repo
+-- folder. QUACK_KEY is the key a request must carry, QUACK_PORT where it listens, QUACK_FOLDER the repo folder.
 .bail on
 SET threads = 2;  -- here and not in quackapi_serve(threads := 2), which ends the process one start in five: it changes the threads from one of them
 LOAD quackapi;
