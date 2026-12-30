@@ -88,10 +88,10 @@ built("S8 a landing merges only the ZIP codes it brought something to, and what 
   const same = async (where: { state: string; city?: string; zip_codes?: string[]; looking_to: "rent" | "any" }) => {
     asked.mockClear();
     await load.search(where, {}, 12);
-    const [made] = asked.mock.calls.filter(([path]) => path === "/homes/merge").map(([, body]) => body as { table: string; areas: unknown; listed: boolean; changed: string[] | null });
+    const [made] = asked.mock.calls.filter(([path]) => path === "/homes/merge").map(([, body]) => body as { table: string; areas: unknown; changed: string[] | null });
     if (!made) return "nothing";
     const rows = (from: string) => `(SELECT * REPLACE (list_sort(features) AS features, list_sort(has) AS has) FROM ${from})`;
-    const kept = rows(made.table), whole = rows(`homes_merged('${JSON.stringify(made.areas)}'::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ${made.listed})`);
+    const kept = rows(made.table), whole = rows(`homes_merged('${JSON.stringify(made.areas)}'::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[])`);
     expect(await load.query(`(FROM ${kept} EXCEPT ALL FROM ${whole}) UNION ALL (FROM ${whole} EXCEPT ALL FROM ${kept})`)).toEqual([]);
     return made.changed && [...made.changed].sort();
   };
@@ -116,6 +116,32 @@ built("S8 a landing merges only the ZIP codes it brought something to, and what 
   // a home without a ZIP code gets one from the Census Bureau: it leaves the ones without
   await load.query("INSERT INTO geocodes SELECT asked, 30.27, -97.74, '78701', now(), 'census' FROM lost_addresses");
   expect(await same({ state: "TX", city: "Austin", looking_to: "rent" })).toEqual(expect.arrayContaining(["", "78701"]));
+}, 90_000);
+
+// On 2026-12-29 several searches at once ran the live server out of memory: each copied every home on record in its ZIP codes, up to 50,000, into its merge.
+built("S8 homes that no site lists are read where they lie: a merge holds none of them, and a search, its map and an opened home still find them", async () => {
+  const load = new Homes(await database(true)), zip = ZIPS[0]!, where = { state: "TX", zip_codes: [zip], looking_to: "any" as const }, off = { ...where, looking_to: "off_market" as const };
+  await load.query(`INSERT INTO records BY NAME SELECT concat('r', n) AS record_id, now() AS fetched_at, concat(100 + n, ' Alder St') AS street, 'Austin' AS city, 'TX' AS state, ?::VARCHAR AS zip_code, 'austin' AS city_key,
+    concat(street_key(street), '|', zip_code) AS address_key, concat(building_key(street), '|', zip_code) AS building, 'condo' AS property_type, 900 AS sqft, n % 4 + 1 AS bedrooms, 1 AS bathrooms, 1970 + n AS year_built,
+    ['Central air', 'Community pool'] AS features, 30.27 + n / 10000 AS latitude, -97.74 AS longitude FROM range(40) t(n)`, [zip]);
+  // one of them is for sale: it is the listing's place and not one of its own
+  await list(load, [{ home_id: "xome:7", source: "xome", status: "for_sale", price_kind: "list", price_usd: 300000, address: "107 Alder Street", zip_code: zip, bedrooms: 4, latitude: 30.2707, longitude: -97.74 }]);
+  const wants = { must_have: { min_bedrooms: 3, features: ["pool"] as ["pool"] }, nearby: PARK.nearby }, ids = (homes: { home_id: string }[]) => homes.map((h) => h.home_id);
+  expect((await load.search(where, {}, 12))).toMatchObject({ homes_in_area: 40, total_matches: 40, homes: [{ home_id: "xome:7" }, ...Array.from({ length: 11 }, () => ({ status: "not_listed", price_usd: null, source_url: null }))] });
+  const found = await load.search(off, wants, 12), all = await load.search(off, wants, 100);
+  expect([found.homes_in_area, found.total_matches, found.known_matches, all.homes.length]).toEqual([39, 19, 19, 19]);
+  expect(ids(found.homes)).toEqual(ids(all.homes).slice(0, 12));
+  expect(found.homes[0]!.nearby).toMatchObject([{ kind: "park" }]);
+  // what is on screen stays there, after the best
+  expect(ids((await load.search(off, { sort: "newest_built" }, 2)).homes)).toEqual(["record:r39", "record:r38"]);
+  // nothing fits: how many would if one wish went
+  expect((await load.search(off, { must_have: { min_bedrooms: 4, max_sqft: 500 } }, 12)).if_you_drop.map((d) => d.homes)).toEqual([9]);
+  const map = await load.onMap(off, wants, ids(found.homes));
+  expect([map.total, map.spots.reduce((n, s) => n + s.homes, 0)]).toEqual([19, 7]);
+  expect((await load.byIds([ids(all.homes)[15]!, "xome:7"], wants)).map((h) => [h.status, h.nearby.some((n) => n.kind === "park")])).toEqual([["not_listed", true], ["for_sale", true]]);
+  const merges = await load.query<{ table_name: string }>("SELECT table_name FROM duckdb_tables() WHERE database_name = 'merged' AND starts_with(table_name, 'homes_') ORDER BY 1");
+  expect(merges.length).toBeGreaterThan(0);
+  for (const { table_name } of merges) expect(await load.query(`SELECT home_id FROM merged.${table_name}`)).toEqual([{ home_id: "xome:7" }]);
 }, 90_000);
 
 built("S1 twelve ZIP codes hold the homes that each of them holds", async () => {

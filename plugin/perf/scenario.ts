@@ -84,6 +84,8 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
     await tool("four ZIP codes by a station", "search_homes", { state: "IL", zip_codes: ["60614", "60657", "60647", "60622"], looking_to: "rent", nearby: [{ kind: "train_station", max_miles: 0.5 }] });
     await tool("near an address", "search_homes", { ...AUSTIN, looking_to: "rent", near: { address: "1100 Congress Ave, Austin", max_miles: 3 } });
     await tool("any home on record in a city", "search_homes", { ...AUSTIN, looking_to: "any", must_have: { min_bedrooms: 3 } });
+    const off = await tool("homes no site lists, in a city", "search_homes", { ...AUSTIN, looking_to: "off_market", must_have: { min_bedrooms: 3 }, nearby: WANTS.nearby });
+    await tool("every home no site lists", "homes_on_map", { search: { ...AUSTIN, looking_to: "off_market" }, shown: (off.homes as { home_id: string }[]).map((h) => h.home_id), must_have: { min_bedrooms: 3 }, nearby: WANTS.nearby });
     await tool("a budget in a city", "work_out_costs", { city: "Dallas", state: "TX", monthly_budget_usd: 2900, cash_usd: 30_000, rate_percent: 7 });
     await tool("within reach of two places", "search_homes", { ...AUSTIN, looking_to: "buy", near: { label: "the Capitol", latitude: 30.2747, longitude: -97.7404, max_miles: 8 }, also_near: [{ label: "the airport", latitude: 30.1975, longitude: -97.6664, max_miles: 10 }] });
     const ids = (found.homes as { home_id: string }[]).map((h) => h.home_id);

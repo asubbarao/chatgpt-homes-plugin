@@ -2,7 +2,7 @@
 -- row of dq_tests is a check, dq_run_tests runs them. Needs perf/load.sql.
 INSTALL dqtest FROM community; LOAD dqtest;
 CALL dq_init();
-CREATE TABLE merged_homes AS FROM homes_merged([{'city': 'Austin', 'state': 'TX', 'zip_code': NULL}, {'city': 'Tulsa', 'state': 'OK', 'zip_code': NULL}]::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], false);
+CREATE TABLE merged_homes AS FROM homes_merged([{'city': 'Austin', 'state': 'TX', 'zip_code': NULL}, {'city': 'Tulsa', 'state': 'OK', 'zip_code': NULL}]::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[]);
 CREATE TABLE map_zips AS SELECT zip_code FROM static_zips;
 
 INSERT INTO dq_tests (test_name, table_name, column_name, test_type, test_params)
