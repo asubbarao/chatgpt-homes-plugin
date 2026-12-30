@@ -30,7 +30,7 @@ DuckDB is a library, not a server, and Node never opens it. Called from inside N
 | A site or the Census Bureau does not answer | That one task fails after 30 seconds and may be asked for again ten minutes later. The other sites carry on |
 | A site changes its pages | The number of homes it says it has is kept beside the number read, and the answer says when they do not match |
 | A question asks for too much | It ends at its time, size or memory limit. The process goes on, and takes back the room it used |
-| The map's process is stuck | `/health` asks both copies a question and says 503. One that cannot answer `SELECT 1` after running out of memory is ended and started again |
+| The map's process is stuck | `/health` asks both copies a question and says 503. One that cannot answer `SELECT 1` after running out of memory is ended and started again. So is the homes' process after a fault DuckDB calls fatal: until then it refuses every question |
 | A database process ends | It is started again at the next request. Tasks that were half done go back in the list |
 | The file of homes cannot be opened | It is put aside and an empty one takes its place, so the server always starts |
 | A new version does not start | The image is started once while it is built, and one that is not healthy never goes live. One that turns out unhealthy once it is live is taken back by `deploy/railway.sh` |
@@ -43,7 +43,7 @@ DuckDB is a library, not a server, and Node never opens it. Called from inside N
 
 - **A route can do the work, not only read the result.** `/fetch/page` runs `curl`, writes the page to a Parquet file and reads it back, in the database. The page never passes through Node.
 - **Several statements as one step.** `quackapi_selfdispatch` lets a route create a table, copy a file or run a transaction, and fail as a whole. Landing a page and making a merge both need it.
-- **Many at once.** Sixty-eight fetches may be open, each a request on a worker of its own, with nothing in Node holding their data.
+- **Many at once.** As many fetches may be open as `fetch_sources` allows, each a request on a worker of its own, with 16 more for questions and nothing in Node holding their data. The workers are counted from that table, because each one keeps some memory of its own.
 - **Types and limits.** A wrong type is answered 422 before any SQL runs. Time and size limits are settings of the server.
 
 Where it adds nothing it is not used: MCP, the page in the chat, and deciding what to fetch next are plain TypeScript. The control table that says what is running is plain SQL.

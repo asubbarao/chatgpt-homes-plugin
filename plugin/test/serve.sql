@@ -26,6 +26,7 @@ CREATE MACRO html_unescape(s) AS replace(replace(replace(replace(replace(s, '&lt
 .read db/5_coverage.sql
 .read db/6_areas.sql
 .read db/7_criteria.sql
+SET GLOBAL parquet_metadata_cache = true;  -- as db/load.sql ends
 -- Tests place their own made-up school; the real map of the country is asked only where a test says so.
 CREATE TABLE real_map AS SELECT getenv('REAL_MAP') = 'yes' AS asked; -- a table, as a variable is only seen by the connection that set it
 ALTER VIEW static_points RENAME TO every_point;

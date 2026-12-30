@@ -151,8 +151,14 @@ export class Quack {
       await Promise.race([ended, new Promise((go) => setTimeout(go, 1000))]); // so that the next call finds it gone
       throw new QuackEnded(`${this.serve} ended while answering ${path}`);
     }
-    if (!answer.ok) throw new RouteError(answer.status, detail(text));
-    return JSON.parse(text) as Row[];
+    if (answer.ok) return JSON.parse(text) as Row[];
+    // After a fatal fault, such as running out of memory while it writes, DuckDB refuses every question until it is started again.
+    if (text.includes("database has been invalidated")) {
+      child.kill("SIGKILL");
+      await ended;
+      throw new QuackEnded(`${this.serve} had a fatal fault before ${path}`);
+    }
+    throw new RouteError(answer.status, detail(text));
   }
 
   close() {
