@@ -1,6 +1,7 @@
 -- What the homes' process holds in the speed tests, and in the data checks: every table, macro and route the plugin has, over the made-up homes of homes.sql and the
 -- real map. Nothing goes online: what would is answered here, so the times are the database's own.
 .bail on
+.shell mkdir -p data/asked
 SET threads = 2;  -- as many as the smallest machine that runs these tests has, so that a plan is the same everywhere
 LOAD quackapi;
 CREATE MACRO html_unescape(s) AS replace(replace(replace(replace(replace(s, '&lt;', '<'), '&gt;', '>'), '&quot;', '"'), '&#39;', ''''), '&amp;', '&');
@@ -41,6 +42,9 @@ SELECT asked, 30.3 AS latitude, -97.7 AS longitude, zip_code, now() AS looked_up
 .read db/routes/server.sql
 .read db/routes/homes.sql
 .read db/routes/on_map.sql
+.read db/routes/saved.sql
+.read db/static/ask.sql
+.read db/routes/map.sql
 .read db/routes/places.sql
 .read db/routes/fetch.sql
 .read plugin/perf/plan.sql

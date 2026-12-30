@@ -1,12 +1,9 @@
 -- The map of the country over Quack API: every question the plugin itself asks of it is one of these routes, each a SELECT over
 -- the tables of db/static/ask.sql. A route's BODY TYPE is what a request must hold and its SELECT list is what comes back: a
 -- value of another type is answered 422 before any SQL runs, and /openapi.json is written from the same two things.
--- Needs db/routes/plugin.sql and db/static/ask.sql. Goes online for nothing.
+-- Served by the homes' process (db/serve_homes.sql) like everything else the plugin asks. Needs db/routes/plugin.sql, db/asks.sql and
+-- db/static/ask.sql. Goes online for nothing.
 CREATE OR REPLACE GROUP map WITH (prefix='/map', auth=plugin, tags='map');
-
--- Every table, its columns, what each means and its unit.
-CREATE OR REPLACE ROUTE map_dictionary GET '/dictionary' GROUP map AS
-SELECT table_name, column_name, meaning, unit FROM dictionary ORDER BY table_name, column_name;
 
 -- The labels an area can carry, and the rule behind each.
 CREATE OR REPLACE ROUTE map_tags GET '/tags' GROUP map AS

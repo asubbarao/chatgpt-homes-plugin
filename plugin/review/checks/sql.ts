@@ -16,7 +16,7 @@ export const whole_files = linesLike(/^(db|loop)\/.*\.sql$/, /\bread_(text|blob)
 // Either/or is asked of a list, not spelled out: alok's rule for every query.
 export const or_in_queries = linesLike(SQL, /(?<!')\bOR\b(?! REPLACE)/, "Either/or without OR: list_has_any(tags, [...]) on a list column, or IN on a plain one. If neither can say it, is there a tag or column missing?", /^\s*(--|\/\/)/);
 
-const START = ["db/serve_homes.sql", "db/serve_map.sql"];
+const START = ["db/serve_homes.sql", "db/serve_sql.sql"];
 type Definition = { name: string; body: string; file: string; line: number };
 // The SQL the two Quack API processes load, following .read from the file each starts with, split into what it defines and what it simply runs: the routes are there.
 function loaded({ read }: Scope) {

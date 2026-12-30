@@ -2,14 +2,14 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { areasOf, type Area } from "../src/areas.js";
-import { Places } from "../src/query.js";
+import type { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import * as words from "../src/words.js";
-import { database, Homes } from "./database.js";
+import { database, Homes, openPlaces } from "./database.js";
 
 let places: Places, client: Client;
 beforeAll(async () => {
-  places = await Places.open("..");
+  places = await openPlaces();
   client = new Client({ name: "test", version: "0" });
   const [mine, theirs] = InMemoryTransport.createLinkedPair();
   const server = createServer(new Homes(await database()), undefined, places);
