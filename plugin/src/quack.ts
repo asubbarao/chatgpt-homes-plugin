@@ -95,6 +95,7 @@ export class Quack {
     const allocator: Record<string, string> = megabytes ? { DUCKDB_JE_MALLOC_CONF: "retain:false,dirty_decay_ms:0,muzzy_decay_ms:0",
       MALLOC_TRIM_THRESHOLD_: "131072", MALLOC_MMAP_THRESHOLD_: "131072" } : {};
     // Its input stays open for as long as this process lives, and it ends when that closes: none is ever left behind.
+    const DUCKDB_JE_MALLOC_CONF = allocator.DUCKDB_JE_MALLOC_CONF ?? process.env.DUCKDB_JE_MALLOC_CONF;
     const child = spawn("/bin/sh", ["-c", `${limits}exec "$0" -no-agent -batch -noheader -list "$1"`, process.env.DUCKDB ?? "duckdb", database],
       { cwd: folder, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...allocator, ...env, QUACK_PORT: String(port), QUACK_KEY: key,
         QUACK_FOLDER: folder, MALLOC_ARENA_MAX: "2" } });
@@ -133,7 +134,7 @@ export class Quack {
         answered = true;
         running = begun;
         atHeight.add(tellHeight);
-        void this.tellStart(begun, Math.round(performance.now() - began));
+        void this.tellStart(begun, { duration_ms: Math.round(performance.now() - began), allocator: DUCKDB_JE_MALLOC_CONF });
         return begun;
       }
       await new Promise((go) => setTimeout(go, 25));
@@ -196,9 +197,9 @@ export class Quack {
   }
 
   // Which DuckDB and which Quack API answer, and how they are set. A question of the log's own is not one of the plugin's, so it is not counted.
-  private async tellStart(running: Running, duration_ms: number) {
+  private async tellStart(running: Running, how: { duration_ms: number; allocator?: string }) {
     const [found] = await this.put<{ duckdb: string; quackapi: string; settings: string[] }>(running, "/server/settings").catch(() => []);
-    log("data.start", { serve: basename(this.serve), pid: running.process.pid, duration_ms, allocator: process.env.DUCKDB_JE_MALLOC_CONF, ...found });
+    log("data.start", { serve: basename(this.serve), pid: running.process.pid, ...how, ...found });
   }
   // What the memory is used for, in DuckDB's own words, and which statement took it. A DuckDB that refused a question for want of memory still
   // answers this one. After such a refusal once in five seconds is enough.

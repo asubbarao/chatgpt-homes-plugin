@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { log, memoryByPart, memoryHeld, PARTS, reason, VERSION, type Event } from "./log.js";
 
-const SLOW_MS = 250, GREW_MB = 20, SUM_EVERY_MS = 10_000, LOOK_EVERY_MS = 250, STEP_MB = 50;
+const SLOW_MS = 250, GREW_MB = 20, SUM_EVERY_MS = 10_000, LOOK_EVERY_MS = 250, STEP_MB = 50, NOTE_EVERY_MS = 1000;
 
 // The memory of one process that cannot be given back, in MB. Nothing where the system does not say, as on a Mac.
 export function memoryOf(pid: number | undefined, status = (of: number) => readFileSync(`/proc/${of}/status`, "utf8")): number | undefined {
@@ -94,6 +94,7 @@ function watchMemory() {
       if (mb !== undefined) seenLast.set(pid, { memory_last_mb: mb, memory_most_mb: Math.max(mb, seenLast.get(pid)?.memory_most_mb ?? 0) });
     }
     const parts = memoryByPart(), held = memoryHeld() ?? Object.values(parts).reduce((sum, mb) => sum + mb, 0);
+    if (performance.now() - noted >= NOTE_EVERY_MS) note({ memory_mb: held, ...parts, under_way: routesUnderWay() });
     if (held < highest + STEP_MB) return;
     highest = held;
     // each database process by itself: the map has two, and one number for both does not say which of them grew
@@ -107,20 +108,23 @@ function watchMemory() {
 
 // A server the system ends cannot say so. It keeps a note of when it was last seen and with what, takes it away when it ends in order,
 // and the next start finds the note of one that did not.
-let notes: string | undefined;
+let notes: string | undefined, noted = -Infinity;
 const started = new Date().toISOString();
 function note(seen: Event = {}) {
   if (!notes) return;
-  try { writeFileSync(notes, JSON.stringify({ version: VERSION, started, last_seen: new Date().toISOString(), ...seen })); } catch {
+  noted = performance.now();
+  try { writeFileSync(notes, JSON.stringify({ version: VERSION, pid: process.pid, started, last_seen: new Date().toISOString(), ...seen })); } catch {
     /* a full disk must not end a search */ }
 }
+const runs = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 export function keepNotes(file: string) {
   let left: string | undefined;
   try { left = readFileSync(file, "utf8"); } catch { /* the usual case: the last one ended in order */ }
   if (left !== undefined) {
     let seen: Event = {};
     try { seen = JSON.parse(left) as Event; } catch { /* it ended while it wrote */ }
-    const { version, ...rest } = seen;
+    const { version, pid, ...rest } = seen;
+    if (typeof pid === "number" && pid !== process.pid && runs(pid)) return; // another server's, on the same homes, and it is well
     log("server.vanished", { ...rest, died_version: version }, "under_way" in rest ? "ERROR" : "WARN");
   }
   notes = file;

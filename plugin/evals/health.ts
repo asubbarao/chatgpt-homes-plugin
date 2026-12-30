@@ -16,8 +16,8 @@ WITH calls AS (SELECT *, "gen_ai.tool.name" AS tool FROM log WHERE event_name = 
 SELECT 1 AS rank, 'Our code broke in ' || tool AS finding, count(*) || ' times: ' || string_agg(DISTINCT "error.type", ', ') || ', version ' || string_agg(DISTINCT "service.version", ', ') AS seen, 'Write a failing test, then fix it' AS next
 FROM calls WHERE outcome = 'exception' GROUP BY tool
 UNION ALL SELECT 1, 'An error outside a tool: ' || event_name, count(*) || ' times' || coalesce(', at ' || string_agg(DISTINCT step, ', '), ''), 'Read the lines around it'
-FROM log WHERE severity_text = 'ERROR' AND event_name NOT IN ('mcp.tool_call', 'data.ended', 'data.out_of_memory', 'server.vanished') GROUP BY event_name
-UNION ALL SELECT 1, 'A process died: ' || coalesce(serve, 'the whole server'), count(event_name) || ' times: ' || coalesce(arg_max(why, "timestamp"), 'signal ' || arg_max(signal, "timestamp"), 'it could not say why') || '. Last under way: ' || coalesce(arg_max(array_to_string(under_way, ', '), "timestamp"), 'nothing'), 'Read the memory.high and data.memory lines before it'
+FROM log WHERE severity_text = 'ERROR' AND event_name NOT IN ('mcp.tool_call', 'data.ended', 'data.out_of_memory', 'server.vanished', 'server.exit') GROUP BY event_name
+UNION ALL SELECT 1, 'A process died: ' || coalesce(serve, 'the whole server'), count(event_name) || ' times: ' || arg_max(coalesce(why, 'signal ' || signal, 'it could not say why'), "timestamp") || '. Last under way: ' || arg_max(coalesce(array_to_string(under_way, ', '), 'nothing'), "timestamp"), 'Read the memory.high and data.memory lines before it'
 FROM log WHERE event_name IN ('data.ended', 'server.vanished') GROUP BY serve
 UNION ALL SELECT 1, 'A database ran out of memory', count(event_name) || ' times. Last under way: ' || coalesce(arg_max(array_to_string(under_way, ', '), "timestamp"), 'nothing') || '. Used for: ' || coalesce(arg_max(array_to_string(used_for, ', '), "timestamp"), 'it did not say'), 'Its statements field names what took the memory'
 FROM log WHERE event_name = 'data.out_of_memory' HAVING count(event_name) > 0

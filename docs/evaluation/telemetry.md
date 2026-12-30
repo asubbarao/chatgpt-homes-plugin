@@ -100,7 +100,9 @@ A statement's shape is its SQL with every text, number, quoted name and comment 
 
 ```sql
 SELECT "timestamp", event_name, coalesce(why, signal, route, "error.type") AS what, memory_mb, under_way, used_for, statements
-FROM read_json('logs/*.jsonl', format = 'newline_delimited', ignore_errors = true, union_by_name = true)
+FROM read_json('logs/*.jsonl', format = 'newline_delimited', ignore_errors = true, columns = {
+  'timestamp': 'TIMESTAMPTZ', 'event_name': 'VARCHAR', 'why': 'VARCHAR', 'signal': 'VARCHAR', 'route': 'VARCHAR', 'error.type': 'VARCHAR',
+  'memory_mb': 'INTEGER', 'under_way': 'VARCHAR[]', 'used_for': 'VARCHAR[]', 'statements': 'VARCHAR[]'})
 WHERE event_name IN ('memory.high', 'data.memory', 'data.question', 'data.out_of_memory', 'data.ended', 'server.vanished', 'server.exit')
 ORDER BY "timestamp";
 ```

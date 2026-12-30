@@ -52,7 +52,7 @@ test("a question that runs out of memory says what the memory was used for, and 
 test("a start names the versions and the settings", async () => {
   const lines = written();
   await database();
-  await expect.poll(() => lines().find((l) => l.event_name === "data.start")).toMatchObject({ duckdb: expect.stringMatching(/^v\d/), quackapi: expect.any(String),
+  await expect.poll(() => lines().find((l) => l.event_name === "data.start")).toMatchObject({ duration_ms: expect.any(Number), duckdb: expect.stringMatching(/^v\d/), quackapi: expect.any(String),
     settings: expect.arrayContaining(["threads 2"]) });
 });
 
@@ -101,6 +101,25 @@ test("a server that vanished is told of at the next start, one that ended in ord
   expect(lines()).toMatchObject([{ event_name: "server.vanished", severity_text: "ERROR", died_version: "abc1234", memory_mb: 990, under_way: ["homes /homes/merge 900 ms"] }]);
   endNotes();
   expect(existsSync(file)).toBe(false);
+  // another server that runs on the same homes has not vanished, and its note stays its own
+  writeFileSync(file, JSON.stringify({ version: "abc1234", pid: process.ppid }));
+  keepNotes(file);
+  endNotes();
+  expect(lines()).toHaveLength(1);
+  expect(existsSync(file)).toBe(true);
+});
+
+test("the note names what is under way now, also while the memory stays as it is", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "notes-")), "homes.running.json");
+  written();
+  keepNotes(file);
+  const first = asking("homes", "/homes/stamps", () => undefined);
+  await new Promise((go) => setTimeout(go, 400));
+  const second = asking("homes", "/homes/rank", () => undefined);
+  first();
+  await expect.poll(() => (JSON.parse(readFileSync(file, "utf8")) as { under_way?: string[] }).under_way?.join(), { timeout: 3000 }).toMatch(/^homes \/homes\/rank \d+ ms$/);
+  second();
+  endNotes();
 });
 
 test("what the system says of memory, and a process's last words without what they quote", () => {
