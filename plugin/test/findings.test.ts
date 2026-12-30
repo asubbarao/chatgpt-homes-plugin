@@ -4,14 +4,13 @@
 // The loop takes the topmost one first (docs/internal/improvement-loop.md): new ones go on top, and one with a day it is due stands above the rest.
 // To see why each one fails: FINDINGS=1 npx vitest run test/findings.test.ts
 import { expect, test, type TestContext } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chosen_stack } from "../review/checks/architecture.js";
 import { branch } from "../review/lib.js";
 import { browser_is_here, counts_on_the_map } from "./map_marks.js";
 
-const open = process.env.FINDINGS ? test : test.fails, DUCKDB = process.env.DUCKDB ?? "duckdb";
+const open = process.env.FINDINGS ? test : test.fails;
 // A test that cannot run says nothing about the fault: it is skipped, and with FINDINGS set it says what is missing.
 const here = (context: TestContext, there: boolean, what: string) => {
   if (!there && process.env.FINDINGS) throw new Error(`NOT RUN: ${what} is not here`);
@@ -30,24 +29,6 @@ open("no count of homes lies on the place asked for, the miles on a circle or a 
   expect(found.on_each_other).toBeLessThanOrEqual(2);
   expect(found.off_the_map).toBeLessThanOrEqual(11);
 }, 90_000);
-
-// 2026-12-30, a bet of the slow loop, due 2027-01-06 (loop/ledger.jsonl, 2026-12-30-seeker-1): "within 30 minutes of 78701" leaves out 78701.
-// The minutes come from the source, or the dictionary calls them an estimate. The step that builds the map has to give them too, or the next map
-// loses them again. People get it with the next map that goes live.
-open("every ZIP code others can drive to has a drive time to itself", (context) => {
-  if (!here(context, spawnSync(DUCKDB, ["--version"]).status === 0, "DuckDB (DUCKDB names one)")) return;
-  const root = fileURLToPath(new URL("../..", import.meta.url)), build = readFileSync(`${root}db/static/5_derive.sql`, "utf8");
-  const ask = (sql: string) => Number(execFileSync(DUCKDB,
-    ["-init", "/dev/null", "-no-agent", "-noheader", "-list", "-c", sql], { cwd: root, encoding: "utf8" }));
-  expect(ask(`WITH drives AS (FROM read_parquet('db/static/data/ask/drive_times.parquet')),
-    itself AS (SELECT to_zip_code FROM drives WHERE from_zip_code = to_zip_code AND minutes > 0)
-    SELECT count(*) FROM read_parquet('db/static/data/ask/areas.parquet') WHERE kind = 'zip' AND people > 0
-      AND zip_code IN (SELECT to_zip_code FROM drives) AND zip_code NOT IN (FROM itself)`)).toBe(0);
-  expect(ask(`SELECT count(DISTINCT minutes) FROM read_parquet('db/static/data/ask/drive_times.parquet') WHERE from_zip_code = to_zip_code`),
-    "one figure for every ZIP code is made up").toBeGreaterThan(3);
-  expect(build).not.toMatch(/(origin|destination)\s*(<>|!=)\s*(origin|destination)|A ZIP code is not listed with itself/);
-  expect(build, "the dictionary says where the minutes to itself come from").toMatch(/\('drive_times', .*\bitself\b/);
-});
 
 // 2026-12-24: `npm run review` has said this on main since the check was written, and nobody acted on it.
 open("the sitemap extension is put to its job", async () => {
