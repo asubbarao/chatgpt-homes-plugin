@@ -399,6 +399,14 @@ test("what is on record in a big city is looked through a few ZIP codes at a tim
     expect((await again.saved(found.homes_table))!.homes).toBe(100);
     expect((await again.onMap(OFF, wants, [])).total).toBe(100);
   }
+  // and once the list has gone further than the search did, its map goes as far as the list
+  const early = new Homes((homes as unknown as { quack: Data }).quack, (homes as unknown as { runner: ReturnType<typeof taskRunner> }).runner);
+  const first60 = await early.search(OFF, {}, 10);
+  expect(first60.total_matches).toBe(60);
+  vi.setSystemTime(Date.now() + 601_000);
+  let list = await early.updates(OFF, {}, 10, 0, {}, { round: 3 });
+  while (!list.done) list = await early.updates(OFF, {}, 10, list.marker, {}, { round: 3 });
+  expect([list.total_matches, (await early.onMap(OFF, {}, [])).total, (await early.saved(first60.homes_table))!.homes]).toEqual([100, 100, 100]);
   vi.useRealTimers();
   // ZIP codes somebody named are gone through to the end without being asked again.
   const named = await all({ state: "TX", zip_codes: first.slice(0, 5), looking_to: "off_market" });

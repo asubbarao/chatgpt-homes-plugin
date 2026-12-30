@@ -160,7 +160,7 @@ alok asked on 2026-12-30 whether DuckDB's own Quack server should run this SQL: 
 
 Quack started inside the homes' process was not kept either: the ceiling on address space is for a whole process, and without one a question for 1.2 GB (`len(range(150000000))`) had the test's process ended by the system. The homes would have gone with it.
 
-So core Quack needs a time limit and a size limit of our own, and gives 15 to 20 MB back. To change over later, only `db/serve_sql.sql`, the route in `db/routes/sql.sql` and `Places.answer` move.
+So core Quack needs a time limit and a size limit of our own, and gives 15 to 20 MB back. To change over later, `db/serve_sql.sql`, the routes in `db/routes/sql.sql` and their callers in `plugin/src/query.ts` move, and what `plugin/src/quack.ts` asks each process about itself (`/health`, `/server`) needs another way.
 
 ## Running it
 

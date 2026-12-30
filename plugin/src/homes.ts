@@ -888,6 +888,7 @@ export class Homes {
       // lands has the whole list made again. Not every home on screen: one that better homes have overtaken stays there. The list hears of each.
       const begun = lists_landing ? [] : (await more(homes.slice(0, Math.min(limit, TOLD_MORE)))).loading;
       if (begun.length) Object.assign(loading, { done: false, still_loading: withMore(loading.still_loading, begun) });
+      this.keep(where, asked, areas); // the list may have gone further than the search did, and its map goes as far
       return { ...loading, total_matches, known_matches, replaced, order: homes.map((h) => h.home_id),
         homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
     }, { signal, round });
