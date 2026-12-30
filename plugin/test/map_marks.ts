@@ -1,14 +1,16 @@
 // The real map code and styles with 160 made-up homes around a school, on 72 screens: four sizes, three circles, six steps of the zoom.
-// No server and no streets. Says how many counts of homes lie on something that stands still, and how many lie on each other.
+// No server and no streets. Says how many homes have a mark of their own, for how many the counts stand, and how many counts lie on something that stands still, on each
+// other or on a home. The credits are not in it: placeRest() knows of them, and view.check.ts looks.
 import { build } from "esbuild";
 import { chromium } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 
 const web = new URL("../web/", import.meta.url).pathname;
-const CHROMIUM = process.env.CHROMIUM ?? chromium.executablePath();
-export const browser_is_here = existsSync(CHROMIUM);
+const CHROMIUM = [process.env.CHROMIUM, chromium.executablePath(), "/opt/pw-browsers/chromium"].find((path) => path && existsSync(path));
+export const browser_is_here = CHROMIUM !== undefined;
 
 const SCENE = `import { HomesMap } from "./map.js"; import { el } from "./dom.js";
+document.documentElement.style.setProperty("--covered", "0px"); // as the page does when nothing of ChatGPT's lies over it
 const no = () => {}, map = new HomesMap({ pick: no, over: no, place: no, rest: no, larger: no, moved: no, link: no });
 window.zoom = (n) => map.zoom(n);
 window.go = (reach) => {
@@ -30,7 +32,7 @@ window.go = (reach) => {
 export async function counts_on_the_map() {
   const { outputFiles } = await build({ stdin: { contents: SCENE, resolveDir: web }, bundle: true, format: "iife", write: false, target: "es2022" });
   const html = readFileSync(`${web}widget.html`, "utf8"), at = html.lastIndexOf("<style>"), css = html.slice(at, html.indexOf("</style>", at) + 8);
-  const browser = await chromium.launch({ executablePath: CHROMIUM }), found = { drawn: 0, on_something: 0, on_each_other: 0 };
+  const browser = await chromium.launch({ executablePath: CHROMIUM }), found = { marks: 0, homes: 0, on_something: 0, on_each_other: 0, on_a_home: 0 };
   try {
     await Promise.all(([[320, 640], [390, 844], [648, 640], [1200, 900]] as const).map(async ([width, height]) => { for (const reach of [null, 1, 2]) {
       const page = await browser.newPage({ viewport: { width, height } });
@@ -41,14 +43,16 @@ export async function counts_on_the_map() {
         if (step) await page.evaluate(`window.zoom(${step})`);
         await page.waitForTimeout(100);
         const here = await page.evaluate(() => {
-          const seen = (query: string) => [...document.querySelectorAll(query)].filter((e) => e.checkVisibility({ visibilityProperty: true }))
-            .map((e) => e.getBoundingClientRect());
+          const shown = (query: string) => [...document.querySelectorAll(query)].filter((e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
+          const seen = (query: string) => shown(query).map((e) => e.getBoundingClientRect());
           const over = (a: DOMRect, b: DOMRect) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
-          const still = seen(".target span, .ring span, .zoom, .layers"), counts = seen(".bunch > span");
-          return { drawn: counts.length, on_something: counts.filter((a) => still.some((b) => over(a, b))).length,
-            on_each_other: counts.filter((a) => counts.some((b) => a !== b && over(a, b))).length };
+          const still = seen(".target span, .ring span, .zoom, .layers"), counts = seen(".bunch > span"), marks = seen(".pin .num");
+          return { marks: marks.length, homes: shown(".bunch > span").reduce((sum, e) => sum + (e.textContent!.startsWith("+") ? Number(e.textContent) : 1), 0),
+            on_something: counts.filter((a) => still.some((b) => over(a, b))).length,
+            on_each_other: counts.filter((a) => counts.some((b) => a !== b && over(a, b))).length,
+            on_a_home: counts.filter((a) => marks.some((b) => over(a, b))).length };
         });
-        found.drawn += here.drawn; found.on_something += here.on_something; found.on_each_other += here.on_each_other;
+        for (const key of ["marks", "homes", "on_something", "on_each_other", "on_a_home"] as const) found[key] += here[key];
       }
       await page.close();
     } }));
