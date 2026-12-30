@@ -75,7 +75,9 @@
       "/homes/by_id: reads a table again": 1,
       "/homes/merge: filters too late": 3,
       "/homes/nearest: filters too late": 1,
-      "/homes/nearest: join explodes": 1
+      "/homes/nearest: join explodes": 1,
+      "/homes/rank_unlisted: filters too late": 2,
+      "/homes/rank_unlisted: reads a table again": 1
     }
   },
   "rows": {
@@ -87,6 +89,7 @@
       "/homes/by_id": 1211681,
       "/homes/merge": 2803796,
       "/homes/nearest": 3754120,
+      "/homes/rank_unlisted": 663980,
       "/places/areas": 2269408
     }
   },

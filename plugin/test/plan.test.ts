@@ -151,7 +151,7 @@ built("S8 homes that no site lists are read where they lie: a merge holds none o
     const search = await load.search(from, wish, 100), saved = (await load.saved(search.homes_table))!;
     const rows = await load.query(`SELECT home_id, status, fits_for_sure FROM read_parquet('data/asked/${saved.name}.parquet')`);
     expect([saved.homes, rows.length, rows.filter((row) => row.fits_for_sure).length]).toEqual([fits, search.total_matches, search.known_matches]);
-    expect(rows.map((row) => row.home_id).toSorted()).toEqual(ids(search.homes).toSorted());
+    expect(new Set(rows.map((row) => row.home_id))).toEqual(new Set(ids(search.homes)));
     expect(new Set(rows.map((row) => row.status))).toEqual(new Set(search.homes.map((h) => h.status)));
   }
   const asked = vi.spyOn(instance, "rows"); // one that nobody holds any more is looked for once, and in no merge

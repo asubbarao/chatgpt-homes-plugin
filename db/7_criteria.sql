@@ -66,12 +66,13 @@ FROM (SELECT DISTINCT features FROM landed) ANTI JOIN record_features USING (fea
 -- The homes on record there that no site lists, as 'not_listed' and with no price: each its own place, read from the records where they lie and
 -- never copied. p_table is a merge of the same areas (homes_merged): it says which are listed. No areas, no homes.
 -- A ZIP code has up to 45,000 of them. Copied into every merge, as they were, five searches at once filled the memory of the live server.
+-- Without areas there are none, and the listed ones need not be read to know it.
 CREATE OR REPLACE MACRO unlisted_among(p_table, p_areas) AS TABLE
 SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, fetched_at, 'not_listed' AS status, 'unit' AS listing_level,
        street AS address, unit, city, state, zip_code, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft,
        year_built, features, last_sold_usd, last_sold_date, address_key AS place_id, [] AS listed_on, coalesce(has, []) AS has
 FROM records_among(p_areas) LEFT JOIN (SELECT DISTINCT features, has FROM record_features) USING (features)
-  ANTI JOIN (SELECT unnest([address_key, record_key, place_id]) AS address_key FROM query_table(p_table)) USING (address_key);
+  ANTI JOIN (SELECT unnest([address_key, record_key, place_id]) AS address_key FROM query_table(p_table) WHERE p_areas IS NOT NULL) USING (address_key);
 -- Every home of a search: those of a merge and, where p_areas names areas, the ones on record there that no site lists.
 CREATE OR REPLACE MACRO homes_of(p_table, p_areas) AS TABLE FROM query_table(p_table) UNION ALL BY NAME FROM unlisted_among(p_table, p_areas);
 -- The nearest place for each of p_asks around the homes of a table, within five miles, measured against the static layer. An ask is

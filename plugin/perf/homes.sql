@@ -30,6 +30,8 @@ SELECT concat('r', i) AS record_id, now() AS fetched_at, street, unit, city, sta
        bedrooms, 1 + dice(i, 'baths', 3) AS bathrooms, 600 + dice(i, 'sqft', 2600) AS sqft, 1940 + dice(house, 'year', 84) AS year_built, CASE WHEN dice(i, 'garage', 3) = 0 THEN ['Garage', 'Central air'] ELSE [] END AS features,
        concat(street_key(concat_ws(' # ', street, unit)), '|', zip_code) AS address_key, concat(building_key(street), '|', zip_code) AS building, city_key(city) AS city_key
 FROM perf_homes QUALIFY row_number() OVER (PARTITION BY address_key ORDER BY record_id) = 1;
+-- Kept in step by the land_records route on the server (db/sources/records.sql): a search finds the records of a ZIP code by it.
+INSERT INTO record_zips BY NAME SELECT zip_code, state, city_key, count(address_key) AS homes, max(fetched_at) AS fetched_at FROM records GROUP BY ALL;
 
 -- Listings: two in three homes are on one site and the rest on two, a third do not say where they are, and one in five is a whole building.
 CREATE TABLE perf_listings AS
