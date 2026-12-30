@@ -27,7 +27,7 @@ export class Watched extends Quack {
   constructor(private readonly plans: boolean, private readonly types: Map<string, string>, ...given: ConstructorParameters<typeof Quack>) { super(...given); }
 
   async routes(): Promise<Map<string, string>> {
-    // The map's server answers before it has read this route, which comes last (serve_map.sql).
+    // The server for ChatGPT's SQL answers before it has read this route, which comes last (serve_sql.sql).
     const read = async (tries: number): Promise<{ path: string; handler: string }[]> => {
       try { return await super.rows("/test/routes"); } catch (error) {
         if (!(error instanceof RouteError && error.status === 404) || !tries) throw error;

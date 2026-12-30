@@ -15,7 +15,7 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 | 5 | All 50 states | Done: 52 of 52 searches returned homes, and random real homes were found 39 of 39 and 34 of 35 times | `plugin/test/states.mts`, `random.mts` |
 | 6 | Real time, nothing nationwide stored for listings | Done | `plugin/src/plan.ts`, `fetch.ts` |
 | 7 | Nothing in the running of it needs a person's hands | Partial: a deploy is one command from a signed-in computer, checks itself and goes back by itself | `deploy/railway.sh` |
-| 8 | Quack API, with a small set of basic routes on it | Done: every question to DuckDB goes over its routes, for the map, the homes and fetching | [architecture-quack.md](../architecture-quack.md), `db/routes/` |
+| 8 | Quack API, with a small set of basic routes on it | Done: every question to DuckDB goes over its routes. Two processes, each with one job: one for everything the plugin asks, one for SQL that ChatGPT writes (alok, 2026-12-30) | [architecture-quack.md](../architecture-quack.md), `db/routes/` |
 | 9 | Sitemap, webbed and netquack for reading pages | webbed reads Apartment List, FSBO.com, Coldwell Banker and Xome; netquack takes addresses apart; sitemap files are read with webbed, and tell a search which town a site files a ZIP code under | [stack.md](stack.md) |
 
 ## Data
@@ -26,7 +26,7 @@ IDs such as B5 are items of [the plan](../plan.md). When something changes, chan
 | 11 | Our own reader of as many sites as allow it | Partial: five listing sites and the home records. Zillow, Redfin and 20 others refuse, and are not worked around | `db/sources/` |
 | 12 | One adapter per site, joined by a plain UNION ALL | Done | `db/sources/pages.sql` |
 | 13 | A rich static dataset of the US, many sources in one transformation | Done: questions about places right 90 of 96 times and the other 6 in no open data | `db/static/` |
-| 14 | It alone answers hard questions about places; tables with aggregates at several levels, distances and tags, asked by ChatGPT | Done | `query_places`, `db/static/5_derive.sql` |
+| 14 | It alone answers hard questions about places; tables with aggregates at several levels, distances and tags, asked by ChatGPT | Done; since 2026-12-30 the homes of a search can be asked in SQL too | `query_places`, `db/routes/saved.sql`, `db/static/5_derive.sql` |
 | 15 | It ships with the server, grows, and refreshes by itself | Partial: a monthly job on GitHub rebuilds the map, checks it and keeps it only if every check passes. It has not run yet: the first run is on 2027-01-02. A new year of a yearly source is found by the loop and taken in by a pull request | `deploy/refresh_map.py`, `.github/workflows/map.yml` |
 | 16 | More public datasets for what people ask | Done for the five ranked first: fair rents by ZIP code, railway crossings with quiet zones, mortgage limits, rural loan areas, hospital stars. More are ranked in the research note | [home-seekers.md](../research/home-seekers.md) |
 | 17 | `us_address_standardizer` | Partial: set up and tested; matching one home across sites uses our own key | `db/static/standardize.sql`, `db/addresses.sql` |

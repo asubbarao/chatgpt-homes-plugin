@@ -62,7 +62,7 @@ test("a chosen piece counts as used only where the product calls it, and is noti
 test("unreached names the macros and extensions the server never gets to, through any number of steps", () => {
   const scope = madeUp({
     "db/serve_homes.sql": ".read db/setup.sql\n.read db/a.sql\n.read db/routes/homes.sql",
-    "db/serve_map.sql": ".read db/static/ask.sql",
+    "db/serve_sql.sql": ".read db/static/ask.sql",
     "db/static/ask.sql": "CREATE OR REPLACE VIEW for_chatgpt AS FROM 'a.parquet';",
     "db/routes/homes.sql": "CREATE OR REPLACE ROUTE homes GET '/homes' AS FROM by_a_route();",
     "db/setup.sql": "INSTALL used FROM community; LOAD used;  -- fetch_it('curl ... |')\nINSTALL idle FROM community; LOAD idle;  -- parse_it",

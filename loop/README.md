@@ -22,4 +22,4 @@ What passes between the steps is in `.tmp/loop/`, which git leaves out. [The ski
 - **Another question**: a row in `lenses.json`.
 - **What a reader is told**: `templates/brief.tera` and `templates/choose.tera`.
 
-SQL decides and a template only has holes. A place that cannot be read is named in the pages of the lenses that wanted it, and the round goes on. A round needs DuckDB's extensions (`setup.sql`) and `gh`.
+SQL decides and a template only has holes. A place that cannot be read is named in the pages of the lenses that wanted it, and the round goes on. A round needs DuckDB's extensions (`setup.sql`) and `gh`; [the skill](../.claude/skills/step-back/SKILL.md) says what to do where they cannot be had.
