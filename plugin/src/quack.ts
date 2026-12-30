@@ -54,7 +54,7 @@ export class Quack {
   get root() { return resolve(this.set.root ?? "."); }
 
   // Which part of the server it is, as the log names it.
-  private get part() { return (this.set.database ?? ":memory:") === ":memory:" ? "map" as const : "homes" as const; }
+  private get part() { return (this.set.database ?? ":memory:") === ":memory:" ? "sql" as const : "homes" as const; }
 
   // The process that answers now. What is kept in its memory goes with it: another one knows nothing of it.
   get answering(): object | undefined { return this.child; }
@@ -99,7 +99,7 @@ export class Quack {
         QUACK_FOLDER: folder, MALLOC_ARENA_MAX: "2" } });
     let said = "", ended = false, answered = false, running: Running | undefined;
     child.stderr!.on("data", (text: Buffer) => { said = (said + text.toString()).slice(-2000); });
-    // What DuckDB logs of its statements (db/log.sql). The map runs SQL that ChatGPT wrote, so of the map's not even the shape is told.
+    // What DuckDB logs of its statements (db/log.sql). The process "sql" runs what ChatGPT wrote, so of that not even the shape is told.
     const statements = new Statements(this.part, this.part === "homes", () => { if (running) void this.tellMemory(running, statements, true); });
     const tellHeight = () => { if (running) void this.tellMemory(running, statements, false); };
     child.stdout!.setEncoding("utf8").on("data", (text: string) => { statements.read(text); });

@@ -12,6 +12,7 @@ Every place where the server keeps something so as not to work it out or fetch i
 | Site maps (`data/sitemaps`) and the towns found in them (`site_towns`) | as they came, and a table | when they are read again | a site that has its own address for each town is asked by it |
 | Listings, own pages, records, places of addresses | tables in the database file | with every page that lands | they are changed a page at a time, which a Parquet file cannot do |
 | `tile_states`, `zip_middles`, `zip_rents`, `city_rents` | tables in the database file | with the map | every search asks them, and the map itself takes ten times as long |
+| The homes of a search, for ChatGPT's own SQL (`homes_table`, `KEPT_SAVED` in `plugin/src/homes.ts`) | a small Parquet file each, up to 24 | the oldest goes first | that SQL runs in the other process, which must not touch the listings |
 
 **Which is smaller?** The same data each way:
 
@@ -33,7 +34,7 @@ ZSTD at its usual level takes as long to write as Snappy (0.13 s against 0.16 fo
 | Plans of a search, addresses looked up | 50 and 1,000 | after ten minutes, and the oldest first | keep: small |
 | DuckDB's own copy of the pages of its file | up to the memory limit | after 3 quiet seconds (`/homes/give_back`) | keep |
 | Headers of Parquet files | 2 to 7 MB for the states asked | at a restart | keep: every question to the map would read them again |
-| Copies of Parquet files | nothing | | off in the homes' process: a page is read as it lands and never again. Left on in the map's processes, where switching it off changed neither memory nor time: DuckDB 2.0.1 copies local files only when `cache_local_files` is on, and with that on they hold more and are no faster |
+| Copies of Parquet files | nothing | | off in the homes' process: a page is read as it lands and never again. Left on in the process for ChatGPT's SQL, where switching it off changed neither memory nor time: DuckDB 2.0.1 copies local files only when `cache_local_files` is on, and with that on a process holds more and is no faster |
 
 ## Work that is still done again
 

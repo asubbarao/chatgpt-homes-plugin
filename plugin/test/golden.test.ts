@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
-import { Places } from "../src/query.js";
+import type { Places } from "../src/query.js";
 import { createServer } from "../src/server.js";
 import { database, Homes } from "./database.js";
 
@@ -55,7 +55,7 @@ let homes: Homes, client: Client, inputs: Map<string, Record<string, unknown>>, 
 beforeAll(async () => {
   homes = new Homes(await database(true));
   const [near, far] = InMemoryTransport.createLinkedPair();
-  places = await Places.open("..");
+  places = await homes.places("..");
   await createServer(homes, undefined, places).connect(far);
   client = new Client({ name: "test", version: "0" });
   await client.connect(near);

@@ -18,7 +18,9 @@ flowchart LR
   C -->|"about homes"| H
   C -->|"show it"| V[Areas, list, map, comparison<br/>drawn in the chat]
   subgraph S["One server: TypeScript, and DuckDB in processes of its own"]
-    M[("The map<br/>a process of its own")]
+    M[("The map")]
+    Q["SQL that ChatGPT writes<br/>a process of its own"] --> M
+    D -->|"the homes of one search, as a file"| Q
     H["Search"] --> D[("Homes<br/>merged when asked")]
     H -->|"nearest school, park, station"| M
     F["Fetching<br/>many small tasks at once"] --> D
@@ -129,7 +131,7 @@ For one of several plain values it is `IN (...)`. To rule something out, also as
 ### Two ways to ask
 
 - **`find_areas`** takes a form: kinds of place and how near, facts with limits, a school district, around a spot. It returns ZIP codes ready for a search, with reasons. Most requests need only this.
-- **`query_places`** takes one `SELECT` that ChatGPT writes, for whatever a form cannot hold: most and least, comparisons, counts, similar places, other levels than ZIP codes.
+- **`query_places`** takes one `SELECT` that ChatGPT writes, for whatever a form cannot hold: most and least, comparisons, counts, similar places, other levels than ZIP codes. With the `homes_table` of a search it also asks about all the homes that fit: the middle price by ZIP code, or which are priced under what is typical there.
 
 ## 5. The homes
 
@@ -171,7 +173,7 @@ Every fetch is one row in a control table (`fetch_tasks`), and nothing is fetche
 |---|---|---|
 | `find_areas` | ZIP codes that fit a description, with reasons | ChatGPT |
 | `describe_places` | What the map's tables and columns mean | ChatGPT |
-| `query_places` | One `SELECT` over the map | ChatGPT |
+| `query_places` | One `SELECT` over the map, and over all the homes of a search | ChatGPT |
 | `search_homes` | Homes with each requirement met, missed or not known, and what to give up when nothing fits | ChatGPT |
 | `get_home` | Everything on file about one home, with source and date | ChatGPT |
 | `show_homes` | Draws the list and map | ChatGPT |
@@ -216,13 +218,13 @@ In the view, "More like this" looks for homes like one, "New search" starts over
 
 | Risk | What stands in the way |
 |---|---|
-| SQL written by a model | The map is served by a Quack API process of its own, with no homes in it, locked to its own files: no network, no settings, one `SELECT` checked by DuckDB's own parser and refused if it calls a function that acts, 200 rows, 10 seconds |
+| SQL written by a model | It runs in a Quack API process of its own, which can open only the map's files and the homes a search saved for it: no network, no settings, one `SELECT` checked by DuckDB's own parser and refused if it calls a function that acts or reads a file, 200 rows, 10 seconds |
 | Text from listing pages | It reaches SQL as values and the view as text, never as code |
 | Commands | `curl` is started with quoted arguments; addresses come from our own adapters |
 | Other web pages calling the server | Only our own and ChatGPT's origins are answered |
 | Logs | One JSON line per call with counts and times; never what was asked, an address or a home |
 
-Some questions use far more memory than DuckDB's own limit, so the system caps what the map's process can have at all: such a question fails by itself and the map goes on answering ([architecture-quack.md](architecture-quack.md)).
+Some questions use far more memory than DuckDB's own limit, so the system caps what that process can have at all: such a question fails by itself and everything else goes on answering ([architecture-quack.md](architecture-quack.md)).
 
 ## 11. Checks, deploy, logs
 

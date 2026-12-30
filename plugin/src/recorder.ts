@@ -97,7 +97,7 @@ function watchMemory() {
     if (performance.now() - noted >= NOTE_EVERY_MS) note({ memory_mb: held, ...parts, under_way: routesUnderWay() });
     if (held < highest + STEP_MB) return;
     highest = held;
-    // each database process by itself: the map has two, and one number for both does not say which of them grew
+    // each database process by itself: there are two, and one number for both does not say which of them grew
     const processes = [...PARTS].map(([pid, part]) => `${part} ${pid}: ${memoryOf(pid) ?? "?"} MB`);
     const seen = { memory_mb: held, ...parts, processes, under_way: routesUnderWay() };
     log("memory.high", seen);

@@ -2,7 +2,7 @@
 import { fileURLToPath } from "node:url";
 import { converse } from "./chat.js";
 import type { Turn } from "./grade.js";
-import { Places } from "../src/query.js";
+import type { Places } from "../src/query.js";
 import { MadeUpHomes } from "./homes.js";
 import { rows } from "./promptfoo.js";
 
@@ -20,7 +20,7 @@ export default class Conversation {
   async callApi(_prompt: string, { vars }: { vars: { id: string } }) {
     try {
       const row = rows().find((r) => r.id === vars.id)!;
-      const [homes, places] = await (plugin ??= Promise.all([MadeUpHomes.create(), Places.open(fileURLToPath(new URL("../..", import.meta.url)))]));
+      const [homes, places] = await (plugin ??= MadeUpHomes.create().then(async (homes) => [homes, await homes.places(fileURLToPath(new URL("../..", import.meta.url)))]));
       const { turns, usage } = await converse(row.turns.map((t) => t.say), homes, places, this.model);
       return { output: transcript(turns), metadata: { turns }, tokenUsage: { ...usage, total: usage.prompt + usage.completion } };
     } catch (error) { return { error: String(error) }; }

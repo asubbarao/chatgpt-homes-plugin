@@ -7,13 +7,12 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { needsOf, type Home, type SearchResult, type Wants, wantsShape, without } from "../src/homes.js";
 import { boxOf } from "../src/places.js";
 import { refusedUntil, zip } from "../src/fetch.js";
-import { Places } from "../src/query.js";
 import { walks } from "../src/walk.js";
 import * as words from "../src/words.js";
 import { createServer } from "../src/server.js";
 import { covered, kept } from "../web/host.js";
 import { similar } from "../web/like.js";
-import { database, Homes, webbed } from "./database.js";
+import { database, Homes, openPlaces, webbed } from "./database.js";
 
 // Made-up homes in a made-up city. No listing-site data belongs in this repo.
 const COLUMNS = "home_id, building_name, address, zip_code, latitude, longitude, bedrooms, bedrooms_max, price_usd, price_max_usd, year_built, photo_url, features";
@@ -779,7 +778,7 @@ test("homes that fit alike come by how much is known and how near the typical pr
 
 test("what is outside a door comes from the map, nearest first, and is said in a sentence", async () => {
   const at = (home_id: string, latitude: number | null, longitude: number | null) => ({ home_id, latitude, longitude }) as Home;
-  const found = await walks(await Places.open(".."), [at("austin", 30.2652, -97.729), at("sea", 40, -50), at("unplaced", null, null)]);
+  const found = await walks(await openPlaces(), [at("austin", 30.2652, -97.729), at("sea", 40, -50), at("unplaced", null, null)]);
   expect(Object.keys(found)).toEqual(["austin"]); // nothing within a mile at sea
   const steps = found.austin!;
   expect(steps.length).toBeLessThanOrEqual(9);
