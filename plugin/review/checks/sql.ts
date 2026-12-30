@@ -1,6 +1,6 @@
 import { lead, lineOf, linesLike, type Check, type Lead, type Scope } from "../lib.js";
 
-const SQL = /^(db\/.*\.sql|plugin\/src\/.*\.ts)$/;
+const SQL = /^((db|loop)\/.*\.sql|plugin\/src\/.*\.ts)$/;
 
 // x NOT IN (a list holding one NULL) is never true, so one bad row empties the whole answer.
 export const null_in_not_in = linesLike(SQL, /\bNOT IN \((SELECT|FROM)\b/i, "Can that column ever be NULL? If so nothing passes: use NOT EXISTS or an anti join.");
@@ -10,8 +10,8 @@ export const unstable_picks = linesLike(/^(db\/(sources\/)?\w+\.sql|plugin\/src\
   "Is the order fixed, or can two runs over the same rows differ?", /^\s*(--|\/\/)|\.(first|last|list)\(|\bconst\b/i);
 
 // Work on every row that a smaller step would have saved, and readers that take a file whole.
-export const words_by_pattern = linesLike(/^(db\/.*\.sql|plugin\/src\/.*\.ts)$/, /(?<!')\bI?LIKE\s+'/, "starts_with, ends_with, contains, or equality on a part of the key: the scan can use those.", /^\s*(--|\/\/)/);
-export const whole_files = linesLike(/^db\/.*\.sql$/, /\bread_(text|blob)\(/i, "read_json, read_ndjson, read_csv and read_parquet stream a file; this takes it whole. Is it one small answer?", /^\s*--/);
+export const words_by_pattern = linesLike(/^((db|loop)\/.*\.sql|plugin\/src\/.*\.ts)$/, /(?<!')\bI?LIKE\s+'/, "starts_with, ends_with, contains, or equality on a part of the key: the scan can use those.", /^\s*(--|\/\/)/);
+export const whole_files = linesLike(/^(db|loop)\/.*\.sql$/, /\bread_(text|blob)\(/i, "read_json, read_ndjson, read_csv and read_parquet stream a file; this takes it whole. Is it one small answer?", /^\s*--/);
 
 // Either/or is asked of a list, not spelled out: alok's rule for every query.
 export const or_in_queries = linesLike(SQL, /(?<!')\bOR\b(?! REPLACE)/, "Either/or without OR: list_has_any(tags, [...]) on a list column, or IN on a plain one. If neither can say it, is there a tag or column missing?", /^\s*(--|\/\/)/);

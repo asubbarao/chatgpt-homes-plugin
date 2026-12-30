@@ -11,6 +11,8 @@ In its first two days this happened only when somebody chose to do it ([what was
 3. **`npm run verify` refuses what broke a rule twice.** `npm run review -- --strict` is part of it and fails on code that changed with no test, golden row or limit changing with it, on app code that talks to DuckDB itself, on a chosen piece taken out, on a secret, and on the SQL rules. The other checks stay questions for the reviewer.
 4. **"Good" names a commit.** A row of [the map](self-improvement-map.md) is good at one commit, and `npm run map` lists the rows whose code has changed since. Those are looked at again or read "nearly".
 
+That half is fast and looks at what has just changed. Since 2026-12-30 there is a slow half: every three days a session [steps back](../../loop/README.md), reads everything there is, sees what became of its last bets, and bets on at most two new ideas. A bet is a failing test in the same queue, so the fast half takes it from there. [What was tried, and what became of it](what-was-tried.md).
+
 | What looks | At what | When | What comes out |
 |---|---|---|---|
 | CI | Types, lint, tests, golden sets, the view in a browser | Before a merge (`npm run verify`); on GitHub by hand or for a tag | A red check |

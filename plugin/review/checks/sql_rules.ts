@@ -12,7 +12,7 @@ export type Rule = {
 export type Hit = { id: string; level: Rule["level"]; line: number; text: string; say: string };
 
 export const RULES: Rule[] = JSON.parse(readFileSync(fileURLToPath(new URL("../sql_rules.json", import.meta.url)), "utf8"));
-const DB = /^db\/.*\.sql$/;
+const DB = /^(db|loop)\/.*\.sql$/;
 export const say = (rule: Rule) => `${rule.id}: ${rule.rule} Instead: ${rule.instead}`;
 
 // A SQL file three times over, each with the same lines and columns: `bare` has every comment and whatever stands between quotes blanked, so

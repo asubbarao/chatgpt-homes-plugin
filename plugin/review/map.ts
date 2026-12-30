@@ -18,7 +18,7 @@ export const PATHS: Record<string, string[]> = {
   "Speed": ["plugin/perf", "db/routes", "plugin/src/homes.ts", "plugin/src/plan.ts"],
   "Built on the chosen stack": ["db/setup.sql", "db/extensions.sql", "plugin/src/quack.ts"],
   "Code, types and SQL": ["plugin/src", "plugin/web", "db"],
-  "Checks and telemetry": ["plugin/test", "plugin/review", "plugin/src/log.ts", ".github"],
+  "Checks and telemetry": ["plugin/test", "plugin/review", "loop", "plugin/src/log.ts", ".github"],
   "Hosting": ["deploy/railway.sh", "deploy/check.sh", "Dockerfile"],
   "The page a reader opens first": ["README.md", "docs/for-hiringcafe.md", "docs/how-it-was-made.md", "docs/design.md"],
 };

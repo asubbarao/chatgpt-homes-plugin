@@ -1,0 +1,4 @@
+{# A text file as it is, in one section. #}
+INSERT INTO documents BY NAME
+SELECT {{ source }} AS source, {{ place }} AS place, 'whole file' AS heading, 1 AS nth, string_agg(content, '' ORDER BY line_number) AS text
+FROM read_lines({{ place }})
