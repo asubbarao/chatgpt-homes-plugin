@@ -92,7 +92,7 @@ export class Quack {
     let said = "", ended = false, answered = false;
     child.stderr!.on("data", (text: Buffer) => { said = (said + text.toString()).slice(-2000); });
     child.stdin!.on("error", () => {}); // it ended first
-    if (child.pid) PARTS.set(child.pid, database === ":memory:" ? "map" : "homes");
+    if (child.pid) PARTS.set(child.pid, database === ":memory:" ? "sql" : "homes");
     child.once("error", (error) => { said = error.message; ended = true; });
     const gone = new Promise((end) => child.once("exit", (code, signal) => {
       ended = true;

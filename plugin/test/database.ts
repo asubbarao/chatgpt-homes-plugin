@@ -5,6 +5,7 @@ import { onTestFinished } from "vitest";
 import { fileURLToPath } from "node:url";
 import { Homes as Served } from "../src/homes.js";
 import { Quack } from "../src/quack.js";
+import { Places } from "../src/query.js";
 import type { Runner } from "../src/runner.js";
 
 type Value = string | number | boolean | null | undefined;
@@ -35,6 +36,9 @@ export async function database(realMap = false): Promise<Data> {
   await data.start();
   return data;
 }
+
+// The map and ChatGPT's own SQL, for a test that needs no homes of its own. `root` is the folder the process for the SQL finds its files in.
+export const openPlaces = async (root = "..") => Places.open(await database(), root);
 
 export class Homes extends Served {
   readonly query: Data["query"];

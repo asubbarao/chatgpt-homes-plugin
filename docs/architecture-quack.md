@@ -2,13 +2,14 @@
 
 A person asks ChatGPT for a home. The plugin reads listing sites while they wait, puts what it finds together with a map of the country, and shows the first homes in seconds and the rest as they arrive. The design is there to do that well when many people ask at once and when something goes wrong.
 
-Three kinds of process, each with one job. A database process can fail or be replaced without the others:
+Three programs, each with one job, and two of them are Quack API. The one that runs ChatGPT's SQL can fail or be replaced without the others:
 
 ```mermaid
 flowchart LR
   C([ChatGPT]) -->|MCP| N["Node<br/>MCP protocol, the view, the words"]
-  N -->|HTTP, typed routes| H["Quack API: homes<br/>map, homes, fetching"]
-  N -->|"HTTP, /map/ask"| M["Quack API: the map alone<br/>SQL that ChatGPT wrote"]
+  N -->|HTTP, typed routes| H["Quack API: homes<br/>everything the plugin asks:<br/>homes, map, fetching"]
+  N -->|"HTTP, POST /sql"| M["Quack API: sql<br/>SQL that ChatGPT wrote"]
+  H -->|"a file: the homes of one search"| M
   H <-->|curl| L[Listing sites, records, Census]
 ```
 
@@ -17,8 +18,22 @@ flowchart LR
 | Piece | Its job | Why it is this |
 |---|---|---|
 | **Node** | Talks to ChatGPT: the tools, the page drawn in the chat, the wording. Decides what to ask for and when a search is done | The official MCP SDK is TypeScript, and waiting for many things at once is what Node is good at |
-| **The homes process** | Fetches pages, keeps them, merges homes, ranks them. DuckDB, served by Quack API | All of it is SQL over pages, Parquet files and a map: work for a database, next to its data |
-| **The map process** | Answers the SQL that ChatGPT writes, over ten read-only files | It is the one place where text from outside is run, so it can touch nothing else and may fail alone. It runs twice, so that ChatGPT's questions never hold up what is said about a home's surroundings |
+| **The homes process** (`db/serve_homes.sql`) | Everything the plugin itself asks, about 60 routes: fetches pages, keeps them, merges and ranks homes, and answers its fixed questions to the map. DuckDB, served by Quack API | All of it is SQL over pages, Parquet files and a map: work for a database, next to its data. One server can have many routes and answer many at once |
+| **The SQL process** (`db/serve_sql.sql`) | Runs the SQL that ChatGPT writes, at `POST /sql`, over the ten read-only files of the map and the homes a search saved for it | It is the one place where text from outside is run. `SELECT len(range(100000000))` takes 7 GB whatever DuckDB's own limit says, so it must be able to fail alone |
+
+Until 2026-12-30 there was a third: the map's process ran twice, so that ChatGPT's questions never held up what is said about a home's surroundings. The plugin's own questions to the map are now routes of the homes' process, which does the same with one process less. Measured with Austin and Raleigh read from saved pages, two processors, the settings of the live host, several people at once, each with a search, twelve doors, three areas and one question in SQL:
+
+| | Three processes | Two |
+|---|---|---|
+| Just started | 95 MB | 76 MB |
+| Highest with 5 at once | 287 MB | 271 MB |
+| Highest with 10 at once | 338 MB | 310 MB |
+| Six seconds after | 276 MB | 244 MB |
+| A search, median, 10 at once | 3.0 s | 3.6 s |
+| What is outside the doors, median and worst, 10 at once | 0.18 and 0.62 s | 0.22 and 0.98 s |
+| Areas, median, 10 at once | 0.5 s | 0.7 s |
+
+One run each, and single runs differ by up to a quarter, so read the times as "no faster, perhaps a little slower under load". What it buys is memory and one thing less to understand.
 
 DuckDB is a library, not a server, and Node never opens it. Called from inside Node, one question that eats the memory ends the whole program. Behind a server it has its own process, its own memory limit and typed requests.
 
@@ -30,7 +45,7 @@ DuckDB is a library, not a server, and Node never opens it. Called from inside N
 | A site or the Census Bureau does not answer | That one task fails after 30 seconds and may be asked for again ten minutes later. The other sites carry on |
 | A site changes its pages | The number of homes it says it has is kept beside the number read, and the answer says when they do not match |
 | A question asks for too much | It ends at its time, size or memory limit. The process goes on, and takes back the room it used |
-| The map's process is stuck | `/health` asks both copies a question and says 503. One that cannot answer `SELECT 1` after running out of memory is ended and started again. So is the homes' process after a fault DuckDB calls fatal: until then it refuses every question |
+| A database process is stuck | `/health` asks both a question and says 503. The one for ChatGPT's SQL is ended and started again when it cannot answer `SELECT 1` after running out of memory. So is the homes' process after a fault DuckDB calls fatal: until then it refuses every question |
 | A database process ends | It is started again at the next request. Tasks that were half done go back in the list |
 | The file of homes cannot be opened | It is put aside and an empty one takes its place, so the server always starts |
 | A new version does not start | The image is started once while it is built, and one that is not healthy never goes live. One that turns out unhealthy once it is live is taken back by `deploy/railway.sh` |
@@ -67,7 +82,7 @@ Before these changes DuckDB was a library loaded into the Node process (`@duckdb
 | Built by hand | Because | Now |
 |---|---|---|
 | `UV_THREADPOOL_SIZE=128` | The library runs each query on one of Node's four shared threads, so fetches went four at a time | The database has its own workers (`worker_threads`) |
-| A child process per map, watched through `/proc` every 25 ms and killed above 1.2 GB | `SELECT len(range(100000000))` takes 7 GB whatever DuckDB's limit says, and it would have taken the homes with it | The map's Quack API process has a ceiling set by the system. The question fails, the map goes on |
+| A child process per map, watched through `/proc` every 25 ms and killed above 1.2 GB | `SELECT len(range(100000000))` takes 7 GB whatever DuckDB's limit says, and it would have taken the homes with it | The process for ChatGPT's SQL has a ceiling set by the system. The question fails, the process goes on |
 | A timer that interrupts a query, and a second that kills the process if it did not listen | No time limit on a call into a library | `query_timeout_ms`: 504 |
 | Every answer copied to a temporary table and measured | A few rows can be hundreds of megabytes inside Node | `max_response_bytes`: 507 |
 | A protocol of messages between the two processes, with ids and a list of who is waiting | The child process has no address | HTTP |
@@ -78,8 +93,8 @@ Before these changes DuckDB was a library loaded into the Node process (`@duckdb
 
 | Tool | Routes |
 |---|---|
-| `describe_places` | `GET /map/dictionary`, read once at start |
-| `query_places` | `POST /map/ask` |
+| `describe_places` | `GET /dictionary` of the SQL process, read once at start |
+| `query_places` | `POST /sql` of the SQL process, and with `homes_table` first `POST /homes/save` |
 | `show_areas` | `GET /map/tags`, `POST /map/areas` |
 | `show_homes`, `compare_homes`, `search_homes` (what is outside the door) | `POST /map/walks` |
 | `map_places` (the view's map) | `POST /map/places`, `/map/called` for a name written down |
@@ -103,15 +118,27 @@ What a home must have goes to `/homes/rank` as typed rows (`{"what":"max_price",
 
 ## SQL that ChatGPT writes
 
-`query_places` is the one place where SQL comes from outside. It has a process to itself, so the worst question cannot touch a home:
+ChatGPT cannot call a route: all it can reach of a plugin is MCP tools. So a route that should serve it needs a tool that calls it, and every tool costs ChatGPT text to read before anybody has asked anything. There are two ways in:
 
-- DuckDB's own parser reads the text. It must be one `SELECT`, and may not call `query()` or any `quackapi_` function, since those run other SQL or stop the server.
-- The process can open the ten files of the map and nothing else: no network, no other file, no setting, no environment.
+- **Standard questions are routes behind typed tools.** `find_areas`, `show_areas`, `search_homes` and `work_out_costs` each fill in a route's inputs. ChatGPT writes no SQL for them, so they are fast and cannot go wrong in that way.
+- **Anything else is `POST /sql`**, through `query_places`: one `SELECT` of ChatGPT's own.
+
+**What a search found can be asked too.** `search_homes` returns the best twelve homes and a short name, `homes_table`. Passed to `query_places`, the name adds a table `homes` with every home that fits, so ChatGPT can ask for the middle price by ZIP code, or which homes are priced under what is typical there. Behind it are two steps:
+
+1. `POST /homes/save` in the homes' process works out which homes fit, by the same rule as the search, and writes them to a Parquet file with a random name (`db/routes/saved.sql`). It happens at the first question and not at every search, and once for the same homes.
+2. `POST /sql` in the other process reads that one file as `homes`.
+
+The file is all the two share. ChatGPT's SQL never runs where the homes are kept, and a search never waits for it.
+
+What a question may do:
+
+- DuckDB's own parser reads the text. It must be one `SELECT`, and may not call `query()` or any `quackapi_` function, since those run other SQL or stop the server, nor any function that reads a file, so that it finds no other search's homes.
+- The process can open the ten files of the map and the folder of saved homes and nothing else: no network, no other file, no setting, no environment.
 - 200 rows, 200 thousand characters, 10 seconds, and 3 GB of address space.
 
 ## Running it
 
-`npm start` starts Node, which starts the Quack API processes (`plugin/src/quack.ts`), each on a free port of `127.0.0.1` with a key made for that start. A process ends when Node does, and one that ends by itself is started at the next request. On Modal it is the same, in **one container**: the list on a screen must ask the server that is reading for it, and a second container would add a network hop and a second cold start for nothing. The routes are the boundary, so moving the database to a container of its own later changes an address and nothing else.
+`npm start` starts Node, which starts the two Quack API processes (`plugin/src/quack.ts`), each on a free port of `127.0.0.1` with a key made for that start. A process ends when Node does, and one that ends by itself is started at the next request. On Modal it is the same, in **one container**: the list on a screen must ask the server that is reading for it, and a second container would add a network hop and a second cold start for nothing. The routes are the boundary, so moving the database to a container of its own later changes an address and nothing else.
 
 Found on the way, and kept here because it is easy to write: `quackapi_serve(threads := 2)` ended the process in 12 of 60 starts ("Resource deadlock avoided"), because it changes the number of threads from one of them. `SET threads = 2` before serving did not, in 120 starts. The fix is [quackapi 75](https://github.com/asubbarao/quackapi/pull/75); until it is released the plugin sets the number first.
 

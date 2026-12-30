@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { converse, type Ask } from "../evals/chat.js";
 import { grade, matches, type Call, type Expect } from "../evals/grade.js";
-import { Places } from "../src/query.js";
+import type { Places } from "../src/query.js";
 import { MadeUpHomes } from "../evals/homes.js";
 import { report } from "../evals/report.js";
 
 let homes: MadeUpHomes, places: Places;
-beforeAll(async () => { [homes, places] = await Promise.all([MadeUpHomes.create(), Places.open("..")]); });
+beforeAll(async () => { homes = await MadeUpHomes.create(); places = await homes.places(".."); });
 afterAll(() => places.close());
 const call = (tool: string, args: Record<string, unknown> = {}, answer: Call["answer"] = null): Call => ({ tool, args, error: false, answer });
 const expecting = (more: Partial<Expect>): Expect => ({ tools: [], never: [], answer: [], ...more });

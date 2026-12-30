@@ -13,7 +13,7 @@ import * as words from "./words.js";
 import { NoPlace, areaFound, areaShape, coverageShape, factAsk, home, homeKnown, needsOf, onlyKnown, placeAsk, sameArea, sameWants, versionOf, wantsShape,
   without, type Home, type Homes, type Wants } from "./homes.js";
 import { onRecord } from "./plan.js";
-import { BadQuery, MOST_ROWS, type Places } from "./query.js";
+import { BadQuery, HOMES_COLUMNS, MOST_ROWS, type Places } from "./query.js";
 import { walks, type Step } from "./walk.js";
 
 // ChatGPT keeps a page by its address, so the address is made from the page: a changed page is always a new address.
@@ -41,7 +41,8 @@ query_places asks the same map in SQL, for what find_areas cannot put: the most 
   `cheaper, or cities, counties and neighborhoods in place of ZIP codes. Call describe_places first. When homes are wanted next, have it return zip_code ` +
   `and pass those to search_homes; when the choice of place is the question, pass the best few to show_areas. If find_areas can answer, use find_areas. In ` +
   `its SQL, several wishes at once are list_has_all(tags, [...]) and one or the other is list_has_any(tags, [...]), never OR. Areas also come by metro. ` +
-  `Drive times are without traffic. School ranks are from 2018-19 and compare schools within one state only.
+  `With homes_table from search_homes it asks about all the homes of that search too. Drive times are without traffic. School ranks are from 2018-19 and ` +
+    `compare schools within one state only.
 The first answer comes while more homes are loading: show it right away, passing search with the marker to show_homes, and the list fills itself in. Do not ` +
   `search again just to wait. When coverage says partial and nothing is still loading, say in a sentence what is missing.
 For a named neighborhood, such as Capitol Hill in Seattle, pass its name as city with its state: the answer says which ZIP codes were searched, so say that ` +
@@ -74,7 +75,7 @@ const loadingShape = {
 const versions = (homes: Home[]) => ({ versions: Object.fromEntries(homes.map((h) => [h.home_id, versionOf(h)])) });
 
 // The same with what is outside each door, for the line drawn under a home.
-const beside = async (door: Places | undefined, homes: Home[]) => ({ ...versions(homes), walks: await walks(door, homes) });
+const beside = async (places: Places | undefined, homes: Home[]) => ({ ...versions(homes), walks: await walks(places, homes) });
 
 // Where the place to be near is, when ChatGPT gave only its address: the view draws it and passes it on.
 const spotOf = ({ near }: Wants) => (near ? { latitude: near.latitude, longitude: near.longitude } : null);
@@ -83,10 +84,15 @@ const spotOf = ({ near }: Wants) => (near ? { latitude: near.latitude, longitude
 const drops = (found: { ask: string; homes: number }[], asked: Wants) => found.map((d) => ({ ...d, wants: without(asked, d.ask) }));
 
 // ChatGPT's own questions to the map (plugin/src/query.ts): the dictionary of its tables, and one SELECT at a time.
-function registerPlaces(server: McpServer, places: Places) {
-  const tables = Map.groupBy(places.dictionary, (c) => c.table_name);
+function registerPlaces(server: McpServer, places: Places, homes: Homes) {
+  const dictionary = [...places.dictionary, ...HOMES_COLUMNS], tables = Map.groupBy(dictionary, (c) => c.table_name);
   const about = [...tables]
     .map(([table, columns]) => `${table}: ${columns.find((c) => c.column_name === "*")?.meaning ?? `${columns.length} columns`}`).join(" ");
+  // The same, a sentence each: ChatGPT reads both descriptions before anybody asks anything.
+  const brief = [...tables]
+    .map(([table, columns]) => `${table}: ${/^.*?[.:](?= |$)/.exec(columns.find((c) => c.column_name === "*")?.meaning ?? "")?.[0]
+    ?? `${columns.length} columns.`}`)
+    .join(" ");
   server.registerTool("describe_places", {
     title: "Describe the map's tables",
     description: `Use this before the first query_places on a table: it returns that table's columns, what each means and its unit. Tables: ${about}`,
@@ -96,7 +102,7 @@ function registerPlaces(server: McpServer, places: Places) {
     annotations: readOnly,
     _meta: { "openai/toolInvocation/invoking": "Reading the map's dictionary…", "openai/toolInvocation/invoked": "Dictionary read" },
   }, async ({ tables: wanted }) => {
-    const columns = places.dictionary.filter((c) => wanted.includes(c.table_name)), missing = wanted.filter((t) => !tables.has(t));
+    const columns = dictionary.filter((c) => wanted.includes(c.table_name)), missing = wanted.filter((t) => !tables.has(t));
     if (!columns.length) return problem("no_such_table", `No such table. Tables: ${[...tables.keys()].join(", ")}.`);
     return { structuredContent: { columns },
       content: [{ type: "text",
@@ -107,25 +113,33 @@ function registerPlaces(server: McpServer, places: Places) {
     title: "Query the map",
     description: `Use this for any question about places that find_areas cannot put: rankings, comparisons, counts, "the ten ZIP codes in Ohio with the ` +
       `lowest property tax and a hospital within 5 miles", "how does 78704 compare with the rest of Texas". Runs one read-only DuckDB SELECT over the map ` +
-      `of the country that ships with the plugin; it holds no homes and fetches nothing. Call describe_places for a table before the first query on it, and ` +
+      `of the country that ships with the plugin; it fetches nothing. Call describe_places for a table before the first query on it, and ` +
       `never guess a column. Returns at most ${MOST_ROWS} rows, so aggregate or filter (a state, a ZIP code). Labels such as walkable or near_beach are in ` +
       `the array areas.tags: every one of several is list_has_all(tags, ['walkable', 'by_the_train']), any one of them is list_has_any(tags, [...]), and ` +
       `one of several values is IN (...). Never write OR. Select zip_code when homes are wanted next, and pass those to search_homes as zip_codes. The ` +
-      `numbers are typical of an area, not measured at a home: say so. Do not rank or choose areas by who lives there. Tables: ${about}`,
+      `numbers are typical of an area, not measured at a home: say so. Do not rank or choose areas by who lives there. For a question about a search's ` +
+      `homes together (middle price, dollars per square foot, how many by ZIP code, priced under what is typical there) pass its homes_table: homes then ` +
+      `has every home read so far that meets the must-haves, not only those shown. Say it is of the homes read, not of the market. Tables: ${brief}`,
     inputSchema: z.object({
       sql: z.string().min(8).max(4000).describe("One SELECT in DuckDB's SQL. No semicolon-separated statements."),
+      homes_table: z.string().regex(/^[0-9a-f]{12}$/).optional().describe("From search_homes: adds that search's homes as the table homes."),
     }),
     outputSchema: z.object({ columns: z.array(z.object({ name: z.string(), type: z.string() })), rows: z.array(z.record(z.string(), z.unknown())),
-      more: z.boolean().describe("There were more rows than returned.") }),
+      more: z.boolean().describe("There were more rows than returned."), homes_asked: z.number().optional().describe("How many homes the table homes has.") }),
     annotations: readOnly,
     _meta: { "openai/toolInvocation/invoking": "Asking the map…", "openai/toolInvocation/invoked": "Map answered" },
-  }, async ({ sql }) => {
+  }, async ({ sql, homes_table }) => {
+    // The homes are worked out and saved by one process and asked by the other (Homes.saved).
+    const saved = homes_table ? await homes.saved(homes_table) : undefined;
+    if (homes_table && !saved) return problem("no_such_search",
+      "The server has slept since that search. Call search_homes again and pass the new homes_table.");
     try {
-      const answer = await places.ask(sql);
-      return { structuredContent: answer,
+      const answer = await places.ask(sql, saved?.name);
+      return { structuredContent: { ...answer, ...(saved ? { homes_asked: saved.homes } : {}) },
         content: [{ type: "text",
         text: `${answer.rows.length} row${answer.rows.length === 1 ? "" : "s"}${answer.more
-        ? `, the first ${MOST_ROWS} of more: narrow it or aggregate` : ""}.` }] };
+        ? `, the first ${MOST_ROWS} of more: narrow it or aggregate` : ""}.${saved
+        ? ` Asked over the ${words.count(saved.homes, "home")} read so far that fit.` : ""}` }] };
     } catch (error) {
       if (error instanceof BadQuery) return problem(error.why, error.message);
       throw error;
@@ -207,15 +221,15 @@ const lines = (homes: Home[], outside: Record<string, Step[]>) => homes.map((h, 
     missed: asks("missed"), not_known: asks("not_known") };
 });
 
-export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>[1], places?: Places, door = places): McpServer {
+export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>[1], places?: Places): McpServer {
   const server = new McpServer(
     { name: "homes", title: "Doorstep Homes", version: "0.2.0",
     icons: [{ src: `data:image/png;base64,${ICON.toString("base64")}`, mimeType: "image/png", sizes: ["256x256"] }] }, { instructions: INSTRUCTIONS }),
     { uri: WIDGET_URI, html } = widget();
   if (threw) noteThrows(server, threw);
 
-  if (places) registerPlaces(server, places);
-  if (door) registerAreas(server, door, WIDGET_URI);
+  if (places) registerPlaces(server, places, homes);
+  if (places) registerAreas(server, places, WIDGET_URI);
 
   server.registerTool("search_homes", {
     title: "Search homes",
@@ -231,6 +245,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       homes: z.array(homeKnown).describe("A field that is left out is not known."), total_matches: z.number(), known_matches: z.number()
         .describe("Of these, how many are known to meet every must-have. The listings of the others do not say."), homes_in_area: z.number(),
       if_you_drop: z.array(z.object({ ask: z.string(), homes: z.number() })),
+      homes_table: z.string().describe("For query_places: to ask in SQL about all the homes that fit, not only these."),
       ...loadingShape,
     }),
     annotations: { ...readOnly, openWorldHint: true },
@@ -298,9 +313,10 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       result.could_not_read.length ? `Could not read: ${result.could_not_read.join("; ")}.` : "",
       "Home records: RealEstateDataset.com, CC BY-NC 4.0.",
       asked.nearby?.length ? "Nearby places: © OpenStreetMap contributors, Overture Maps Foundation, and US public data." : ""].filter(Boolean).join(" ");
-    return { structuredContent: { ...result, homes: result.homes.map(onlyKnown) },
+    return { structuredContent: { ...result, homes: result.homes.map(onlyKnown),
+      homes_table: homes.tableOf({ city, state, zip_code, zip_codes, looking_to }, asked) },
       _meta: { homes: result.homes, near: spotOf(asked), needs: needsOf(asked), if_you_drop: drops(result.if_you_drop, asked),
-      walks: await walks(door, result.homes) }, content: [{ type: "text", text }] };
+      walks: await walks(places, result.homes) }, content: [{ type: "text", text }] };
   }));
 
   server.registerTool("find_areas", {
@@ -424,7 +440,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const fresh = !home_ids.length ? await homes.search(where, asked, 12, { signal: ctx.mcpReq.signal }) : null;
     const found = fresh?.homes ?? await homes.recall(home_ids, asked, where, ctx.mcpReq.signal);
     if (!found.length && !fresh) return problem("not_on_file", `Those homes are not on file. ${NOT_ON_FILE}`);
-    const extra = { ...await beside(door, found), near: spotOf(asked) }, missing = Math.max(0, home_ids.length - found.length);
+    const extra = { ...await beside(places, found), near: spotOf(asked) }, missing = Math.max(0, home_ids.length - found.length);
     return {
       structuredContent: { view: "list" as const, homes: lines(found, extra.walks) },
       _meta: { homes: found, ...extra, needs: needsOf(asked), box: await boxOf(homes, where), if_you_drop: drops(fresh?.if_you_drop ?? [], asked) },
@@ -450,7 +466,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
   }, somewhere(async ({ home_ids, search, ...wants }, ctx) => {
     const asked = await homes.settle(wants), found = await homes.recall(home_ids, asked, search, ctx.mcpReq.signal, 2);
     if (found.length < 2) return problem("not_on_file", `Fewer than two of those homes are on file. ${NOT_ON_FILE}`);
-    const extra = { ...await beside(door, found), near: spotOf(asked) };
+    const extra = { ...await beside(places, found), near: spotOf(asked) };
     return { structuredContent: { view: "compare" as const, homes: lines(found, extra.walks).map(({ number: _, ...rest }) => rest) },
       _meta: { homes: found, ...extra },
       content: [{ type: "text" as const,
@@ -468,7 +484,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
   }, somewhere(async ({ home_ids, search, ...asked }, ctx) => {
     const found = await homes.recall(home_ids, asked, search, ctx.mcpReq.signal);
-    return { structuredContent: { found: found.length }, _meta: { homes: found, told: await homes.told(found), ...(await beside(door, found)) },
+    return { structuredContent: { found: found.length }, _meta: { homes: found, told: await homes.told(found), ...(await beside(places, found)) },
       content: [{ type: "text", text: `${found.length} homes.` }] };
   }));
 
@@ -481,8 +497,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     annotations: readOnly,
     _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
   }, async ({ box, kinds, nearby, called }) => {
-    const places = !door ? [] : called ? await placesCalled(door, box, called) : kinds.length ? await placesIn(door, box, kinds, nearby) : [];
-    return { structuredContent: { found: places.length }, _meta: { places }, content: [{ type: "text", text: `${places.length} places.` }] };
+    const found = !places ? [] : called ? await placesCalled(places, box, called) : kinds.length ? await placesIn(places, box, kinds, nearby) : [];
+    return { structuredContent: { found: found.length }, _meta: { places: found }, content: [{ type: "text", text: `${found.length} places.` }] };
   });
 
   registerAppTool(server, "homes_on_map", {
@@ -514,7 +530,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     _meta: { ui: { visibility: ["app"] } }, // it draws nothing itself, so it names no page
   }, somewhere(async ({ search: { marker, ...where }, shown, limit, round, ...asked }, ctx) => {
     const update = await homes.updates(where, asked, limit, marker, shown, { signal: ctx.mcpReq.signal, round });
-    return { structuredContent: update, _meta: await beside(door, update.homes),
+    return { structuredContent: update, _meta: await beside(places, update.homes),
       content: [{ type: "text", text: `${update.homes.length} homes are new or changed.` }] };
   }));
 

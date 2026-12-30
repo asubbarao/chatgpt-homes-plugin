@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Homes } from "./homes.js";
-import { Places } from "./query.js";
 import { crashed, log, reason, VERSION, watch } from "./log.js";
 import { ICON, PAGES } from "./pages.js";
 import { createServer } from "./server.js";
@@ -24,14 +23,11 @@ process.on("uncaughtException", (error) => {
   if (!listens) console.error(error.message);
   process.exit(1);
 });
+if (!existsSync("db/static/data/ask/places.parquet")) throw new Error("There is no map of the country in db/static/data: is the volume there?");
 // READ_SITES=no answers from the homes already saved, for work without the network.
 const homes = await Homes.open(process.env.HOMES_DB ?? "data/landed.duckdb", process.env.READ_SITES !== "no");
-const map = existsSync("db/static/data/ask/places.parquet");
-// Without it the plugin still finds homes but knows no school, station or commute. On the public server that is a fault, not a way to run (Dockerfile).
-if (!map && process.env.MAP === "required") throw new Error("There is no map of the country in db/static/data: is the volume there?");
-// The map of the country, served by Quack API (db/serve_map.sql). Opened twice, each a process of its own:
-// what is outside a home's door never waits behind ChatGPT's questions, nor ends with one.
-const [places, door] = map ? await Promise.all([Places.open(), Places.open()]) : [];
+// SQL that ChatGPT writes runs in a second process (db/serve_sql.sql): it never holds up a search, nor ends one.
+const places = await homes.places();
 
 const app = createMcpExpressApp({ host, allowedHosts, allowedOrigins });
 // MCP_PATH makes the address hard to guess while the server runs on somebody's own computer: it has no sign-in.
@@ -39,7 +35,7 @@ const path = process.env.MCP_PATH ?? "/mcp";
 app.post(path, async (req, res) => {
   const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   const watched = watch(req.body, transport, req.get("user-agent")?.split(/[/ ]/)[0]);
-  const server = createServer(homes, watched.threw, places, door);
+  const server = createServer(homes, watched.threw, places);
   res.on("close", () => { watched.left(); void transport.close(); void server.close(); });
   try {
     await server.connect(transport);
@@ -51,7 +47,7 @@ app.post(path, async (req, res) => {
 });
 app.all(path, (_req, res) => { res.status(405).set("Allow", "POST")
   .json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }); });
-// Healthy is when the homes and both copies of the map answer a question in time. The version says which commit is running, and the
+// Healthy is when both database processes answer a question in time. The version says which commit is running, and the
 // deployment which start of it: deploy/railway.sh waits for a new one.
 const about = { "service.version": VERSION, ...(process.env.RAILWAY_DEPLOYMENT_ID ? { deployment: process.env.RAILWAY_DEPLOYMENT_ID } : {}) };
 const inTime = <T>(asked: Promise<T>) => new Promise<T>((answered, failed) => {
@@ -59,7 +55,7 @@ const inTime = <T>(asked: Promise<T>) => new Promise<T>((answered, failed) => {
   void asked.then(answered, failed).finally(() => clearTimeout(late));
 });
 app.get("/health", async (_req, res) => {
-  const parts = { homes: inTime(homes.threads()), questions: places?.check(), map: door?.check() };
+  const parts = { homes: inTime(homes.threads()), sql: places.check() };
   const failing = (await Promise.all(Object.entries(parts).map(([part, asked]) => Promise.resolve(asked).then(() => [], (error: unknown) => {
     log("health", { part, outcome: "error", "error.type": reason(error) }, "ERROR");
     return [part];
@@ -82,8 +78,7 @@ const listening = app.listen(port, host, (error?: Error) => {
 });
 function end(code: number) {
   homes.close();
-  places?.close();
-  door?.close();
+  places.close();
   process.exit(code);
 }
 // Asked to stop: no new questions, the answers under way are finished, and what takes longer than ten seconds is left.

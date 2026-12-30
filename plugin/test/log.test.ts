@@ -111,12 +111,12 @@ test("the memory a container holds is read from its own count, and is left out w
 });
 
 // Found on 2026-12-26: the live server held 921 MB after six cities, and its log could not say which process did.
-test("the memory is told by part, both copies of the map together", () => {
+test("the memory is told by part, all processes of one part together", () => {
   const before = [...PARTS], kb: Record<number, number> = { [process.pid]: 100_000, 11: 400_000, 12: 50_000, 13: 30_000 };
   PARTS.clear();
-  for (const [pid, part] of [[11, "homes"], [12, "map"], [13, "map"], [14, "map"]] as const) PARTS.set(pid, part);
+  for (const [pid, part] of [[11, "homes"], [12, "sql"], [13, "sql"], [14, "sql"]] as const) PARTS.set(pid, part);
   try {
     expect(memoryByPart((pid) => { if (!kb[pid]) throw new Error("it ended"); return `VmRSS:\t 1 kB\nRssAnon:\t  ${kb[pid]} kB\n`; }))
-      .toEqual({ memory_front_mb: 102, memory_homes_mb: 410, memory_map_mb: 82 });
+      .toEqual({ memory_front_mb: 102, memory_homes_mb: 410, memory_sql_mb: 82 });
   } finally { PARTS.clear(); for (const [pid, part] of before) PARTS.set(pid, part); }
 });

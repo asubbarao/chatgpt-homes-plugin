@@ -1,6 +1,6 @@
-// The map of the country, served by its own Quack API process (db/serve_map.sql). The plugin's fixed questions are routes there
-// (db/routes/map.sql). ChatGPT's own SQL goes to one more, /map/ask (db/routes/ask.sql), which runs a single SELECT over the
-// tables of db/static/ask.sql and nothing else: the process has no homes in it and can read no file but the map's.
+// The two Quack API processes, as the tools use them. The plugin's fixed questions to the map are routes of the homes' process
+// (db/routes/map.sql). SQL that ChatGPT wrote goes to POST /sql of a second one (db/serve_sql.sql), which runs a single SELECT over the
+// tables of db/static/ask.sql, and over the homes a search saved for it, and nothing else.
 import { detail, Quack, QuackEnded, RouteError } from "./quack.js";
 
 export const MOST_ROWS = 200, MOST_CHARACTERS = 200_000;
@@ -21,44 +21,62 @@ const TOO_LONG = "That took more than 10 seconds and was stopped. Filter on a st
 const TOO_MUCH = "That needed more memory than the map allows. Select fewer rows or columns, or aggregate.";
 const STOPPED = "The map was stopped and started again. Ask again.";
 
-// It may be opened more than once: each opening is a process of its own, which is how the server keeps its own fixed questions
-// (what is a walk from a home) from waiting behind the ones ChatGPT writes.
-export class Places {
-  private constructor(private readonly quack: Quack, readonly dictionary: Column[]) {}
+// The table a question may ask beside the map's: the homes of a search (db/routes/saved.sql).
+export const HOMES_COLUMNS: Column[] = ([
+  ["*", "One row per home read so far that meets a search's must-haves. Only with homes_table from search_homes.", null], ["home_id", "For show_homes.", null],
+  ["fits_for_sure", "False: its listing leaves out something that was required.", null], ["status", "for_sale, for_rent or not_listed.", null],
+  ["property_type", "Such as single-family, condo, townhouse or apartment.", null], ["address", null, null], ["city", null, null],
+    ["state", "Two letters.", null],
+  ["zip_code", "Joins areas where kind = 'zip', and the other tables.", null], ["latitude", null, null], ["longitude", null, null],
+  ["price_usd", "The asking price, or the rent of a month. A building's lowest.", "dollars"],
+    ["usd_per_sqft", "Where there is one price and it can be trusted.", "dollars"],
+  ["price_max_usd", "A building's highest.", "dollars"],
+    ["price_note", "Set when the price may not be the whole home's: leave such a home out of averages.", null],
+  ["bedrooms", null, null], ["bathrooms", null, null], ["sqft", null, "square feet"], ["lot_sqft", null, "square feet"], ["year_built", null, "year"],
+  ["hoa_usd_month", "Its own page's; most were not read.", "dollars a month"], ["tax_usd_year", "Its own page's; most were not read.", "dollars a year"],
+  ["days_on_market", null, "days"], ["last_sold_usd", null, "dollars"], ["last_sold_date", null, null],
+  ["rent_yield_percent", "A year of the ZIP code's fair rent for its bedrooms, of the price.", "percent"], ["miles_away", "From the search's near.", "miles"],
+  ["features", "A list: list_contains(features, '...').", null], ["source", "The site.", null], ["source_url", null, null],
+] as [string, string | null, string | null][]).map(([column_name, meaning, unit]) => ({ table_name: "homes", column_name, meaning, unit }));
 
-  // `root` is the repo folder. Three gigabytes of address space is about one more than the process ever holds in use.
-  static async open(root = "."): Promise<Places> {
-    return Places.over(new Quack("db/serve_map.sql", { root, megabytes: 3000 }));
+export class Places {
+  private constructor(private readonly own: Quack, private readonly sql: Quack, readonly dictionary: Column[]) {}
+
+  // `own` is the homes' process, `root` the repo folder. Three gigabytes of address space is about one more than the process for ChatGPT's SQL
+  // ever holds in use.
+  static async open(own: Quack, root = "."): Promise<Places> {
+    return Places.over(own, new Quack("db/serve_sql.sql", { root, megabytes: 3000 }));
   }
   // Over a server that somebody else set up, as the speed tests do.
-  static async over(quack: Quack): Promise<Places> { return new Places(quack, await quack.rows<Column>("/map/dictionary")); }
+  static async over(own: Quack, sql: Quack): Promise<Places> { return new Places(own, sql, await sql.rows<Column>("/dictionary")); }
 
   // One of the map's own routes. They only read, so one whose process ended meanwhile, as when the machine is out of memory, is
   // asked once more of the new process. ChatGPT's own SQL is not: it may be what ended it.
   async rows<Row>(path: string, body?: unknown): Promise<Row[]> {
-    const ask = () => this.quack.rows<Row>(`/map${path}`, body);
-    return ask().catch((error: unknown) => { if (error instanceof QuackEnded && path !== "/ask") return ask(); throw error; });
+    const ask = () => this.own.rows<Row>(`/map${path}`, body);
+    return ask().catch((error: unknown) => { if (error instanceof QuackEnded) return ask(); throw error; });
   }
 
   // The names in the dictionary most like the ones a failed question used, so that the next try can be right.
-  private nearest(failure: string): string {
+  private nearest(failure: string, homes?: string): string {
+    const dictionary = homes ? [...HOMES_COLUMNS, ...this.dictionary] : this.dictionary;
     const named = [...failure.matchAll(/"([^"]+)"/g)].map((m) => m[1]!.toLowerCase().split(".").at(-1)!);
     const score = (column: Column) => Math.max(0, ...named.map((name) => (column.column_name === name || column.table_name === name ? 3
       : column.column_name.includes(name) || name.includes(column.column_name) ? 2 : column.column_name.split("_")
         .some((part) => name.split("_").includes(part)) ? 1 : 0)));
-    const close = this.dictionary.map((column) => ({ column, score: score(column) })).filter((c) => c.score > 0).sort((a, b) => b.score - a.score).slice(0, 8);
-    const tables = [...new Set(this.dictionary.map((c) => c.table_name))].join(", ");
+    const close = dictionary.map((column) => ({ column, score: score(column) })).filter((c) => c.score > 0).sort((a, b) => b.score - a.score).slice(0, 8);
+    const tables = [...new Set(dictionary.map((c) => c.table_name))].join(", ");
     return close.length ? ` Nearest in the dictionary: ${close.map(({ column: c }) => `${c.table_name}.${c.column_name}`).join(", ")}. Tables: ${tables}.`
       : ` Tables: ${tables}.`;
   }
 
-  // Whether the process still answers ChatGPT's questions, asked the way they are. `within` is longer than any question may take.
+  // Whether the process for ChatGPT's questions still answers them, asked the way they are. `within` is longer than any question may take.
   async check(within = 15_000): Promise<void> {
     let late: NodeJS.Timeout | undefined;
     const tooLate = new Promise<never>(
       (_, fail) => { late = setTimeout(() => fail(new Error(`the map did not answer within ${within / 1000} seconds`)), within); });
     try {
-      const [asked] = await Promise.race([this.rows<Asked>("/ask", { sql: "SELECT 1" }), tooLate]);
+      const [asked] = await Promise.race([this.sql.rows<Asked>("/sql", { sql: "SELECT 1" }), tooLate]);
       if (asked!.status !== 200) throw new Error(`the map cannot answer SELECT 1: ${detail(asked!.body)}`);
     } finally { clearTimeout(late); }
   }
@@ -68,10 +86,10 @@ export class Places {
   private asking = 0;
   private short = false;
 
-  // One SELECT of ChatGPT's own.
-  async ask(sql: string): Promise<Answer> {
+  // One SELECT of ChatGPT's own. `homes` names the homes a search saved, if it asks about those (Homes.saved).
+  async ask(sql: string, homes?: string): Promise<Answer> {
     this.asking++;
-    try { return await this.answer(sql); } catch (error) {
+    try { return await this.answer(sql, homes); } catch (error) {
       if (error instanceof BadQuery && error.message === TOO_MUCH) this.short = true;
       throw error;
     } finally {
@@ -82,11 +100,11 @@ export class Places {
     }
   }
 
-  private async answer(sql: string): Promise<Answer> {
+  private async answer(sql: string, homes?: string): Promise<Answer> {
     const failed = (status: number, said: string) => new BadQuery(status === 504 ? TOO_LONG : status === 507 ? TOO_LARGE : said.startsWith("Out of Memory")
-      ? TOO_MUCH : `${said.split("\n")[0]}${this.nearest(said)}`);
+      ? TOO_MUCH : `${said.split("\n")[0]}${this.nearest(said, homes)}`);
     try {
-      const [asked] = await this.rows<Asked>("/ask", { sql });
+      const [asked] = await this.sql.rows<Asked>("/sql", { sql, homes: homes ?? "" });
       const { problem, status, body, columns } = asked!;
       if (problem) throw new BadQuery(problem);
       if (status !== 200) throw failed(status, detail(body));
@@ -100,5 +118,5 @@ export class Places {
     }
   }
 
-  close() { this.quack.close(); }
+  close() { this.sql.close(); }
 }

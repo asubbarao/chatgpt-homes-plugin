@@ -33,7 +33,7 @@ export function memoryHeld(file = "/sys/fs/cgroup/memory.stat"): number | undefi
 }
 
 // The database processes that run now, by number, with the part of the server each is (src/quack.ts).
-export const PARTS = new Map<number, "homes" | "map">();
+export const PARTS = new Map<number, "homes" | "sql">();
 // The same memory by part: which one grows cannot be told from the whole. Nothing where the system does not say.
 export function memoryByPart(status = (pid: number) => readFileSync(`/proc/${pid}/status`, "utf8")): Record<string, number> {
   const held: Record<string, number> = {};

@@ -1,12 +1,15 @@
 // Everything the tools ask of the homes. They live in a Quack API process of their own (db/serve_homes.sql); this file calls its
 // routes (db/routes/homes.sql, places.sql, fetch.sql) and puts what they answer in words. All matching happens there, in SQL.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { rm } from "node:fs/promises";
+import { resolve } from "node:path";
 import { z } from "zod";
 import { detailTasks, liveRunner } from "./fetch.js";
 import { log, reason } from "./log.js";
 import type { Local } from "./money.js";
 import { onRecord, planAll, STATUS, unread, zipTasks, type Area, type Filters, type LookingTo, type Plan, type Where } from "./plan.js";
 import { Quack } from "./quack.js";
+import { Places } from "./query.js";
 import type { Runner } from "./runner.js";
 import * as words from "./words.js";
 
@@ -267,7 +270,7 @@ type AreaRows = ReturnType<typeof areaRows>;
 // longer, as they were, the merges of one city's forty landings filled the memory, and the next searches were turned down.
 type Merge = { areas: AreaRows; listed: boolean; whole: number; stamps: Map<string, string>; table: Promise<string>; readers: number; gone: boolean };
 type Store = { kept: Map<string, Merge>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; ranked: Map<string,
-  Promise<Ranked>>; tables: number };
+  Promise<Ranked>>; saved: Map<string, Promise<{ name: string; homes: number }>>; tables: number };
 type Ranked = { homes_in_area: number; total_matches: number; known_matches: number; one_away: { criterion: number; homes: number }[]; found: Row[];
   replaced: { was: string; now: string }[] };
 const STORES = new WeakMap<object, Store>();
@@ -281,6 +284,8 @@ type Reach = Plan & { round: number; reached: number; read: Set<string>; asking:
 const TOLD_MORE = 12; // of a list that is on screen, how many of the best have their own pages and home records read
 const withMore = (loading: string[], begun: string[]) => [...loading, ...begun.filter((what) => !loading.some((text) => text.startsWith(what)))];
 type Help = { areas: Area[]; more: (homes: Home[]) => Promise<{ asked: boolean; loading: string[] }>; deeper: () => Promise<boolean> };
+const KEPT_SEARCHES = 500; // a few hundred bytes each
+const KEPT_SAVED = 24; // files of homes for ChatGPT's SQL, a few hundred kB each
 const NO_SQUARES = "merged.no_squares";
 
 export class Homes {
@@ -294,6 +299,8 @@ export class Homes {
     return new Homes(quack, live ? liveRunner(quack) : undefined);
   }
   close() { this.quack.close(); }
+  // The map, which this process serves too, and the process for SQL that ChatGPT writes. `root` is the repo folder.
+  places(root = "."): Promise<Places> { return Places.open(this.quack, root); }
 
   // How many threads the homes are worked out on. Fails when the database does not answer.
   async threads(): Promise<number> { return (await this.quack.rows<{ threads: number }>("/homes/settings"))[0]!.threads; }
@@ -301,7 +308,7 @@ export class Homes {
   private async store(): Promise<Store> {
     await this.quack.start();
     const process = this.quack.answering!;
-    if (!STORES.has(process)) STORES.set(process, { kept: new Map(), near: new Map(), ranked: new Map(), tables: 0 });
+    if (!STORES.has(process)) STORES.set(process, { kept: new Map(), near: new Map(), ranked: new Map(), saved: new Map(), tables: 0 });
     return STORES.get(process)!;
   }
 
@@ -577,6 +584,40 @@ export class Homes {
       return mine.slice(0, 1).map((i) => ({ ask: added[i]!.ask, homes: homes.get(i)!, wants: tries[i]! }));
     });
     return { ...found, narrower: narrower.slice(0, NARROWER) };
+  }
+
+  // A short name for a search, by which a later question can ask about its homes. Only which homes fit matters, not their order.
+  private readonly searches = new Map<string, { where: Where; asked: Wants }>();
+  tableOf(where: Where, { must_have, near, also_near, nearby }: Wants): string {
+    const search = { where, asked: { must_have, near, also_near, nearby } }, id = createHash("md5").update(JSON.stringify(search)).digest("hex").slice(0, 12);
+    this.searches.delete(id); // so that the newest is last
+    this.searches.set(id, search);
+    for (const old of [...this.searches.keys()].slice(0, -KEPT_SEARCHES)) this.searches.delete(old);
+    return id;
+  }
+
+  // Every home that fits among what has been read, as a file that ChatGPT's own SQL can ask (Places.ask): its name, and how many homes are in
+  // it. Asks no site for anything. The same question over the same homes has the same file. Nothing if the server has started since that search.
+  async saved(id: string): Promise<{ name: string; homes: number } | undefined> {
+    const search = this.searches.get(id);
+    if (!search) return undefined;
+    const { where, asked } = search, near = spot(asked), asks = nearbyAsks(asked), { saved } = await this.store();
+    const areas = this.runner ? (await this.planned(where, asked)).areas : await this.areas(where, asked);
+    return this.merged(areaRows(areas), !onRecord(where.looking_to), async (table) => {
+      const question = { table, squares: asks.length ? await this.withNearest(table, asks) : NO_SQUARES, status: STATUS[where.looking_to],
+        near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: asRows(criteriaFor(asked)) }, key = JSON.stringify(question);
+      const held = saved.get(key);
+      if (held) return held;
+      const name = randomBytes(16).toString("hex"), made = this.quack.rows<{ homes: number }>("/homes/save", { name, ...question })
+        .then(([one]) => ({ name, homes: one!.homes }));
+      saved.set(key, made);
+      made.catch(() => { if (saved.get(key) === made) saved.delete(key); });
+      // The oldest go a minute later, when no question can still be reading them.
+      for (const [old, was] of [...saved.entries()].slice(0, -KEPT_SAVED)) { saved.delete(old);
+        void was.then((one) => setTimeout(() => void rm(resolve(this.quack.root, `data/asked/${one.name}.parquet`), { force: true }), 60_000)
+          .unref(), () => undefined); }
+      return made;
+    });
   }
 
   // How the question's tasks stand, and how much of what there is they have brought.
