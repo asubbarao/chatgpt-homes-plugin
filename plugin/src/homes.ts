@@ -394,6 +394,7 @@ export class Homes {
     const where = (some: string[]) => this.quack.rows<AreaRows[number]>("/homes/areas_of", { ids: some });
     const [on_record, listed] = [ids.filter((id) => id.startsWith("record:")), ids.filter((id) => !id.startsWith("record:"))];
     const theirs = on_record.length ? await where(on_record) : [], records = (areas: AreaRows) => (theirs.length ? areas : null);
+    if (on_record.length && !theirs.length && !listed.length) return undefined; // forgotten since
     const covers = (areas: AreaRows) => theirs.every((at) => areas.some((a) => a.state === at.state &&
       (a.zip_code ? a.zip_code === at.zip_code : a.city?.toLowerCase() === at.city?.toLowerCase())));
     for (const merge of [...(await this.store()).kept.values()].reverse()) {

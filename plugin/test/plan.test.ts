@@ -120,7 +120,7 @@ built("S8 a landing merges only the ZIP codes it brought something to, and what 
 
 // On 2026-12-29 several searches at once ran the live server out of memory: each copied every home on record in its ZIP codes, up to 50,000, into its merge.
 built("S8 homes that no site lists are read where they lie: a merge holds none of them, and a search, its map and an opened home still find them", async () => {
-  const load = new Homes(await database(true)), zip = ZIPS[0]!, where = { state: "TX", zip_codes: [zip], looking_to: "any" as const }, off = { ...where, looking_to: "off_market" as const };
+  const instance = await database(true), load = new Homes(instance), zip = ZIPS[0]!, where = { state: "TX", zip_codes: [zip], looking_to: "any" as const }, off = { ...where, looking_to: "off_market" as const };
   await load.query(`INSERT INTO records BY NAME SELECT concat('r', n) AS record_id, now() AS fetched_at, concat(100 + n, ' Alder St') AS street, 'Austin' AS city, 'TX' AS state, ?::VARCHAR AS zip_code, 'austin' AS city_key,
     concat(street_key(street), '|', zip_code) AS address_key, concat(building_key(street), '|', zip_code) AS building, 'condo' AS property_type, 900 AS sqft, n % 4 + 1 AS bedrooms, 1 AS bathrooms, 1970 + n AS year_built,
     ['Central air', 'Community pool'] AS features, 30.27 + n / 10000 AS latitude, -97.74 AS longitude FROM range(40) t(n)`, [zip]);
@@ -146,6 +146,9 @@ built("S8 homes that no site lists are read where they lie: a merge holds none o
   const map = await load.onMap(off, wants, ids(found.homes));
   expect([map.total, map.spots.reduce((n, s) => n + s.homes, 0)]).toEqual([19, 7]);
   expect((await load.byIds([ids(all.homes)[15]!, "xome:7"], wants)).map((h) => [h.status, h.nearby.some((n) => n.kind === "park")])).toEqual([["not_listed", true], ["for_sale", true]]);
+  const asked = vi.spyOn(instance, "rows"); // one that nobody holds any more is looked for once, and in no merge
+  expect([await load.byIds(["record:gone"], wants), asked.mock.calls.map(([path]) => path)]).toEqual([[], ["/homes/areas_of"]]);
+  asked.mockRestore();
   const merges = await load.query<{ table_name: string }>("SELECT table_name FROM duckdb_tables() WHERE database_name = 'merged' AND starts_with(table_name, 'homes_') ORDER BY 1");
   expect(merges.length).toBeGreaterThan(0);
   for (const { table_name } of merges) expect(await load.query(`SELECT home_id FROM merged.${table_name}`)).toEqual([{ home_id: "xome:7" }]);
