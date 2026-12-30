@@ -13,7 +13,7 @@ let homes: Homes;
 beforeAll(async () => { homes = new Homes(await database()); });
 afterEach(() => { vi.restoreAllMocks(); });
 
-const written = () => { const out = vi.spyOn(console, "log").mockImplementation(() => undefined); return () => out.mock.calls.map(([line]) => JSON.parse(line as string)); };
+const written = () => { const out = vi.spyOn(console, "log").mockImplementation(() => undefined); return () => out.mock.calls.map(([line]) => JSON.parse(line as string)).filter((l) => l.event_name === "data.ended" || !/^(data|memory)\./.test(l.event_name)); }; // the rest: recorder.test.ts
 // One request, as index.ts handles it. Without `answers` the caller leaves before there is an answer.
 async function ask(params: Record<string, unknown>, from = homes, method = "tools/call", answers = true) {
   const lines = written(), body = { jsonrpc: "2.0" as const, id: 7, method, params }, [near, far] = InMemoryTransport.createLinkedPair();

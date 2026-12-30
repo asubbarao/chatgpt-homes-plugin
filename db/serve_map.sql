@@ -8,6 +8,7 @@ LOAD quackapi;
 .read db/asks.sql
 .read db/routes/map.sql
 .read db/routes/ask.sql
+.read db/routes/server.sql
 SELECT subject FROM quackapi_add_api_key('plugin', getenv('QUACK_KEY'), 'plugin');
 SET temp_directory = '';  -- nothing is written to disk, however large a question's sort
 -- From here on only the map's files can be read: not the rest of db/static, which holds facts that are deliberately not searchable.
@@ -20,4 +21,5 @@ SET enable_external_access = false;
 -- A question that runs longer than ten seconds, or whose answer is larger than 300 kB, is stopped (504 and 507).
 SELECT listen_url FROM quackapi_serve(getvariable('port'), host := '127.0.0.1', memory_limit := getvariable('memory'), worker_threads := 16,
   query_timeout_ms := 10000, max_response_bytes := 300000, cancel_on_disconnect := true, access_log := 'false', http_client := 'httplib');
+.read db/log.sql
 SET lock_configuration = true;
