@@ -8,7 +8,7 @@ WITH asked AS (
     SELECT source, reader, place, reader IN ('markdown', 'pdf', 'lines') AS on_disk
     FROM read_json('loop/sources.json') CROSS JOIN UNNEST(places) AS u(place)
 ), listings AS (                                -- a pattern becomes the files it stands for
-    SELECT source, reader, tera_render('list_files.tera', {place: quote_literal(place)}::JSON, autoescape := false, template_path := 'loop/templates/*.tera') AS statement
+    SELECT source, reader, tera_render('list_files.tera', {place: concat('''', replace(place, '''', ''''''), '''')}::JSON, autoescape := false, template_path := 'loop/templates/*.tera') AS statement
     FROM asked WHERE on_disk
 ), listed AS (
     SELECT source, reader, statement, array_agg(quackapi_selfdispatch(statement)) AS receipts FROM listings GROUP BY ALL
@@ -18,7 +18,7 @@ WITH asked AS (
     UNION ALL
     SELECT source, reader, place FROM asked WHERE NOT on_disk
 ), statements AS (
-    SELECT *, tera_render(concat('read_', reader, '.tera'), {source: quote_literal(source), place: quote_literal(place), word: concat('''', replace(place, '''', '%27'), '''')}::JSON,
+    SELECT *, tera_render(concat('read_', reader, '.tera'), {source: concat('''', replace(source, '''', ''''''), ''''), place: concat('''', replace(place, '''', ''''''), ''''), word: concat('''', replace(place, '''', '%27'), '''')}::JSON,
                           autoescape := false, template_path := 'loop/templates/*.tera') AS statement
     FROM to_read
 ), done AS (
