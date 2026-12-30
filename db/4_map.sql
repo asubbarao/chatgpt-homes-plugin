@@ -21,7 +21,7 @@ CREATE OR REPLACE MACRO same_street(p_matched,
 -- 87 MB waiting for it all that time, up to four at once.
 CREATE OR REPLACE MACRO census_asked(p_file) AS TABLE
 SELECT response_code FROM read_csv(concat(
-  'curl -sS --fail --max-time 30 -F addressFile=@', p_file,  -- review: allow, the caller (plugin/src/fetch.ts) names the file: 0-9 and a-f only
+  'curl -sS --fail --max-time 30 -F addressFile=@', p_file,  -- review: allow the caller (plugin/src/fetch.ts) names the file: 0-9 and a-f only
   ' -F benchmark=Public_AR_Current -o ', p_file, '.answer',
   ' --write-out ''%{response_code}'' https://geocoding.geo.census.gov/geocoder/locations/addressbatch; code=$?; rm -f ', p_file,
   '; exit $code |'), auto_detect = false, header = false, columns = {response_code: 'INTEGER'},
