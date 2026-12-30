@@ -3,6 +3,7 @@
 -- SQL against these (see ask.sql). Run from the repo folder, after 4_build.sql. Needs the spatial extension, no network.
 .read db/addresses.sql
 .read db/static/read.sql
+SET GLOBAL parquet_metadata_cache = true;  -- the whole country is read many times here
 LOAD spatial;
 SET preserve_insertion_order = false;
 SET geometry_always_xy = true;

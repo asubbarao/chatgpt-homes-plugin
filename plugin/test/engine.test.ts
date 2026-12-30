@@ -183,7 +183,11 @@ test("a database that refuses every question after a fatal fault is started agai
     const before = instance.answering;
     await expect(instance.query("SELECT error('Out of Memory Error: something else')")).rejects.toThrow(/something else/);
     expect(instance.answering).toBe(before); // an ordinary failure ends nothing
+    const logged = vi.spyOn(console, "log").mockImplementation(() => {});
     await expect(instance.query(`SELECT error('${said}')`)).rejects.toThrow(/fatal fault/);
+    const lines = logged.mock.calls.map(([line]) => String(line)).join("");
+    logged.mockRestore();
+    expect(lines).toContain('"why":"fatal fault"'); // or it reads as the system taking its memory
     expect(await instance.query("SELECT 1 AS n")).toEqual([{ n: 1 }]);
     expect(instance.answering).not.toBe(before);
   } finally { instance.close(); }
@@ -691,14 +695,18 @@ test("addresses the Census Bureau does not answer for are not asked again by the
   let answers = false;
   const asked = vi.spyOn(instance, "rows").mockImplementation(async (path: string, body?: unknown) => {
     if (path !== "/fetch/locate") return rows(path, body);
-    if (!answers) throw new Error("IO Error: curl gave up");
+    if (!answers) {
+      writeFileSync(join(instance.root, "data/addresses/1.csv.answer"), "half an ans");
+      throw new Error("IO Error: curl gave up");
+    }
     return db.query("INSERT INTO geocodes SELECT asked, 30.0, -97.0, '00001', now(), 'census' FROM geocodes WHERE looked_up_at IS NULL");
   });
   const requests = () => asked.mock.calls.filter(([path]) => path === "/fetch/locate").length;
   const next = (n: number) => work({ task: `locate|${n}`, source: "census", area: "r", detail: {} }, async () => {});
   await db.query("INSERT INTO listings BY NAME SELECT 'p' AS page, 'rentable:1' AS home_id, 'rentable' AS source, 'https://1' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '1 Lost Ln' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code");
   await expect(next(1)).rejects.toThrow("curl gave up");
-  expect(existsSync(join(instance.root, "data/addresses/1.csv"))).toBe(false); // whatever became of the request, its file goes
+  // whatever became of the request, its files go
+  for (const file of ["1.csv", "1.csv.answer"]) expect(existsSync(join(instance.root, "data/addresses", file))).toBe(false);
   await next(2);
   await next(3);
   expect(requests()).toBe(1);

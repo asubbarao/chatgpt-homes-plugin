@@ -2,6 +2,7 @@
 -- asked in SQL, and passes when the answer holds what is known to be true. Run: duckdb < db/static/questions.sql
 .read db/addresses.sql
 .read db/static/read.sql
+SET GLOBAL parquet_metadata_cache = true;  -- the whole country is read many times here
 .read db/static/at.sql
 CREATE OR REPLACE TEMP TABLE answers (n INTEGER, topic VARCHAR, question VARCHAR, answer VARCHAR, passes BOOLEAN);
 CREATE OR REPLACE TEMP TABLE zips AS SELECT name AS zip, * EXCLUDE (name) FROM static_areas WHERE kind = 'zip';

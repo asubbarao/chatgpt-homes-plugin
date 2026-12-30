@@ -85,7 +85,7 @@ These say that something broke outside a tool, and each is an `ERROR`:
 
 | Event | Meaning |
 |---|---|
-| `data.ended` | A DuckDB process ended by itself: which one (`serve`), its `exit_code` and `signal`. `SIGKILL` nearly always means that memory ran out. The next question starts it again |
+| `data.ended` | A DuckDB process ended by itself: which one (`serve`), its `exit_code` and `signal`. With `why` = `fatal fault` the server ended it, because DuckDB refuses every question after such a fault. Without `why`, `SIGKILL` nearly always means that memory ran out. The next question starts it again |
 | `data.give_back` | A `WARN`: the homes' process could not hand back the memory it keeps in case, or ended meanwhile. Now and then it does no harm; every time, memory climbs with each city again |
 | `data.set_aside` | The file of homes could not be opened and an empty one took its place. The old one is beside it, ending in `.broken` |
 | `server.crash` | Nobody caught an error and the server ended: its class, and the file and line of ours it came from (`at`). The host starts it again |
