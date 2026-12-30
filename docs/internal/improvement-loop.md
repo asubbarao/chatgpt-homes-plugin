@@ -6,7 +6,7 @@ Something is looked at, what is wrong becomes a test that fails, the fix makes i
 
 In its first two days this happened only when somebody chose to do it ([what was found](#what-the-first-two-days-showed)). Since 2026-12-24 four things make it happen without anybody choosing:
 
-1. **A scheduled Claude session goes through every merge.** Every two hours it reads what was merged since its last pass with the [review skills](../../.claude/skills/review-branch/SKILL.md), as a reader who has not seen the work. A fault it can prove becomes a failing test and a fix in one pull request; one it cannot mend at once becomes a line in the queue below. It then takes the oldest line of the queue and mends it. It runs on the Claude plan, so it costs no GitHub minutes.
+1. **A scheduled Claude session goes through every merge.** Every two hours it reads what was merged since its last pass with the [review skills](../../.claude/skills/review-branch/SKILL.md), as a reader who has not seen the work. A fault it can prove becomes a failing test and a fix in one pull request; one it cannot mend at once becomes a line in the queue below. It then takes the topmost test of the queue that can be mended there and mends it. It runs on the Claude plan, so it costs no GitHub minutes.
 2. **A queue that is made of tests.** [`plugin/test/findings.test.ts`](../../plugin/test/findings.test.ts) holds each known fault as a test that fails today. The run is green only while it still fails, so mending one turns the run red until the test is moved to where it belongs. A fault is never only a sentence in a review.
 3. **`npm run verify` refuses what broke a rule twice.** `npm run review -- --strict` is part of it and fails on code that changed with no test, golden row or limit changing with it, on app code that talks to DuckDB itself, on a chosen piece taken out, on a secret, and on the SQL rules. The other checks stay questions for the reviewer.
 4. **"Good" names a commit.** A row of [the map](self-improvement-map.md) is good at one commit, and `npm run map` lists the rows whose code has changed since. Those are looked at again or read "nearly".
@@ -35,7 +35,7 @@ An issue has the label `loop`. The same finding never opens a second one, and th
 
 ## From finding to fix
 
-1. Take the oldest open issue, then the oldest test in [`findings.test.ts`](../../plugin/test/findings.test.ts), then the first open line of the newest [review](../reviews/), then the next item of [the plan](../plan.md).
+1. Take the oldest open issue, then the topmost test in [`findings.test.ts`](../../plugin/test/findings.test.ts) that can be mended where you are (a bet with a due day stands above the rest), then the first open line of the newest [review](../reviews/), then the next item of [the plan](../plan.md).
 2. Make it happen, and write the test that shows it. A wrong answer from ChatGPT becomes a line in `evals/golden/prompts.jsonl`; two homes taken for one, a line in `same_home.jsonl`; a wrong place, one in `places.jsonl`.
 3. Fix it, have it reviewed, and update its line in [requirements.md](requirements.md) and [the map](self-improvement-map.md) in the same pull request.
 

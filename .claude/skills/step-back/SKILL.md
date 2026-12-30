@@ -14,11 +14,13 @@ One round: see what became of the last bets, have ideas with fresh eyes, bet on 
 5. **Ideas**: one subagent for each page in `.tmp/loop/briefs/`, side by side. Tell it only: "Read <page> and do what it says." Not what you think, and not what the others found.
 6. **Check**: `sh loop/run.sh choose`. An idea that fell stays fallen: nobody mends its quote afterwards.
 7. **Choose**: one more subagent: "Read .tmp/loop/choose.md and do what it says."
-8. **Bet**: write the test of each idea that is `open` into `plugin/test/findings.test.ts`, and see it fail with `FINDINGS=1 npx vitest run test/findings.test.ts`.
+8. **Bet**: write the test of each idea that is `open` at the top of `plugin/test/findings.test.ts`, with the day it is due, and see it fail with `FINDINGS=1 npx vitest run test/findings.test.ts`.
 9. **Close**: `sh loop/run.sh close`. It refuses a round that is not complete and says what is missing.
 10. **Merge**: a pull request with `loop/`, `docs/internal/what-was-tried.md` and the queue. Its text says what was bet on and what became of the last bets. The checks: `npx vitest run test/loop.test.ts test/findings.test.ts test/docs.test.ts` and `npm run review -- --strict`.
 
 Then tell alok in under 80 words: what the last bets did, and the new ones, each with its number today and the number aimed at.
+
+**Where it runs.** `read` needs DuckDB's extensions, and a cloud container whose network refuses them stops there. Then do not carry extensions over by hand: run the steps of `loop/run.sh` on alok's Mac, if this session has Desktop Commander's tools, in a clone of its own under `/private/tmp/` and never in a folder of alok's. The notes, pages and answers stay in that clone's `.tmp/loop/`. Tell each subagent that its page is on the Mac, how to print it and where to write its answer, and that its commands run in the clone in the cloud at the same commit, which it may not change. Push the queue before `close`, because `close` looks for the new tests there. If neither place can do it, stop and say which step failed.
 
 **When it stops.** `close` prints the rounds since a bet was won. At four, stop the schedule and tell alok: the loop is not worth its cost any more, and that is a result too.
 
