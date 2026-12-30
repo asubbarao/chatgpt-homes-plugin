@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { Homes, KEPT_ADDRESSES, needsOf, type Home } from "../src/homes.js";
 import type { Places } from "../src/query.js";
 import type { Quack } from "../src/quack.js";
-import { walks } from "../src/walk.js";
+import { KEPT_DOORS, walks } from "../src/walk.js";
 import * as words from "../src/words.js";
 
 test("a price on the map is the home's own, in the millions too", () => {
@@ -26,6 +26,33 @@ test("what is outside the door is told for every home of a long list", async () 
   const homes = Array.from({ length: 25 }, (_, i) => ({ home_id: `h${i}`, latitude: i, longitude: -97 }) as Home);
   const found = await walks(map, homes);
   expect(homes.map((h) => found[h.home_id]?.[0]?.name)).toEqual(homes.map((h) => `Park ${h.latitude}`));
+});
+
+test("the map is asked once what is outside a door, however often its home is shown", async () => {
+  let fails = false;
+  const asked: number[] = [], map = { rows: async (_: string, { doors }: { doors: { latitude: number }[] }) => {
+    if (fails) throw new Error("the map is busy");
+    asked.push(...doors.map((d) => d.latitude));
+    return doors.flatMap(({ latitude }, door) => (latitude < 0 ? [] : [{ door, kind: "park", name: `Park ${latitude}`, miles: 0.2, latitude, longitude: -97 }]));
+  } } as unknown as Places;
+  const at = (latitude: number, home_id = `h${latitude}`) => ({ home_id, latitude, longitude: -97 }) as Home, park = (latitude: number) => [expect.objectContaining({ name: `Park ${latitude}` })];
+  // two asking at the same moment share one question, and so do two homes of one building; nothing outside a door is an answer too
+  const [one, two] = await Promise.all([walks(map, [at(1), at(2), at(2, "flat"), at(-3)]), walks(map, [at(1), at(-3)])]);
+  expect(one).toEqual({ h1: park(1), h2: park(2), flat: park(2) });
+  expect(two).toEqual({ h1: park(1) });
+  expect(await walks(map, [at(2), at(4)])).toEqual({ h2: park(2), h4: park(4) });
+  expect(asked).toEqual([1, 2, -3, 4]);
+  // a failure is not kept, and takes with it only the answer it was in
+  fails = true;
+  expect(await walks(map, [at(1)])).toEqual({ h1: park(1) });
+  expect(await walks(map, [at(5)])).toEqual({});
+  fails = false;
+  expect(await walks(map, [at(5)])).toEqual({ h5: park(5) });
+  // up to a number, so that a server left running does not fill up
+  await walks(map, Array.from({ length: KEPT_DOORS }, (_, i) => at(100 + i)));
+  asked.length = 0;
+  await walks(map, [at(100), at(1)]);
+  expect(asked).toEqual([1]);
 });
 
 test("addresses looked up are kept up to a number, so that a server left running does not fill up", async () => {
