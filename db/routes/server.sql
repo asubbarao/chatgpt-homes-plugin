@@ -18,7 +18,7 @@ UNION ALL BY NAME
 SELECT 'kept table' AS what, table_name AS name, estimated_size::INTEGER AS table_rows FROM duckdb_tables() WHERE database_name = 'merged'
 ORDER BY what, mb DESC, name;
 
--- Read while the process is being set up: the map's may not look at the extensions' folder later.
+-- Read while the process is being set up: the one for ChatGPT's SQL may not look at the extensions' folder later.
 CREATE OR REPLACE TABLE quackapi_loaded AS SELECT extension_version FROM duckdb_extensions() WHERE extension_name = 'quackapi';
 -- The versions and how it is set, told once at each start, so that a change of a setting can be seen beside what it did.
 CREATE OR REPLACE ROUTE server_settings GET '/settings' GROUP server AS

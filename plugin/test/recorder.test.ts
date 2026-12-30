@@ -86,7 +86,7 @@ test("DuckDB's own lines are read whole however they are cut up, and the shell's
   expect(short).toHaveBeenCalledOnce();
   expect(statements.underWay()).toEqual([expect.stringMatching(/^\d+ ms: SELECT \?;$/)]);
   // of SQL that is not ours not even the shape
-  const hidden = new Statements("map", false, short);
+  const hidden = new Statements("sql", false, short);
   hidden.read(`${head(3, "QueryLog")}SELECT moms_house;\n`);
   expect(hidden.underWay().join()).not.toContain("moms");
 });

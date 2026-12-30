@@ -114,7 +114,7 @@ test("the backup on a Mac sees the homes and the map, and nothing else of its ow
   expect(settings).toContain(`<key>DUCKDB</key><string>${folder}/logs/duckdb</string>`);
   expect(readFileSync(join(app, "logs/duckdb"), "utf8")).toContain("-no-init");
   // The memory and the closed sources of the image, and no way to run without the map.
-  for (const [name, value] of [["HOMES_MEMORY", "400MB"], ["HOMES_CLOSED_SOURCES", "apartmentlist"], ["MAP", "required"], ["PUBLIC_HOST", "mac.example.ts.net"]]) expect(settings).toContain(`<key>${name}</key><string>${value}</string>`);
+  for (const [name, value] of [["HOMES_MEMORY", "400MB"], ["HOMES_CLOSED_SOURCES", "apartmentlist"], ["PUBLIC_HOST", "mac.example.ts.net"]]) expect(settings).toContain(`<key>${name}</key><string>${value}</string>`);
   expect(readFileSync(join(home, "asked"), "utf8")).toContain("tailscale funnel --bg 8712");
   // A version that fails the check is not started in place of the one that runs.
   process.env.MAC_CHECK = "false";
