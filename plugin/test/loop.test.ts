@@ -66,7 +66,9 @@ describe.skipIf(!extensions)("a whole round", () => {
 
   const idea = { idea: "Answer Houston from what was read before.", why: "People wait.", evidence: [{ place: "docs/a.md", quote: "The search in Houston takes 12 seconds, and it's" }], command: "echo 12", now: 12, target: 5, first_step: "Keep it." };
   const again = { ...idea, idea: "Keep the pages of a city for a day.", why: "There is room now.", evidence: [{ place: ".tmp/loop/notes/asked.md", quote: SECRET }] };
-  const ideas = [idea, again, { ...idea, idea: undefined }, { ...idea, idea: "Buy a bigger machine for the map.", evidence: [{ place: "docs/a.md", quote: "The search in Houston takes 90 seconds" }] }, { ...idea, idea: bet.idea, now: undefined }];
+  const ideas = [idea, again, { ...idea, idea: undefined },
+    // The note under a name it does not have, and under a public page's: neither may carry its words out.
+    { ...idea, idea: "Read the notes out loud.", evidence: [{ place: "asked.md", quote: SECRET }, { place: "docs/a.md", quote: SECRET }] }, { ...idea, idea: "Buy a bigger machine for the map.", evidence: [{ place: "docs/a.md", quote: "The search in Houston takes 90 seconds" }] }, { ...idea, idea: bet.idea, now: undefined }];
 
   test("reads every kind of document, goes on past one that is gone, and gives each source its share of the page", () => {
     const { ok, says } = run("read");
@@ -89,7 +91,7 @@ describe.skipIf(!extensions)("a whole round", () => {
     expect(weigh).toMatch(/Keep the pages of a city for a day\.[^#]*Sounds like: old-2 \(kept\)/);
     expect(fell).toContain("it does not say what to change");
     expect(weigh).not.toContain("Buy a bigger machine");
-    expect(fell).toMatch(/Buy a bigger machine.*"The search in Houston takes 90 seconds" is not in docs\/a\.md/);
+    expect(fell).toMatch(/Buy a bigger machine.*quote 1 is not in docs\/a\.md/);
     expect(fell).toMatch(/had before as old-1 \(open\); the number today is missing/);
   }, 120_000);
 
@@ -118,8 +120,8 @@ describe.skipIf(!extensions)("a whole round", () => {
     expect(closed.says).toMatch(/\| 1 +\| NULL +\| 1 +\|/); // one round, no win yet
     expect(closed.ok).toBe(true);
     const ledger = read("loop/ledger.jsonl").trim().split("\n").map((row) => JSON.parse(row) as { state: string });
-    expect(ledger.map((row) => row.state).sort()).toEqual(["fell", "fell", "fell", "kept", "kept", "lost", "open"]);
-    expect(read("loop/rounds.csv")).toMatch(/^round,ideas,bets,won,lost\n\S+,5,1,0,1\n$/);
+    expect(ledger.map((row) => row.state).sort()).toEqual(["fell", "fell", "fell", "fell", "kept", "kept", "lost", "open"]);
+    expect(read("loop/rounds.csv")).toMatch(/^round,ideas,bets,won,lost\n\S+,6,1,0,1\n$/);
     expect(read("docs/internal/what-was-tried.md")).toContain("| lost | Count the runs that found nothing. | Still 3. |");
     for (const file of ["loop/ledger.jsonl", "loop/seen.csv", "docs/internal/what-was-tried.md"]) expect(read(file), file).not.toContain(SECRET);
     expect(run("close").says).toContain("one round a day");

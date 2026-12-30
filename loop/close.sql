@@ -1,6 +1,6 @@
 -- Step 4. Writes the round down: every idea with what became of it, every bet that ended, and what has been read. Refuses a choice that
 -- leaves an idea unanswered or a bet that is due, opens more than two bets, or bets on something no failing test stands for. The ledger is
--- public: a quote from the private notes is not written down.
+-- public: only quotes that were found on a public page are written down.
 .read loop/setup.sql
 CREATE OR REPLACE TABLE choices AS
 FROM read_json('.tmp/loop/chosen.jsonl', format := 'newline_delimited', columns := {id: 'VARCHAR', state: 'VARCHAR', reason: 'VARCHAR', test: 'VARCHAR', due: 'DATE'});
@@ -13,9 +13,7 @@ WITH before AS (
                         l.target::DOUBLE AS target, l.test::VARCHAR AS test, l.due::DATE AS due)   -- a column that is empty in every row has no type yet
     FROM read_json('loop/ledger.jsonl') AS l LEFT JOIN results USING (id)
 ), this_round AS (
-    SELECT id, current_date AS round, lens, idea, why,
-           list_transform(evidence, lambda e: struct_update(e, quote := CASE WHEN starts_with(e.place, '.tmp/') THEN '(from the notes of the session)' ELSE e.quote END)) AS evidence,
-           command, now, target, CASE WHEN len(faults) > 0 THEN 'fell' ELSE c.state END AS state,
+    SELECT id, current_date AS round, lens, idea, why, public_evidence AS evidence, command, now, target, CASE WHEN len(faults) > 0 THEN 'fell' ELSE c.state END AS state,
            CASE WHEN len(faults) > 0 THEN array_to_string(faults, '; ') ELSE c.reason END AS reason, c.test, c.due, NULL::VARCHAR AS result
     FROM ideas LEFT JOIN choices AS c USING (id)
 )
