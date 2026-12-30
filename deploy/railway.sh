@@ -96,20 +96,30 @@ if [ -f "$REPO/db/static/data/ask/places.parquet" ]; then
 fi
 if [ "$WHAT" = map ] || [ "$WHAT" = tidy ]; then
   [ -n "$WANT" ] || fail "There is no map in db/static/data"
+  if [ "$WHAT" = tidy ] && [ "$WANT" != "$SENT" ]; then fail "The map here is not the one sent last, so nothing is removed. Deploy it first: sh deploy/railway.sh"; fi
+  # Until all of it is up nobody knows what the volume holds: a deploy that breaks off here makes the next one send the map again.
+  railway variables --set "MAP_SENT=unknown" --skip-deploys < /dev/null > /dev/null
   n=0 && mkdir -p part/ask part/us
   printf 'FROM busybox:1.37\nCOPY . /\nCMD ["sh", "/copy.sh"]\n' > Dockerfile
   cat > copy.sh <<'IN'
 cd /app/db/static/data && cp -r /part/ask /part/us .
-if [ -f /tidy ]; then find ask us -type f | grep -vxFf /files | xargs -r rm; find ask us -mindepth 1 -type d -empty -delete; fi
-echo "PART $(cat /part/number) $(xargs sha1sum < /files | sha1sum)"
+HAVE=$(xargs sha1sum < /files | sha1sum)
+# Nothing is deleted unless the whole map is here.
+if [ -f /tidy ] && [ "${HAVE%% *}" = "$(cat /tidy)" ]; then find ask us -type f | grep -vxFf /files | xargs -r rm; find ask us -mindepth 1 -type d -empty -delete; fi
+echo "PART $(cat /part/number) $HAVE"
 mkdir -p /www && echo ok > /www/health && exec httpd -f -p "${PORT:-8000}" -h /www # Railway asks this too whether it is healthy
 IN
-  if [ "$WHAT" = tidy ]; then touch tidy; else while read -r file; do
+  if [ "$WHAT" = tidy ]; then echo "$WANT" > tidy; else while read -r file; do
     [ $(($(du -sm part | cut -f1) + $(du -sm "$REPO/db/static/data/$file" | cut -f1))) -lt 85 ] || part
     cp "$REPO/db/static/data/$file" "part/$file"
   done < files; fi
   part
-  grep -q "$WANT" done.log || fail "The map on the volume is not the one here"
+  if ! grep -q "$WANT" done.log; then
+    echo "The map on the volume is not the one here: going back"
+    back "$SERVED"
+    railway variables --set "MAP_SENT=unknown" --skip-deploys < /dev/null > /dev/null # going back brings the variables of that version too
+    exit 1
+  fi
   railway variables --set "MAP_SENT=$WANT" --skip-deploys < /dev/null > /dev/null
   rm -rf part copy.sh Dockerfile tidy
 fi

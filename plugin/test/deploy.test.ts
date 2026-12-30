@@ -1,6 +1,6 @@
 // What deploy/railway.sh does when a deploy goes well and when it does not, with a stand-in for Railway: no network, and nothing is put live.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,8 @@ case $1 in
   whoami) [ "$UP" != signed_out ] ;;
   up)
     if [ -f copy.sh ]; then # a part of the map: what its container would do, on a volume in $STATE
-      sed -e '/httpd/d' -e "s|/app/db/static/data|$STATE/volume|" -e "s|/part/|$PWD/part/|g" -e "s|/tidy|$PWD/tidy|" -e "s|/files|$PWD/files|g" copy.sh > "$STATE/copy.sh"
+      sed -e '/httpd/d' -e "s|/app/db/static/data|$STATE/volume|" -e "s|/part/|$PWD/part/|g" -e "s|/tidy|$PWD/tidy|g" -e "s|/files|$PWD/files|g" copy.sh > "$STATE/copy.sh"
+      if [ "$UP" = part_lost ]; then echo "Build failed"; exit 1; fi
       sh "$STATE/copy.sh" > "$STATE/part" 2> /dev/null; exit 0
     fi
     case $UP in
@@ -47,6 +48,7 @@ function run(script: string, how: string, words: string[] = []) {
   mkdirSync(join(state, "volume/us/state=TX"), { recursive: true });
   writeFileSync(join(state, "volume/us/state=TX/us0.parquet"), "an earlier map");
   writeFileSync(join(state, "variables"), JSON.stringify({ MAP_SENT: how === "old_map" ? "another" : MAP }));
+  if (how === "map_there") for (const folder of ["ask", "us"]) cpSync(join(REPO, "db/static/data", folder), join(state, "volume", folder), { recursive: true });
   if (how === "busy") mkdirSync(join(state, "homes-deploy.lock"));
   const ran = spawnSync("sh", [script, ...words], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STATE: state, TMPDIR: state, UP: how, VERSION: "after22", CHECK: how === "check_fails" ? "false" : "true" } });
   const kept = existsSync(join(REPO, "logs")) ? readdirSync(join(REPO, "logs")).filter((file) => !before.has(file)) : [];
@@ -54,7 +56,8 @@ function run(script: string, how: string, words: string[] = []) {
   const asked = existsSync(join(state, "asked")) ? readFileSync(join(state, "asked"), "utf8") : "";
   const volume = readdirSync(join(state, "volume"), { recursive: true, withFileTypes: true }).filter((file) => file.isFile()).map((file) => file.name).sort();
   rmSync(join(state, "volume"), { recursive: true });
-  return { volume, code: ran.status, said: ran.stdout + ran.stderr, asked, kept: kept.length, locked: existsSync(join(state, "homes-deploy.lock")) };
+  const known = JSON.parse(readFileSync(join(state, "variables"), "utf8")).MAP_SENT;
+  return { known, volume, code: ran.status, said: ran.stdout + ran.stderr, asked, kept: kept.length, locked: existsSync(join(state, "homes-deploy.lock")) };
 }
 
 test("a healthy version goes live, and the logs of the one before are kept first", () => {
@@ -81,9 +84,22 @@ test("a new map goes up beside the files of the one before, which leave when the
   expect(older, older.said).toMatchObject({ code: 0, volume: [...files, "us0.parquet"].sort() });
   expect(older.asked).toContain(`variables --set MAP_SENT=${MAP} --skip-deploys`);
   expect(deploy("ok").volume).toEqual(["us0.parquet"]); // the same map as last time stays where it is
-  const tidied = deploy("ok", "tidy"); // on a volume that lacks the map: it is not the one here, and no server is sent over it
-  expect(tidied, tidied.said).toMatchObject({ code: 1, volume: [] });
-  expect(tidied.said).toContain("The map on the volume is not the one here");
+  const tidied = deploy("map_there", "tidy");
+  expect(tidied, tidied.said).toMatchObject({ code: 0, volume: files, known: MAP });
+}, 60_000);
+
+test("old files of the map leave only when the whole new map is on the volume", () => {
+  const early = deploy("old_map", "tidy"); // the new map was never sent: refused before the server is touched
+  expect(early, early.said).toMatchObject({ code: 1, volume: ["us0.parquet"], known: "another" });
+  expect(early.asked).not.toMatch(/^up/m);
+  const broken = deploy("ok", "tidy"); // it was sent, and the volume lost it: nothing is deleted, and the server comes back
+  expect(broken, broken.said).toMatchObject({ code: 1, volume: ["us0.parquet"], known: "unknown" });
+  expect(broken.said).toContain("Live again: before1");
+}, 60_000);
+
+test("a map that broke off on its way up is sent again by the next deploy", () => {
+  const ran = deploy("part_lost", "map");
+  expect(ran, ran.said).toMatchObject({ code: 1, known: "unknown" });
 }, 60_000);
 
 test("a version that is live and not healthy is taken back, and the deploy counts as failed", () => {
