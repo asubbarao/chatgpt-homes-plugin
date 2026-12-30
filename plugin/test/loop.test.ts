@@ -1,0 +1,110 @@
+// A whole round of the loop's slow half (loop/README.md) on a small folder of its own: what it reads, what it says to the readers, which
+// ideas it throws out, and what it refuses to write down.
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, test } from "vitest";
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+type Source = { source: string; reader: string; places: string[] };
+const json = <T>(path: string) => JSON.parse(readFileSync(join(ROOT, "loop", path), "utf8")) as T;
+
+test("every reader has its template, and every lens reads sources there are", () => {
+  const sources = json<Source[]>("sources.json"), names = sources.map((s) => s.source);
+  for (const { reader } of sources) expect(existsSync(join(ROOT, `loop/templates/read_${reader}.tera`)), reader).toBe(true);
+  for (const lens of json<{ reads: string[] }[]>("lenses.json")) expect(lens.reads.filter((name) => !names.includes(name))).toEqual([]);
+});
+
+// SQL decides and a template only has holes: a rule of alok's, and what makes a page of the loop readable without knowing Tera.
+test("no template of the loop decides anything", () => {
+  const folder = join(ROOT, "loop/templates");
+  for (const file of readdirSync(folder)) expect(readFileSync(join(folder, file), "utf8"), file).not.toMatch(/\{%/);
+});
+
+// The smallest PDF with a line of text in it.
+const pdf = (says: string) => {
+  const stream = `BT /F1 12 Tf 72 720 Td (${says}) Tj ET`;
+  const parts = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+    `<</Length ${stream.length}>>stream\n${stream}\nendstream`, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"];
+  let text = "%PDF-1.4\n";
+  const at = parts.map((part, i) => { const start = text.length; text += `${i + 1} 0 obj${part}endobj\n`; return start; });
+  const table = at.map((start) => `${String(start).padStart(10, "0")} 00000 n \n`).join("");
+  return `${text}xref\n0 6\n0000000000 65535 f \n${table}trailer<</Size 6/Root 1 0 R>>\nstartxref\n${text.length}\n%%EOF\n`;
+};
+
+const DUCKDB = process.env.DUCKDB ?? "duckdb";
+// The loop's extensions come from DuckDB's own hosts, which the cloud sessions of the project may not reach. GitHub's machine and a computer can.
+const extensions = spawnSync(DUCKDB, ["-init", "/dev/null", "-no-agent", "-c", ".read loop/setup.sql"], { cwd: ROOT, stdio: "ignore" }).status === 0;
+if (!extensions) console.warn("loop.test.ts: DuckDB's extensions cannot be loaded here, so the whole round is NOT tested on this machine.");
+
+describe.skipIf(!extensions)("a whole round", () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-"));
+  const put = (path: string, text: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
+  const lines = (...rows: object[]) => rows.map((row) => `${JSON.stringify(row)}\n`).join("");
+  const read = (path: string) => readFileSync(join(root, path), "utf8");
+  const run = (step: string) => { const ran = spawnSync("sh", ["loop/run.sh", step], { cwd: root, encoding: "utf8" }); return { ok: ran.status === 0, says: ran.stdout + ran.stderr }; };
+  const day = (from: number) => new Date(Date.now() + from * 86_400_000).toISOString().slice(0, 10);
+  const bet = { id: "old-1", round: day(-9), lens: "chain", idea: "Count the runs that found nothing.", why: "Nobody knows.", evidence: [{ place: "docs/a.md", quote: "it's a quote" }],
+    command: "echo 3", now: 3, target: 0, state: "open", reason: "It is small.", test: "no run is empty", due: day(-1), result: null };
+
+  cpSync(join(ROOT, "loop"), join(root, "loop"), { recursive: true });
+  put("loop/seen.csv", "source,section\n");
+  put("loop/ledger.jsonl", lines(bet));
+  put("loop/lenses.json", JSON.stringify([{ lens: "chain", budget: 700, reads: ["pages", "long", "papers", "outside"], question: "What is slow?" }]));
+  put("loop/sources.json", JSON.stringify([{ source: "pages", reader: "markdown", places: ["docs/*.md", "nowhere/*.md"] }, { source: "long", reader: "lines", places: ["long.txt"] },
+    { source: "papers", reader: "pdf", places: ["*.pdf"] }, { source: "outside", reader: "web_markdown", places: ["http://127.0.0.1:9/it's gone"] }]));
+  put("docs/a.md", "# Speed\n\nThe search in **Houston**\ntakes 12 seconds, and it's {{ slow }}.\n\n## Memory\n\nIt peaked at 921 MB.\n");
+  put("docs/internal/kept", "");
+  put("long.txt", "word ".repeat(400));
+  put("paper.pdf", pdf("Buyers leave after ten seconds"));
+  put("plugin/test/findings.test.ts", 'open("no run is empty", () => {});\n');
+
+  const idea = { idea: "Answer Houston from what was read before.", why: "People wait.", evidence: [{ place: "docs/a.md", quote: "The search in Houston takes 12 seconds, and it's" }], command: "echo 12", now: 12, target: 5, first_step: "Keep it." };
+  const ideas = [idea, { ...idea, idea: "Buy a bigger machine for the map.", evidence: [{ place: "docs/a.md", quote: "The search in Houston takes 90 seconds" }] }, { ...idea, idea: bet.idea, now: undefined }];
+
+  test("reads every kind of document, goes on past one that is gone, and gives each source its share of the page", () => {
+    const { ok, says } = run("read");
+    expect(says).toMatch(/\| pages +\| 1 +\| 2 +\| 2 /);
+    expect(says).toContain("http://127.0.0.1:9/it's gone");
+    expect(ok).toBe(true);
+    expect(read(".tmp/loop/look_back.md")).toContain("## old-1 (due,");
+    put(".tmp/loop/results.jsonl", lines({ id: "old-1", state: "lost", result: "Still 3." }));
+    expect(run("brief").ok).toBe(true);
+    const brief = read(".tmp/loop/briefs/chain.md");
+    for (const there of ["What is slow?", "takes 12 seconds, and it's {{ slow }}", "Buyers leave after ten seconds", "old-1 (lost)", "Still 3.", "- long.txt: 1 sections, 1 of them new", "- http://127.0.0.1:9/it's gone: "]) expect(brief).toContain(there);
+  }, 120_000);
+
+  test("throws out an idea whose quote is not there, whose number is missing or that was had before", () => {
+    put(".tmp/loop/ideas/chain.jsonl", lines(...ideas));
+    expect(run("choose").ok).toBe(true);
+    const [weigh, fell] = read(".tmp/loop/choose.md").split("## Fell already");
+    expect(weigh).toContain("There is room for 2 new bets");
+    expect(weigh).toContain(idea.idea);
+    expect(weigh).not.toContain("Buy a bigger machine");
+    expect(fell).toMatch(/Buy a bigger machine.*"The search in Houston takes 90 seconds" is not in docs\/a\.md/);
+    expect(fell).toMatch(/had before as old-1 \(open\); the number today is missing/);
+  }, 120_000);
+
+  test("refuses a bet without its failing test, and then writes the round down", () => {
+    const id = /## (\S+-chain-1)/.exec(read(".tmp/loop/choose.md"))![1]!, before = read("loop/ledger.jsonl");
+    put(".tmp/loop/chosen.jsonl", "");
+    expect(run("close")).toMatchObject({ ok: false, says: expect.stringContaining(`${id} has no answer`) });
+    put(".tmp/loop/chosen.jsonl", lines({ id, state: "open", reason: "It is what they notice.", test: "Houston is quick", due: day(3) }));
+    expect(run("close")).toMatchObject({ ok: false, says: expect.stringContaining(`${id} needs its failing test`) });
+    expect(read("loop/ledger.jsonl")).toBe(before);
+    put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\n');
+    const closed = run("close");
+    expect(closed.says).toMatch(/\| 2 +\| NULL +\| 2 +\|/); // two rounds, no win yet
+    expect(closed.ok).toBe(true);
+    expect(read("loop/ledger.jsonl").trim().split("\n").map((row) => (JSON.parse(row) as { state: string }).state).sort()).toEqual(["fell", "fell", "lost", "open"]);
+    expect(read("docs/internal/what-was-tried.md")).toContain("| lost | Count the runs that found nothing. | Still 3. |");
+    expect(run("close").says).toContain("one round a day");
+  }, 120_000);
+
+  test("the next round marks only what is new", () => {
+    put("docs/a.md", read("docs/a.md").replace("921", "655"));
+    expect(run("read").says).toMatch(/\| pages +\| 1 +\| 2 +\| 1 /);
+  }, 120_000);
+});

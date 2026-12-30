@@ -4,12 +4,15 @@
 CREATE OR REPLACE TABLE briefs AS
 WITH lenses AS (
     SELECT lens, question, budget, reads FROM read_json('loop/lenses.json')
-), its_sections AS (                            -- new ones first, then in the order the lens names its sources; pull requests newest first (their `nth` is below 0)
-    SELECT lens, budget, s.*, sum(length(text) + length(place) + 40) OVER (PARTITION BY lens ORDER BY new DESC, rank, least(nth, 0), place, nth, section) AS so_far
+), wanted AS (                                  -- pull requests newest first: their `nth` is below 0
+    SELECT lens, budget, rank, s.*, length(text) + length(place) + 40 AS size,
+           sum(size) OVER (PARTITION BY lens, source, new ORDER BY least(nth, 0), place, nth, section) AS so_far_of_source
     FROM lenses CROSS JOIN UNNEST(reads) WITH ORDINALITY AS u(source, rank) JOIN sections AS s USING (source)
+), its_sections AS (                            -- new ones first, and every source fills up evenly, so that one long page cannot push the others out
+    SELECT *, sum(size) OVER (PARTITION BY lens ORDER BY new DESC, so_far_of_source, rank, section) AS so_far FROM wanted
 ), shown AS (
     SELECT lens, string_agg(tera_render('section.tera', {place: place, heading: heading, text: text, mark: CASE WHEN new THEN ' (new)' ELSE '' END}::JSON,
-                                        autoescape := false, template_path := 'loop/templates/*.tera'), E'\n' ORDER BY so_far) AS sections
+                                        autoescape := false, template_path := 'loop/templates/*.tera'), E'\n' ORDER BY new DESC, rank, so_far_of_source, section) AS sections
     FROM its_sections WHERE so_far <= budget GROUP BY lens
 ), left_out AS (
     SELECT lens, string_agg(concat('- ', place, ': ', sections, ' sections', CASE WHEN new_ones > 0 THEN concat(', ', new_ones, ' of them new') ELSE '' END), E'\n' ORDER BY place) AS places

@@ -26,6 +26,7 @@ WITH queue AS (
 )
 SELECT concat(id, ' has no answer: open, kept or turned down, with a reason') AS fault
 FROM next_ledger WHERE NOT coalesce(state IN ('open', 'kept', 'turned down', 'fell', 'won', 'lost') AND trim(coalesce(reason, '')) <> '', false)
+UNION ALL SELECT concat(id, ' is in the ledger already: one round a day') FROM ideas SEMI JOIN read_json('loop/ledger.jsonl') USING (id)
 UNION ALL SELECT concat('no idea of this round is called ', id) FROM choices ANTI JOIN ideas USING (id)
 UNION ALL SELECT concat('no bet is called ', id) FROM results ANTI JOIN read_json('loop/ledger.jsonl') USING (id)
 UNION ALL SELECT concat(id, ' ended without a result') FROM results WHERE NOT coalesce(state IN ('won', 'lost', 'open') AND trim(result) <> '', false)
