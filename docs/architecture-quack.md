@@ -87,7 +87,7 @@ Before these changes DuckDB was a library loaded into the Node process (`@duckdb
 | `find_areas` | `POST /places/areas` |
 | `search_homes`, `homes_updates`: what the place is | `POST /places/named`, `/areas`, `/zips`, `/extent`, `/address` |
 | the same: what to read, and what was read | `POST /fetch/first_pages`, `/ask`, `/claim`, `/page`, `/land`, `/end`, `/state`, `/coverage` |
-| the same: which homes, in which order | `POST /homes/stamp`, `/merge`, `/nearest`, `/rank` |
+| the same: which homes, in which order | `POST /homes/stamps`, `/merge`, `/nearest`, `/rank`, and `/rank_unlisted` for homes not for sale |
 | `get_home`, `show_homes`, `compare_homes` | `POST /homes/by_id` |
 
 ## How a search goes
@@ -97,7 +97,8 @@ Before these changes DuckDB was a library loaded into the Node process (`@duckdb
 3. Each task is one request to `/fetch/page`, which reads the page with `curl` and lands its homes. Requests under way at the same time are each on a worker of the database. Node waits for them and holds none of what they read.
    Of a big city only a part is read at first: `/fetch/unread` gives the first few pages of each list. A site puts its list in no order that says which home is better, so these are a fair sample. The next round, three times as deep, is read when fewer than 48 homes fit, when somebody asks for more (`round`), or at once for an order by price or age. No round is started by a clock. The answer says how many pages of how many were read.
 4. Homes without a point on the map are looked up at the Census Bureau, up to 300 addresses in one request. Every page asks, one lookup takes the addresses of all of them, and those still in line end when none is left.
-5. `/homes/merge` makes one table of the homes in those ZIP codes, shared by everybody who looks there, and `/homes/rank` answers the question from it. At a landing `/homes/stamps` says which ZIP codes changed; only those are merged again and the rest is taken from the table before. A list whose homes did not change is not ranked again.
+5. `/homes/merge` makes one table of the homes on the market in those ZIP codes, shared by everybody who looks there, and `/homes/rank` answers the question from it. At a landing `/homes/stamps` says which ZIP codes changed; only those are merged again and the rest is taken from the table before. A list whose homes did not change is not ranked again.
+   Homes that no site lists are not in that table. A ZIP code has up to 45,000 of them, they are the same for every search, and each is a place of its own, so there is nothing to put together. `/homes/rank_unlisted` judges and counts them while it reads them from the saved records, and keeps only the best few; the map and an opened home read them there too. Node puts the two lists together. Copying them into every search's table is what ran the server out of memory on 2026-12-29 ([measured](evaluation/speed.md#homes-not-for-sale-several-people-at-once)).
 
 What a home must have goes to `/homes/rank` as typed rows (`{"what":"max_price","most":2000}`) and is judged by one macro, `home_meets` in `db/7_criteria.sql`. Before, Node wrote that part of the SQL as text for every question.
 

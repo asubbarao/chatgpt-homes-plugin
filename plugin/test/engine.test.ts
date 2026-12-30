@@ -449,9 +449,9 @@ test("a merge that a newer one has replaced goes at once, but never from under w
 });
 
 test("a merge that is replaced while homes are looked for in another is left alone", async () => {
-  const { homes, instance, lists } = await city(), load = new Homes(instance), rows = instance.rows.bind(instance), BUY = { ...RENT, looking_to: "any" } as const;
+  const { homes, instance, lists } = await city(), load = new Homes(instance), rows = instance.rows.bind(instance), ZIP = { ...RENT, zip_code: "00001" } as const;
   await lists("z:1", 1000);
-  await load.search(RENT, {}, 10); await load.search(BUY, {}, 10);
+  await load.search(RENT, {}, 10); await load.search(ZIP, {}, 10);
   let go!: () => void, asking!: () => void, first = true;
   const held = new Promise<void>((resolve) => { go = resolve; }), began = new Promise<void>((resolve) => { asking = resolve; });
   const spy = vi.spyOn(instance, "rows").mockImplementation((async (path: string, body: unknown) => { if (path === "/homes/holding" && first) { first = false; asking(); await held; } return rows(path, body); }) as typeof instance.rows);

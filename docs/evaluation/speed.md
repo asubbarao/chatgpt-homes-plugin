@@ -87,6 +87,22 @@ Asking for more, a comparison and one home each came within 3 s. The Houston que
 
 Left as it is: "newest first" reads every page and the home records of every ZIP code, since no list gives a year. Its first homes come as fast as any, and the list goes on filling (Nashville 38.6 s on the Mac the first time, 16.4 s the last).
 
+## Homes not for sale, several people at once
+
+On 2026-12-29 several searches at once ran the live server out of memory. The homes' DuckDB may hold 400 MB, and a search for homes that are not for sale copied every home on record in its ZIP codes, up to 50,000, into a table of its own: 72 MB while it was made and 25 MB for as long as it was kept, once more at every landing. Ranking then compared all of them by the text of their address to count places, though each home on record is a place of its own. Since then only homes on the market are copied. The others are judged while they are read from the saved records, and only the best few are kept.
+
+Measured on 2026-12-30 with the live settings (400 MB, 2 threads), on 683,380 real records of 61 ZIP codes. Every person searches other ZIP codes, of about 50,000 homes in all, with three sets of wishes one after another. Memory is what the homes' process holds at most.
+
+| At once | Before | After |
+|---|---|---|
+| 1 search, one ZIP code of 42,016 homes: making the table, ranking, map | 72, 45 to 53 and 53 MB more | 11, 12 and 19 MB more |
+| 5 people | 413 MB, slowest answer 3.0 s, 18 MB written to disk for want of room | 237 MB, 2.6 s, nothing written |
+| 8 people | 433 MB, 6.7 s | 287 MB, 4.4 s |
+
+What it costs: one person's ranking alone takes longer, because the records are read again for each question: for 42,000 homes 0.8 s in place of 0.5, and 1.2 s where homes for sale are wanted too. The same question asked again is answered from what was kept, as before. Searches of homes for sale or to rent did not change.
+
+88 searches in two places were asked of both versions, each with its map and with a later look at the same list, 272 answers in all: 266 are the same to the letter. In five, one spot of the map lies 0.00001 degrees (about a meter) off, because an average was added up in another order. In one, homes kept on screen past the best twelve come in another order.
+
 ## Every query, before and after
 
 On 2026-12-23 the same 413 requests, from the scenario above, were asked of `main` at `73c60c3` and of the rewritten queries, on two threads each. Every answer was compared, row by row and whatever the order of the rows: they are the same, but for the stamps that say when a list must be made again: they hold the time a page was read, so they differ from run to run on the same version too. In all the requests took 22.0 s instead of 31.9.
