@@ -115,11 +115,8 @@ On 2026-12-30 all 164 settings of DuckDB 2.0.1 (`duckdb_settings()`), its pragma
 | Setting | From, to | Measured |
 |---|---|---|
 | `keep_alive_timeout_sec` of both processes | 10, 1 | A connection kept open holds a worker while nobody asks anything. With as many questions at once as workers, or more, some waited for those: five rounds of 16 questions to the map, seven of them over the whole country, took 33 s, and take 4. At 1, Node opens a connection for each request, which costs nothing to notice on the same machine |
-| The allocator of the homes' process (`DUCKDB_JE_MALLOC_CONF`) | freed memory given back at once; after 30 ms, by a thread of its own, from two arenas in place of four | Seven searches, one thread before and after: 27 and 30 s, and 19. Together with one thread, 18 searches at once took 27 to 31 s in place of 42 to 47, and 51 to 59 s of processor time in place of 77 to 87. The most memory held was 395 to 437 MB in place of 328 to 359 |
 | `threads` of the homes' process | 2, 1 | Single searches as fast, about a tenth less processor time. With too little memory on purpose (170 MB) 6 of 36 searches failed, with two threads 16 of 48 |
 | `threads` of the map's process | 2, 1 | Of 45 questions in five bursts, 0 ran out of memory in place of 2 to 5. A count over the whole country took 390 ms in place of 540 |
-
-All of it together, with the real sites and page readers on GitHub's machine held to two processors: eight searches of six cities, new and old settings twice each, took 50 and 52 s in place of 69 and 68, with 84 and 90 s of processor time in place of 126 and 124. The first homes came after 2.3 to 7.2 s in place of 3.7 to 10.9. The homes' process held at most 469 and 472 MB in place of 433 and 398, and 320 in place of 285 once it was quiet.
 
 A question has a worker of its own already, so more threads for each only add to what is held at once.
 
@@ -128,6 +125,7 @@ A question has a worker of its own already, so more threads for each only add to
 | Setting | Why |
 |---|---|
 | `preserve_insertion_order = false`, `async_threads = 2`, `read_ahead_depth = 0`, `scheduler_process_partial`, `allocator_flush_threshold = 16MB`, `allocator_background_threads`, `write_buffer_row_group_count = 1`, `checkpoint_threshold = 64MB`, `enable_external_file_cache` | Seven searches: 32 to 36 s and 278 to 313 MB, and 32 to 34 s and 262 to 301 MB with nothing changed |
+| The allocator of the homes' process giving freed memory back after 30 ms by a thread of its own, not at once (`dirty_decay_ms:30`, `background_thread:true`, `narenas:2`) | The largest gain in speed, and it costs memory, of which the live server has too little. 18 searches at once, one thread each: 34 s in place of 40 and 47, and 448 MB in place of 334 and 356. Real sites on GitHub's machine, together with one thread, against the old settings: eight searches took 50 and 52 s in place of 69 and 68, and held 469 and 472 MB in place of 433 and 398. Worth trying again on a server with more memory, or once the searches need less |
 | `parquet_metadata_cache` of the map's process | Off, small questions took 26 ms in place of 19 to 22, and it held 3 MB more |
 | `cache_local_files` | 385 MB, and no faster |
 | A database file with blocks of 16 KB | 37 s in place of 32 to 34, and no less memory |

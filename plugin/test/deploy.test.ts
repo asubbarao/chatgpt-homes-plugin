@@ -128,7 +128,7 @@ test("the image sets one thread for each question of the homes, and an allocator
   const image = readFileSync(join(REPO, "Dockerfile"), "utf8"), line = /DUCKDB_JE_MALLOC_CONF=(\S+)/.exec(image)?.[1] ?? "";
   expect(image).toMatch(/ HOMES_THREADS=1 /);
   const words = Object.fromEntries(line.split(",").map((word) => word.split(":")));
-  expect(words).toMatchObject({ dirty_decay_ms: "30", background_thread: "true", retain: "false" });
+  expect(words).toMatchObject({ dirty_decay_ms: "0", muzzy_decay_ms: "0", retain: "false" });
   const said = spawnSync(process.env.DUCKDB ?? "duckdb", ["-no-agent", "-c", "SELECT 1"], { encoding: "utf8", env: { ...process.env, DUCKDB_JE_MALLOC_CONF: line } });
   expect(said.status).toBe(0);
   expect(said.stderr).not.toMatch(/Invalid conf|Malformed conf|jemalloc/i);
