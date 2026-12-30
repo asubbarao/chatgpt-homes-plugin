@@ -103,6 +103,31 @@ test("a question that asks for more memory than there is, or runs too long, fail
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]);
 }, 60_000);
 
+// Found on 2026-12-30: a connection kept open held a worker for ten seconds, so with more questions at once than there are workers the rest waited for those.
+test("more questions at once than the map has workers are all answered at once, time after time", async () => {
+  const map = await Places.open(root), began = performance.now();
+  for (let round = 0; round < 3; round++) await Promise.all(Array.from({ length: 40 }, () => map.ask("SELECT 1 AS answer")));
+  expect(performance.now() - began).toBeLessThan(4000); // 25 to 30 seconds before
+  map.close();
+  // The homes' own process has more workers, and more is asked of it at once.
+  expect(readFileSync("../db/serve_homes.sql", "utf8")).toContain("keep_alive_timeout_sec := 1,");
+}, 60_000);
+
+// Each question already has a worker of its own. With two threads for each, the largest of these ran out of memory in most runs. (Two as large as
+// the first at once are still too much.)
+test("nine questions at once over the whole country fit in the memory the live server gives the map", async () => {
+  process.env.MAP_MEMORY = "180MB";
+  const real = await Places.open("..").finally(() => { delete process.env.MAP_MEMORY; });
+  const asked = ["SELECT name, count(kind) AS n FROM places GROUP BY name ORDER BY n DESC LIMIT 20", "SELECT state, median(rent) AS r FROM areas WHERE kind = 'zip' GROUP BY state ORDER BY r",
+    "SELECT a.state, avg(n.miles) AS m FROM nearby n JOIN areas a USING (zip_code) WHERE a.kind = 'zip' GROUP BY a.state ORDER BY m", "SELECT * FROM ranks LIMIT 50", "SELECT * FROM alike LIMIT 50"];
+  expect((await real.ask("SELECT current_setting('threads')::INTEGER AS threads")).rows).toEqual([{ threads: 1 }]);
+  for (let burst = 0; burst < 4; burst++) {
+    const answers = await Promise.allSettled(Array.from({ length: 9 }, (_, i) => real.ask(asked[i < 5 ? i : 1 + i % 4]!)));
+    expect(answers.flatMap((a) => (a.status === "rejected" ? [String(a.reason)] : []))).toEqual([]);
+  }
+  real.close();
+}, 60_000);
+
 test("a question asked as the map's process ends is answered with words, and the next one by a new process", async () => {
   const map = await Places.open(root), asked = map.ask("SELECT count(*) FROM range(100000000000) a, range(1000) b");
   setTimeout(() => map.close(), 300);

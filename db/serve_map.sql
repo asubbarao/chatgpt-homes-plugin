@@ -1,7 +1,10 @@
 -- The map's own Quack API process: the map's routes, and the one that runs SQL ChatGPT wrote. plugin/src/quack.ts starts it from
 -- the repo folder. QUACK_KEY is the key a request must carry, QUACK_PORT where it listens, QUACK_FOLDER the repo folder.
 .bail on
-SET threads = 2;  -- here and not in quackapi_serve(threads := 2), which ends the process one start in five: it changes the threads from one of them
+-- One thread for each question, as each has a worker of its own. With two, 2 to 5 of 45 questions asked nine at a time ran out of memory, and a count
+-- over the whole country took 540 ms in place of 390. Set here and not in quackapi_serve(threads := ...), which ended the process one start in five: it
+-- changes the threads from one of them.
+SET threads = 1;
 LOAD quackapi;
 .read db/static/ask.sql
 .read db/routes/plugin.sql
@@ -17,7 +20,10 @@ SET VARIABLE memory = coalesce(nullif(getenv('MAP_MEMORY'), ''), '512MB');
 SET VARIABLE map_folder = getenv('QUACK_FOLDER') || '/db/static/data/ask';
 SET allowed_directories = [getvariable('map_folder')];
 SET enable_external_access = false;
+-- keep_alive_timeout_sec: a connection that is kept open holds a worker while nobody asks anything. At the 10 seconds it is by itself, more questions
+-- at once than workers made the rest wait for those: five rounds of 16 took 33 s, and take 4.
 -- A question that runs longer than ten seconds, or whose answer is larger than 300 kB, is stopped (504 and 507).
 SELECT listen_url FROM quackapi_serve(getvariable('port'), host := '127.0.0.1', memory_limit := getvariable('memory'), worker_threads := 16,
-  query_timeout_ms := 10000, max_response_bytes := 300000, cancel_on_disconnect := true, access_log := 'false', http_client := 'httplib');
+  keep_alive_timeout_sec := 1, query_timeout_ms := 10000, max_response_bytes := 300000, cancel_on_disconnect := true, access_log := 'false',
+  http_client := 'httplib');
 SET lock_configuration = true;

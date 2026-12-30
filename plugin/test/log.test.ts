@@ -83,7 +83,8 @@ test("a call to a tool that does not exist is a failed call, with the code the c
 });
 
 test("a database process that ends by itself leaves a line; one that is closed does not", async () => {
-  const lines = written(), data = await database();
+  // A lookup another test left behind may fail with the process and leave a line of its own, before or after.
+  const all = written(), lines = () => all().filter((line) => line.event_name === "data.ended"), data = await database();
   await data.query("SELECT 1");
   process.kill((data.answering as { pid: number }).pid, "SIGKILL");
   await vi.waitFor(() => expect(lines()).toHaveLength(1));
