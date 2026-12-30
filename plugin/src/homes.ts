@@ -387,17 +387,21 @@ export class Homes {
     return held.name;
   }
 
-  // Where homes named by id are read from. They nearly always come from a search somebody just made, whose merge has them all:
-  // everybody opening that list shares it. Otherwise the areas they are in are merged.
+  // Where homes named by id are read from. They nearly always come from a search somebody just made, whose merge has the listed ones:
+  // everybody opening that list shares it. Otherwise the areas they are in are merged. One on record is in no merge: it is asked once
+  // where it is, and a merge of that ZIP code or city will do.
   private async mergedWith<T>(ids: string[], read: (table: string, areas: AreaRows | null) => Promise<T>): Promise<T | undefined> {
-    const records = (areas: AreaRows) => (ids.some((id) => id.startsWith("record:")) ? areas : null);
+    const where = (some: string[]) => this.quack.rows<AreaRows[number]>("/homes/areas_of", { ids: some });
+    const [on_record, listed] = [ids.filter((id) => id.startsWith("record:")), ids.filter((id) => !id.startsWith("record:"))];
+    const theirs = on_record.length ? await where(on_record) : [], records = (areas: AreaRows) => (theirs.length ? areas : null);
+    const covers = (areas: AreaRows) => theirs.every((at) => areas.some((a) => a.state === at.state &&
+      (a.zip_code ? a.zip_code === at.zip_code : a.city?.toLowerCase() === at.city?.toLowerCase())));
     for (const merge of [...(await this.store()).kept.values()].reverse()) {
-      if (merge.gone) continue; // while another was looked at
-      const [has] = await this.reading(merge, (table) =>
-        this.quack.rows<{ every: boolean }>("/homes/holding", { table, areas: records(merge.areas), ids }), async () => []);
+      if (merge.gone || !covers(merge.areas)) continue; // gone: while another was looked at
+      const [has] = await this.reading(merge, (table) => this.quack.rows<{ every: boolean }>("/homes/holding", { table, ids: listed }), async () => []);
       if (has?.every) return this.merged(merge.areas, (table) => read(table, records(merge.areas)));
     }
-    const areas = await this.quack.rows<AreaRows[number]>("/homes/areas_of", { ids });
+    const areas = await where(ids);
     return areas.length ? this.merged(areas, (table) => read(table, records(areas))) : undefined;
   }
 

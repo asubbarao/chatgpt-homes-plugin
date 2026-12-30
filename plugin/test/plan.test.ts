@@ -132,7 +132,14 @@ built("S8 homes that no site lists are read where they lie: a merge holds none o
   expect([found.homes_in_area, found.total_matches, found.known_matches, all.homes.length]).toEqual([39, 19, 19, 19]);
   expect(ids(found.homes)).toEqual(ids(all.homes).slice(0, 12));
   expect(found.homes[0]!.nearby).toMatchObject([{ kind: "park" }]);
-  // what is on screen stays there, after the best
+  // what is on screen stays: a home past the best after them, and one that no longer fits after every one that does. r1 has 2 bedrooms, xome:7 has no pool
+  const late = ids(all.homes)[15]!, shown = { [late]: "", "record:r1": "" };
+  expect(ids((await load.updates(off, wants, 3, 0, shown)).homes)).toEqual([...ids(all.homes).slice(0, 3), late, "record:r1"]);
+  const both = { must_have: { min_bedrooms: 3 } }, any = ids((await load.search(where, both, 100)).homes);
+  expect([any[0], any.length]).toEqual(["xome:7", 20]);
+  expect(ids((await load.updates(where, both, 3, 0, { [any[15]!]: "", "record:r1": "" })).homes)).toEqual([...any.slice(0, 3), any[15], "record:r1"]);
+  // nothing fits, and one wish less would bring homes of both kinds: 9 on record and the one for sale
+  expect((await load.search(where, { must_have: { min_bedrooms: 4, max_year_built: 1900 } }, 12)).if_you_drop.map((d) => d.homes)).toEqual([10]);
   expect(ids((await load.search(off, { sort: "newest_built" }, 2)).homes)).toEqual(["record:r39", "record:r38"]);
   // nothing fits: how many would if one wish went
   expect((await load.search(off, { must_have: { min_bedrooms: 4, max_sqft: 500 } }, 12)).if_you_drop.map((d) => d.homes)).toEqual([9]);
@@ -142,6 +149,14 @@ built("S8 homes that no site lists are read where they lie: a merge holds none o
   const merges = await load.query<{ table_name: string }>("SELECT table_name FROM duckdb_tables() WHERE database_name = 'merged' AND starts_with(table_name, 'homes_') ORDER BY 1");
   expect(merges.length).toBeGreaterThan(0);
   for (const { table_name } of merges) expect(await load.query(`SELECT home_id FROM merged.${table_name}`)).toEqual([{ home_id: "xome:7" }]);
+}, 90_000);
+
+built("S8 a home on record at the address a place is named by is that place, though the listing of land that named it is no home", async () => {
+  const load = new Homes(await database(true)), zip = ZIPS[0]!, at = { source: "xome", status: "for_sale", price_kind: "list", price_usd: 300000, zip_code: zip, bedrooms: 2, latitude: 30.27, longitude: -97.74 };
+  await load.query(`INSERT INTO records BY NAME SELECT 'same' AS record_id, now() AS fetched_at, '100 Aldermoor St' AS street, 'Austin' AS city, 'TX' AS state, ?::VARCHAR AS zip_code, 'austin' AS city_key,
+    concat(street_key(street), '|', zip_code) AS address_key, 'condo' AS property_type, 2 AS bedrooms, []::VARCHAR[] AS features, 30.27 AS latitude, -97.74 AS longitude`, [zip]);
+  await list(load, [{ ...at, home_id: "xome:land", address: "100 Aldermoor St", property_type: "land" }, { ...at, home_id: "xome:house", address: "100 Aldermoore St", property_type: "single-family" }]);
+  expect(await load.search({ state: "TX", zip_codes: [zip], looking_to: "any" }, {}, 12)).toMatchObject({ homes_in_area: 1, homes: [{ home_id: "xome:house" }] });
 }, 90_000);
 
 built("S1 twelve ZIP codes hold the homes that each of them holds", async () => {

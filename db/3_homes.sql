@@ -297,12 +297,13 @@ WHERE CASE WHEN l.status = 'for_sale' THEN coalesce(l.property_type, p.property_
   -- Land is not a home, whatever a record of a house that once stood there says (a vacant lot led as "4 bed, 1,527 sq ft", Indianapolis, 2026-12-23).
   AND coalesce(l.property_type, p.property_type, r.property_type, b.property_type, '') <> 'land';
 
--- The home records of some areas. By ZIP code and by city apart, so that each is one key to join on and the scan can skip the rest.
+-- The home records of some areas. Which ZIP codes a city means is read from the small table of them first, so that the records are read once, by
+-- ZIP code, and the scan can skip the rest. A record may have no city.
 CREATE OR REPLACE MACRO records_among(p_areas) AS TABLE
-WITH asked AS (FROM areas_asked(p_areas))
-FROM records SEMI JOIN asked USING (state, zip_code)
-UNION ALL
-FROM records SEMI JOIN asked USING (state, city_key) ANTI JOIN asked USING (state, zip_code);
+WITH asked AS (FROM areas_asked(p_areas)), wanted AS (
+  SELECT state, zip_code, city_key FROM record_zips SEMI JOIN asked USING (state, zip_code)
+  UNION SELECT state, zip_code, city_key FROM record_zips SEMI JOIN asked USING (state, city_key))
+SELECT r.* FROM records r SEMI JOIN wanted w ON r.state = w.state AND r.zip_code = w.zip_code AND r.city_key IS NOT DISTINCT FROM w.city_key;
 
 -- Where to look for homes named by id: their ZIP code, or their city if the site gives no ZIP code.
 CREATE OR REPLACE MACRO areas_of(p_ids) AS TABLE

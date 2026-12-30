@@ -1,6 +1,9 @@
 -- What a search can require of a home, and how it is checked. plugin/src/homes.ts turns the person's wishes into a list of criteria;
 -- the routes in db/routes/homes.sql ask home_meets for each. Needs db/3_homes.sql.
 
+-- A database file started again has this trigger (below) already, and DuckDB replaces no macro and no table that a trigger uses.
+DROP TRIGGER IF EXISTS record_features_land ON records;
+
 -- The features a line of a listing names, by the names the search tool uses for them. Sites use hundreds of phrasings for the
 -- same thing. A line can name a feature and not mean the home has it: 'No pets', 'Garage: None', 'Dogs allowed: no', 'Pool table',
 -- 'Garage not included', 'Washer/dryer hookups', 'Unfurnished'. The names are the ones listed in plugin/src/homes.ts.
@@ -51,18 +54,24 @@ lines AS (SELECT line, features_named(line) AS names FROM (SELECT DISTINCT line 
 named AS (SELECT home_id, list_distinct(flatten(list(names))) AS has FROM own_lines JOIN lines USING (line) GROUP BY home_id)
 SELECT homes.*, coalesce(named.has, []) AS has FROM homes LEFT JOIN named USING (home_id);
 
+-- What the home records' lists of features name: 683,380 homes have 64 lists between them, so each is read once, when it lands, and never by a search.
+-- A trigger keeps it in step with the records. Two
+-- landings at once can both bring a list, so it is read with DISTINCT.
+CREATE OR REPLACE TABLE record_features AS SELECT features, list_distinct(flatten([features_named(line) FOR line IN features])) AS has
+FROM (SELECT DISTINCT features FROM records);
+CREATE OR REPLACE TRIGGER record_features_land AFTER INSERT ON records REFERENCING NEW TABLE AS landed FOR EACH STATEMENT
+INSERT INTO record_features SELECT features, list_distinct(flatten([features_named(line) FOR line IN features])) AS has
+FROM (SELECT DISTINCT features FROM landed) ANTI JOIN record_features USING (features);
+
 -- The homes on record there that no site lists, as 'not_listed' and with no price: each its own place, read from the records where they lie and
 -- never copied. p_table is a merge of the same areas (homes_merged): it says which are listed. No areas, no homes.
 -- A ZIP code has up to 45,000 of them. Copied into every merge, as they were, five searches at once filled the memory of the live server.
 CREATE OR REPLACE MACRO unlisted_among(p_table, p_areas) AS TABLE
-WITH had AS (  -- what they name are a few dozen lists, the same for thousands of homes: each is read once
-  SELECT features, list_distinct(flatten([features_named(line) FOR line IN features])) AS has FROM (SELECT DISTINCT features FROM records_among(p_areas))
-)
 SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, fetched_at, 'not_listed' AS status, 'unit' AS listing_level,
        street AS address, unit, city, state, zip_code, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft,
        year_built, features, last_sold_usd, last_sold_date, address_key AS place_id, [] AS listed_on, coalesce(has, []) AS has
-FROM records_among(p_areas) LEFT JOIN had USING (features)
-  ANTI JOIN (SELECT unnest([address_key, record_key]) AS address_key FROM query_table(p_table)) USING (address_key);
+FROM records_among(p_areas) LEFT JOIN (SELECT DISTINCT features, has FROM record_features) USING (features)
+  ANTI JOIN (SELECT unnest([address_key, record_key, place_id]) AS address_key FROM query_table(p_table)) USING (address_key);
 -- Every home of a search: those of a merge and, where p_areas names areas, the ones on record there that no site lists.
 CREATE OR REPLACE MACRO homes_of(p_table, p_areas) AS TABLE FROM query_table(p_table) UNION ALL BY NAME FROM unlisted_among(p_table, p_areas);
 -- The nearest place for each of p_asks around the homes of a table, within five miles, measured against the static layer. An ask is
@@ -112,7 +121,8 @@ CREATE OR REPLACE MACRO homes_with_nearest(p_table, p_squares) AS TABLE
 SELECT area.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known
 FROM query_table(p_table) area LEFT JOIN query_table(p_squares) s ON s.square = map_square(area.latitude, area.longitude);
 
--- The unlisted homes with what they are judged and ordered by: how far each is from a spot, its street (its key, which is its place, has it already),
+-- The unlisted homes with what they are judged and ordered by: how far each is from a spot, its street (first in its key, which is its
+-- place: records come one file a ZIP code, so an address has one),
 -- how much of it is known (its size, a spot on the map), and the columns that home_meets asks of a listing.
 CREATE OR REPLACE MACRO unlisted_judged(p_table, p_areas, p_squares, p_lat, p_lon) AS TABLE
 SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,

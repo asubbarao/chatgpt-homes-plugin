@@ -38,10 +38,9 @@ SELECT answered(quackapi_selfdispatch(concat(CASE WHEN $body.new THEN 'CREATE TA
 CREATE OR REPLACE ROUTE homes_drop POST '/drop' GROUP homes BODY TYPE '{"table":"VARCHAR"}' AS
 SELECT answered(quackapi_selfdispatch(concat('DROP TABLE IF EXISTS ', kept_table($body.table)))) AS dropped;
 
--- Does a merge hold every one of these homes? And if none does, which areas are they in?
-CREATE OR REPLACE ROUTE homes_holding POST '/holding' GROUP homes
-  BODY TYPE '{"table":"VARCHAR","areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}],"ids":["VARCHAR"]}' AS
-SELECT count(home_id) = len($body.ids) AS every FROM homes_of($body.table, $body.areas) WHERE list_contains($body.ids, home_id);
+-- Does a merge hold every one of these listed homes? And if none does, which areas are they in?
+CREATE OR REPLACE ROUTE homes_holding POST '/holding' GROUP homes BODY TYPE '{"table":"VARCHAR","ids":["VARCHAR"]}' AS
+SELECT count(home_id) = len($body.ids) AS every FROM query_table($body.table) WHERE list_contains($body.ids, home_id);
 CREATE OR REPLACE ROUTE homes_areas_of POST '/areas_of' GROUP homes BODY TYPE '{"ids":["VARCHAR"]}' AS FROM areas_of($body.ids);
 
 -- Every listed home of a merge against what was asked, best first: the best most of them, and any already on screen. checks says of
