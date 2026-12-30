@@ -77,6 +77,38 @@ A number is left out when the tool's answer has no such number.
 
 A site that is already closed to us is not asked, so it leaves no line; `homes.could_not_read` counts it. The control table `fetch_tasks` holds the same facts, but only the latest try of each task: asking again overwrites the row. The log keeps the history.
 
+### The flight recorder: what a process was doing when it died
+
+`plugin/src/recorder.ts` writes these. Two sources feed it. [DuckDB's own logger](https://duckdb.org/docs/2.0/operations_manual/logging/overview) is switched on by `db/log.sql`: `QueryLog` has a line as a statement begins, and `Metrics` has its time and its error as it ends, which [Quack API adds](https://github.com/asubbarao/quackapi/blob/main/QUERY_LOGGING.md). It writes to standard output without a buffer, so the last lines are there when the process is killed in the middle of a statement. The other source is the system: `/proc` and the container's `memory.events`.
+
+| Event | Meaning |
+|---|---|
+| `data.question` | One question to a database that took 250 ms, failed, or left its process 20 MB larger: `part`, `route`, `duration_ms`, `status`, `error.type`, the memory of that process before, after and at most, how many others the process was answering when it began (`beside`) and how many of those were of the same route (`same_beside`) |
+| `data.questions` | All the quicker ones of ten seconds, by route: how many, how long together, the longest. So every question is counted, and a city's hundreds do not push everything else out of the log |
+| `data.statement` | A DuckDB statement that took 250 ms or failed: its `duration_ms`, `error.type` and shape |
+| `memory.high` | While anything is under way, the memory is looked at four times a second and told each time it is 50 MB higher: the whole, by part, each database process by itself (`processes`) and the routes `under_way` with how long so far |
+| `data.memory` | At the same moments, DuckDB's own view: what its memory is `used_for` ([`duckdb_memory()`](https://duckdb.org/docs/2.0/sql/meta/duckdb_table_functions)), how much each of the `statements` took and wrote to disk ([`duckdb_live_query_metrics()`](https://duckdb.org/docs/2.0/dev/metrics)), the merged tables it keeps, and `uncounted_mb`: what the process holds that DuckDB does not count, so that `memory_limit` cannot keep it down |
+| `data.out_of_memory` | An `ERROR` with the same fields, at the moment a question ran out of DuckDB's own limit |
+| `data.ended` | See below. It now also has the routes `under_way`, the `statements` that had begun and not ended, the last and the most memory seen, and the kind of trouble in its `last_words` |
+| `data.start` | A database process started: how long it took, the versions of DuckDB and Quack API, and its settings |
+| `server.exit` | The server ended: its exit `code`, for how long it had been up, and the memory held |
+| `server.vanished` | Told by the next start, because a server the system kills cannot say so. A small file beside the homes says when it was last seen, with how much memory and what under way; a server that ends in order takes it away. An `ERROR` if something was under way, else a `WARN`. A deploy starts with a new disk, so it finds no such file |
+
+A statement's shape is its SQL with every text, number, quoted name and comment taken out, cut at 160 characters. SQL that ChatGPT wrote is not told at all, only its time and its kind of error.
+
+**What killed it?** Read the lines before the end, newest last:
+
+```sql
+SELECT "timestamp", event_name, coalesce(why, signal, route, "error.type") AS what, memory_mb, under_way, used_for, statements
+FROM read_json('logs/*.jsonl', format = 'newline_delimited', ignore_errors = true, union_by_name = true)
+WHERE event_name IN ('memory.high', 'data.memory', 'data.question', 'data.out_of_memory', 'data.ended', 'server.vanished', 'server.exit')
+ORDER BY "timestamp";
+```
+
+`npx tsx evals/health.ts` names each death and what was under way by itself, and so does `sh deploy/status.sh`.
+
+**Looked at and not used.** DuckDB's `HTTP` and `FileSystem` log types hold web addresses and file names. Its log files (`storage = 'file'`) would be on a disk that a deploy throws away. The community extensions [`otlp`](https://duckdb.org/community_extensions/extensions/otlp) (reads OpenTelemetry, does not send DuckDB's own), [`quack_metrics`](https://duckdb.org/community_extensions/extensions/quack_metrics) (counts and times, no memory) and [`system_stats`](https://duckdb.org/community_extensions/extensions/system_stats) (the machine's memory, not a process's) say less than the above about why a process died.
+
 **`places.walk`**: only when what is outside the homes' doors could not be looked up, always a `WARN`.
 
 **`server.start`**: `duration_ms`, how long until the server could answer. **`control_table`**: only when the control table itself fails, always an `ERROR`.
@@ -85,7 +117,7 @@ These say that something broke outside a tool, and each is an `ERROR`:
 
 | Event | Meaning |
 |---|---|
-| `data.ended` | A DuckDB process ended by itself: which one (`serve`), its `exit_code` and `signal`. With `why` = `fatal fault` the server ended it, because DuckDB refuses every question after such a fault. Without `why`, `SIGKILL` nearly always means that memory ran out. The next question starts it again |
+| `data.ended` | A DuckDB process ended by itself: which one (`serve`), its `exit_code` and `signal`. With `why` = `fatal fault` the server ended it, because DuckDB refuses every question after such a fault. With `why` = `out of memory: the system ended it` the container's own count of such ends went up. The next question starts it again |
 | `data.give_back` | A `WARN`: the homes' process could not hand back the memory it keeps in case, or ended meanwhile. Now and then it does no harm; every time, memory climbs with each city again |
 | `data.set_aside` | The file of homes could not be opened and an empty one took its place. The old one is beside it, ending in `.broken` |
 | `server.crash` | Nobody caught an error and the server ended: its class, and the file and line of ours it came from (`at`). The host starts it again |
@@ -196,6 +228,7 @@ These are **starting guesses**. Replace them after a week of real lines. Ignore 
 | Refusals | Any | Leave it closed. Do not retry or work around it |
 | Searches where nothing fits | Over 25% in a day | Run the same kinds of search by hand; a parser may be reading nothing |
 | `memory_mb` | Over 900 of 1,000 | Lower `HOMES_MEMORY`, or find the search that takes it |
+| A process died, or a database ran out of memory | Any | The query under "What killed it?" |
 | Server start | Over 10 s, or over 20 starts in a day | Starts after 15 idle minutes are normal; others mean a crash |
 
 A server that is down logs nothing, so the Loop workflow asks `/health` from outside every Monday. Not more often: each time wakes the server, and a monitor that asks every few minutes would keep it awake and use up the free credit in about three weeks.

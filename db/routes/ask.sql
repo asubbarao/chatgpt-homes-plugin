@@ -9,7 +9,7 @@ CREATE OR REPLACE MACRO question_problem(p_sql) AS (
     WHEN starts_with(q->>'error_message', 'Only SELECT') THEN 'Only a SELECT is allowed here.'
     WHEN q->>'error_message' IS NOT NULL THEN concat('That is not SQL DuckDB can read: ', q->>'error_message')
     WHEN json_array_length(q->'statements') <> 1 THEN 'Ask one SELECT at a time.'
-    WHEN len(list_filter(q->>'$..function_name', lambda f: regexp_full_match(lower(f), 'quack.*|query|query_table|json_execute.*'))) > 0
+    WHEN len(list_filter(q->>'$..function_name', lambda f: regexp_full_match(lower(f), 'quack.*|query|query_table|json_execute.*|write_log'))) > 0
       THEN 'That function is not available here.'
   END FROM (SELECT json_serialize_sql(p_sql::VARCHAR)::JSON AS q));
 
