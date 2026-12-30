@@ -53,7 +53,7 @@ test("a start names the versions and the settings", async () => {
   const lines = written();
   await database();
   await expect.poll(() => lines().find((l) => l.event_name === "data.start")).toMatchObject({ duration_ms: expect.any(Number), duckdb: expect.stringMatching(/^v\d/), quackapi: expect.any(String),
-    settings: expect.arrayContaining(["threads 2"]) });
+    settings: expect.arrayContaining(["threads 1"]) });
 });
 
 test("quick questions are told together, a slow or a failed one by itself", () => {
