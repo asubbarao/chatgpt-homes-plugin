@@ -22,3 +22,6 @@
 .read db/5_coverage.sql
 .read db/6_areas.sql
 .read db/7_criteria.sql
+-- From here on a question reads the files of one state or two, several times: their headers are kept, about 2 to 7 MB for a state. Read again
+-- every time, a search took a fifth longer.
+SET GLOBAL parquet_metadata_cache = true;

@@ -39,7 +39,7 @@ What was slow here, and why (December 2026). Look for these first:
 - A key macro (`street_key`, `city_key`) inside a join condition runs for every pair, and each use makes planning slower. Work it out once per distinct value, before the join.
 - Everything against everything, by distance: group one side into cells, find the few candidates of a cell, then measure those.
 - `x BETWEEN 1 AND NULL` is false for 0, not unknown. An "only if asked" filter needs a test where nothing was asked.
-- Parquet headers are read again for every question unless `parquet_metadata_cache` is on (`db/static/read.sql`, `ask.sql`).
+- Parquet headers are read again for every question unless `parquet_metadata_cache` is on (the end of `db/load.sql`, `ask.sql`).
 
 A rewrite is proved by comparing old and new row by row (`EXCEPT ALL` both ways) on several kinds of input, one of them with every option left out. Where they differ, say which of the two is right.
 

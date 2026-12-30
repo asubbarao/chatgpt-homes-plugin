@@ -162,8 +162,10 @@ SELECT unnest(from_json(answered(
       replace(coalesce(city, ''''), ''"'', '''') AS city, state, coalesce(zip_code, '''') AS zip_code FROM taken) TO ', quoted($body.file),
       ' (FORMAT csv, HEADER false, FORCE_QUOTE *);
   INSERT INTO geocodes (asked) SELECT asked FROM taken; COMMIT; SELECT asked FROM taken ORDER BY 1'))), '[{"asked":"VARCHAR"}]'), recursive := true);
-CREATE OR REPLACE ROUTE fetch_locate POST '/locate' GROUP fetch BODY TYPE '{"file":"VARCHAR"}' AS INSERT INTO geocodes BY NAME
-  FROM placed_addresses($body.file) RETURNING asked;
+-- Two statements, so that nothing is held in memory while the Bureau thinks.
+CREATE OR REPLACE ROUTE fetch_locate POST '/locate' GROUP fetch BODY TYPE '{"file":"VARCHAR"}' AS
+SELECT answered(quackapi_selfdispatch(concat('FROM census_asked(', quoted($body.file), '); INSERT INTO geocodes BY NAME FROM placed_addresses(',
+  quoted(concat($body.file, '.answer')), ') RETURNING asked'))) AS placed;
 CREATE OR REPLACE ROUTE fetch_give_back POST '/give_back' GROUP fetch BODY TYPE '{"asked":["VARCHAR"]}' AS DELETE FROM geocodes WHERE looked_up_at IS NULL
   AND list_contains($body.asked, asked) RETURNING asked;
 CREATE OR REPLACE ROUTE fetch_no_answer POST '/no_answer' GROUP fetch BODY TYPE '{"asked":["VARCHAR"]}' AS UPDATE geocodes SET looked_up_at = now(),

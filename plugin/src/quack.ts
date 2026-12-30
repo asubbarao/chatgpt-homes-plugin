@@ -34,6 +34,7 @@ export class Quack {
   private running?: Promise<Running>;
   private child?: ChildProcess;
   private readonly closed = new WeakSet<ChildProcess>();
+  private readonly faulty = new WeakSet<ChildProcess>(); // ended here after a fatal fault
   private asking = 0;
   private quiet?: NodeJS.Timeout;
   private giving?: Promise<unknown>;
@@ -96,8 +97,10 @@ export class Quack {
     const gone = new Promise((end) => child.once("exit", (code, signal) => {
       ended = true;
       PARTS.delete(child.pid!);
-      // One that ends by itself while in use is started again at the next question, so nobody would ever hear of it. SIGKILL means the system took its memory.
-      if (answered && !this.closed.has(child)) log("data.ended", { serve: basename(this.serve), exit_code: code, signal }, "ERROR");
+      // One that ends by itself while in use is started again at the next question, so nobody would ever hear of it. SIGKILL means the system took its memory,
+      // unless it was ended here for a fault of DuckDB's own.
+      const why = this.faulty.has(child) ? { why: "fatal fault" } : {};
+      if (answered && !this.closed.has(child)) log("data.ended", { serve: basename(this.serve), exit_code: code, signal, ...why }, "ERROR");
       if (this.child === child) {
         this.child = undefined;
         if (answered) this.running = undefined; // one that never answered is still being started, and start() says how that ends
@@ -151,8 +154,15 @@ export class Quack {
       await Promise.race([ended, new Promise((go) => setTimeout(go, 1000))]); // so that the next call finds it gone
       throw new QuackEnded(`${this.serve} ended while answering ${path}`);
     }
-    if (!answer.ok) throw new RouteError(answer.status, detail(text));
-    return JSON.parse(text) as Row[];
+    if (answer.ok) return JSON.parse(text) as Row[];
+    // After a fatal fault, such as running out of memory while it writes, DuckDB refuses every question until it is started again.
+    if (text.includes("database has been invalidated")) {
+      this.faulty.add(child);
+      child.kill("SIGKILL");
+      await ended;
+      throw new QuackEnded(`${this.serve} had a fatal fault before ${path}`);
+    }
+    throw new RouteError(answer.status, detail(text));
   }
 
   close() {

@@ -16,8 +16,17 @@ CREATE OR REPLACE MACRO same_street(p_matched,
   p_asked) AS coalesce(on_street(street_key(split_part(p_matched, ',', 1)), street_key(split_part(p_asked, ',', 1)))
   AND key_house(street_key(split_part(p_matched, ',', 1))) = key_house(street_key(split_part(p_asked, ',', 1))), false);
 
--- Addresses from a file, placed by the US Census geocoder (free, no key) in one request, after which the file goes. It also gives their ZIP codes.
-CREATE OR REPLACE MACRO placed_addresses(p_file) AS TABLE
+-- The addresses of a file are placed by the US Census geocoder (free, no key) in one request, which also gives their ZIP codes. curl saves the
+-- answer beside the file, which then goes, and says only how it went. Read straight from curl, an answer that took the Bureau 20 seconds had
+-- 87 MB waiting for it all that time, up to four at once.
+CREATE OR REPLACE MACRO census_asked(p_file) AS TABLE
+SELECT response_code FROM read_csv(concat(
+  'curl -sS --fail --max-time 30 -F addressFile=@', p_file,  -- review: allow the caller (plugin/src/fetch.ts) names the file: 0-9 and a-f only
+  ' -F benchmark=Public_AR_Current -o ', p_file, '.answer',
+  ' --write-out ''%{response_code}'' https://geocoding.geo.census.gov/geocoder/locations/addressbatch; code=$?; rm -f ', p_file,
+  '; exit $code |'), auto_detect = false, header = false, columns = {response_code: 'INTEGER'},
+  buffer_size = 65536, max_line_size = 65536);  -- these are held all the while: 32 MB unless it is told, and read_json does not listen
+CREATE OR REPLACE MACRO placed_addresses(p_answer) AS TABLE
 -- The geocoder answers with the nearest address it knows, which can be on another street: '400 West St' came back as 400 West
 -- Ave. An answer on a street of another name, kind or direction, or at another number, places nothing: the home is then not on
 -- the map, which is better than on it in the wrong place. Needs db/addresses.sql.
@@ -25,10 +34,9 @@ SELECT asked, CASE WHEN same_street THEN TRY_CAST(split_part(lon_lat, ',', 2) AS
   THEN TRY_CAST(split_part(lon_lat, ',', 1) AS DOUBLE) END AS longitude,
        CASE WHEN same_street THEN nullif(regexp_extract(matched, '(\d{5})$', 1), '') END AS zip_code, now() AS looked_up_at, 'census' AS placed_by
 FROM (SELECT *, same_street(matched, address) AS same_street
-  FROM read_csv(concat('curl -sS --fail --max-time 30 -F addressFile=@', p_file,
-  ' -F benchmark=Public_AR_Current https://geocoding.geo.census.gov/geocoder/locations/addressbatch; code=$?; rm -f ', p_file, '; exit $code |'),
+  FROM read_csv(p_answer,
   -- the columns are spelled out because an answer in which nothing matched has only the first three
-  auto_detect = false, header = false, delim = ',', quote = '"', escape = '"', null_padding = true,
+  auto_detect = false, header = false, buffer_size = 1048576, max_line_size = 65536, delim = ',', quote = '"', escape = '"', null_padding = true,
   columns = {asked: 'VARCHAR', address: 'VARCHAR', found: 'VARCHAR', how: 'VARCHAR', matched: 'VARCHAR', lon_lat: 'VARCHAR', tiger_id: 'VARCHAR',
   side: 'VARCHAR'}));
 

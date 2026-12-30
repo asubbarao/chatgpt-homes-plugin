@@ -109,8 +109,9 @@ function placeByRecords(quack: Quack): Promise<unknown> {
 async function locate(quack: Quack, checksum: string) {
   const file = `data/addresses/${checksum.replace(/[^0-9a-f]/g, "")}.csv`; // only this name goes on a command line
   const taken = (await inTurn(quack, () => quack.rows<{ asked: string }>("/fetch/take", { file, most: ADDRESSES_AT_ONCE }))).map((address) => address.asked);
-  const tidy = () => rm(join(quack.root, file), { force: true }); // curl's own line removes it too, unless it was stopped half way
-  if (!taken.length) return tidy(); // another task has them all
+  const tidy = () => Promise.all([file, `${file}.answer`].map((name) => rm(join(quack.root, name), { force: true })));
+  // curl's own line removes the first too, unless it was stopped half way
+  if (!taken.length) { await tidy(); return; } // another task has them all
   const began = performance.now();
   let outcome = "ok";
   try { await quack.rows("/fetch/locate", { file }); } catch (error) { outcome = "error"; throw error; } finally {

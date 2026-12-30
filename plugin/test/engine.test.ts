@@ -1,7 +1,9 @@
 // How fetching runs. The fetches here are stand-ins that end when the test says so, so what is proven is the order of
 // events, never a duration.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
@@ -151,6 +153,44 @@ test("an ending that could not be written at all does not stop what is next in l
   end("zip|0");
   await started(33);
   expect(ran).toHaveLength(33);
+});
+
+// Found on 2026-12-30: each request to the Census Bureau held 87 MB for as long as it took, up to four at once, and searches ran out of memory.
+test("while the Census Bureau looks up addresses, the request holds next to nothing in memory", async () => {
+  const instance = await database(), folder = mkdtempSync(join(tmpdir(), "census-")), file = join(folder, "asked.csv"), pipe = `${file}.pipe`;
+  const [macro] = /CREATE OR REPLACE MACRO census_asked[\s\S]*?;\n/.exec(readFileSync(new URL("../../db/4_map.sql", import.meta.url), "utf8"))!;
+  // The Bureau is a pipe that says nothing until the test does. How the macro reads what curl says stays as it is.
+  execFileSync("mkfifo", [pipe]);
+  await instance.query(macro.replace(/read_csv\([\s\S]*?\|'\)/, "read_csv(concat(p_file, '.pipe')"));
+  writeFileSync(`${file}.answer`, `"1 A St|T|TX|1","1 A St, T, TX, 1","Match","Exact","1 A ST, T, TX, 00001","-97.5,30.5","7","L"\n`);
+  const held = async () => (await instance.query<{ mb: number }>("SELECT sum(memory_usage_bytes) / 1e6 AS mb FROM duckdb_memory()"))[0]!.mb;
+  const before = await held(), bureau = await open(pipe, "r+"), located = instance.rows("/fetch/locate", { file });
+  try {
+    await new Promise((go) => setTimeout(go, 500));
+    expect(await held() - before).toBeLessThan(10);
+  } finally { await bureau.write("200"); await bureau.close(); }
+  await located;
+  expect(await instance.query("SELECT latitude, longitude, zip_code FROM geocodes")).toEqual([{ latitude: 30.5, longitude: -97.5, zip_code: "00001" }]);
+});
+
+// Seen on 2026-12-30 with five people searching at once: the database ran out of memory while it wrote, and every search after that one failed.
+test("a database that refuses every question after a fatal fault is started again", async () => {
+  const instance = new Data(`plugin/test/${webbed ? "with" : "without"}_webbed.sql`, { root: fileURLToPath(new URL("../..", import.meta.url)),
+    env: { REAL_MAP: "no" } });
+  const said = "FATAL Error: Failed: database has been invalidated because of a previous fatal error. The database must be restarted prior to being used again.";
+  try {
+    await instance.start();
+    const before = instance.answering;
+    await expect(instance.query("SELECT error('Out of Memory Error: something else')")).rejects.toThrow(/something else/);
+    expect(instance.answering).toBe(before); // an ordinary failure ends nothing
+    const logged = vi.spyOn(console, "log").mockImplementation(() => {});
+    await expect(instance.query(`SELECT error('${said}')`)).rejects.toThrow(/fatal fault/);
+    const lines = logged.mock.calls.map(([line]) => String(line)).join("");
+    logged.mockRestore();
+    expect(lines).toContain('"why":"fatal fault"'); // or it reads as the system taking its memory
+    expect(await instance.query("SELECT 1 AS n")).toEqual([{ n: 1 }]);
+    expect(instance.answering).not.toBe(before);
+  } finally { instance.close(); }
 });
 
 // Review of 2026-12-22, item 12: a site closed with HOMES_CLOSED_SOURCES went through the words of a site that failed, so every answer apologised.
@@ -655,14 +695,18 @@ test("addresses the Census Bureau does not answer for are not asked again by the
   let answers = false;
   const asked = vi.spyOn(instance, "rows").mockImplementation(async (path: string, body?: unknown) => {
     if (path !== "/fetch/locate") return rows(path, body);
-    if (!answers) throw new Error("IO Error: curl gave up");
+    if (!answers) {
+      writeFileSync(join(instance.root, "data/addresses/1.csv.answer"), "half an ans");
+      throw new Error("IO Error: curl gave up");
+    }
     return db.query("INSERT INTO geocodes SELECT asked, 30.0, -97.0, '00001', now(), 'census' FROM geocodes WHERE looked_up_at IS NULL");
   });
   const requests = () => asked.mock.calls.filter(([path]) => path === "/fetch/locate").length;
   const next = (n: number) => work({ task: `locate|${n}`, source: "census", area: "r", detail: {} }, async () => {});
   await db.query("INSERT INTO listings BY NAME SELECT 'p' AS page, 'rentable:1' AS home_id, 'rentable' AS source, 'https://1' AS source_url, now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '1 Lost Ln' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code");
   await expect(next(1)).rejects.toThrow("curl gave up");
-  expect(existsSync(join(instance.root, "data/addresses/1.csv"))).toBe(false); // whatever became of the request, its file goes
+  // whatever became of the request, its files go
+  for (const file of ["1.csv", "1.csv.answer"]) expect(existsSync(join(instance.root, "data/addresses", file))).toBe(false);
   await next(2);
   await next(3);
   expect(requests()).toBe(1);
@@ -1075,6 +1119,34 @@ test("Apartment List's units are read by building; a line of another shape bring
   expect(await units(line('{"b1":[{"unit_rental_id":"u1"}],"b2":[{"unit_rental_id":"u2"},{"unit_rental_id":"u3"}]}'))).toEqual([{ rental: "b1", units: 1 }, { rental: "b2", units: 2 }]);
   for (const odd of ['[{"unit_rental_id":"u1"}]', '"unit_rental_id"', '{"b1":[{"unit_rental_id":"u1"}],"b1":[{"unit_rental_id":"u2"}]}']) expect(await units(line(odd))).toEqual([]);
   expect(await units("no such line")).toEqual([]);
+});
+
+// Found on 2026-12-30, after the live server had run out of memory: DuckDB kept the headers of all 52 files of the map, 95 MB, and its limit counts a quarter.
+test("the homes' process keeps the headers of the states it was asked about, and not of the whole country", async () => {
+  const data = await database(), url = (file: string) => readFileSync(new URL(`../../db/${file}`, import.meta.url), "utf8");
+  const kept = async () => (await data.query<{ mb: number }>("SELECT memory_usage_bytes / 1e6 AS mb FROM duckdb_memory() WHERE tag = 'OBJECT_CACHE'"))[0]!.mb;
+  const zips = (state: string) => data.query(`SELECT count(zip_code)::INTEGER AS n FROM static_zips WHERE state = '${state}'`);
+  for (const state of ["TX", "CO"]) expect((await zips(state))[0]!.n).toBeGreaterThan(300);
+  const two = await kept();
+  expect(two).toBeGreaterThan(0.5); // so that a search does not read them again and again
+  expect(two).toBeLessThan(5); // 23 with all of them
+  await zips("TX");
+  expect(await kept()).toBe(two);
+  // The tests load a list of files of their own: this is the server's.
+  expect(url("load.sql").trimEnd()).toMatch(/\nSET GLOBAL parquet_metadata_cache = true;$/);
+  expect(url("static/read.sql")).toContain("SET GLOBAL parquet_metadata_cache = false;");
+});
+
+test("the homes' process has a worker for every fetch that may be open, 16 for questions, and none for a source it never reads", async () => {
+  const data = await database(), serve = readFileSync(new URL("../../db/serve_homes.sql", import.meta.url), "utf8"), workers = /^SET VARIABLE workers = \((.+)\);$/m.exec(serve)?.[1];
+  expect(serve).toContain("worker_threads := getvariable('workers')");
+  const count = async () => Object.values((await data.query<Record<string, number>>(workers!))[0]!)[0];
+  const [{ open }] = await data.query<{ open: number }>("SELECT sum(at_once)::INTEGER AS open FROM fetch_sources") as [{ open: number }];
+  expect(await count()).toBe(open + 16);
+  await data.query("UPDATE fetch_sources SET closed_until = now() + INTERVAL 1 HOUR, closed_because = 'answered 403' WHERE source = 'xome'"); // opens again
+  await data.query("UPDATE fetch_sources SET closed_until = now() + INTERVAL 10 YEARS, closed_because = 'not read from this host' WHERE source = 'apartmentlist'");
+  try { expect(await count()).toBe(open + 16 - 8); }
+  finally { await data.query("UPDATE fetch_sources SET closed_until = NULL, closed_because = NULL WHERE source IN ('xome', 'apartmentlist')"); }
 });
 
 // Found on 2026-12-26 on the live server: the homes' process held 30 MB more after each city and handed nothing back while nobody searched.

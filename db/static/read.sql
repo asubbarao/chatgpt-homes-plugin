@@ -1,8 +1,9 @@
 -- The static layer as the plugin reads it. Everything is one dataset, static_us, made by db/static/4_build.sql; the other
 -- views are the parts of it that a question asks for. Run from the repo folder,
 -- after db/addresses.sql. Needs no extension and no network.
--- What each file's header says is kept: read again for all 52 files, it is most of the time of a question about one ZIP code.
-SET GLOBAL parquet_metadata_cache = true;
+-- What each file's header says is not kept while the tables of db/3_homes.sql and db/4_map.sql are made, which read all 52 files: together that is
+-- 95 MB for as long as the server runs, and DuckDB's memory limit counts 25 MB of it. The last line of db/load.sql turns it on.
+SET GLOBAL parquet_metadata_cache = false;
 CREATE OR REPLACE VIEW static_us AS SELECT * REPLACE (latitude::DOUBLE AS latitude, longitude::DOUBLE AS longitude)
   FROM read_parquet('db/static/data/us/*/*.parquet', hive_partitioning = true, hive_types = {'state': 'VARCHAR'});
 

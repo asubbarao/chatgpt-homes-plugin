@@ -59,7 +59,8 @@ streets AS (  -- the address as a key, if a street was asked for
          CASE price_kind WHEN 'rent_monthly' THEN fair_rent(r.fair, bedrooms) WHEN 'list' THEN r.home_value END AS typical,
          coalesce(coalesce(bedrooms_max, bedrooms) = bedrooms, false)::INTEGER + coalesce(coalesce(price_max_usd, price_usd) = price_usd, false)::INTEGER
          + (photo_url IS NOT NULL)::INTEGER + (latitude IS NOT NULL)::INTEGER AS known_of_it
-  FROM homes_with_nearest($body.table, $body.squares) LEFT JOIN streets USING (address) LEFT JOIN zip_rents r USING (zip_code)
+  FROM homes_with_nearest($body.table, $body.squares) LEFT JOIN streets USING (address)
+    LEFT JOIN (FROM zip_rents SEMI JOIN query_table($body.table) USING (zip_code)) r USING (zip_code)  -- these few first: else the homes are what is hashed
     WHERE coalesce(status = $body.status, true)
 ), judged AS (  -- each home against each criterion, once: the counts below and the checks of the homes shown both read it
   SELECT home_id, n, must_have, home_meets(h, c) AS met FROM (SELECT home_id, homes AS h FROM homes) CROSS JOIN criteria

@@ -27,14 +27,16 @@ CREATE MACRO parse_uri(address) AS {'path': concat('/', array_to_string(string_s
 .read db/5_coverage.sql
 .read db/6_areas.sql
 .read db/7_criteria.sql
+SET GLOBAL parquet_metadata_cache = true;  -- as db/load.sql ends
 -- In place of the network: a page somebody made up, and a Census Bureau that knows every address.
 CREATE TABLE made_up_pages (url VARCHAR, status INTEGER, headers VARCHAR, body VARCHAR);
 CREATE MACRO is_challenge(body) AS coalesce(contains(body, 'Just a moment'), false);
 CREATE MACRO page_answer(p_url, p_city, p_state, p_kind) AS TABLE
 SELECT p_url AS url, p_city AS city, p_state AS state, p_kind AS kind, now() AS fetched_at, status, url AS final_url, 'text/html' AS content_type, headers, body FROM made_up_pages WHERE url = p_url;
 CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE SELECT 30.2672 AS latitude, -97.7431 AS longitude, p_address AS matched;
-CREATE OR REPLACE MACRO placed_addresses(p_file) AS TABLE
-SELECT asked, 30.3 AS latitude, -97.7 AS longitude, zip_code, now() AS looked_up_at, 'census' AS placed_by FROM read_csv(p_file, header = false, all_varchar = true, names = ['asked', 'street', 'city', 'state', 'zip_code']);
+CREATE OR REPLACE MACRO census_asked(p_file) AS TABLE SELECT 200 AS response_code;
+CREATE OR REPLACE MACRO placed_addresses(p_answer) AS TABLE
+SELECT asked, 30.3 AS latitude, -97.7 AS longitude, zip_code, now() AS looked_up_at, 'census' AS placed_by FROM read_csv(replace(p_answer, '.answer', ''), header = false, all_varchar = true, names = ['asked', 'street', 'city', 'state', 'zip_code']);
 .read plugin/perf/homes.sql
 .read db/routes/plugin.sql
 .read db/routes/homes.sql

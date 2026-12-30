@@ -2,6 +2,7 @@
 -- rebuild: duckdb -bail -c ".read db/static/check.sql"
 .read db/addresses.sql
 .read db/static/read.sql
+SET GLOBAL parquet_metadata_cache = true;  -- the whole country is read many times here
 CREATE OR REPLACE TEMP MACRO must(what, holds) AS CASE WHEN holds THEN what ELSE error('static layer: not true that ' || what) END;
 
 SELECT must('all 50 states and DC have points', count(DISTINCT state) = 51) FROM static_points;
