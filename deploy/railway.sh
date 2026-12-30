@@ -1,7 +1,7 @@
 #!/bin/sh
 # Puts the last commit live on Railway and checks it. Needs the Railway command line tool, signed in once: npm i -g @railway/cli && railway login
-#   sh deploy/railway.sh          the server
-#   sh deploy/railway.sh map      first the map in db/static/data, then the server; only after the map was rebuilt, about 5 minutes offline
+#   sh deploy/railway.sh          the server; before it the map in db/static/data, if that is not the one sent last (about 5 minutes offline)
+#   sh deploy/railway.sh map      the map in any case, then the server
 #   sh deploy/railway.sh tidy     the server, and files of an earlier map leave the volume; once the version that needed them is not wanted back
 #   sh deploy/railway.sh settings  once for a new service: a version is live only once it is healthy, the old one may finish its answers, and it sleeps when idle
 #   sh deploy/railway.sh back     the version before the last deploy again, from its image (Railway keeps it for a day)
@@ -87,10 +87,16 @@ mkdir -p "$REPO/logs" && railway logs --deployment --since 7d --lines 5000 --jso
 # What a cloud session cannot run is run here, before anything is sent. UNCHECKED=1 goes without, for a server that is down.
 [ -n "${UNCHECKED:-}" ] || ${CHECK:-sh "$REPO/deploy/check.sh"} || fail "$VERSION is not sent: deploy/check.sh failed"
 
-if [ "${1:-}" = map ] || [ "${1:-}" = tidy ]; then
-  cd "$REPO/db/static/data" && find ask us -type f | LC_ALL=C sort > "$OUT/files"
-  WANT=$(sum shasum) n=0
-  cd "$OUT" && mkdir -p part/ask part/us
+# A server whose map has other files than it was written for does not start, so what was sent last is kept in a variable of the service.
+WHAT=${1:-server} WANT=
+if [ -f "$REPO/db/static/data/ask/places.parquet" ]; then
+  cd "$REPO/db/static/data" && find ask us -type f | LC_ALL=C sort > "$OUT/files" && WANT=$(sum shasum) && cd "$OUT"
+  SENT=$(railway variables --json < /dev/null | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).MAP_SENT ?? ""')
+  if [ "$WHAT" = server ] && [ "$WANT" != "$SENT" ]; then echo "The map here is not the one sent last: it goes up first"; WHAT=map; fi
+fi
+if [ "$WHAT" = map ] || [ "$WHAT" = tidy ]; then
+  [ -n "$WANT" ] || fail "There is no map in db/static/data"
+  n=0 && mkdir -p part/ask part/us
   printf 'FROM busybox:1.37\nCOPY . /\nCMD ["sh", "/copy.sh"]\n' > Dockerfile
   cat > copy.sh <<'IN'
 cd /app/db/static/data && cp -r /part/ask /part/us .
@@ -98,16 +104,18 @@ if [ -f /tidy ]; then find ask us -type f | grep -vxFf /files | xargs -r rm; fin
 echo "PART $(cat /part/number) $(xargs sha1sum < /files | sha1sum)"
 mkdir -p /www && echo ok > /www/health && exec httpd -f -p "${PORT:-8000}" -h /www # Railway asks this too whether it is healthy
 IN
-  if [ "$1" = tidy ]; then touch tidy; else while read -r file; do
+  if [ "$WHAT" = tidy ]; then touch tidy; else while read -r file; do
     [ $(($(du -sm part | cut -f1) + $(du -sm "$REPO/db/static/data/$file" | cut -f1))) -lt 85 ] || part
     cp "$REPO/db/static/data/$file" "part/$file"
   done < files; fi
   part
   grep -q "$WANT" done.log || fail "The map on the volume is not the one here"
-  rm -rf part copy.sh Dockerfile files tidy
+  railway variables --set "MAP_SENT=$WANT" --skip-deploys < /dev/null > /dev/null
+  rm -rf part copy.sh Dockerfile tidy
 fi
 
 cd "$REPO"
+rm -f "$OUT/files"
 git archive HEAD Dockerfile .dockerignore .railwayignore db plugin deploy/install_duckdb.sh ':!db/static/data' | tar x -C "$OUT" # the commit, not what lies in the folder
 cd "$OUT"
 railway variables --set "SERVICE_VERSION=$VERSION" --skip-deploys < /dev/null > /dev/null

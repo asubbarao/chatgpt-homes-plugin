@@ -32,6 +32,6 @@ jobs:
           cat > ready.md <<'IN'
           Made on this run, and passed every check and question. To put it live, in a checkout of `main` where Railway is signed in:
 
-              gh release download map -p map.tar && tar xf map.tar -C db/static/data && sh deploy/railway.sh map
+              gh release download map -p map.tar && tar xf map.tar -C db/static/data && sh deploy/railway.sh
           IN
           bash .github/finding.sh "A newer map can go live" ready.md

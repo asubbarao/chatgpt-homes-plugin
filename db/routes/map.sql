@@ -91,8 +91,8 @@ WITH doors AS (
   SELECT door, kind, name, p.latitude, p.longitude, static_miles(p.latitude, p.longitude, la, lo) AS miles
   FROM tiles JOIN places_by_tile p ON p.x = tiles.x AND p.y = tiles.y AND p.latitude BETWEEN la - 1 / 69 AND la + 1 / 69
     AND p.longitude BETWEEN lo - 1 / (69 * cos(radians(la))) AND lo + 1 / (69 * cos(radians(la)))
-  WHERE list_contains($body.kinds, kind) AND CASE WHEN kind NOT IN ('park', 'playground') THEN name IS NOT NULL ELSE true END
-    AND NOT regexp_matches(coalesce(name, ''), '\.(com|net|org)$', 'i')
+  WHERE kind IN (SELECT unnest($body.kinds))
+    AND CASE WHEN name IS NULL THEN kind IN ('park', 'playground') ELSE NOT regexp_matches(name, '\.(com|net|org)$', 'i') END
 )
 SELECT door, kind, name, round(near.miles, 2) AS miles, round(latitude, 5) AS latitude, round(longitude, 5) AS longitude
 FROM near WHERE near.miles <= 1

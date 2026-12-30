@@ -53,4 +53,4 @@ So those tables need not be shipped as files, and the headers can be kept from t
 
 ## Moving it live
 
-`sh deploy/railway.sh map` sends the map in three parts and then the server, about five minutes offline. The volume had 27 MB free. The new files take less room than those they replace in `ask`, and the 52 old files stay until `sh deploy/railway.sh tidy`, so it fits. If the new version has to be taken back, the one before finds its 52 files and searches as it did; only its pins on the map would be wrong (coordinates come as text) until its own map is sent again from its commit.
+`sh deploy/railway.sh` sees that the map here is not the one it sent last, sends it in three parts and then the server, about five minutes offline. The volume had 27 MB free. The new files take less room than those they replace in `ask`, and the 52 old files stay until `sh deploy/railway.sh tidy`, so it fits. If the new version has to be taken back, the one before finds its 52 files and searches as it did; only its pins on the map would be wrong (coordinates come as text) until its own map is sent again from its commit.

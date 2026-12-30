@@ -27,11 +27,15 @@ case $1 in
   api) echo '{"status":"ok","service.version":"before1","deployment":"again"}' > "$STATE/health" ;;
   deployment) cat "$STATE/list" ;;
   logs) echo '{"event_name":"server.start"}'; if [ -f "$STATE/part" ]; then cat "$STATE/part"; fi ;;
+  variables) case "$*" in *--json*) cat "$STATE/variables" ;; *MAP_SENT=*) echo "{\\"MAP_SENT\\":\\"$(echo "$*" | sed 's/.*MAP_SENT=\\([^ ]*\\).*/\\1/')\\"}" > "$STATE/variables" ;; esac ;;
   metrics) exit 1 ;;
   usage) echo "a few cents" ;;
 esac`;
 const CURL = `#!/bin/sh
 case "$*" in */mcp*) echo '{"result":{"tools":[{"name":"search_homes"}]}}' ;; *) cat "$STATE/health" ;; esac`;
+
+// What the script takes the map here for: the sum of its files' sums.
+const MAP = spawnSync("sh", ["-c", "find ask us -type f | LC_ALL=C sort | xargs shasum | shasum | cut -d' ' -f1"], { cwd: join(REPO, "db/static/data"), encoding: "utf8" }).stdout.trim();
 
 function deploy(how: string, ...words: string[]) { return run(SCRIPT, how, words); }
 function run(script: string, how: string, words: string[] = []) {
@@ -42,6 +46,7 @@ function run(script: string, how: string, words: string[] = []) {
   writeFileSync(join(state, "list"), '[{"id":"old","status":"SUCCESS"},{"id":"older","status":"REMOVED"}]');
   mkdirSync(join(state, "volume/us/state=TX"), { recursive: true });
   writeFileSync(join(state, "volume/us/state=TX/us0.parquet"), "an earlier map");
+  writeFileSync(join(state, "variables"), JSON.stringify({ MAP_SENT: how === "old_map" ? "another" : MAP }));
   if (how === "busy") mkdirSync(join(state, "homes-deploy.lock"));
   const ran = spawnSync("sh", [script, ...words], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STATE: state, TMPDIR: state, UP: how, VERSION: "after22", CHECK: how === "check_fails" ? "false" : "true" } });
   const kept = existsSync(join(REPO, "logs")) ? readdirSync(join(REPO, "logs")).filter((file) => !before.has(file)) : [];
@@ -72,6 +77,10 @@ test("a new map goes up beside the files of the one before, which leave when the
   const files = ["ask", "us"].flatMap((folder) => readdirSync(join(REPO, "db/static/data", folder))).sort(), sent = deploy("ok", "map");
   expect(sent, sent.said).toMatchObject({ code: 0, volume: [...files, "us0.parquet"].sort() });
   expect(sent.said).toContain("Live: after22");
+  const older = deploy("old_map"); // nobody said that the map changed: the script sees it
+  expect(older, older.said).toMatchObject({ code: 0, volume: [...files, "us0.parquet"].sort() });
+  expect(older.asked).toContain(`variables --set MAP_SENT=${MAP} --skip-deploys`);
+  expect(deploy("ok").volume).toEqual(["us0.parquet"]); // the same map as last time stays where it is
   const tidied = deploy("ok", "tidy"); // on a volume that lacks the map: it is not the one here, and no server is sent over it
   expect(tidied, tidied.said).toMatchObject({ code: 1, volume: [] });
   expect(tidied.said).toContain("The map on the volume is not the one here");
