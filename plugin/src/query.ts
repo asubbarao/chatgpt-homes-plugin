@@ -12,6 +12,9 @@ export class BadQuery extends Error {
     this.message] ?? "bad_query"; }
 }
 
+// The file that a search saved is no longer there.
+export class HomesGone extends BadQuery {}
+
 export type Column = { table_name: string; column_name: string; meaning: string | null; unit: string | null };
 export type Answer = { columns: { name: string; type: string }[]; rows: Record<string, unknown>[]; more: boolean };
 type Asked = { problem: string | null; status: number; body: string; columns: Answer["columns"] };
@@ -19,6 +22,7 @@ type Asked = { problem: string | null; status: number; body: string; columns: An
 const TOO_LARGE = `That answer is larger than the ${MOST_CHARACTERS / 1000} thousand characters that come back. Select fewer columns or rows, or aggregate.`;
 const TOO_LONG = "That took more than 10 seconds and was stopped. Filter on a state or on zip_code, and join tables on their keys.";
 const TOO_MUCH = "That needed more memory than the map allows. Select fewer rows or columns, or aggregate.";
+const GONE = "The homes of that search are no longer held. Call search_homes again and pass the new homes_table.";
 const STOPPED = "The map was stopped and started again. Ask again.";
 
 // The table a question may ask beside the map's: the homes of a search (db/routes/saved.sql).
@@ -101,7 +105,7 @@ export class Places {
   }
 
   private async answer(sql: string, homes?: string): Promise<Answer> {
-    const failed = (status: number, said: string) => new BadQuery(status === 504 ? TOO_LONG : status === 507 ? TOO_LARGE : said.startsWith("Out of Memory")
+    const failed = (status: number, said: string) => homes && said.includes("No files found") ? new HomesGone(GONE) : new BadQuery(status === 504 ? TOO_LONG : status === 507 ? TOO_LARGE : said.startsWith("Out of Memory")
       ? TOO_MUCH : `${said.split("\n")[0]}${this.nearest(said, homes)}`);
     try {
       const [asked] = await this.sql.rows<Asked>("/sql", { sql, homes: homes ?? "" });

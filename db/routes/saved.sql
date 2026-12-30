@@ -3,7 +3,7 @@
 -- Needs db/routes/homes.sql and db/routes/on_map.sql.
 
 -- One row for each place that fits, from the listing with the lowest price that is no doubtful one, as on the map. What the listing does
--- not say is NULL. The words for each column are HOMES_TABLE in plugin/src/query.ts.
+-- not say is NULL. The words for each column are HOMES_COLUMNS in plugin/src/query.ts.
 CREATE OR REPLACE MACRO homes_to_ask(p_table, p_squares, p_status, p_latitude, p_longitude, p_criteria) AS TABLE
 WITH best AS (
   SELECT arg_min(home_id, {'noted': price_note IS NOT NULL, 'price': coalesce(price_usd, 1e12), 'id': home_id}) AS home_id, bool_or(sure) AS fits_for_sure

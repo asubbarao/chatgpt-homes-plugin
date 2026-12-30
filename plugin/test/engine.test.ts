@@ -388,6 +388,18 @@ test("what is on record in a big city is looked through a few ZIP codes at a tim
   const [left] = /in (\d+) more ZIP codes of what was asked/.exec(one.coverage.summary)!.slice(1), two = await again.search(OFF, {}, 10, { round: 2 });
   expect([two.total_matches, two.next_round]).toEqual([60, 3]);
   expect(Number(/in (\d+) more ZIP codes of what was asked/.exec(two.coverage.summary)![1])).toBeLessThan(Number(left));
+  // A question about all the homes of a search, and its map, look where the search did, however it was sorted and when it was.
+  const looked = (said: { coverage: { summary: string } }) => /in ZIP codes? ([\d, ]+) only/.exec(said.coverage.summary)![1]!.split(", ");
+  await record(looked(two).find((zip) => !looked(one).includes(zip))!, 40);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  for (const wants of [{}, { sort: "lowest_price" as const }]) {
+    const found = await again.search(OFF, wants, 10, { round: 3 });
+    expect(found.total_matches).toBe(100);
+    vi.setSystemTime(Date.now() + 601_000);
+    expect((await again.saved(found.homes_table))!.homes).toBe(100);
+    expect((await again.onMap(OFF, wants, [])).total).toBe(100);
+  }
+  vi.useRealTimers();
   // ZIP codes somebody named are gone through to the end without being asked again.
   const named = await all({ state: "TX", zip_codes: first.slice(0, 5), looking_to: "off_market" });
   expect([named.next_round, named.coverage.summary]).toEqual([null, expect.not.stringContaining("only, and not in")]);

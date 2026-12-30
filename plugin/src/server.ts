@@ -13,7 +13,7 @@ import * as words from "./words.js";
 import { NoPlace, areaFound, areaShape, coverageShape, factAsk, home, homeKnown, needsOf, onlyKnown, placeAsk, sameArea, sameWants, versionOf, wantsShape,
   without, type Home, type Homes, type Wants } from "./homes.js";
 import { onRecord } from "./plan.js";
-import { BadQuery, HOMES_COLUMNS, MOST_ROWS, type Places } from "./query.js";
+import { BadQuery, HOMES_COLUMNS, HomesGone, MOST_ROWS, type Places } from "./query.js";
 import { walks, type Step } from "./walk.js";
 
 // ChatGPT keeps a page by its address, so the address is made from the page: a changed page is always a new address.
@@ -130,11 +130,15 @@ function registerPlaces(server: McpServer, places: Places, homes: Homes) {
     _meta: { "openai/toolInvocation/invoking": "Asking the map…", "openai/toolInvocation/invoked": "Map answered" },
   }, async ({ sql, homes_table }) => {
     // The homes are worked out and saved by one process and asked by the other (Homes.saved).
-    const saved = homes_table ? await homes.saved(homes_table) : undefined;
+    let saved = homes_table ? await homes.saved(homes_table) : undefined;
     if (homes_table && !saved) return problem("no_such_search",
       "The server has slept since that search. Call search_homes again and pass the new homes_table.");
     try {
-      const answer = await places.ask(sql, saved?.name);
+      const answer = await places.ask(sql, saved?.name).catch(async (error: unknown) => {
+        if (!(error instanceof HomesGone)) throw error;
+        saved = await homes.saved(homes_table!); // the homes' process was started again meanwhile, and starts with no file
+        return places.ask(sql, saved!.name);
+      });
       return { structuredContent: { ...answer, ...(saved ? { homes_asked: saved.homes } : {}) },
         content: [{ type: "text",
         text: `${answer.rows.length} row${answer.rows.length === 1 ? "" : "s"}${answer.more
@@ -313,8 +317,7 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
       result.could_not_read.length ? `Could not read: ${result.could_not_read.join("; ")}.` : "",
       "Home records: RealEstateDataset.com, CC BY-NC 4.0.",
       asked.nearby?.length ? "Nearby places: © OpenStreetMap contributors, Overture Maps Foundation, and US public data." : ""].filter(Boolean).join(" ");
-    return { structuredContent: { ...result, homes: result.homes.map(onlyKnown),
-      homes_table: homes.tableOf({ city, state, zip_code, zip_codes, looking_to }, asked) },
+    return { structuredContent: { ...result, homes: result.homes.map(onlyKnown) },
       _meta: { homes: result.homes, near: spotOf(asked), needs: needsOf(asked), if_you_drop: drops(result.if_you_drop, asked),
       walks: await walks(places, result.homes) }, content: [{ type: "text", text }] };
   }));

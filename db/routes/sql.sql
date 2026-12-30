@@ -6,18 +6,21 @@ CREATE OR REPLACE ROUTE sql_dictionary GET '/dictionary' REQUIRE plugin AS
 SELECT table_name, column_name, meaning, unit FROM dictionary ORDER BY table_name, column_name;
 
 -- Why a text may not be run, or no reason. DuckDB's own parser reads it: it must be one SELECT. A SELECT can still call a
--- function that acts (quackapi_selfdispatch runs any SQL, quackapi_stop ends the server), or hide one in a text that query()
--- or json_execute_serialized_sql() runs, so those are refused by name wherever they stand in the parsed question. So is whatever
--- reads a file: a question gets the tables it is given, and must not find the homes saved for somebody else's.
+-- function that acts (quackapi_selfdispatch runs any SQL, quackapi_stop ends the server), so those are refused by name wherever they
+-- stand in the parsed question. What reads a file or runs a text is a table function, and DuckDB has many, some hidden in another (histogram
+-- opens whatever it is given): so only those that make rows out of nothing are let through. A table named as a file is one too,
+-- however its name is cut up: "data/asked/*"."parquet" is a schema and a table to the parser. A question gets the tables it is
+-- given, and must not find the homes saved for somebody else's.
 CREATE OR REPLACE MACRO question_problem(p_sql) AS (
   SELECT CASE
     WHEN starts_with(q->>'error_message', 'Only SELECT') THEN 'Only a SELECT is allowed here.'
     WHEN q->>'error_message' IS NOT NULL THEN concat('That is not SQL DuckDB can read: ', q->>'error_message')
     WHEN json_array_length(q->'statements') <> 1 THEN 'Ask one SELECT at a time.'
-    WHEN len(list_filter(q->>'$..function_name',
-      lambda f: regexp_full_match(lower(f), 'quack.*|query|query_table|json_execute.*|(read|parquet|sniff)_.*|.*_scan|glob'))) > 0
+    WHEN len(list_filter(q->>'$..function_name', lambda f: regexp_full_match(lower(f), 'quack.*|write_log'))) > 0 THEN 'That function is not available here.'
+    WHEN len(list_filter(q->>'$..function.function_name', lambda f: lower(f) NOT IN ('range', 'generate_series', 'unnest', 'repeat', 'repeat_row'))) > 0
       THEN 'That function is not available here.'
-    WHEN len(list_filter(q->>'$..table_name', lambda t: list_has_any(string_split(t, ''), ['/', '.', '\', '*']))) > 0
+    WHEN len(list_filter(flatten([q->>'$..table_name', q->>'$..schema_name', q->>'$..catalog_name']),
+      lambda t: list_has_any(string_split(t, ''), ['/', '.', '\', '*']))) > 0
       THEN 'Files cannot be read here, only tables.'
   END FROM (SELECT json_serialize_sql(p_sql::VARCHAR)::JSON AS q));
 

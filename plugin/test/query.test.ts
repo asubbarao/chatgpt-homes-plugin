@@ -55,10 +55,15 @@ test("an answer too large to send is refused inside the map, and a question may 
 test("anything but one SELECT is refused, and so is every file and setting outside the map", async () => {
   for (const sql of ["DROP VIEW areas", "CREATE TABLE t AS SELECT 1", "SELECT 1; SELECT 2", "COPY areas TO '/tmp/out.csv'", "SET enable_external_access = true", "ATTACH '/tmp/other.db' AS o",
     "INSTALL httpfs", "SELECT * FROM read_parquet('data/asked/*.parquet')", "SELECT * FROM 'data/asked/*.parquet'", "SELECT * FROM parquet_scan('db/static/data/ask/areas.parquet')", "SELECT * FROM parquet_metadata('data/asked/*')", "SELECT * FROM homes", "PRAGMA database_list", "SELEC 1", "SELECT 1) UNION ALL (SELECT 2", `SELECT * FROM read_csv('${outside}')`, "SELECT * FROM read_text('/etc/passwd')", "SELECT * FROM glob('/etc/*')",
+    // a name cut up over catalog, schema and table, and functions that open what they are given
+    `SELECT * FROM "data/asked/*"."parquet"`, `SELECT * FROM "data/asked/*"."x"."parquet"`, `FROM (DESCRIBE "data/asked/*".parquet)`, `FROM (SUMMARIZE "data/asked/*".parquet)`, "FROM histogram('data/asked/*.parquet', home_id)",
+    "FROM histogram_values('data/asked/*.parquet', home_id)", "FROM query_table(['areas'])", "FROM duckdb_logs()", "SELECT write_log('x')",
     "SELECT * FROM read_parquet('https://example.com/x.parquet')", "SELECT * FROM '/etc/hostname'",
     // A SELECT can call what acts: these run any SQL, end the server, or hide either in a text.
     "SELECT quackapi_selfdispatch('CREATE TABLE t AS SELECT 1')", "SELECT * FROM QuackAPI_stop()", "SELECT 'a'.quackapi_selfdispatch()", "SELECT * FROM query('SELECT 1')", "SELECT * FROM json_execute_serialized_sql(json_serialize_sql('SELECT * FROM quackapi_servers()'))", "SELECT (SELECT max(url) FROM quackapi_servers())", "SELECT getenv('QUACK_KEY')"])
     await expect(places.ask(sql), sql).rejects.toBeInstanceOf(BadQuery);
+  for (const sql of ["SELECT 1 / 2 AS half", "SELECT unnest([1, 2]) AS n", "SELECT x FROM range(3) t(x), unnest([1]) u(y)", "SELECT cardinality(histogram(rent)) AS n FROM areas", "FROM (SUMMARIZE areas)", "SELECT rent FROM main.areas LIMIT 1"])
+    expect((await places.ask(sql)).rows.length, sql).toBeGreaterThan(0);
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]); // and the map is as it was
 });
 
@@ -199,6 +204,12 @@ test("ChatGPT asks about all the homes of a search in SQL, together with the map
   // the same question over the same homes is saved once
   const [one, two] = await Promise.all([homes.saved(every.homes_table), homes.saved(every.homes_table)]);
   expect(one!.name).toBe(two!.name);
+  // a file that is gone, as after the homes' process was started again, is made anew without a word
+  const { saved } = homes, held = vi.spyOn(homes, "saved").mockImplementationOnce(async () => ({ name: "0".repeat(32), homes: 300 }));
+  expect((await ask("SELECT count(home_id)::INTEGER AS n FROM homes")).structuredContent).toMatchObject({ homes_asked: 300, rows: [{ n: 300 }] });
+  expect(held).toHaveBeenCalledTimes(2);
+  held.mockRestore();
+  expect(homes.saved).toBe(saved);
   await client.close();
   places.close();
 });

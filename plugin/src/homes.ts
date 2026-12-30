@@ -232,6 +232,7 @@ export type SearchResult = Omit<Loading, "done" | "first_round" | "lists_landing
   known_matches: number;  // and every requirement is known to be met
   homes_in_area: number;
   if_you_drop: { ask: string; homes: number }[];
+  homes_table: string;   // the search's short name (Homes.saved)
 };
 export type Update = Omit<Loading, "first_round" | "lists_landing"> & {
   homes: Home[];    // the ones that are new or changed
@@ -564,7 +565,7 @@ export class Homes {
   // Every home that fits among what has been read, for the map of a list that shows only the best. Asks no site for anything.
   async onMap(where: Where, wants: Wants, shown: string[]): Promise<OnMap> {
     const asked = await this.settle(wants), near = spot(asked), asks = nearbyAsks(asked), groups = triesFor(asked, where.looking_to);
-    const areas = this.runner ? (await this.planned(where, asked)).areas : await this.areas(where, asked), tries = groups.flat()
+    const areas = await this.areasRead(where, asked), tries = groups.flat()
       .map((must) => ({ ...asked, must_have: { ...asked.must_have, ...must } }));
     const added = groups.flat()
       .map((must) => requirementCriteria(
@@ -586,14 +587,23 @@ export class Homes {
     return { ...found, narrower: narrower.slice(0, NARROWER) };
   }
 
-  // A short name for a search, by which a later question can ask about its homes. Only which homes fit matters, not their order.
-  private readonly searches = new Map<string, { where: Where; asked: Wants }>();
-  tableOf(where: Where, { must_have, near, also_near, nearby }: Wants): string {
-    const search = { where, asked: { must_have, near, also_near, nearby } }, id = createHash("md5").update(JSON.stringify(search)).digest("hex").slice(0, 12);
+  // The searches made lately, each by a short name by which a later question can ask about its homes, with the areas it looked through: one of
+  // what is on record goes through a city in parts, and a later question must not start at the first again. Only which homes fit
+  // matters to the name, not their order.
+  private readonly searches = new Map<string, { where: Where; asked: Wants; areas: Area[] }>();
+  private nameOf({ city, state, zip_code, zip_codes, looking_to }: Where, { must_have, near, also_near, nearby }: Wants): string {
+    return createHash("md5").update(JSON.stringify([city, state, zip_code, zip_codes, looking_to, must_have, near, also_near, nearby])).digest("hex")
+      .slice(0, 12);
+  }
+  private keep(where: Where, asked: Wants, areas: Area[]): string {
+    const id = this.nameOf(where, asked), held = this.searches.get(id);
     this.searches.delete(id); // so that the newest is last
-    this.searches.set(id, search);
+    this.searches.set(id, { where, asked, areas: held && held.areas.length > areas.length ? held.areas : areas });
     for (const old of [...this.searches.keys()].slice(0, -KEPT_SEARCHES)) this.searches.delete(old);
     return id;
+  }
+  private async areasRead(where: Where, asked: Wants): Promise<Area[]> {
+    return this.searches.get(this.nameOf(where, asked))?.areas ?? (this.runner ? (await this.planned(where, asked)).areas : await this.areas(where, asked));
   }
 
   // Every home that fits among what has been read, as a file that ChatGPT's own SQL can ask (Places.ask): its name, and how many homes are in
@@ -601,12 +611,11 @@ export class Homes {
   async saved(id: string): Promise<{ name: string; homes: number } | undefined> {
     const search = this.searches.get(id);
     if (!search) return undefined;
-    const { where, asked } = search, near = spot(asked), asks = nearbyAsks(asked), { saved } = await this.store();
-    const areas = this.runner ? (await this.planned(where, asked)).areas : await this.areas(where, asked);
+    const { where, asked, areas } = search, near = spot(asked), asks = nearbyAsks(asked);
     return this.merged(areaRows(areas), !onRecord(where.looking_to), async (table) => {
       const question = { table, squares: asks.length ? await this.withNearest(table, asks) : NO_SQUARES, status: STATUS[where.looking_to],
         near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: asRows(criteriaFor(asked)) }, key = JSON.stringify(question);
-      const held = saved.get(key);
+      const { saved } = await this.store(), held = saved.get(key); // of the process that has just merged them
       if (held) return held;
       const name = randomBytes(16).toString("hex"), made = this.quack.rows<{ homes: number }>("/homes/save", { name, ...question })
         .then(([one]) => ({ name, homes: one!.homes }));
@@ -862,7 +871,7 @@ export class Homes {
       // Answered at the first homes, whoever asked may never ask again: the lists that have yet to land are followed as far as the round goes all the same.
       if (!first_round) void this.follow(where, asked, async (later) => later.first_round || undefined, { round })
         .catch((error: unknown) => log("search.follow", { outcome: "error", "error.type": reason(error) }, "WARN"));
-      return { ...found, ...rest };
+      return { ...found, ...rest, homes_table: this.keep(where, asked, areas) };
     }, { signal, round });
   }
 
