@@ -1,0 +1,8 @@
+{# A web page that is there as Markdown too. #}
+INSERT INTO documents BY NAME
+WITH page AS (
+    SELECT string_agg(content, '' ORDER BY line_number) AS body
+    FROM read_lines($src$curl -sSL --fail --compressed --max-time 30 --proto =https {{ word }} |$src$)
+)
+SELECT {{ source }} AS source, {{ place }} AS place, s.title AS heading, s.start_line AS nth, s.content::VARCHAR AS text
+FROM page CROSS JOIN UNNEST(md_extract_sections(body::MARKDOWN)) AS u(s)

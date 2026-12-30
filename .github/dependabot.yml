@@ -5,6 +5,9 @@ updates:
     directory: /plugin
     schedule: { interval: weekly }
     groups: { npm: { patterns: ["*"], update-types: [minor, patch] } } # a new major version comes alone, so that it holds up nothing else
+    # From 6 on its worker is a file of its own, which a page of one file cannot serve: the map has no streets. Taking it in would make
+    # the page a third larger for nothing the view uses. Seen on 2026-12-30 with 6.23.1: 20 of the street map's browser tests fail.
+    ignore: [{ dependency-name: maplibre-gl, update-types: ["version-update:semver-major"] }]
   - package-ecosystem: pip # duckdb's own program
     directory: /db
     schedule: { interval: weekly }

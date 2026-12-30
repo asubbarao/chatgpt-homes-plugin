@@ -1,0 +1,25 @@
+# Choose
+
+You did not have these ideas. Try to knock each one down before you believe it: run its command yourself, open what it quotes, and ask whether the number moving would
+matter to anybody. An idea whose number you cannot get again is turned down.
+
+There is room for {{ room }} new bets. Taking none is an answer. Write one line of JSON for every idea under "To weigh" to `.tmp/loop/chosen.jsonl`:
+
+{"id": "...", "state": "open | kept | turned down", "reason": "one sentence", "test": "name of the failing test, for open only", "due": "YYYY-MM-DD, {{ latest }} at the latest, for open only"}
+
+- open: a bet. Its test goes into `plugin/test/findings.test.ts` as `open("name", ...)` and fails today. The two-hourly run takes it from there.
+- kept: true, but not now. Say what would make it the next one.
+- turned down: say why, because the next round reads it.
+
+What you write into the line is published with the repository. The pages under `.tmp/loop/notes/` are private: use what they say, name them as evidence, and never repeat a person's words or anything private in another field.
+
+Between two ideas take the one that makes a check happen by itself, then the one a person looking for a home would notice, then the smaller one.
+
+## To weigh
+{{ ideas }}
+
+## Fell already
+{{ fallen }}
+
+## Tried before
+{{ tried }}
