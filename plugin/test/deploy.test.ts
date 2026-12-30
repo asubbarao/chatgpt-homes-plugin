@@ -12,7 +12,12 @@ const RAILWAY = `#!/bin/sh
 echo "$*" >> "$STATE/asked"
 case $1 in
   whoami) [ "$UP" != signed_out ] ;;
-  up) case $UP in
+  up)
+    if [ -f copy.sh ]; then # a part of the map: what its container would do, on a volume in $STATE
+      sed -e '/httpd/d' -e "s|/app/db/static/data|$STATE/volume|" -e "s|/part/|$PWD/part/|g" -e "s|/tidy|$PWD/tidy|" -e "s|/files|$PWD/files|g" copy.sh > "$STATE/copy.sh"
+      sh "$STATE/copy.sh" > "$STATE/part" 2> /dev/null; exit 0
+    fi
+    case $UP in
     build_fails) echo "Build failed"; exit 1 ;;
     unhealthy) echo '{"status":"failing","service.version":"'$VERSION'","deployment":"new"}' > "$STATE/health" ;;
     refused) echo '[{"id":"new","status":"FAILED"},{"id":"old","status":"SUCCESS"}]' > "$STATE/list"; exit 0 ;;
@@ -21,7 +26,7 @@ case $1 in
     echo '[{"id":"new","status":"SUCCESS"},{"id":"old","status":"REMOVED"}]' > "$STATE/list" ;;
   api) echo '{"status":"ok","service.version":"before1","deployment":"again"}' > "$STATE/health" ;;
   deployment) cat "$STATE/list" ;;
-  logs) echo '{"event_name":"server.start"}' ;;
+  logs) echo '{"event_name":"server.start"}'; if [ -f "$STATE/part" ]; then cat "$STATE/part"; fi ;;
   metrics) exit 1 ;;
   usage) echo "a few cents" ;;
 esac`;
@@ -35,12 +40,16 @@ function run(script: string, how: string, words: string[] = []) {
   for (const [name, text] of Object.entries({ railway: RAILWAY, curl: CURL, sleep: "#!/bin/sh" })) { writeFileSync(join(bin, name), text); chmodSync(join(bin, name), 0o755); }
   writeFileSync(join(state, "health"), '{"status":"ok","service.version":"before1","deployment":"old"}');
   writeFileSync(join(state, "list"), '[{"id":"old","status":"SUCCESS"},{"id":"older","status":"REMOVED"}]');
+  mkdirSync(join(state, "volume/us/state=TX"), { recursive: true });
+  writeFileSync(join(state, "volume/us/state=TX/us0.parquet"), "an earlier map");
   if (how === "busy") mkdirSync(join(state, "homes-deploy.lock"));
   const ran = spawnSync("sh", [script, ...words], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, STATE: state, TMPDIR: state, UP: how, VERSION: "after22", CHECK: how === "check_fails" ? "false" : "true" } });
   const kept = existsSync(join(REPO, "logs")) ? readdirSync(join(REPO, "logs")).filter((file) => !before.has(file)) : [];
   for (const file of kept) rmSync(join(REPO, "logs", file));
   const asked = existsSync(join(state, "asked")) ? readFileSync(join(state, "asked"), "utf8") : "";
-  return { code: ran.status, said: ran.stdout + ran.stderr, asked, kept: kept.length, locked: existsSync(join(state, "homes-deploy.lock")) };
+  const volume = readdirSync(join(state, "volume"), { recursive: true, withFileTypes: true }).filter((file) => file.isFile()).map((file) => file.name).sort();
+  rmSync(join(state, "volume"), { recursive: true });
+  return { volume, code: ran.status, said: ran.stdout + ran.stderr, asked, kept: kept.length, locked: existsSync(join(state, "homes-deploy.lock")) };
 }
 
 test("a healthy version goes live, and the logs of the one before are kept first", () => {
@@ -58,6 +67,15 @@ test("a version that fails the check on this machine is not sent at all", () => 
     expect(ran.asked).not.toMatch(/^up/m);
   }
 });
+
+test("a new map goes up beside the files of the one before, which leave when they are not wanted back", () => {
+  const files = ["ask", "us"].flatMap((folder) => readdirSync(join(REPO, "db/static/data", folder))).sort(), sent = deploy("ok", "map");
+  expect(sent, sent.said).toMatchObject({ code: 0, volume: [...files, "us0.parquet"].sort() });
+  expect(sent.said).toContain("Live: after22");
+  const tidied = deploy("ok", "tidy"); // on a volume that lacks the map: it is not the one here, and no server is sent over it
+  expect(tidied, tidied.said).toMatchObject({ code: 1, volume: [] });
+  expect(tidied.said).toContain("The map on the volume is not the one here");
+}, 60_000);
 
 test("a version that is live and not healthy is taken back, and the deploy counts as failed", () => {
   const ran = deploy("unhealthy");

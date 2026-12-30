@@ -85,7 +85,7 @@ test("the real map opens, its dictionary names every table, and the data it was 
   for (const table of tables) expect((await real.ask(`SELECT count(*)::INTEGER AS n FROM ${table}`)).rows[0]!.n, table).toBeGreaterThan(0);
   expect(real.dictionary.filter((c) => c.column_name === "*").map((c) => c.table_name).sort()).toEqual([...tables].sort());
   expect(real.dictionary.filter((c) => /^(household_income|college_share)$/.test(c.column_name))).toEqual([]);
-  for (const sql of ["SELECT * FROM read_parquet('../db/static/data/us/state=TX/us0.parquet') LIMIT 1", "SELECT * FROM '../db/static/data/us/*/*.parquet' LIMIT 1", "SELECT * FROM glob('../db/static/data/us/*')"])
+  for (const sql of ["SELECT * FROM read_parquet('../db/static/data/us/areas.parquet') LIMIT 1", "SELECT * FROM '../db/static/data/us/*.parquet' LIMIT 1", "SELECT * FROM glob('../db/static/data/us/*')"])
     await expect(real.ask(sql), sql).rejects.toThrow(/Permission Error/);
   const cheap = await real.ask("SELECT zip_code FROM areas WHERE state = 'OH' AND zip_code IS NOT NULL LIMIT 3");
   expect(cheap.rows).toHaveLength(3);

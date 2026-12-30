@@ -27,7 +27,6 @@ CREATE MACRO parse_uri(address) AS {'path': concat('/', array_to_string(string_s
 .read db/5_coverage.sql
 .read db/6_areas.sql
 .read db/7_criteria.sql
-SET GLOBAL parquet_metadata_cache = true;  -- as db/load.sql ends
 -- In place of the network: a page somebody made up, and a Census Bureau that knows every address.
 CREATE TABLE made_up_pages (url VARCHAR, status INTEGER, headers VARCHAR, body VARCHAR);
 CREATE MACRO is_challenge(body) AS coalesce(contains(body, 'Just a moment'), false);

@@ -1,12 +1,14 @@
 #!/bin/sh
 # Puts the last commit live on Railway and checks it. Needs the Railway command line tool, signed in once: npm i -g @railway/cli && railway login
 #   sh deploy/railway.sh          the server
-#   sh deploy/railway.sh map      first the map in db/static/data, then the server; only after the map was rebuilt, about 10 minutes offline
+#   sh deploy/railway.sh map      first the map in db/static/data, then the server; only after the map was rebuilt, about 5 minutes offline
+#   sh deploy/railway.sh tidy     the server, and files of an earlier map leave the volume; once the version that needed them is not wanted back
 #   sh deploy/railway.sh settings  once for a new service: a version is live only once it is healthy, the old one may finish its answers, and it sleeps when idle
 #   sh deploy/railway.sh back     the version before the last deploy again, from its image (Railway keeps it for a day)
 # Before it sends anything it runs deploy/check.sh: the tests that need DuckDB's extensions, which a cloud session lacks.
 # A version that does not start never goes live (Dockerfile). One that goes live and is not healthy is taken back here by itself.
-# The map (386 MB) is on a volume, because Railway takes uploads of about 100 MB: it goes up in parts, each a small container that copies its part.
+# The map (198 MB) is on a volume of 500 MB, because Railway takes uploads of about 100 MB: it goes up in parts, each a small container that copies its
+# part. A file the new map does not have stays until `tidy`, so that the version before can be taken back. db/static/data/build is not sent.
 set -eu
 cd "$(dirname "$0")/.."
 HOST=homes-production-4ce59832.up.railway.app REPO=$PWD SERVICE=f171eb01-10d2-414c-a769-f947433dea6c
@@ -19,7 +21,7 @@ OUT=$(mktemp -d)
 
 fail() { echo "$1" >&2; exit 1; }
 link() { railway link --project 64115d3b-8081-4640-a9cc-b088f7446726 --environment production --service "$SERVICE" < /dev/null > /dev/null; }
-sum() { find ask us -type f | LC_ALL=C sort | xargs "$@" | "$@" | cut -d' ' -f1; }
+sum() { xargs "$@" < "$OUT/files" | "$@" | cut -d' ' -f1; }
 health() { curl -s -m 30 "https://$HOST/health"; } # it may be asleep: waking takes about 6 seconds
 field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
 newest() { railway deployment list --limit 20 --json < /dev/null | node -e '
@@ -85,21 +87,24 @@ mkdir -p "$REPO/logs" && railway logs --deployment --since 7d --lines 5000 --jso
 # What a cloud session cannot run is run here, before anything is sent. UNCHECKED=1 goes without, for a server that is down.
 [ -n "${UNCHECKED:-}" ] || ${CHECK:-sh "$REPO/deploy/check.sh"} || fail "$VERSION is not sent: deploy/check.sh failed"
 
-if [ "${1:-}" = map ]; then
-  WANT=$(cd "$REPO/db/static/data" && sum shasum) n=0
-  mkdir -p part/ask part/us
+if [ "${1:-}" = map ] || [ "${1:-}" = tidy ]; then
+  cd "$REPO/db/static/data" && find ask us -type f | LC_ALL=C sort > "$OUT/files"
+  WANT=$(sum shasum) n=0
+  cd "$OUT" && mkdir -p part/ask part/us
   printf 'FROM busybox:1.37\nCOPY . /\nCMD ["sh", "/copy.sh"]\n' > Dockerfile
   cat > copy.sh <<'IN'
-cd /app/db/static/data && cp -r /part/ask /part/us . && echo "PART $(cat /part/number) $(find ask us -type f | LC_ALL=C sort | xargs sha1sum | sha1sum)"
+cd /app/db/static/data && cp -r /part/ask /part/us .
+if [ -f /tidy ]; then find ask us -type f | grep -vxFf /files | xargs -r rm; find ask us -mindepth 1 -type d -empty -delete; fi
+echo "PART $(cat /part/number) $(xargs sha1sum < /files | sha1sum)"
 mkdir -p /www && echo ok > /www/health && exec httpd -f -p "${PORT:-8000}" -h /www # Railway asks this too whether it is healthy
 IN
-  for file in "$REPO"/db/static/data/ask/* "$REPO"/db/static/data/us/*; do
-    [ $(($(du -sm part | cut -f1) + $(du -sm "$file" | cut -f1))) -lt 85 ] || part
-    cp -R "$file" "part/$(basename "$(dirname "$file")")/"
-  done
+  if [ "$1" = tidy ]; then touch tidy; else while read -r file; do
+    [ $(($(du -sm part | cut -f1) + $(du -sm "$REPO/db/static/data/$file" | cut -f1))) -lt 85 ] || part
+    cp "$REPO/db/static/data/$file" "part/$file"
+  done < files; fi
   part
   grep -q "$WANT" done.log || fail "The map on the volume is not the one here"
-  rm -rf part copy.sh Dockerfile
+  rm -rf part copy.sh Dockerfile files tidy
 fi
 
 cd "$REPO"

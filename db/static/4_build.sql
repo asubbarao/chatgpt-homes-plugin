@@ -937,8 +937,6 @@ DROP TABLE each_near;
 -- 7. THE TRANSFORMATION: all of it in one table.
 CREATE OR REPLACE TEMP MACRO counted(n, known) AS CASE WHEN known THEN coalesce(n, 0)::INTEGER END;
 -- Whole numbers of 0.00001 degrees take half the room of floating point ones; read.sql turns them back.
--- The rows are written in their order, so that a reader of one kind in one tile opens few row groups.
-SET preserve_insertion_order = true;
 COPY (SELECT * REPLACE (latitude::DECIMAL(8, 5) AS latitude, longitude::DECIMAL(9, 5) AS longitude) FROM (
 WITH inside AS (PIVOT (SELECT zip_code, kind FROM located WHERE NOT outline AND zip_code IS NOT NULL)
            ON kind IN ('school', 'college', 'park', 'playground', 'dog_park', 'library', 'grocery', 'small_grocery', 'pharmacy', 'hospital', 'train_station',
@@ -1084,6 +1082,44 @@ SELECT e.kind, e.name, e.detail, e.state, zip_code, e.latitude, e.longitude, x, 
 FROM everything e LEFT JOIN housing USING (geo_id) LEFT JOIN survey USING (geo_id) LEFT JOIN crime USING (geo_id) LEFT JOIN nearest USING (geo_id)
   LEFT JOIN likeness l USING (geo_id) LEFT JOIN belongs USING (geo_id) LEFT JOIN state_taxes ON state_taxes.state = e.state
 LEFT JOIN of_district o USING (geo_id) LEFT JOIN (SELECT district, min(name) AS district_name FROM districts GROUP BY district) d USING (district)
-) ORDER BY state, x IS NULL, kind, x, y, name, latitude, longitude)
-TO 'db/static/data/us' (FORMAT parquet, COMPRESSION zstd, PARTITION_BY (state), OVERWRITE_OR_IGNORE, FILENAME_PATTERN 'us', ROW_GROUP_SIZE 20480,
-  PARQUET_VERSION v2);
+)) TO 'data/static/us.parquet' (FORMAT parquet, COMPRESSION zstd);
+
+-- 8. THE FILES. The table goes into four, by who reads it (read.sql, whole.sql), and nothing that runs is in two of them:
+--   ask/places     every place with a pin. ChatGPT asks it and the search for homes measures to it.
+--   us/outlines    edges and lines, and stops without a name: only measured to.
+--   us/areas       of the areas, the rows and columns a search asks.
+--   build/areas    every area with all that is known of it, and its shape. Steps 5 and 6 and the checks read it; it is not sent to the server.
+-- Near things lie together: they pack small, and a question about a spot opens a few row groups. Places are in blocks of 20 by 20 tiles, about 200 by
+-- 100 miles, and by kind within one, since the map is asked for all kinds around a spot; lines are asked for by kind. One file reads as fast as one
+-- for each state did, with a small part of their headers (docs/evaluation/map-size.md).
+SET preserve_insertion_order = true;
+CREATE OR REPLACE TEMP VIEW whole AS SELECT *, NOT outline AND CASE WHEN name IS NULL
+  THEN kind IN ('park', 'playground', 'dog_park', 'ferry_terminal', 'fatal_crash', 'railway_crossing') ELSE true END AS pinned FROM 'data/static/us.parquet';
+COPY (SELECT kind, name, detail,
+             -- the words of detail, one by one, and what can be said of a school
+             list_filter(list_distinct(list_transform(string_split(coalesce(detail, ''), ', '),
+             lambda t: replace(lower(regexp_replace(t, '^\d+ ', '')), ' ', '_'))
+                 || CASE WHEN kind = 'school' THEN [CASE WHEN starts_with(detail, 'public charter') THEN 'public' END,
+                 CASE WHEN starts_with(detail, 'public charter')
+                 THEN 'charter' END, CASE WHEN high_grade = '12' THEN 'has_grade_12' END, CASE WHEN low_grade IN ('PK', 'KG') THEN 'has_kindergarten' END,
+                 CASE WHEN students >= 1000 THEN 'large' WHEN students BETWEEN 1 AND 299 THEN 'small' END, CASE WHEN test_rank >= 90 THEN 'top_results' END,
+                 CASE WHEN test_rank >= 67 THEN 'good_results' END, CASE WHEN graduation_percent >= 95 THEN 'nearly_all_graduate' END,
+                 CASE WHEN students_per_teacher < 14 THEN 'small_classes' END] ELSE [] END), lambda t: t IS NOT NULL AND t <> ''
+                 AND NOT regexp_matches(t, '^(grades|\d|public_charter)')) AS tags,
+             state, zip_code, latitude, longitude, x, y, source, level AS school_level, low_grade, high_grade, students, students_per_teacher,
+             run_by AS district, test_rank, reading_percent, math_percent, graduation_percent
+      FROM whole WHERE x IS NOT NULL AND pinned
+      ORDER BY x // 20, y // 20, kind, x, y, latitude, longitude, name, detail, students)
+TO 'db/static/data/ask/places.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19, PARQUET_VERSION v2, ROW_GROUP_SIZE 40960);
+COPY (SELECT kind, name, detail, state, zip_code, latitude, longitude, x, y, outline, source
+      FROM whole WHERE x IS NOT NULL AND NOT pinned
+      ORDER BY kind, state, x, y, latitude, longitude, name, detail)
+TO 'db/static/data/us/outlines.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19, PARQUET_VERSION v2, ROW_GROUP_SIZE 122880);
+COPY (SELECT kind, name, detail, state, zip_code, latitude, longitude, outline, geo_id, homes, people, living, crime, school_district, getting_around, risk,
+             climate, market, school_rank, in_city, in_county, in_metro, zip_facts, city_key, also_called, rank, zip_codes, parts
+      FROM whole WHERE kind IN ('zip', 'city', 'town', 'city_name', 'named_neighborhood')
+      ORDER BY kind, state, name, zip_code, detail, latitude, longitude, geo_id)
+TO 'db/static/data/us/areas.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19, PARQUET_VERSION v2, ROW_GROUP_SIZE 20480);
+COPY (SELECT * EXCLUDE (x, y, pinned, test_rank, reading_percent, math_percent, graduation_percent, level, low_grade, high_grade, run_by)
+      FROM whole WHERE x IS NULL ORDER BY kind, state, name, zip_code, detail, latitude, longitude, geo_id)
+TO 'db/static/data/build/areas.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 12, PARQUET_VERSION v2, ROW_GROUP_SIZE 20480);

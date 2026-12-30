@@ -25,7 +25,7 @@ jobs:
       - run: python3 deploy/refresh_map.py
       - name: Keep it, and say so
         run: |
-          tar cf map.tar -C db/static/data ask us
+          tar cf map.tar -C db/static/data ask us build
           gh release view map > /dev/null 2>&1 || gh release create map --target "$GITHUB_SHA" --title "The map of the country" --notes "" --latest=false
           gh release upload map map.tar --clobber
           gh release edit map --notes "Made on $(date -u +%F) by the SQL of $GITHUB_SHA. It passed every check and question."
