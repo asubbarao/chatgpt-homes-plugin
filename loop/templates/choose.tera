@@ -11,6 +11,8 @@ There is room for {{ room }} new bets. Taking none is an answer. Write one line 
 - kept: true, but not now. Say what would make it the next one.
 - turned down: say why, because the next round reads it.
 
+What you write into the line is published with the repository. The pages under `.tmp/loop/notes/` are private: use what they say, name them as evidence, and never repeat a person's words or anything private in another field.
+
 Between two ideas take the one that makes a check happen by itself, then the one a person looking for a home would notice, then the smaller one.
 
 ## To weigh

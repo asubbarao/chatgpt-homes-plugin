@@ -7,8 +7,8 @@ description: Use for a round of the homes plugin's slow loop, every three days o
 
 One round: see what became of the last bets, have ideas with fresh eyes, bet on two at most. [loop/README.md](../../../loop/README.md) says why it is built like this. Work from the root of the repository, on a new branch from `origin/main`.
 
-1. **Notes.** Put into `.tmp/loop/notes/` what no reader can fetch: `asked.md` with what alok asked or complained about since the last round (from the project's memory and chat, a heading for each), and `live.md` with what the logs of the live server showed, if a session wrote that down. These files never go into a commit: the repository is public.
-2. **Read**: `sh loop/run.sh read`. If DuckDB is missing, `sh deploy/install_duckdb.sh` first. If nothing is new and no bet is due, stop here without a message.
+1. **Notes.** Put into `.tmp/loop/notes/` what no reader can fetch: `asked.md` with what alok asked or complained about since the last round (from the project's memory and chat, a heading for each), and `live.md` with what the logs of the live server showed, if a session wrote that down. These files never go into a commit: the repository is public. Before step 10 read the new rows of `loop/ledger.jsonl` once: nothing from the notes may be repeated in them.
+2. **Read**: `sh loop/run.sh read`. If DuckDB is missing, `sh deploy/install_duckdb.sh` first. If the only new things are the loop's own last pull request and pages it wrote, and no bet is due, stop here without a message.
 3. **Look back**: do what `.tmp/loop/look_back.md` says.
 4. **Brief**: `sh loop/run.sh brief`.
 5. **Ideas**: one subagent for each page in `.tmp/loop/briefs/`, side by side. Tell it only: "Read <page> and do what it says." Not what you think, and not what the others found.

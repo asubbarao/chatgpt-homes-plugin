@@ -12,7 +12,7 @@ Only asking a model for ideas gives a list nobody acts on: [the first attempts](
 | Ideas | A fresh reader for each lens | Its page | At most three ideas each, with quotes, a number today and a number aimed at |
 | `sh loop/run.sh choose` | DuckDB | The ideas | Those that hold, in `choose.md`; the rest with why they fell |
 | Choose | A fresh reader | `choose.md` | An answer for every idea |
-| `sh loop/run.sh close` | DuckDB | The answers | [The ledger](ledger.jsonl), what was read, and [the page of it](../docs/internal/what-was-tried.md) |
+| `sh loop/run.sh close` | DuckDB | The answers | [The ledger](ledger.jsonl), [the rounds](rounds.csv), what was read, and [the page of it](../docs/internal/what-was-tried.md) |
 
 What passes between the steps is in `.tmp/loop/`, which git leaves out. [The skill](../.claude/skills/step-back/SKILL.md) tells a session how to run a round.
 

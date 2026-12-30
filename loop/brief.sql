@@ -23,7 +23,7 @@ WITH lenses AS (
 ), results AS (
     FROM read_json('.tmp/loop/results.jsonl', format := 'newline_delimited', columns := {id: 'VARCHAR', state: 'VARCHAR', result: 'VARCHAR'})
 ), tried AS (
-    SELECT string_agg(concat('- ', id, ' (', coalesce(results.state, l.state), '): ', idea, coalesce(concat(' Result: ', coalesce(results.result, l.result)), '')), E'\n' ORDER BY id) AS ideas
+    SELECT string_agg(concat('- ', id, ' (', coalesce(results.state, l.state), '): ', idea, coalesce(' What came of it: ' || coalesce(results.result, l.result, l.reason), '')), E'\n' ORDER BY id) AS ideas
     FROM read_json('loop/ledger.jsonl') AS l LEFT JOIN results USING (id)
 ), pages AS (
     SELECT lens, question, ideas AS tried, coalesce(shown.sections, 'Nothing.') AS sections, coalesce(left_out.places, 'Nothing.') AS left_out, coalesce(unread.places, 'Nothing.') AS unread

@@ -2,6 +2,7 @@
 {{ idea }}
 - Why: {{ why }}
 - Number: `{{ command }}` prints {{ now }}, aim {{ target }}
+- Sounds like: {{ sounds_like }}
 - First step: {{ first_step }}
 - Seen in:
 {{ quotes }}

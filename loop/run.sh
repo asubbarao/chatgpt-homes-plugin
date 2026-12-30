@@ -13,5 +13,6 @@ fi
 if [ "$step" = close ]; then
   mv .tmp/loop/ledger.jsonl loop/ledger.jsonl
   mv .tmp/loop/seen.csv loop/seen.csv
+  mv .tmp/loop/rounds.csv loop/rounds.csv
   mv .tmp/loop/tried.md docs/internal/what-was-tried.md
 fi

@@ -15,13 +15,16 @@ WITH written AS (
     SELECT id, e.place, e.quote, array_to_string(list_filter(string_split(translate(replace(e.quote, E'\n', ' '), '*`_\', ''), ' '), lambda word: word <> ''), ' ') AS bare
     FROM named CROSS JOIN UNNEST(evidence) AS u(e)
 ), quotes_missing AS (
-    SELECT id, string_agg(concat('"', left(quote, 80), '" is not in ', q.place), '; ' ORDER BY quote) AS missing
+    SELECT id, string_agg(concat(CASE WHEN starts_with(q.place, '.tmp/') THEN 'a quote' ELSE concat('"', left(quote, 80), '"') END, ' is not in ', q.place), '; ' ORDER BY quote) AS missing
     FROM quotes AS q LEFT JOIN places_read USING (place) WHERE NOT coalesce(length(bare) >= 20 AND contains(places_read.text, bare), false) GROUP BY id
-), had_before AS (
-    SELECT n.id, string_agg(concat('had before as ', l.id, ' (', l.state, ')'), '; ' ORDER BY l.id) AS earlier
+), had_before AS (                             -- word for word it falls, unless it was kept for later or fell on its evidence; if it only sounds like one, the chooser is told
+    SELECT n.id, string_agg(CASE WHEN lower(trim(n.idea)) = lower(trim(l.idea)) AND l.state NOT IN ('kept', 'fell') THEN concat('had before as ', l.id, ' (', l.state, ')') END, '; ' ORDER BY l.id) AS earlier,
+           string_agg(concat(l.id, ' (', l.state, ')'), ', ' ORDER BY l.id) AS sounds_like
     FROM named AS n JOIN read_json('loop/ledger.jsonl') AS l ON jaro_winkler_similarity(lower(n.idea), lower(l.idea)) > 0.93 GROUP BY n.id
 )
-SELECT named.*, list_filter([
+SELECT named.*, sounds_like, list_filter([
+        CASE WHEN coalesce(trim(idea), '') = '' THEN 'it does not say what to change' END,
+        CASE WHEN coalesce(trim(why), '') = '' THEN 'it does not say why' END,
         CASE WHEN coalesce(len(evidence), 0) = 0 THEN 'no evidence' END, missing, earlier,
         CASE WHEN coalesce(trim(command), '') = '' THEN 'no command that prints the number' END,
         CASE WHEN now IS NULL THEN 'the number today is missing' END,
@@ -31,18 +34,19 @@ FROM named LEFT JOIN quotes_missing USING (id) LEFT JOIN had_before USING (id);
 
 COPY (
     WITH held AS (
-        SELECT string_agg(tera_render('idea.tera', {id: id, idea: idea, why: why, command: command, now: now, target: target, first_step: first_step,
+        SELECT string_agg(tera_render('idea.tera', {id: id, idea: idea, why: why, command: command, now: now, target: target, first_step: first_step, sounds_like: coalesce(sounds_like, 'nothing before'),
                 quotes: array_to_string(list_transform(evidence, lambda e: concat('  - ', e.place, ': "', e.quote, '"')), E'\n')}::JSON,
                 autoescape := false, template_path := 'loop/templates/*.tera'), E'\n' ORDER BY id) AS ideas
         FROM ideas WHERE len(faults) = 0
     ), fell AS (
-        SELECT string_agg(concat('- ', id, ': ', idea, ' Why it fell: ', array_to_string(faults, '; ')), E'\n' ORDER BY id) AS fallen FROM ideas WHERE len(faults) > 0
+        SELECT string_agg(concat('- ', id, ': ', coalesce(idea, '(nothing)'), ' Why it fell: ', array_to_string(faults, '; ')), E'\n' ORDER BY id) AS fallen FROM ideas WHERE len(faults) > 0
     ), earlier AS (
-        SELECT string_agg(concat('- ', id, ' (', state, '): ', idea, coalesce(concat(' Result: ', result), '')), E'\n' ORDER BY id) AS tried, count(id) FILTER (state = 'open') AS open_bets
+        SELECT string_agg(concat('- ', id, ' (', state, '): ', idea, coalesce(' What came of it: ' || coalesce(result, reason), '')), E'\n' ORDER BY id) AS tried, count(id) FILTER (state = 'open') AS open_bets
         FROM read_json('loop/ledger.jsonl')
     ), results AS (                             -- a bet that was found won or lost in this round makes room for another
-        SELECT count(id) AS ended
-        FROM read_json('.tmp/loop/results.jsonl', format := 'newline_delimited', columns := {id: 'VARCHAR', state: 'VARCHAR', result: 'VARCHAR'}) WHERE state IN ('won', 'lost')
+        SELECT count(DISTINCT id) AS ended
+        FROM read_json('.tmp/loop/results.jsonl', format := 'newline_delimited', columns := {id: 'VARCHAR', state: 'VARCHAR', result: 'VARCHAR'}) AS r
+        SEMI JOIN (FROM read_json('loop/ledger.jsonl') WHERE state = 'open') USING (id) WHERE r.state IN ('won', 'lost')
     ), page AS (
         SELECT coalesce(ideas, 'None.') AS ideas, coalesce(fallen, 'None.') AS fallen, tried, greatest(2 - open_bets + ended, 0) AS room, (current_date + 7)::VARCHAR AS latest
         FROM held CROSS JOIN fell CROSS JOIN earlier CROSS JOIN results

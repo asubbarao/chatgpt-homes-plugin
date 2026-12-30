@@ -46,14 +46,17 @@ describe.skipIf(!extensions)("a whole round", () => {
   const read = (path: string) => readFileSync(join(root, path), "utf8");
   const run = (step: string) => { const ran = spawnSync("sh", ["loop/run.sh", step], { cwd: root, encoding: "utf8" }); return { ok: ran.status === 0, says: ran.stdout + ran.stderr }; };
   const day = (from: number) => new Date(Date.now() + from * 86_400_000).toISOString().slice(0, 10);
+  const SECRET = "The offer they made me is far too low";
   const bet = { id: "old-1", round: day(-9), lens: "chain", idea: "Count the runs that found nothing.", why: "Nobody knows.", evidence: [{ place: "docs/a.md", quote: "it's a quote" }],
     command: "echo 3", now: 3, target: 0, state: "open", reason: "It is small.", test: "no run is empty", due: day(-1), result: null };
 
   cpSync(join(ROOT, "loop"), join(root, "loop"), { recursive: true });
   put("loop/seen.csv", "source,section\n");
-  put("loop/ledger.jsonl", lines(bet));
-  put("loop/lenses.json", JSON.stringify([{ lens: "chain", budget: 700, reads: ["pages", "long", "papers", "outside"], question: "What is slow?" }]));
-  put("loop/sources.json", JSON.stringify([{ source: "pages", reader: "markdown", places: ["docs/*.md", "nowhere/*.md"] }, { source: "long", reader: "lines", places: ["long.txt"] },
+  put("loop/rounds.csv", "round,ideas,bets,won,lost\n");
+  put(".tmp/loop/notes/asked.md", `# Asked\n\n${SECRET}, he wrote.\n`);
+  put("loop/ledger.jsonl", lines(bet, { ...bet, id: "old-2", idea: "Keep the pages of a city for a day.", state: "kept", reason: "Needs room on the disk first." }));
+  put("loop/lenses.json", JSON.stringify([{ lens: "chain", budget: 1000, reads: ["notes", "pages", "long", "papers", "outside"], question: "What is slow?" }]));
+  put("loop/sources.json", JSON.stringify([{ source: "notes", reader: "markdown", places: [".tmp/loop/notes/*.md"] }, { source: "pages", reader: "markdown", places: ["docs/*.md", "nowhere/*.md"] }, { source: "long", reader: "lines", places: ["long.txt"] },
     { source: "papers", reader: "pdf", places: ["*.pdf"] }, { source: "outside", reader: "web_markdown", places: ["http://127.0.0.1:9/it's gone"] }]));
   put("docs/a.md", "# Speed\n\nThe search in **Houston**\ntakes 12 seconds, and it's {{ slow }}.\n\n## Memory\n\nIt peaked at 921 MB.\n");
   put("docs/internal/kept", "");
@@ -62,7 +65,8 @@ describe.skipIf(!extensions)("a whole round", () => {
   put("plugin/test/findings.test.ts", 'open("no run is empty", () => {});\n');
 
   const idea = { idea: "Answer Houston from what was read before.", why: "People wait.", evidence: [{ place: "docs/a.md", quote: "The search in Houston takes 12 seconds, and it's" }], command: "echo 12", now: 12, target: 5, first_step: "Keep it." };
-  const ideas = [idea, { ...idea, idea: "Buy a bigger machine for the map.", evidence: [{ place: "docs/a.md", quote: "The search in Houston takes 90 seconds" }] }, { ...idea, idea: bet.idea, now: undefined }];
+  const again = { ...idea, idea: "Keep the pages of a city for a day.", why: "There is room now.", evidence: [{ place: ".tmp/loop/notes/asked.md", quote: SECRET }] };
+  const ideas = [idea, again, { ...idea, idea: undefined }, { ...idea, idea: "Buy a bigger machine for the map.", evidence: [{ place: "docs/a.md", quote: "The search in Houston takes 90 seconds" }] }, { ...idea, idea: bet.idea, now: undefined }];
 
   test("reads every kind of document, goes on past one that is gone, and gives each source its share of the page", () => {
     const { ok, says } = run("read");
@@ -73,7 +77,7 @@ describe.skipIf(!extensions)("a whole round", () => {
     put(".tmp/loop/results.jsonl", lines({ id: "old-1", state: "lost", result: "Still 3." }));
     expect(run("brief").ok).toBe(true);
     const brief = read(".tmp/loop/briefs/chain.md");
-    for (const there of ["What is slow?", "takes 12 seconds, and it's {{ slow }}", "Buyers leave after ten seconds", "old-1 (lost)", "Still 3.", "- long.txt: 1 sections, 1 of them new", "- http://127.0.0.1:9/it's gone: "]) expect(brief).toContain(there);
+    for (const there of ["What is slow?", "takes 12 seconds, and it's {{ slow }}", "Buyers leave after ten seconds", "old-1 (lost)", "Still 3.", "old-2 (kept): Keep the pages of a city for a day. What came of it: Needs room on the disk first.", "- long.txt: 1 sections, 1 of them new", "- http://127.0.0.1:9/it's gone: "]) expect(brief).toContain(there);
   }, 120_000);
 
   test("throws out an idea whose quote is not there, whose number is missing or that was had before", () => {
@@ -82,24 +86,42 @@ describe.skipIf(!extensions)("a whole round", () => {
     const [weigh, fell] = read(".tmp/loop/choose.md").split("## Fell already");
     expect(weigh).toContain("There is room for 2 new bets");
     expect(weigh).toContain(idea.idea);
+    expect(weigh).toMatch(/Keep the pages of a city for a day\.[^#]*Sounds like: old-2 \(kept\)/);
+    expect(fell).toContain("it does not say what to change");
     expect(weigh).not.toContain("Buy a bigger machine");
     expect(fell).toMatch(/Buy a bigger machine.*"The search in Houston takes 90 seconds" is not in docs\/a\.md/);
     expect(fell).toMatch(/had before as old-1 \(open\); the number today is missing/);
   }, 120_000);
 
-  test("refuses a bet without its failing test, and then writes the round down", () => {
-    const id = /## (\S+-chain-1)/.exec(read(".tmp/loop/choose.md"))![1]!, before = read("loop/ledger.jsonl");
-    put(".tmp/loop/chosen.jsonl", "");
-    expect(run("close")).toMatchObject({ ok: false, says: expect.stringContaining(`${id} has no answer`) });
-    put(".tmp/loop/chosen.jsonl", lines({ id, state: "open", reason: "It is what they notice.", test: "Houston is quick", due: day(3) }));
-    expect(run("close")).toMatchObject({ ok: false, says: expect.stringContaining(`${id} needs its failing test`) });
-    expect(read("loop/ledger.jsonl")).toBe(before);
+  test("refuses a round that is not whole, and then writes it down without what is private", () => {
+    const page = read(".tmp/loop/choose.md"), idOf = (text: string) => new RegExp(`## (\\S+)\n${text}`).exec(page)![1]!;
+    const id = idOf(idea.idea), other = idOf(again.idea), before = read("loop/ledger.jsonl");
+    const good = { id, state: "open", reason: "It is what they notice.", test: "Houston is quick", due: day(3) }, kept = { id: other, state: "kept", reason: "Next." };
+    const lost = { id: "old-1", state: "lost", result: "Still 3." };
+    const refused = (chosen: object[], results: object[], says: string) => {
+      put(".tmp/loop/chosen.jsonl", lines(...chosen));
+      put(".tmp/loop/results.jsonl", lines(...results));
+      expect(run("close"), says).toMatchObject({ ok: false, says: expect.stringContaining(says) });
+      expect(read("loop/ledger.jsonl")).toBe(before);
+    };
+    refused([good], [lost], `${other} has no answer`);
+    refused([good, { ...kept, state: "won" }], [lost], `${other} has no answer`);
+    refused([good, kept, { ...kept, state: "turned down" }], [lost], `${other} is answered more than once`);
+    refused([good, kept], [], "old-1 is due and has no result");
+    refused([good, kept], [lost, { ...lost, id: "old-2" }], "no open bet is called old-2");
+    refused([{ ...good, due: day(30) }, kept], [lost], `${id} has to be due within seven days`);
+    refused([{ ...good, test: "no run is empty" }, kept], [lost], `${id} bets on a test that was there before`);
+    put("plugin/test/findings.test.ts", '// open("Houston is quick" comes later\n');
+    refused([good, kept], [lost], `${id} needs its own failing test`);
     put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\n');
     const closed = run("close");
-    expect(closed.says).toMatch(/\| 2 +\| NULL +\| 2 +\|/); // two rounds, no win yet
+    expect(closed.says).toMatch(/\| 1 +\| NULL +\| 1 +\|/); // one round, no win yet
     expect(closed.ok).toBe(true);
-    expect(read("loop/ledger.jsonl").trim().split("\n").map((row) => (JSON.parse(row) as { state: string }).state).sort()).toEqual(["fell", "fell", "lost", "open"]);
+    const ledger = read("loop/ledger.jsonl").trim().split("\n").map((row) => JSON.parse(row) as { state: string });
+    expect(ledger.map((row) => row.state).sort()).toEqual(["fell", "fell", "fell", "kept", "kept", "lost", "open"]);
+    expect(read("loop/rounds.csv")).toMatch(/^round,ideas,bets,won,lost\n\S+,5,1,0,1\n$/);
     expect(read("docs/internal/what-was-tried.md")).toContain("| lost | Count the runs that found nothing. | Still 3. |");
+    for (const file of ["loop/ledger.jsonl", "loop/seen.csv", "docs/internal/what-was-tried.md"]) expect(read(file), file).not.toContain(SECRET);
     expect(run("close").says).toContain("one round a day");
   }, 120_000);
 

@@ -65,7 +65,7 @@
   "instead": "count(<key column>); DESCRIBE or SUMMARIZE for the shape.",
   "source": "duckstack hook sql_star_count",
   "pattern": "\\bcount\\s*\\(\\s*\\*?\\s*\\)",
-  "files": "^db/(?!static/(check|questions)\\.sql$).*\\.sql$"
+  "files": "^(?!db/static/(check|questions)\\.sql$)(db|loop)/.*\\.sql$"
  },
  {
   "id": "unstable_picks",
@@ -214,7 +214,7 @@
   "instead": "parse_path, typed read_json columns, webbed for HTML, string_split.",
   "source": "RULES.md 13, duckstack hook sql_parse_by_name",
   "pattern": "\\b(regexp_(matches|extract|extract_all|replace|full_match|split_to_array|split_to_table)|string_split_regex)\\s*\\(",
-  "files": "^db/(?!sources/|crawl/|web\\.sql$|sitemap\\.sql$|static/standardize\\.sql$).*\\.sql$"
+  "files": "^(?!db/(sources/|crawl/|web\\.sql$|sitemap\\.sql$|static/standardize\\.sql$))(db|loop)/.*\\.sql$"
  },
  {
   "id": "json_by_hand",

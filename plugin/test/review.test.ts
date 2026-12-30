@@ -188,7 +188,7 @@ test("a rule holds only where its row says: a build step may keep a temp table a
   expect(judge("db/routes/homes.sql", build).map((hit) => hit.id).sort()).toEqual(["temp_objects", "variables"]);
   expect(judge("db/sources/xome.sql", "SELECT regexp_extract(body, 'price: ([0-9]+)') FROM pages")).toEqual([]);
   expect(judge("db/static/check.sql", "SELECT count(*) FROM static_points")).toEqual([]);
-  for (const path of ["db/x.sql", "loop/x.sql"]) expect(judge(path, "FROM homes, areas").map((hit) => hit.id)).toEqual(["join_shape"]); // the loop's own SQL is held to them too
+  for (const path of ["db/x.sql", "loop/x.sql"]) expect(judge(path, "SELECT count(*) FROM homes, areas").map((hit) => hit.id).sort()).toEqual(["join_shape", "star_count"]); // the loop's own SQL is held to them too
 });
 
 test("a comment or a text is not SQL, whatever line it ends on, and the lines keep their numbers", () => {

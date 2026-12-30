@@ -1,5 +1,5 @@
 [
-  {"source": "the loop itself", "reader": "markdown", "places": ["docs/internal/*.md", "loop/README.md", "CLAUDE.md", ".claude/skills/step-back/*.md", ".claude/skills/improve-to-goal/*.md", ".claude/skills/review-branch/*.md"]},
+  {"source": "the loop itself", "reader": "markdown", "places": ["docs/internal/improvement-loop.md", "docs/internal/self-improvement-map.md", "docs/internal/requirements.md", "docs/internal/stack.md", "loop/README.md", "CLAUDE.md", ".claude/skills/step-back/*.md", ".claude/skills/improve-to-goal/*.md", ".claude/skills/review-branch/*.md"]},
   {"source": "known faults", "reader": "lines", "places": ["plugin/test/findings.test.ts"]},
   {"source": "measurements", "reader": "markdown", "places": ["docs/evaluation/*.md"]},
   {"source": "reviews", "reader": "markdown", "places": ["docs/reviews/*.md"]},
