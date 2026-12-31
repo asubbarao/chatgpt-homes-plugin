@@ -297,72 +297,13 @@ WHERE CASE WHEN l.status = 'for_sale' THEN coalesce(l.property_type, p.property_
   -- Land is not a home, whatever a record of a house that once stood there says (a vacant lot led as "4 bed, 1,527 sq ft", Indianapolis, 2026-12-23).
   AND coalesce(l.property_type, p.property_type, r.property_type, b.property_type, '') <> 'land';
 
--- The home records of some areas. By ZIP code and by city apart, so that each is one key to join on and the scan can skip the rest.
+-- The home records of some areas. Which ZIP codes a city means is read from the small table of them first, so that the records are read once, by
+-- ZIP code, and the scan can skip the rest. A record may have no city.
 CREATE OR REPLACE MACRO records_among(p_areas) AS TABLE
-WITH asked AS (FROM areas_asked(p_areas))
-FROM records SEMI JOIN asked USING (state, zip_code)
-UNION ALL
-FROM records SEMI JOIN asked USING (state, city_key) ANTI JOIN asked USING (state, zip_code);
-
--- Every home we know of in the areas. A home on record that no site lists is here too, as 'not_listed', with no price,
--- unless p_listed says that only homes on the market are wanted: then the records are not read for it at all.
-CREATE OR REPLACE MACRO homes_among(p_areas, p_listed, p_zips := NULL::VARCHAR[]) AS TABLE
-WITH listed AS (FROM listed_among(p_areas, p_zips := p_zips))
-SELECT * EXCLUDE (address_key, record_key) FROM listed
-UNION ALL BY NAME
-SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, fetched_at, 'not_listed' AS status, 'unit' AS listing_level,
-       street AS address, unit, city, state, zip_code, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft,
-       year_built,
-       features, last_sold_usd, last_sold_date, address_key AS place_id, [] AS listed_on
-FROM records_among(CASE WHEN NOT p_listed THEN p_areas END) ANTI JOIN (SELECT unnest([address_key, record_key]) AS address_key FROM listed) USING (address_key)
-WHERE in_part(p_zips, zip_code);
-
--- The nearest place for each of p_asks around the homes of a table, within five miles, measured against the static layer. An ask is
--- a kind and, or NULL, words the place's detail and name must contain and a school's fewest and most students, as in db/6_areas.sql;
--- `ask` in the answer is its number. One row for each square of about 100 metres that p_done does not hold yet: the squares are worked
--- out once and kept, and a landing only adds those it brings. p_ids: only the squares of these homes, or NULL for all.
-CREATE OR REPLACE MACRO squares_nearest(p_table, p_asks, p_done, p_ids := NULL::VARCHAR[]) AS TABLE
-WITH asks AS (SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask
-  FROM unnest(p_asks) WITH ORDINALITY AS asked(a, ask)
-), squares AS (
-  SELECT square, lat, lon, tile_x(lon) AS x, tile_y(lat) AS y, floor(lon / 0.0125)::INTEGER AS cell_x, floor(lat / 0.0125)::INTEGER AS cell_y
-  FROM (SELECT map_square(latitude, longitude) AS square, avg(latitude) AS lat, avg(longitude) AS lon FROM query_table(p_table)
-        WHERE latitude IS NOT NULL AND coalesce(list_contains(p_ids, home_id), true) GROUP BY 1) ANTI JOIN query_table(p_done) USING (square)
--- squares within a mile or two of each other look at the same places. By tile and never by state: the nearest school may be across the state line
-), cells AS (
-  SELECT x, y, cell_x, cell_y, avg(lat) AS cell_lat, avg(lon) AS cell_lon FROM squares GROUP BY ALL
-), spread AS (  -- how far a cell's squares lie from its middle
-  SELECT x, y, cell_x, cell_y, cell_lat, cell_lon, max(miles_between(cell_lat, cell_lon, lat, lon)) AS spread
-  FROM squares JOIN cells USING (x, y, cell_x, cell_y) GROUP BY ALL
-), tiles AS (
-  SELECT state, x, y FROM tile_states SEMI JOIN (SELECT cells.x + dx AS x, cells.y + dy AS y FROM cells CROSS JOIN around) USING (x, y)
--- by tile first and alone: the scan then skips the rest of the country, which it does not when the asks are joined in the same step
-), points AS (
-  SELECT kind, name, detail, students, latitude, longitude, x, y FROM static_points JOIN tiles USING (state, x, y) WHERE kind IN (SELECT kind FROM asks)
-), places AS (  -- the places that answer an ask
-  SELECT a.ask, t.kind, t.name, t.latitude, t.longitude, t.x, t.y FROM points t JOIN asks a ON answers_ask(t, a)
-), seen AS (  -- within five miles of one of its squares, at best
-  FROM (SELECT c.x, c.y, cell_x, cell_y, spread, p.* EXCLUDE (x, y), miles_between(cell_lat, cell_lon, latitude, longitude) AS miles
-    FROM (SELECT spread.*, x + dx AS near_x, y + dy AS near_y FROM spread CROSS JOIN around) c JOIN places p ON p.x = near_x AND p.y = near_y)
-  WHERE miles <= 5.001 + spread
-), reach AS (  -- a place farther from a cell's middle than the nearest one by twice the spread is nearest to none of its squares
-  SELECT x, y, cell_x, cell_y, ask, min(miles) + 2 * max(spread) + 0.001 AS reach FROM seen GROUP BY x, y, cell_x, cell_y, ask
-), worth_measuring AS (SELECT seen.* EXCLUDE (miles, spread) FROM seen JOIN reach USING (x, y, cell_x, cell_y, ask) WHERE miles <= reach
-), nearest AS (  -- of two at one distance, the same one every time
-  SELECT square, ask, kind,
-    arg_min({'name': name, 'lat': latitude, 'lon': longitude}, {'miles': miles, 'lat': latitude, 'lon': longitude, 'name': name}) AS spot
-  FROM (SELECT square, p.*, miles_between(lat, lon, latitude, longitude) AS miles FROM squares JOIN worth_measuring p USING (x, y, cell_x, cell_y))
-    WHERE miles <= 5 GROUP BY square, ask, kind
-), nearby AS (SELECT square, list({'ask': ask, 'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind, ask) AS spots FROM nearest
-  GROUP BY square)
-SELECT square, coalesce(spots, []) AS spots FROM squares LEFT JOIN nearby USING (square);
--- Homes with the nearest places of their squares. The distance is each home's own, not its square's: "within half a mile" is held to.
--- map_known false: the home has no location, so nothing is claimed about what is near it.
-CREATE OR REPLACE MACRO miles_to_spots(spots, lat, lon) AS
-  coalesce([{'ask': s.ask, 'kind': s.kind, 'name': s.name, 'miles': round(miles_between(lat, lon, s.lat, s.lon), 2)} FOR s IN spots], []);
-CREATE OR REPLACE MACRO homes_with_nearest(p_table, p_squares) AS TABLE
-SELECT area.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known
-FROM query_table(p_table) area LEFT JOIN query_table(p_squares) s ON s.square = map_square(area.latitude, area.longitude);
+WITH asked AS (FROM areas_asked(p_areas)), wanted AS (
+  SELECT state, zip_code, city_key FROM record_zips SEMI JOIN asked USING (state, zip_code)
+  UNION SELECT state, zip_code, city_key FROM record_zips SEMI JOIN asked USING (state, city_key))
+SELECT r.* FROM records r SEMI JOIN wanted w ON r.state = w.state AND r.zip_code = w.zip_code AND r.city_key IS NOT DISTINCT FROM w.city_key;
 
 -- Where to look for homes named by id: their ZIP code, or their city if the site gives no ZIP code.
 CREATE OR REPLACE MACRO areas_of(p_ids) AS TABLE
