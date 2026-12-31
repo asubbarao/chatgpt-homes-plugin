@@ -99,7 +99,7 @@ CREATE OR REPLACE MACRO xome_asks(f) AS
       THEN list_sort(list_distinct(list_concat(f.property_types, CASE WHEN list_has_any(f.property_types, ['condo', 'townhouse']) THEN ['condo', 'townhouse']
         ELSE [] END))) END)];
 CREATE OR REPLACE MACRO xome_url(p_town, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'sale' THEN
-  concat('https://www.xome.com/realestate/', p_state, '/', site_town('xome', f.zip_code, p_state, p_town), '/' || f.zip_code,
+  concat('https://www.xome.com/realestate/', p_state, '/', p_town, '/' || f.zip_code,
     query_string([CASE WHEN f.property_types IS NULL THEN 'homes,multifamily' ELSE array_to_string(list_filter([
         CASE WHEN list_contains(f.property_types, 'single-family') THEN 'house' END, CASE WHEN list_contains(f.property_types, 'condo') THEN 'condo' END,
         CASE WHEN list_contains(f.property_types, 'multi-family') THEN 'multifamily' END], lambda t: t IS NOT NULL), ',') END,

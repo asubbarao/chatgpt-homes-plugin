@@ -25,8 +25,6 @@ CREATE OR REPLACE MACRO query_string(parts) AS coalesce('?' || nullif(array_to_s
 -- day). A site has one page for a ZIP code, under a town of its choosing: Rentable has 15228 under pittsburgh-pa and nothing under
 -- bethel-park-pa, where the post office has it. town is the part of the address as the site writes it.
 CREATE TABLE IF NOT EXISTS site_towns (source VARCHAR, zip_code VARCHAR, state VARCHAR, town VARCHAR, listed_in VARCHAR, read_at TIMESTAMPTZ);
--- The town to ask a site for a ZIP code under. ours: our own town for it, as the site would write it, which stands when the site
--- lists it, when the site lists the ZIP code nowhere, and before its sitemap has been read. Of several other towns, the first by
--- name: Xome has 4,536 ZIP codes under more than one, with nothing to choose by. A row in another state is the site's slip.
-CREATE OR REPLACE MACRO site_town(p_source, p_zip, p_state, ours) AS coalesce((
-  SELECT min({'other': town <> ours, 'town': town}).town FROM site_towns WHERE source = p_source AND zip_code = p_zip AND state = p_state), ours);
+-- site_pages (pages.sql) asks a site for a ZIP code under its town. Our own, as the site would write it, stands when the site lists it,
+-- when the site lists the ZIP code nowhere, and before its sitemap has been read. Of several other towns, the first by name: Xome has
+-- 4,536 ZIP codes under more than one, with nothing to choose by. A row in another state is the site's slip.
