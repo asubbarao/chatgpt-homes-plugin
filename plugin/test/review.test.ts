@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as typescript from "../review/checks/typescript.js";
+import * as limits from "../review/checks/limits.js";
 import { WIDTH, format, sqlFiles, words } from "../review/format_sql.js";
 import { format as formatTs, meaning, tsFiles } from "../review/format_ts.js";
 
@@ -32,6 +33,10 @@ test.each<[string, Check, string, string, string]>([
   ["direct_duckdb", direct_duckdb, SRC, 'import { DuckDBInstance } from "@duckdb/node-api";', 'const rows = await quack.rows("/map/tags");'],
   ["casts", typescript.casts, SRC, "const a = { types: [h.type] as Kinds };", 'const a = ["x"] as const;'],
   ["long_files", typescript.long_files, SRC, "a();\n".repeat(1001), "a();\n".repeat(900)],
+  ["wide_lines", limits.wide_lines, SRC, `const a = "${"x".repeat(WIDTH)}";`, `const a = "${"x".repeat(WIDTH - 13)}";`],
+  ["wide_lines", limits.wide_lines, "plugin/web/x.ts", `const a = "${"x".repeat(WIDTH)}";`, "const a = 1;"],
+  ["wide_lines", limits.wide_lines, DB, `SELECT a AS ${"x".repeat(WIDTH)} FROM t;`, "SELECT a FROM t;"],
+  ["sql_over_limit", limits.sql_over_limit, DB, "CREATE MACRO g(a) AS regexp_matches(a, 'b');", "CREATE MACRO g(a) AS a + 1;"],
 ])("%s points at the fault and not at the sound version", async (_, check, path, bad, good) => {
   expect(await check(madeUp({ [path]: bad }))).not.toEqual([]);
   expect(await check(madeUp({ [path]: good }))).toEqual([]);
@@ -44,6 +49,18 @@ test("code that changes without a test, a golden row or a limit is pointed at", 
   expect(await correctness.untested_change(madeUp({ "plugin/src/x.ts": "" }, { "plugin/src/x.ts": ["a();"] }))).toHaveLength(1); // taken out
   expect(await correctness.untested_change(madeUp({ "db/x.sql": "-- a note" }))).toEqual([]);
   expect(await correctness.untested_change(madeUp({ "plugin/src/x.ts": "a();", "plugin/evals/x.ts": "// a note" }))).toHaveLength(1);
+});
+
+// A file may be as bad as perf/budgets.json says it was when it was measured, and no worse. A line the branch did not write is not its to answer for.
+test("a file of SQL at its limit may be changed, one more pattern is pointed at, and a wide line that stood there before is left alone", async () => {
+  const XOME = "db/sources/xome.sql", known = (JSON.parse(readFileSync("perf/budgets.json", "utf8")) as { sql: { known: Record<string, number> } }).sql.known[`${XOME}: regex`]!;
+  const patterns = (n: number) => Array.from({ length: n }, (_, i) => `CREATE MACRO g${i}(a) AS regexp_matches(a, 'b');`).join("\n");
+  expect(known).toBeGreaterThan(0);
+  expect(await limits.sql_over_limit(madeUp({ [XOME]: patterns(known) }))).toEqual([]);
+  expect((await limits.sql_over_limit(madeUp({ [XOME]: patterns(known + 1) }))).map((l) => l.text)).toEqual([`regex: ${known + 1}, and ${known} is the limit`]);
+  expect(await limits.sql_over_limit(madeUp({ "plugin/src/x.ts": "regexp_matches(a, 'b')", "docs/x.sql": patterns(1) }))).toEqual([]);
+  const old = { path: SRC, text: `const a = "${"x".repeat(WIDTH)}";\nconst b = 1;`, added: new Set([2]), removed: [] };
+  expect(await limits.wide_lines({ ...madeUp({}), files: [old] })).toEqual([]);
 });
 
 test("gates_weakened sees an assertion that was taken out", async () => {

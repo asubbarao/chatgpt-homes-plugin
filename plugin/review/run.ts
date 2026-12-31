@@ -1,9 +1,10 @@
-// npm run review -- [architecture] [correctness] [security] [plugin] [sql] [typescript] [--base origin/main]
+// npm run review -- [architecture] [correctness] [security] [plugin] [sql] [typescript] [limits] [--base origin/main]
 // Prints the leads of each group of checks on this branch. A lead is a question, not a verdict, so most never fail a build.
 // With --strict (as `npm run verify` runs it) the ones in STRICT do: each is a rule alok set, or a mistake that was made twice.
 import { branch, onlyMoved, type Check } from "./lib.js";
 import * as architecture from "./checks/architecture.js";
 import * as correctness from "./checks/correctness.js";
+import * as limits from "./checks/limits.js";
 import * as plugin from "./checks/plugin.js";
 import * as security from "./checks/security.js";
 import * as sql from "./checks/sql.js";
@@ -18,9 +19,10 @@ const GROUPS: Record<string, Record<string, Check>> = {
   plugin: { offer: plugin.offer },
   sql: { null_in_not_in: sql.null_in_not_in, unstable_picks: sql.unstable_picks, or_in_queries: sql.or_in_queries, words_by_pattern: sql.words_by_pattern, whole_files: sql.whole_files, unreached_sql: sql.unreached_sql, ...sqlRules },
   typescript: { casts: typescript.casts, long_files: typescript.long_files },
+  limits: { wide_lines: limits.wide_lines, sql_over_limit: limits.sql_over_limit },
 };
 
-const STRICT = ["stack_taken_out", "direct_duckdb", "secrets", "commands_in_sql", "untested_change", "queue_weakened", ...BLOCK];
+const STRICT = ["stack_taken_out", "direct_duckdb", "secrets", "commands_in_sql", "untested_change", "queue_weakened", "wide_lines", "sql_over_limit", ...BLOCK];
 
 const args = process.argv.slice(2), strict = args.includes("--strict"), broken: string[] = [];
 if (strict) args.splice(args.indexOf("--strict"), 1);
