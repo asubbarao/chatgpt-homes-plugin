@@ -324,7 +324,13 @@ export class HomesMap {
       if (!old || !bunch.spots.every((s, i) => s === old.bunch.spots[i])) return this.count(bunch);
       had.delete(same(bunch)); return old; });
     for (const { node } of had.values()) node.remove();
-    this.marks.prepend(...now.filter((b) => !b.node.parentNode).map((b) => b.node));
+    // Before the other marks and the largest first, as the Tab key goes through them; one that has the keyboard is not moved, or it would lose it.
+    const nodes = now.map((b) => b.node), ours = new Set<Element>(nodes);
+    let next = [...this.marks.children].find((n) => !ours.has(n)) ?? null;
+    for (const node of nodes.toReversed()) {
+      if ((node.nextElementSibling !== next || node.parentNode !== this.marks) && node !== document.activeElement) this.marks.insertBefore(node, next);
+      next = node;
+    }
     this.bunches = now;
   }
   private count(bunch: Bunch) {

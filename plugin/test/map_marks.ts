@@ -31,16 +31,30 @@ window.go = (reach, open, arrow) => {
   map.start("light");
 };
 const said = () => [...document.querySelectorAll(".bunch")].map((e) => e.title).sort().join();
-// Under a finger 300 pixels each way and back, as the streets' own "move" and "moveend" do it; then a smaller map, and its old size again.
+// On streets that draw nothing and only say, as the real ones do, "move" while a finger drags them and "moveend" when they are let go: far off to
+// each side and back. At rest far off counts may join and part, under the finger none may, and back at the start all are as they were.
 window.changes = () => {
-  const { south, north, west, east } = map.view, first = said(), found = { drags: 0, while_dragged: 0, after: 0, after_a_smaller_map: 0 };
-  for (const [up, along] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    for (let i = 0; i <= 60; i++) { const far = Math.min(i, 60 - i) / 30, a = up * far * (north - south), o = along * far * (east - west);
-      map.view = { south: south + a, north: north + a, west: west + o, east: east + o }; map.place(false); if (said() !== first) found.while_dragged++; }
-    map.place(); found.drags++; if (said() !== first) found.after++;
+  const at = { x: 0, y: 0 }, told = {}, { south, north, west, east } = map.view, k = map.element.clientWidth * 0.7 / (east - west);
+  const nothing = new Proxy(() => {}, { get: () => nothing, apply: () => undefined });
+  const own = { on: (what, then) => { (told[what] ??= []).push(then); },
+    project: ([lon, lat]) => ({ x: at.x + map.element.clientWidth * 0.1 + (lon - west) * k, y: at.y + 90 + (north - lat) * k * 1.16 }) };
+  globalThis.streets = { StreetMap: function () { return new Proxy(own, { get: (o, name) => o[name] ?? nothing }); }, AttributionControl: function () {} };
+  map.start("light");
+  const tell = (what) => told[what].forEach((then) => then()), found = { drags: 0, under_the_finger: 0, at_rest_far_off: 0, back_at_the_start: 0, out_of_order: 0 };
+  tell("moveend");
+  const first = said(), start = { ...at };
+  for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const far of [100, 200, 300]) {
+    let before = said();
+    for (const way of [1, -1]) {
+      for (let i = 1; i <= 10; i++) { at.x += way * x * far / 10; at.y += way * y * far / 10; tell("move"); if (said() !== before) found.under_the_finger++; }
+      tell("moveend"); before = said();
+      if (way === 1 && before !== first) found.at_rest_far_off++;
+    }
+    found.drags++; if (said() !== first) found.back_at_the_start++;
+    const drawn = [...document.querySelectorAll(".bunch")], meant = map.bunches.map((b) => b.node);
+    if (drawn.some((node, i) => node !== meant[i])) found.out_of_order++;
+    Object.assign(at, start);
   }
-  const box = map.element.parentElement; box.style.width = "55%"; map.place(); box.style.width = ""; map.place();
-  if (said() !== first) found.after_a_smaller_map++;
   return found;
 };`;
 
@@ -81,7 +95,7 @@ export async function counts_on_the_map(panel = false, arrow = false, font?: str
   return found;
 }
 
-// How often what the counts say changes while the map is dragged there and back, after that, and after the map was smaller for a while.
+// How often what the counts say changes while the map is dragged, once it rests far off, and back where it began.
 export async function changes_of_the_counts() {
   const { outputFiles } = await build({ stdin: { contents: SCENE, resolveDir: web }, bundle: true, format: "iife", write: false, target: "es2022" });
   const html = readFileSync(`${web}widget.html`, "utf8"), at = html.lastIndexOf("<style>"), css = html.slice(at, html.indexOf("</style>", at) + 8);

@@ -34,5 +34,7 @@ test.skipIf(!browser_is_here)("no count of homes lies on another with the button
 
 // Found by the reader of the change above, whose first version joined counts for good, and under the finger too: 75 times in 192 drags.
 test.skipIf(!browser_is_here)("no count changes while the map is dragged, and those that joined come apart again where there is room", async () => {
-  expect(await changes_of_the_counts()).toEqual({ drags: 24, while_dragged: 0, after: 0, after_a_smaller_map: 0 });
+  const { at_rest_far_off, ...found } = await changes_of_the_counts();
+  expect(at_rest_far_off, "nothing joined, so this says nothing").toBeGreaterThan(5);
+  expect(found).toEqual({ drags: 72, under_the_finger: 0, back_at_the_start: 0, out_of_order: 0 });
 }, 60_000);
