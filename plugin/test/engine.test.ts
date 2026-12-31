@@ -1128,6 +1128,9 @@ test("the reader of a home's own page names the long macro for what a home has o
   // the basement is what is left without the crawl space, and a thing nobody said stays unsaid
   expect(await db.query("SELECT basement_of(has['basement']) AS basement, has['heating'] AS heating FROM (SELECT what_each_has([{'what': 'basement', 'said': 'Finished, Crawl Space, No Bath'}, {'what': 'heating', 'said': 'None'}]) AS has)"))
     .toEqual([{ basement: "Finished", heating: null }]);
+  // a map takes no key twice and none that is NULL, a page may say both: the first of two counts, and what has no name is passed over
+  expect(await db.query("SELECT said['Garage'] AS garage, said['Pool'] AS pool FROM (SELECT xome_said([{'label': 'Garage', 'value': '2'}, {'label': NULL, 'value': 'x'}, {'label': 'Garage', 'value': '9'}]) AS said)"))
+    .toEqual([{ garage: "2", pool: null }]);
 }, 60_000);
 
 // Live in Austin, 2026-12-23: of 89 homes read on two sites, only Xome gave the stories of 83 and only Coldwell Banker the monthly fee

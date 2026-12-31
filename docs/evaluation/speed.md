@@ -81,7 +81,7 @@ The largest part that was ours was reading the homes' own pages: 135 ms of proce
 
 What is left is the sites' own time: five answers one after another, the first page of a list, its later pages, and three rounds of own pages, as a site is asked for four at a time.
 
-- **Asking them earlier** was tried: own pages of the first 12 homes at once, beside the later pages of the lists. It is slower, 8.9 and 9.0 s against 8.7 and 8.6 in Austin and 10.9 against 8.9 in Raleigh, and asks for 23 and 39 own pages in place of 15 and 20: most of the first 12 leave the list when the later pages land.
+- **Asking them earlier** was tried: own pages of the first 12 homes at once, beside the later pages of the lists. It is slower, 8.9 and 9.0 s against 8.7 and 8.6 in Austin and 10.9 against 8.9 in Raleigh (runs side by side, before the last of these changes), and asks for 23 and 39 own pages in place of 15 and 20: most of the first 12 leave the list when the later pages land.
 - **Asking them for less** would help the end, not the start: own pages of 8 homes in place of 12 would save a round, a little over a second, and leave four homes without their fees and garage. Not done.
 
 ## Every kind of question, one after another
