@@ -9,13 +9,15 @@ const web = new URL("../web/", import.meta.url).pathname;
 const CHROMIUM = [process.env.CHROMIUM, chromium.executablePath(), "/opt/pw-browsers/chromium"].find((path) => path && existsSync(path));
 export const browser_is_here = CHROMIUM !== undefined;
 
-const SCENE = `import { HomesMap } from "./map.js"; import { el } from "./dom.js";
+const SCENE = `import { HomesMap } from "./map.js"; import { el, icon } from "./dom.js";
 document.documentElement.style.setProperty("--covered", "0px"); // as the page does when nothing of ChatGPT's lies over it
 const no = () => {}, map = new HomesMap({ pick: no, over: no, place: no, rest: no, larger: no, moved: no, link: no });
 window.zoom = (n) => map.zoom(n);
-window.go = (reach) => {
-  const near = el("details", "layers", el("summary", "", el("span", "layerson", "Near a place"))),
+window.go = (reach, open, arrow) => {
+  // With \`arrow\` the button is as the page builds it, 20 pixels wider; open, its choices take this much room.
+  const near = el("details", "layers", el("summary", "", el("span", "layerson", "Near a place", arrow && icon("down", 14, "turns")))),
     zoom = el("div", "zoom", el("button", "round"), el("button", "round")), box = el("div", "mapbox large", map.element, near, zoom);
+  if (open) { const choices = el("div", ""); choices.style.cssText = "width: 300px; height: 360px"; near.append(choices); near.open = true; }
   document.body.replaceChildren(el("div", "full host", el("div", "bar-top"), el("div", "panes", el("div", "side"), box)));
   map.interactive(true);
   const spot = { latitude: 30.444, longitude: -97.615, label: "Pflugerville High School" };
@@ -29,7 +31,9 @@ window.go = (reach) => {
   map.start("light");
 };`;
 
-export async function counts_on_the_map() {
+// With `panel`, "Near a place" is open over the map, as large as its choices make it: the counts are then to stand where they stood.
+// With `arrow` its button has the arrow the page gives it.
+export async function counts_on_the_map(panel = false, arrow = false) {
   const { outputFiles } = await build({ stdin: { contents: SCENE, resolveDir: web }, bundle: true, format: "iife", write: false, target: "es2022" });
   const html = readFileSync(`${web}widget.html`, "utf8"), at = html.lastIndexOf("<style>"), css = html.slice(at, html.indexOf("</style>", at) + 8);
   const browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -39,7 +43,7 @@ export async function counts_on_the_map() {
       const page = await browser.newPage({ viewport: { width, height } });
       await page.setContent(`<!doctype html>${css}<body></body>`);
       await page.addScriptTag({ content: outputFiles[0]!.text });
-      await page.evaluate(`window.go(${reach})`);
+      await page.evaluate(`window.go(${reach}, ${panel}, ${arrow})`);
       for (const step of [0, 1, 1, -1, -1, -1]) {
         if (step) await page.evaluate(`window.zoom(${step})`);
         await page.waitForTimeout(100);
@@ -48,7 +52,8 @@ export async function counts_on_the_map() {
             .filter((e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
           const seen = (query: string) => shown(query).map((e) => e.getBoundingClientRect());
           const over = (a: DOMRect, b: DOMRect) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
-          const still = seen(".target span, .ring span, .zoom, .layers"), counts = seen(".bunch > span"), marks = seen(".pin .num");
+          const words = (query: string) => shown(query).map((e) => { const range = document.createRange(); range.selectNodeContents(e); return range.getBoundingClientRect(); });
+          const still = [...seen(".target span, .ring span, .zoom, .layers:not([open])"), ...words(".layers[open] .layerson")], counts = seen(".bunch > span"), marks = seen(".pin .num");
           return { marks: marks.length, homes: shown(".bunch > span").reduce((sum, e) => sum + (e.textContent!.startsWith("+") ? Number(e.textContent) : 1), 0),
             on_something: counts.filter((a) => still.some((b) => over(a, b))).length,
             on_each_other: counts.filter((a) => counts.some((b) => a !== b && over(a, b))).length,
