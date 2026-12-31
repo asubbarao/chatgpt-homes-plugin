@@ -8,6 +8,7 @@ import { Homes } from "./homes.js";
 import { crashed, log, memoryHeld, reason, VERSION, watch } from "./log.js";
 import { endNotes, keepNotes, tellQuick } from "./recorder.js";
 import { ICON, PAGES } from "./pages.js";
+import { notesFor, savedIn } from "./saved.js";
 import { createServer } from "./server.js";
 
 const port = Number(process.env.PORT ?? 3000);
@@ -28,8 +29,8 @@ process.on("uncaughtException", (error) => {
 process.on("exit", (code) => { tellQuick(); log("server.exit", { code, up_s: Math.round(process.uptime()), memory_mb: memoryHeld() },
   code ? "ERROR" : "INFO"); });
 if (!existsSync("db/static/data/ask/places.parquet")) throw new Error("There is no map of the country in db/static/data: is the volume there?");
-const saved = process.env.HOMES_DB ?? "data/landed.duckdb";
-keepNotes(`${saved}.running.json`);
+const saved = savedIn();
+keepNotes(notesFor(saved));
 // READ_SITES=no answers from the homes already saved, for work without the network.
 const homes = await Homes.open(saved, process.env.READ_SITES !== "no");
 // SQL that ChatGPT writes runs in a second process (db/serve_sql.sql): it never holds up a search, nor ends one.
