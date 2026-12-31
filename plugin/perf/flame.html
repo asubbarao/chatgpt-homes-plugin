@@ -187,7 +187,7 @@ function tell() {
     const item = make("li"), b = make("button"), by = change(n), size = make("i");
     size.style.cssText = `width:${Math.max(1, 100 * width(n) / most)}%;background:${colors(n)[0]}`;
     b.append(make("span", shown(n)), make("span", `${time(now(n))}${by ? `, ${by > 0 ? "+" : "−"}${time(Math.abs(by))}` : ""}`, "number"), size);
-    b.onclick = () => { choose(n); $("graph").scrollIntoView({ block: "nearest" }); };
+    b.onclick = () => { choose(n); $("graph").querySelector("[aria-current]").focus({ preventScroll: true }); $("graph").scrollIntoView({ block: "nearest" }); };
     item.append(b);
     return item;
   }));
@@ -199,7 +199,7 @@ function tell() {
   link.href = `https://github.com/asubbarao/chatgpt-homes-plugin/blob/${D.commit.split(",")[0]}/${source.file}#L${source.line}`;
   $("link").replaceChildren(link, "");
   const found = marked(source.sql, step?.slice(5));
-  if (step) $("link").append(found ? `. The marked part is ${step}.` : `. ${step[0].toUpperCase()}${step.slice(1)} is not written here by that name.`);
+  if (step) $("link").append(found ? source.sure === false ? `. A ${step} is marked; the request calls more than one with that name, and this is the nearest.` : `. The marked part is ${step}.` : `. ${step[0].toUpperCase()}${step.slice(1)} is not written here by that name.`);
 }
 function choose(n) { chosen = n; draw(); tell(); }
 

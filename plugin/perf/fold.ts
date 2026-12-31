@@ -4,7 +4,7 @@ import type { Profile } from "./profiler.js";
 import { statements } from "./texts.js";
 
 export type Folded = Map<string, number>; // the names, outermost first, with SEP between them: milliseconds
-export type Source = { file: string; line: number; sql: string; said: string };
+export type Source = { file: string; line: number; sql: string; said: string; sure?: boolean };
 type Operator = { type?: string; timing?: number; extra_info?: Record<string, string | string[]>; children?: Operator[] };
 type Plan = { query?: { total_time: number }; parser?: { total_time: number }; planner?: { total_time: number }; optimizer?: Record<string, number>; physical_planner?: { total_time: number }; operator?: Operator[] };
 export const SEP = "\t", PLANNING = "Planning", RUNNING = "Running", REST = "Not broken down";
@@ -22,8 +22,9 @@ function named(op: Operator, ctes: Map<string, string>): string {
   const type = op.type ?? "", info = op.extra_info ?? {}, text = (key: string) => String(info[key] ?? "");
   if (type.endsWith("CTE_SCAN")) return `Read ${STEP}${ctes.get(text("CTE Index")) ?? "of DuckDB's own"}`;
   if (type === "TABLE_SCAN") {
-    const file = /(\w+?)\d*\.parquet/.exec(text("Filename(s)"))?.[1];
-    return info.Table ? `Read ${table(text("Table"))}` : file ? `Read the map's files: ${file}` : `Read ${text("Function").toLowerCase()}`;
+    // the map's files keep their names; any other is named by its folder, since a page's or a search's own name is made up anew each time
+    const file = text("Filename(s)"), map = /db\/static\/data\/(us|\w+\/(\w+))/.exec(file), folder = /(\w+)(?:\/\w+=[^/]*)*\/[^/]*$/.exec(file)?.[1];
+    return info.Table ? `Read ${table(text("Table"))}` : map ? `Read the map's files: ${map[2] ?? map[1]}` : folder ? `Read a file of ${folder}` : `Read ${text("Function").toLowerCase()}`;
   }
   if (type === "HASH_JOIN") return `Join on ${/^\W*([a-z]\w*)/i.exec(text("Conditions"))?.[1] ?? "a calculated key"}`;
   return WORDS[type] ?? type.toLowerCase().replaceAll("_", " ");
@@ -75,8 +76,12 @@ export function fold(profiles: Pick<Profile, "step" | "path" | "statement" | "sq
 const above = (sql: string, at: number) => (/(?:^|\n)((?:--[^\n]*\n)+)$/.exec(sql.slice(0, at))?.[1] ?? "").replaceAll(/^-- ?/gm, "").replaceAll(/\s+/g, " ").trim();
 
 // Where each route is written, and where a step that is not in the route itself comes from: the nearest macro or view the route calls that has it,
-// by the route and the step. Many macros have a step of the same name.
-export function sources(files: { file: string; sql: string }[], folded: Folded): { routes: Record<string, Source>; steps: Record<string, Source> } {
+// by the route and the step. Many macros have a step of the same name, so what a request really ran (`ran`, by route) is followed before what its
+// route could have run, and `sure` says whether there was only one to choose from.
+export type Ran = Record<string, string[]>; // every name in the statements of a route, without their values
+export const ranBy = (profiles: Pick<Profile, "path" | "sql">[]): Ran => Object.fromEntries([...Map.groupBy(profiles.filter((p) => !p.sql.startsWith("EXECUTE ")), (p) => p.path)]
+  .map(([path, all]) => [path, [...new Set(all.flatMap((p) => p.sql.replaceAll(/'(?:[^']|'')*'/g, " ").match(/[a-z_]\w*/gi) ?? []))]]));
+export function sources(files: { file: string; sql: string }[], folded: Folded, ran: Ran = {}): { routes: Record<string, Source>; steps: Record<string, Source> } {
   const prefixes = new Map(files.flatMap(({ sql }) => [...sql.matchAll(/CREATE OR REPLACE GROUP (\w+) WITH \(prefix='([^']+)'/g)].map(([, group, prefix]) => [group!, prefix!] as const)));
   const routes: Record<string, Source> = {}, steps: Record<string, Source> = {}, made = new Map<string, Source[]>();
   for (const { file, sql } of files) for (const { sql: text, at } of statements(sql)) {
@@ -85,16 +90,18 @@ export function sources(files: { file: string; sql: string }[], folded: Folded):
     const name = /^CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP\s+)?(?:MACRO|FUNCTION|VIEW|TABLE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:\w+\.)?(\w+)/i.exec(text)?.[1];
     if (name) made.set(name, [...made.get(name) ?? [], source]);
   }
-  const called = (route: Source) => { // the route, then what it calls, then what that calls
-    const found = new Set([route]);
+  const called = (names: string[]) => { // what is called, then what that calls
+    const found = new Set(names.flatMap((name) => made.get(name) ?? []));
     for (const source of found) for (const [word] of source.sql.matchAll(/\w+/g)) for (const next of made.get(word) ?? []) found.add(next);
     return [...found];
   };
   for (const [path, inside] of Map.groupBy([...folded.keys()].map((key) => key.split(SEP)), ([, path]) => path!)) {
-    const near = routes[path] ? called(routes[path]) : [];
+    const route = routes[path];
+    if (!route) continue;
+    const near = called(ran[path] ?? route.sql.match(/\w+/g) ?? []);
     for (const step of new Set(inside.flat().filter((name) => name.startsWith(STEP)))) {
-      const begins = new RegExp(`\\b${step.slice(STEP.length).replaceAll(/\W/g, "\\$&")}\\s+AS\\s+(?:(?:NOT\\s+)?MATERIALIZED\\s+)?\\(`, "i"), from = near.find((source) => begins.test(source.sql));
-      if (from && from !== near[0]) steps[path + SEP + step] = from;
+      const begins = new RegExp(`\\b${step.slice(STEP.length).replaceAll(/\W/g, "\\$&")}\\s+AS\\s+(?:(?:NOT\\s+)?MATERIALIZED\\s+)?\\(`, "i"), from = near.filter((source) => begins.test(source.sql));
+      if (from[0] && (ran[path] || !begins.test(route.sql))) steps[path + SEP + step] = { ...from[0], sure: from.length === 1 };
     }
   }
   return { routes, steps };

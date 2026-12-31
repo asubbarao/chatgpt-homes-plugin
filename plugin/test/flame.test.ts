@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { answer, quoted } from "../evals/duckdb.js";
-import { askedOfBoth, bars, changed, drawn, fold, report, SEP, sources, type Folded } from "../perf/fold.js";
+import { askedOfBoth, bars, changed, drawn, fold, ranBy, report, SEP, sources, type Folded } from "../perf/fold.js";
 
 const sum = (folded: Folded) => [...folded.values()].reduce((a, b) => a + b, 0);
 const place = (...names: string[]) => names.join(SEP);
@@ -42,6 +42,11 @@ test("names do not differ from one list of homes to the next, or two graphs coul
   const [first, ninth] = [1, 9].map((n) => fold([{ step: "s", path: "/p", statement: 0, sql: `SELECT id FROM merged.homes_${n}`, plan: read(n) }]));
   expect([...ninth!.keys()]).toEqual([...first!.keys()]);
   expect([...first!.keys()].join()).toContain("Read merged.homes");
+  const file = (path: string) => [...fold([{ step: "s", path: "/p", statement: 0, sql: "", plan: { query: { total_time: 1 }, operator: [{ type: "TABLE_SCAN", timing: 1, extra_info: { "Filename(s)": path } }] } }]).keys()][0]!.split(SEP).at(-1);
+  expect(file("data/raw/source=rentable/day=2026-12-31/e3105eb1-9c83bc07721a0.parquet")).toBe("Read a file of raw");
+  expect(file("data/records/zip=78704.parquet")).toBe("Read a file of records");
+  expect(file("db/static/data/us/state=TX/us0.parquet")).toBe("Read the map's files: us");
+  expect(file("db/static/data/ask/places.parquet")).toBe("Read the map's files: places");
 });
 
 const round = (merge: number, rank = 100): Folded => new Map([[place("q", "/merge", "Running", "step homes", "Sort"), merge], [place("q", "/rank", "Planning"), rank], [place("q", "/rank", "Running", "step a", "Group"), 0.01]]);
@@ -81,4 +86,12 @@ test("a bar leads to the SQL behind it: the route's own, or the macro it calls, 
   expect(routes["/homes/rank"]).toMatchObject({ file: "db/routes/x.sql", line: 4, said: "Puts the homes in order." });
   expect(Object.keys(steps)).toEqual([place("/homes/rank", "step seen")]);
   expect(steps[place("/homes/rank", "step seen")]).toMatchObject({ file: "db/near.sql", line: 3 });
+});
+
+test("of the macros a route could call, the one that ran is shown; where none can be told apart, that is said", () => {
+  const reader = (name: string, n: number) => `CREATE MACRO ${name}(f) AS TABLE WITH pages AS (SELECT ${n} AS a) FROM pages;`;
+  const files = [{ file: "x.sql", sql: `CREATE OR REPLACE ROUTE land POST '/land' AS SELECT quackapi_selfdispatch(CASE WHEN $a THEN 'FROM first(1)' ELSE 'FROM second(1)' END);\n${reader("first", 1)}\n${reader("second", 2)}` }];
+  const folded = new Map([[place("q", "/land", "Running", "step pages", "Group"), 1]]), key = place("/land", "step pages");
+  expect(sources(files, folded, ranBy([{ path: "/land", sql: "INSERT INTO t FROM second('first')" }])).steps[key]).toMatchObject({ line: 3, sure: true });
+  expect(sources(files, folded, ranBy([{ path: "/land", sql: "EXECUTE asked(1)" }])).steps[key]).toMatchObject({ line: 2, sure: false });
 });
