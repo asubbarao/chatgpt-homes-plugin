@@ -4,20 +4,21 @@
 -- What people ask for and no field of the page tells, out of the seller's own words, one sentence at a time. Only what the home has: 'potential
 -- ADU', 'could be an in-law suite' and 'room for a guest house' are not one. A 'mother-in-law floor plan' (Florida) is bedrooms on both sides of the
 -- house. 'Sold as-is' is a condition of the sale and says nothing of the work a home needs: 34 of 851 say it (2026-12-30), renovated ones among them.
-CREATE OR REPLACE MACRO xome_told(words) AS [line FOR line IN [
-  CASE WHEN len([s FOR s IN string_split_regex(words, '[.!?;•\n]+') IF regexp_matches(s,
+-- the patterns stay constants: out of a list they are built for every sentence, 60 times slower
+CREATE OR REPLACE MACRO xome_told(words) AS list_transform([string_split_regex(words, '[.!?;•\n]+')], lambda sentences: [line FOR line IN [
+  CASE WHEN len([s FOR s IN sentences IF regexp_matches(s,
     '(?i)\bin-?law (suite|apartment|quarters|unit|home|accommodation|cottage)|'
       '\bguest (house|cottage)\b|\bcasita\b|\bgranny (flat|unit)|\baccessory dwelling|\badu\b')
     AND NOT regexp_matches(s,
       '(?i)potential|possib|\b(could|can|may|might|would|ideal|perfect|add|adding|build|allow\w*|verify|zon\w+|convert\w*|conversion)\b|'
       '\b(room|space|plans?|permits?|approved|option\w*) (for|to)\b|\bas an?\b|\bor (an? )?(in-?law|adu|guest)|/adu')]) > 0 THEN 'In-law suite' END,
-  CASE WHEN len([s FOR s IN string_split_regex(words, '[.!?;•\n]+') IF regexp_matches(s, '(?i)'
+  CASE WHEN len([s FOR s IN sentences IF regexp_matches(s, '(?i)'
       '\b(main|first|ground|1st)[ -](floor|level|flr)[^,]{0,25}\b(primary|master|owner.?s)( and guest)? (bed|suite|retreat|br\b)|'
       '\b(primary|master|owner.?s) (bed(room)?|suite|retreat|br)s?\b[^,]{0,40}\bon the (main|first|ground|1st) (floor|level|flr)')
     AND NOT regexp_matches(s, '(?i)potential|possib|\b(could|can be)\b')]) > 0 THEN 'Primary bedroom on the main floor' END,
-  CASE WHEN len([s FOR s IN string_split_regex(words, '[.!?;•\n]+') IF regexp_matches(s, '(?i)\bfixer|\bhandyman.?s? (special|dream)|\binvestor.?s? special|'
+  CASE WHEN len([s FOR s IN sentences IF regexp_matches(s, '(?i)\bfixer|\bhandyman.?s? (special|dream)|\binvestor.?s? special|'
       '\b(needs|needing|in need of|ready for|with) (\w+ ){0,3}(tlc|rehab|renovations?|repairs?|updating)\b|\bneeds (some )?work\b|\btlc (is )?needed')
-    AND NOT regexp_matches(s, '(?i)\b(no|not|nothing|never|without|isn.t|was|were|been)\b')]) > 0 THEN 'Fixer-upper' END] IF line IS NOT NULL];
+    AND NOT regexp_matches(s, '(?i)\b(no|not|nothing|never|without|isn.t|was|were|been)\b')]) > 0 THEN 'Fixer-upper' END] IF line IS NOT NULL])[1];
 
 CREATE OR REPLACE MACRO xome_homes(p_file) AS TABLE
 WITH pages AS (
