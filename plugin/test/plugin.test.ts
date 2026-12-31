@@ -473,11 +473,13 @@ test("a field nobody has seen before lands in facts and reads back; who sells th
   if (!webbed) skip("a Coldwell Banker page is read with the webbed extension, which cannot be downloaded here");
   const home = { listingMasterId: "M1", propertyAddress: "8 Test St, Testville, TX 00001", price: "$350,000", beds: 3, baths: 2, propertyTypeValue: "Single Family", propertyDetailsRoutePath: "/tx/testville/8-test-st",
     solarPanels: { count: 12, "made.by": "Test Sun" }, "ev-charger": null, listingAgentName: "Pat Made-Up", office: { brokerPhone: "919-555-0100", floor: 2 }, contacts: [{ email: "pat@example.com" }],
+    daysOnMarket: 8, isNewConstruction: true,
     note: "Call 919-555-0100 or (919) 555-0100 or (919)555-0100 or write to pat@example.com about lot 12-345-6789" };
   const body = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { propertiesData: { properties: [home] } } } })}</script>`;
   await load.query(`COPY (SELECT 'https://www.coldwellbanker.com/city/tx/testville' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [body]);
   await load.query(`INSERT INTO listings BY NAME SELECT *, 'p' AS page FROM page_homes('coldwellbanker', '${file}')`);
-  expect(await load.query("SELECT price_usd, bedrooms, facts.solarPanels.count::INTEGER AS panels, typeof(facts) AS type FROM listings")).toEqual([{ price_usd: 350000, bedrooms: 3, panels: 12, type: "VARIANT" }]);
+  expect(await load.query("SELECT price_usd, bedrooms, features, facts.solarPanels.count::INTEGER AS panels, typeof(facts) AS type FROM listings"))
+    .toEqual([{ price_usd: 350000, bedrooms: 3, features: ["Listed more than a week ago", "New construction"], panels: 12, type: "VARIANT" }]);
   const { listingAgentName, contacts, ...kept } = home;
   const [{ facts }] = await load.query("SELECT facts::JSON::VARCHAR AS facts FROM listings") as [{ facts: string }];
   expect(JSON.parse(facts)).toEqual({ ...kept, office: { floor: 2 }, note: "Call  or  or  or write to  about lot 12-345-6789" });
@@ -497,13 +499,43 @@ test("what a seller writes is read on Xome where the page sends it apart from th
   const apart = (name: string, text: string) => `${name}:T${Buffer.byteLength(text).toString(16)},${text}`;
   const plain = `Café with a view — ${"big rooms and light, ".repeat(20)}room to add`; // letters of two and three bytes, and an end that could belong to the next name
   const stream = `0:["x"]\n${apart("1a1", plain)}${apart("1a2", `${"Sunny. ".repeat(40)}The price is for a 1/8th share`)}${apart("1a3", plain)}${apart("e1a6", "Fractional ownership")}`
-    + `1a7:T3,é—\\n3:{"prefetchedTraditionalListings":{"data":{"totalItems":7,"items":${JSON.stringify([home(1, "$1a1"), home(2, "$1a2"), home(3, "$1a3"), home(4, "Fractional ownership."), home(5, "$fff"), home(6, "$1a6"), home(7, "$1a7")])},"hasPreviousPage":false}}}\n`;
+    + `1a7:T3,é—\\n3:{"prefetchedTraditionalListings":{"data":{"totalItems":8,"items":${JSON.stringify([home(1, "$1a1"), home(2, "$1a2"), home(3, "$1a3"), home(4, "Fractional ownership."), home(5, "$fff"), home(6, "$1a6"), home(7, "$1a7"),
+      { ...home(8, "Detached casita."), isNew: true, changeIndicatorTimeframe: 7 }])},"hasPreviousPage":false}}}\n`;
   const cut = [stream.slice(0, 300), stream.slice(300)].map((part) => `<script>self.__next_f.push(${JSON.stringify([1, part])})</script>`).join("");
   await load.query(`COPY (SELECT 'https://www.xome.com/realestate/tx/testville' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [cut]);
   expect(await load.query(`SELECT home_id, price_usd, features FROM xome_homes('${file}') ORDER BY home_id`)).toEqual([
     { home_id: "xome:1", price_usd: 90000, features: null }, { home_id: "xome:2", price_usd: null, features: ["Price is for a share of the home"] },
     { home_id: "xome:3", price_usd: 90000, features: null }, { home_id: "xome:4", price_usd: null, features: ["Price is for a share of the home"] },
-    { home_id: "xome:5", price_usd: 90000, features: null }, { home_id: "xome:6", price_usd: 90000, features: null }, { home_id: "xome:7", price_usd: 90000, features: null }]);
+    { home_id: "xome:5", price_usd: 90000, features: null }, { home_id: "xome:6", price_usd: 90000, features: null }, { home_id: "xome:7", price_usd: 90000, features: null },
+    { home_id: "xome:8", price_usd: 90000, features: ["New this week", "In-law suite"] }]);
+});
+
+// What the first round of the slow loop kept (loop/ledger.jsonl): of 851 texts on Xome these say a home has it, and as many only that it could.
+test("a seller's words name an in-law suite, a main bedroom downstairs or a fixer-upper only where the home has it", async () => {
+  const told = async (words: string) => (await homes.query("SELECT xome_told(?::VARCHAR) AS told", [words]) as [{ told: string[] }])[0].told;
+  const LAW = "In-law suite", MAIN = "Primary bedroom on the main floor", FIXER = "Fixer-upper";
+  for (const [words, says] of [
+    ["Light rooms. A private in-law suite with its own entrance.", [LAW]], ["The attached guest house offers an additional bedroom and kitchen", [LAW]],
+    ["Basement with potential as an in-law suite", []], ["Could be a great mother-in-law suite!", []], ["ADU possible per city", []], ["Room to add a pool, an ADU, or a garage", []],
+    ["A retreat or in-law suite", []], ["Enjoy a versatile mother-in-law floor plan", []],
+    ["The main-level primary suite features a bath", [MAIN]], ["The primary bedroom is conveniently located on the main level", [MAIN]], ["1st floor owner's suite", [MAIN]],
+    ["Two bedrooms on the main floor, a large primary bedroom on the second", []], ["Main level laundry. Primary suite upstairs", []],
+    ["Fixer-upper opportunity", [FIXER]], ["The house needs some TLC", [FIXER]], ["A handyman's dream", [FIXER]], ["Investor special", [FIXER]],
+    ["Sold as-is", []], ["Needs no work", []], ["All I want for Christmas is 4408 W Leona", []],
+    ["Needs TLC. First-floor primary suite. Detached casita.", [LAW, MAIN, FIXER]],
+  ] as const) expect(await told(words), words).toEqual(says);
+  expect(await homes.query("SELECT xome_told(NULL) AS told")).toEqual([{ told: [] }]);
+});
+
+test("new this week is met by a home listed in the last seven days, missed by one listed before, and not known where the site does not say", async () => {
+  const load = new Homes(await database());
+  for (const [id, line] of [["a", "listed_lately(true)"], ["b", "listed_lately(false)"], ["c", "listed_lately(NULL)"]]) await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page,
+    '${id}:1' AS home_id, '${id}' AS source, 'https://${id}' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, 'single-family' AS property_type, '${id} Elm St' AS address,
+    'Freshville' AS city, 'TX' AS state, '00003' AS zip_code, 200000 AS price_usd, 'list' AS price_kind, 3 AS bedrooms, [${line}, 'In-law suite'] AS features`);
+  const ask = (wishes: object) => load.search({ city: "Freshville", state: "TX", looking_to: "buy" }, wishes, 10).then((found) => found.homes.map((h) => [h.home_id[0], h.criteria[0]!.result]));
+  expect(await ask({ must_have: { features: ["new_this_week"] } })).toEqual([["a", "met"], ["c", "not_known"]]);
+  expect(await ask({ nice_to_have: { features: ["new_this_week"] } })).toEqual([["a", "met"], ["b", "missed"], ["c", "not_known"]]);
+  expect(await ask({ must_have: { any_features: ["new_this_week", "in_law_suite"] } })).toHaveLength(3);
 });
 
 test("the unions give a page's own site's homes and numbers, and read the page for no other", async () => {

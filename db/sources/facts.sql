@@ -60,3 +60,7 @@ CREATE OR REPLACE MACRO basement_of(said) AS nullif(array_to_string(list_filter(
 CREATE OR REPLACE MACRO once_each(lines) AS list_sort(list_transform(list_distinct(list_transform(lines, lambda line: lower(split_part(line, ': ', 1)))),
   lambda said: list_reverse_sort(list_transform(list_filter(lines, lambda line: lower(split_part(line, ': ', 1)) = said),
     lambda line: {'n': len(line), 'line': line}))[1].line));
+
+-- Whether a home was put on the market in the seven days before its list was read, as a line of the listing. Two sites tell it: they agree on 249 of the 251
+-- homes both list, and differ only over the day after a week (2026-12-30).
+CREATE OR REPLACE MACRO listed_lately(is_new) AS CASE is_new WHEN true THEN 'New this week' WHEN false THEN 'Listed more than a week ago' END;
