@@ -9,7 +9,8 @@
 -- asked for is not known is left out. p_district: words its school district's name must contain. A ZIP code answers an ask when at least min_count such places
 -- lie in it,
 -- or so near that a home in it can be within max_miles: its homes spread about as far from their middle as a circle of
--- its land does. Of a city, its own ZIP codes come before those of the towns beside it; then the closest come first. Scope: around a spot if p_lat is given, else a city, else a state.
+-- its land does. Of a city, its own ZIP codes come before those of the towns beside it; then the closest come first. Scope: around a spot if p_lat
+-- is given, else a city, else a state.
 CREATE OR REPLACE MACRO zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank) AS MAP {
   'people': people::DOUBLE, 'home_value_usd': living.home_value::DOUBLE, 'rent_usd': living.rent::DOUBLE, 'property_tax_usd': living.property_tax::DOUBLE,
   'commute_minutes': living.commute_minutes::DOUBLE, 'homes_built_year': living.year_built::DOUBLE, 'walkability': getting_around.walkability::DOUBLE,
