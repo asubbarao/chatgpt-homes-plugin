@@ -215,7 +215,7 @@ A question has a worker of its own already, so more threads for each only add to
 | Setting | Why |
 |---|---|
 | `preserve_insertion_order = false`, `async_threads = 2`, `read_ahead_depth = 0`, `scheduler_process_partial`, `allocator_flush_threshold = 16MB`, `allocator_background_threads`, `write_buffer_row_group_count = 1`, `checkpoint_threshold = 64MB`, `enable_external_file_cache` | Seven searches: 32 to 36 s and 278 to 313 MB, and 32 to 34 s and 262 to 301 MB with nothing changed |
-| The allocator of the homes' process giving freed memory back after 30 ms by a thread of its own, not at once (`dirty_decay_ms:30`, `background_thread:true`, `narenas:2`) | The largest gain in speed, and it costs memory, of which the live server has too little. 18 searches at once, one thread each: 34 s in place of 40 and 47, and 448 MB in place of 334 and 356. Real sites on GitHub's machine, together with one thread, against the old settings: eight searches took 50 and 52 s in place of 69 and 68, and held 469 and 472 MB in place of 433 and 398. Worth trying again on a server with more memory, or once the searches need less |
+| The allocator of the homes' process giving freed memory back after 30 ms by a thread of its own, not at once (`dirty_decay_ms:30`, `background_thread:true`, `narenas:2`) | The largest gain in speed, and it costs memory, of which the live server has too little. 18 searches at once, one thread each: 34 s in place of 40 and 47, and 448 MB in place of 334 and 356. Real sites on GitHub's machine, together with one thread, against the old settings: eight searches took 50 and 52 s in place of 69 and 68, and held 469 and 472 MB in place of 433 and 398. Measured again on 2026-12-31 with heavy questions two at a time: 18 replayed searches 25 and 23 s in place of 37 and 34, all processes 528 and 542 MB in place of 457 and 451; eight searches on real sites 36 and 37 s in place of 43 and 49 (6 s of the 49 are one slow search), 63 s of processor time in place of 78, homes and Node together 487 and 511 MB in place of 421 and 423. Still left out: about 80 MB more (64 to 91 from run to run) on a server with 1,000 weigh more than those seconds, until the live server has shown its peak with this version. If all its processes together stay under 700 MB, 300 are left for it and for a deploy's checks: then change the line in the `Dockerfile` and what `plugin/test/deploy.test.ts` asks of it |
 | `parquet_metadata_cache` of the process for ChatGPT's SQL | Off, small questions took 26 ms in place of 19 to 22, and it held 3 MB more |
 | `cache_local_files` | 385 MB, and no faster |
 | A database file with blocks of 16 KB | 37 s in place of 32 to 34, and no less memory |
@@ -239,9 +239,24 @@ Two things on 2026-12-30 that no setting of DuckDB does. Both were measured with
 | **Two**, three runs | 220, 268, 237 MB | 460, 491, 496 MB | 36, 38, 37 s | 15 to 17 s, 21 to 26 s |
 | One | 228 MB | 485 MB | 37 s | 18 s, 28 s |
 
-It is faster because a list is made again each time more homes land: while one waits, several landings go by, and one new list does for all of them. It was asked 83 times for a list without the limit and 48 times with it. A small search beside the 18, of homes not for sale in one ZIP code, took 3.8 s in place of 5.2 in the middle (6 and 8 searches). Letting small questions pass the line, by the number of ZIP codes, gave the gain away: probably because most lists of a big city are made again for only a few ZIP codes (not looked into). Putting the landing of pages and records in the same line saved another 40 MB and took 44 s, and was left out.
+It is faster because a list is made again each time more homes land: while one waits, several landings go by, and one new list does for all of them. It was asked 83 times for a list without the limit and 48 times with it. A small search beside the 18, of homes not for sale in one ZIP code, took 3.8 s in place of 5.2 in the middle (6 and 8 searches). Letting small questions run beside the two without a limit, by the number of ZIP codes that had changed, gave the gain away: most lists of a big city are made again for only a few of them. What works instead is below. Putting the landing of pages and records in the same line saved another 40 MB and took 44 s, and was left out.
 
-A risk: two slow ones hold up every search. A question may run for 120 s, and ChatGPT waits about a minute. The longest of these was about 7 s with its wait, so it was not seen; `waited_ms` in the [log](telemetry.md) would show it.
+A risk: two slow ones hold up every search but the small ones. A question may run for 120 s, and ChatGPT waits about a minute. The longest of these was about 7 s with its wait, so it was not seen; `waited_ms` in the [log](telemetry.md) would show it.
+
+**One more place for small searches.** Behind big cities a search of one ZIP code waited for all of them. Since 2026-12-31 a third place is kept for searches of at most 50,000 homes by the Census count of what was asked for: any one ZIP code, and many a town. When it is taken, small ones also wait in the line for the other two, where nobody is passed. Measured on the merged database of Austin, 26,000 listings with their records, two processors, 400 MB, each case twice in a run, one run before and three after:
+
+| Asked just before | Small search, before | After | Big ones until the last is done, before and after |
+|---|---|---|---|
+| Nothing | 0.5 s | 0.5 to 0.6 s | |
+| 2 big cities | 3.7, 3.8 s | 1.1 to 1.5 s | 5.4 s, 4.5 to 5.5 s |
+| 4 | 6.4, 6.3 s | 1.3 to 1.6 s | 9.5 to 10.0 s, 9.0 to 11.2 s |
+| 6 | 8.8, 8.6 s | 1.5 to 1.8 s | 14.9 to 15.2 s, 13.5 to 14.9 s |
+
+At its most the homes' process held 468 MB in the run before, and 478, 461 and 480 in those after. It has a price: with three or six people asking small ones without a pause beside six big cities, the last big one is done after 24 to 27 s in place of 17 and 20. None failed.
+
+Beside the 18 replayed searches (four runs each) the first small one took 2.7 to 7.2 s in place of 9.1 to 10.6. In the two runs of each in which every small question was a new one, the second took 1.8 and 3.0 s in place of 6.9 and 6.8. All processes held 446 to 480 MB in place of 432 to 482, and the 18 were done after 40 s on average in place of 37, with about three times as many small ones answered meanwhile.
+
+Tried and left out: small ones first in the same line (3.5, 5.3 and 6.0 s, because two big ones are still running); small ones first and a place of their own (as fast, but a crowd of them held the last big city up for 48 s); size by the ZIP codes read so far, or by the part of a city being read (a big city passes for small, and the replay gained nothing). Quack API has no such lanes for requests, only priorities for jobs in its queue, which nobody waits for.
 
 **The ceiling of the process for ChatGPT's SQL** was 3,000 MB of address space, three times what the live server has. DuckDB's own limit (180 MB) does not count a list while it is made. Measured on the smaller map of 2026-12-31:
 

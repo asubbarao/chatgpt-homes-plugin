@@ -56,8 +56,8 @@ export class Quack {
   private readonly closed = new WeakSet<ChildProcess>();
   private readonly faulty = new WeakSet<ChildProcess>(); // ended here after a fatal fault
   private asking = 0;
-  private heavy = 0; // heavy questions under way
-  private readonly waiting: (() => void)[] = []; // and those whose turn it is not yet
+  private readonly busy = { any: 0, small: 0 }; // heavy questions under way, by the place they have
+  private readonly waiting: { go: (place: "any" | "small") => void; small: boolean }[] = []; // and those whose turn it is not yet
   private quiet?: NodeJS.Timeout;
   private giving?: Promise<unknown>;
   private toldMemory = -Infinity;
@@ -67,7 +67,8 @@ export class Quack {
   // (len(range(100000000)) alone takes 7 GB); past this one the question fails and the server goes on. A Mac has no such limit.
   // `room` is how many more it may ask for once it answers: how much it stands at by then differs from machine to machine.
   // `heavy` are the routes of which only so many run at once; the rest wait, first come first served. Each holds tens of megabytes for as long as it runs,
-  // and with more of them than processors each only takes longer.
+  // and with more of them than processors each only takes longer. One more place is for those that say they are `small`: behind six big cities a search
+  // of one ZIP code took 9 s, and takes 1.5 (docs/evaluation/speed.md). In the line for the others nobody is passed, so big ones get their turn.
   // `quiet` is a route asked once nothing has been under way for `after` milliseconds, to hand back memory that is only kept in case.
   constructor(private readonly serve: string, private readonly set: { root?: string; env?: Record<string, string>; database?: string;
     megabytes?: number; room?: number; heavy?: { routes: RegExp; at_once: number }; quiet?: { path: string; after: number } } = {}) {}
@@ -179,26 +180,28 @@ export class Quack {
   }
 
   // The rows of a route. With a body it is a POST.
-  async rows<Row>(path: string, body?: unknown): Promise<Row[]> {
+  async rows<Row>(path: string, body?: unknown, { small = false } = {}): Promise<Row[]> {
     this.asking++;
     clearTimeout(this.quiet);
     try {
       await this.giving; // for its few milliseconds a question would have too little memory
-      return await this.inTurn(path, (waited_ms) => this.answer<Row>(path, body, waited_ms));
+      return await this.inTurn(path, small, (waited_ms) => this.answer<Row>(path, body, waited_ms));
     } finally { if (--this.asking === 0) this.whenQuiet(); }
   }
   // One that waited goes to the process it was asked of or to none, as one under way does: a table it names, or is to make, means something else in the next.
-  private async inTurn<T>(path: string, ask: (waited_ms?: number) => Promise<T>): Promise<T> {
-    const { heavy } = this.set, { running } = this, began = performance.now(), full = this.heavy >= (heavy?.at_once ?? 0);
+  private async inTurn<T>(path: string, small: boolean, ask: (waited_ms?: number) => Promise<T>): Promise<T> {
+    const { heavy } = this.set, { running } = this, began = performance.now();
     if (!heavy?.routes.test(path)) return ask();
-    if (full) await new Promise<void>((go) => this.waiting.push(go)); // the one that ends hands its turn on
-    else this.heavy++;
+    let place: "any" | "small" | undefined = small && !this.busy.small ? "small" : this.busy.any < heavy.at_once ? "any" : undefined;
+    const waited = !place;
+    if (place) this.busy[place]++;
+    else place = await new Promise<"any" | "small">((go) => this.waiting.push({ go, small })); // the one that ends hands its place on
     try {
-      if (full && this.running !== running) throw new QuackEnded(`${this.serve} ended before ${path} had its turn`);
-      return await ask(full ? Math.round(performance.now() - began) : undefined);
+      if (waited && this.running !== running) throw new QuackEnded(`${this.serve} ended before ${path} had its turn`);
+      return await ask(waited ? Math.round(performance.now() - began) : undefined);
     } finally {
-      const next = this.waiting.shift();
-      if (next) next(); else this.heavy--;
+      const next = this.waiting.findIndex((one) => place === "any" || one.small);
+      if (next < 0) this.busy[place]--; else this.waiting.splice(next, 1)[0]!.go(place);
     }
   }
   private whenQuiet() {
