@@ -83,7 +83,7 @@ A site that is already closed to us is not asked, so it leaves no line; `homes.c
 
 | Event | Meaning |
 |---|---|
-| `data.question` | One question to a database that took 250 ms, failed, or left its process 20 MB larger: `part`, `route`, `duration_ms`, `status`, `error.type`, the memory of that process before, after and at most, how many others the process was answering when it began (`beside`) and how many of those were of the same route (`same_beside`) |
+| `data.question` | One question to a database that took 250 ms, failed, or left its process 20 MB larger: `part`, `route`, `duration_ms`, how long it waited for its turn before that (`waited_ms`, of the [heavy ones](speed.md#heavy-questions-two-at-a-time-and-a-lower-ceiling)), `status`, `error.type`, the memory of that process before, after and at most, how many others the process was answering when it began (`beside`) and how many of those were of the same route (`same_beside`) |
 | `data.questions` | All the quicker ones of ten seconds, by route: how many, how long together, the longest. So every question is counted, and a city's hundreds do not push everything else out of the log |
 | `data.statement` | A DuckDB statement that took 250 ms or failed: its `duration_ms`, `error.type` and shape |
 | `memory.high` | While anything is under way, the memory is looked at four times a second and told each time it is 50 MB higher: the whole, by part, each database process by itself (`processes`) and the routes `under_way` with how long so far |

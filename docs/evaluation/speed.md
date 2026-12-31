@@ -155,3 +155,30 @@ A question has a worker of its own already, so more threads for each only add to
 **Not tried**: the other settings are about something the plugin does not do (Arrow, remote files, secrets, dialects, display), or are kept for finding faults (`disabled_optimizers`, `debug_…`). `PRAGMA enable_object_cache` and `enable_verification` do nothing any more in 2.0.
 
 **The process that runs ChatGPT's SQL** refuses files outside the map, the network, secrets, keys, `getenv` and every change of a setting (`enable_external_access = false`, `allowed_directories`, `lock_configuration`), tried again that day.
+
+## Heavy questions two at a time, and a lower ceiling
+
+Two things on 2026-12-30 that no setting of DuckDB does. Both were measured with pull requests 131, 133 and 134 in place, on two processors, with the live server's limits.
+
+**Two at a time.** The questions over all the homes of a search (`/homes/merge`, `/homes/rank`, `/homes/rank_unlisted`, `/homes/on_map`, `/homes/save`) wait for each other in `plugin/src/quack.ts`: two run, the rest wait in the order they came, and fail if the process ends meanwhile. 18 searches of Austin and Raleigh at once, replayed from saved pages, with SQL from ChatGPT beside them:
+
+| At once | Homes' process | All processes | Until all are done | First homes of the middle search, of the last |
+|---|---|---|---|---|
+| No limit, three runs | 294, 298, 310 MB | 557, 556, 575 MB | 50, 52, 48 s | 13 to 19 s, 23 to 27 s |
+| **Two**, three runs | 220, 268, 237 MB | 460, 491, 496 MB | 36, 38, 37 s | 15 to 17 s, 21 to 26 s |
+| One | 228 MB | 485 MB | 37 s | 18 s, 28 s |
+
+It is faster because a list is made again each time more homes land: while one waits, several landings go by, and one new list does for all of them. It was asked 83 times for a list without the limit and 48 times with it. A small search beside the 18, of homes not for sale in one ZIP code, took 3.8 s in place of 5.2 in the middle (6 and 8 searches). Letting small questions pass the line, by the number of ZIP codes, gave the gain away: probably because most lists of a big city are made again for only a few ZIP codes (not looked into). Putting the landing of pages and records in the same line saved another 40 MB and took 44 s, and was left out.
+
+A risk: two slow ones hold up every search. A question may run for 120 s, and ChatGPT waits about a minute. The longest of these was about 7 s with its wait, so it was not seen; `waited_ms` in the [log](telemetry.md) would show it.
+
+**The ceiling of the process for ChatGPT's SQL** was 3,000 MB of address space, three times what the live server has. DuckDB's own limit (180 MB) does not count a list while it is made. Measured on the smaller map of 2026-12-31:
+
+| Ceiling | One list of 60 million numbers, or more | 48 heavy questions, 16 at once | 72 good questions, nine at once |
+|---|---|---|---|
+| 3,000 MB | Answered, the process held 1,670 MB | It held 2,159 MB | All answered |
+| 1,500 MB | Up to 60 million answered, 766 MB | 886 MB | All answered |
+| 1,250 MB | Up to 60 million answered, 668 MB | 722 MB | All answered |
+| **1,000 MB** | Up to 20 million answered, 355 MB | 355 MB | All answered |
+
+Most of the 48 heavy ones were refused under every ceiling (41 under 3,000 MB, 46 under 1,000), by DuckDB's own limit. Twelve larger questions over the map (the larger one of before), one at a time, had the same outcome under every ceiling, also under 800 MB: eight answered, four refused by DuckDB's own limit.

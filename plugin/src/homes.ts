@@ -301,6 +301,10 @@ function together(listed: Ranked, unlisted: Ranked, criteria: Criterion[], limit
 }
 const KEPT_SEARCHES = 500; // a few hundred bytes each
 const KEPT_SAVED = 24; // files of homes for ChatGPT's SQL, a few hundred kB each
+// The questions over all the homes of a search. Two at a time, measured on two processors: 18 searches at once were done in 37 s in place of 50, and
+// all processes together held about 80 MB less, because a list is made again fewer times while more lands (docs/evaluation/speed.md, "Heavy
+// questions two at a time").
+export const HEAVY = { routes: /^\/homes\/(merge|rank|on_map|save)/, at_once: 2 };
 const NO_SQUARES = "merged.no_squares";
 
 export class Homes {
@@ -309,7 +313,7 @@ export class Homes {
 
   // `path` is the database file. Live: also asks the listing sites.
   static async open(path: string, live = false): Promise<Homes> {
-    const quack = new Quack("db/serve_homes.sql", { database: path, quiet: { path: "/homes/give_back", after: 3000 } });
+    const quack = new Quack("db/serve_homes.sql", { database: path, heavy: HEAVY, quiet: { path: "/homes/give_back", after: 3000 } });
     await quack.start();
     return new Homes(quack, live ? liveRunner(quack) : undefined);
   }
