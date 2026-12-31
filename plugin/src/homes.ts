@@ -267,7 +267,7 @@ type AreaRows = ReturnType<typeof areaRows>;
 // The merged homes kept in the memory of one Quack API process (Homes.merged). A process started again has none.
 // `readers` counts who is reading a merge now: one that a newer has taken the place of goes with its last reader, at once. Kept a minute
 // longer, as they were, the merges of one city's forty landings filled the memory, and the next searches were turned down.
-type Merge = { areas: AreaRows; whole: number; stamps: Map<string, string>; table: Promise<string>; readers: number; gone: boolean };
+type Merge = { areas: AreaRows; small: boolean; whole: number; stamps: Map<string, string>; table: Promise<string>; readers: number; gone: boolean };
 type Store = { kept: Map<string, Merge>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; ranked: Map<string,
   Promise<Ranked>>; saved: Map<string, Promise<{ name: string; homes: number }>>; tables: number };
 type Ranked = { homes_in_area: number; total_matches: number; known_matches: number; one_away: { criterion: number; homes: number }[]; found: Row[];
@@ -349,7 +349,7 @@ export class Homes {
     const make = (was: string | null) => this.quack.rows("/homes/merge", { table: name, areas, was, changed: was && changed }, { small }).then(() => name);
     const table = changed ? this.reading(held!, (was) => make(was), () => make(null)) : make(null);
     kept.delete(key); // so that the newest is last
-    const mine: Merge = { areas, whole: changed ? held!.whole : Date.now(), stamps, table, readers: 0, gone: false };
+    const mine: Merge = { areas, small, whole: changed ? held!.whole : Date.now(), stamps, table, readers: 0, gone: false };
     kept.set(key, mine);
     table.catch(() => { if (kept.get(key)?.table === table) kept.delete(key); });
     // The table it replaces, and the oldest beyond a few areas, go once nobody is reading them.
@@ -421,7 +421,7 @@ export class Homes {
     for (const merge of [...(await this.store()).kept.values()].reverse()) {
       if (merge.gone || !covers(merge.areas)) continue; // gone: while another was looked at
       const [has] = await this.reading(merge, (table) => this.quack.rows<{ every: boolean }>("/homes/holding", { table, ids: listed }), async () => []);
-      if (has?.every) return this.merged(merge.areas, await this.isSmall(merge.areas), (table) => read(table, records(merge.areas)));
+      if (has?.every) return this.merged(merge.areas, merge.small, (table) => read(table, records(merge.areas)));
     }
     const areas = await where(ids);
     return areas.length ? this.merged(areas, await this.isSmall(areas), (table) => read(table, records(areas))) : undefined;

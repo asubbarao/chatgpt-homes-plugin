@@ -252,7 +252,9 @@ A risk: two slow ones hold up every search but the small ones. A question may ru
 | 4 | 6.4, 6.3 s | 1.3 to 1.6 s | 9.5 to 10.0 s, 9.0 to 11.2 s |
 | 6 | 8.8, 8.6 s | 1.5 to 1.8 s | 14.9 to 15.2 s, 13.5 to 14.9 s |
 
-At its most the homes' process held 468 MB in the run before, and 478, 461 and 480 in those after. With six people asking small ones without a pause beside six big cities, the last big one is done after 26 to 27 s in place of 20, and none failed. Beside the 18 replayed searches (two runs each) the first small one took 2.7 and 3.0 s in place of 9.1 and 10.6, the middle one 1.0 and 0.7 s in place of 4.1 and 8.5; all processes held 446 and 456 MB in place of 482 and 432, and the 18 were done after 43 and 38 s in place of 39 and 37, with four times as many small ones answered beside them.
+At its most the homes' process held 468 MB in the run before, and 478, 461 and 480 in those after. It has a price: with three or six people asking small ones without a pause beside six big cities, the last big one is done after 24 to 27 s in place of 17 and 20. None failed.
+
+Beside the 18 replayed searches (four runs each) the first small one took 2.7 to 7.2 s in place of 9.1 to 10.6. In the two runs of each in which every small question was a new one, the second took 1.8 and 3.0 s in place of 6.9 and 6.8. All processes held 446 to 480 MB in place of 432 to 482, and the 18 were done after 40 s on average in place of 37, with about three times as many small ones answered meanwhile.
 
 Tried and left out: small ones first in the same line (3.5, 5.3 and 6.0 s, because two big ones are still running); small ones first and a place of their own (as fast, but a crowd of them held the last big city up for 48 s); size by the ZIP codes read so far, or by the part of a city being read (a big city passes for small, and the replay gained nothing). Quack API has no such lanes for requests, only priorities for jobs in its queue, which nobody waits for.
 

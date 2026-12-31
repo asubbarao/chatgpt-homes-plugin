@@ -403,6 +403,10 @@ test("what is on record in a big city is looked through a few ZIP codes at a tim
     .filter(([path]) => HEAVY.routes.test(path)).map(([path, , how]) => `${path} ${how?.small}`))].toSorted();
   const one = await again.search(OFF, {}, 10);
   expect(small()).toEqual(["/homes/merge false", "/homes/rank_unlisted false"]);
+  // nor is it small when a home of that list is opened after more has landed there
+  await homes.query("UPDATE record_zips SET fetched_at = now() + INTERVAL 1 SECOND");
+  await again.byIds([one.homes[0]!.home_id]);
+  expect(small()).toEqual(["/homes/merge false"]);
   const ZIP = { zip_code: first.at(-1)!, state: "TX", looking_to: "off_market" } as const, zip = await again.search(ZIP, {}, 10);
   await again.saved(zip.homes_table);
   await again.onMap(ZIP, {}, []);
