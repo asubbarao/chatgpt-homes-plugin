@@ -32,7 +32,7 @@ const testsOf = (text: string) => [...text.matchAll(/^(test|open)\("((?:[^"\\]|\
 export const queue_weakened: Check = ({ files, paths, read, was }) => {
   const before = was(QUEUE), texts = paths.filter((path) => /^plugin\/test\/.*\.test\.ts$/.test(path)).map((path) => ({ path, text: read(path) }));
   const now = texts.flatMap(({ path, text }) => testsOf(text).filter((t) => t.as === "test" || path === QUEUE));
-  const allowed = files.filter((f) => /^plugin\/test\//.test(f.path)).flatMap((f) => f.text.split("\n").filter((line, i) => f.added.has(i + 1) && /review: allow \S/.test(line)));
+  const allowed = files.filter((f) => f.path.startsWith("plugin/test/")).flatMap((f) => f.text.split("\n").filter((line, i) => f.added.has(i + 1) && /review: allow \S/.test(line)));
   const how = (text: string) => /^const open = .*$/m.exec(text)?.[0].split(",")[0], after = texts.find((t) => t.path === QUEUE)?.text ?? "";
   return [...testsOf(before).filter((t) => t.as === "open" && !now.some((n) => n.name === t.name && n.body === t.body) && !allowed.some((line) => line.includes(t.name))).map((t) =>
     lead(QUEUE, 0, t.name, "This test of the queue is gone or no longer says what it did, so the fault may still be there. Keep its name and its words, or write why the new "
