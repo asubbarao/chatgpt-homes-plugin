@@ -240,8 +240,8 @@ built("later pages of two lists asked for in one question keep the city and kind
     await load.query("INSERT INTO site_totals BY NAME SELECT ? AS reading, reading AS area, ? AS source, '{}'::JSON AS filters, 90 AS reported, 3 AS pages, now() AS read_at", [area, source]);
   }
   const more = await unread(load, lists.map((t) => t.area!), 3);
-  expect(more.map((t) => { const { city, kind, page } = t.detail as { city: string; kind: string; page: number }; return [t.source, t.area, city, kind, page]; }).sort())
-    .toEqual(lists.flatMap((t, i) => [2, 3].map((page) => [t.source, t.area, ["Austin", "Dallas"][i], ["rent", "sale"][i], page])).sort());
+  expect(more.map((t) => { const { city, kind, page } = t.detail as { city: string; kind: string; page: number }; return [t.source, t.area, city, kind, page].join(); }).sort())
+    .toEqual(lists.flatMap((t, i) => [2, 3].map((page) => [t.source, t.area, ["Austin", "Dallas"][i], ["rent", "sale"][i], page].join())).sort());
 });
 
 built("S5 ChatGPT gets twelve homes in under 2,500 tokens", async () => {

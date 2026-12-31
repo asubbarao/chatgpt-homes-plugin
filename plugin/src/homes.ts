@@ -8,6 +8,7 @@ import { detailTasks, liveRunner } from "./fetch.js";
 import { log, reason } from "./log.js";
 import type { Local } from "./money.js";
 import { onRecord, planAll, STATUS, unread, zipTasks, type Area, type Filters, type LookingTo, type Plan, type Where } from "./plan.js";
+import { once } from "./once.js";
 import { Quack } from "./quack.js";
 import { Places } from "./query.js";
 import type { Runner } from "./runner.js";
@@ -27,16 +28,6 @@ export class NoPlace extends Error {
 export const NEW_CITIES = 60;
 export const KEPT_ADDRESSES = 1000; // that were looked up; the oldest go first
 export const KEPT_FACTS = 500; // that the map told us; a few hundred bytes each
-// What was asked once is kept while the server runs, up to a number of answers; the oldest go first. A failure is not kept.
-function once<T>(kept: Map<string, Promise<T>>, key: string, most: number, ask: () => Promise<T>): Promise<T> {
-  const held = kept.get(key);
-  if (held) return held;
-  const asked = ask();
-  kept.set(key, asked);
-  asked.catch(() => { if (kept.get(key) === asked) kept.delete(key); });
-  for (const old of [...kept.keys()].slice(0, -most)) kept.delete(old);
-  return asked;
-}
 export type Neighborhood = { name: string; city: string; zip_codes: string[]; outline: boolean };
 
 // One thing asked: `ask` in words, and `what` with its numbers or words as home_meets checks it (db/7_criteria.sql). A wish nobody
