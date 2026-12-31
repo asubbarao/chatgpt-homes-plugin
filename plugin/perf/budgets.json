@@ -36,7 +36,7 @@
       "db/sources/fsbo.sql: regex": 9,
       "db/sources/records.sql: regex": 1,
       "db/sources/rentable.sql: regex": 33,
-      "db/sources/xome.sql: regex": 17,
+      "db/sources/xome.sql: regex": 14,
       "db/static/0_setup.sql: temporary table": 2,
       "db/static/2_land.sql: regex": 9,
       "db/static/2_land.sql: temporary table": 3,
