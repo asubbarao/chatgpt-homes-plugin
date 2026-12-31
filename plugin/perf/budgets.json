@@ -71,9 +71,7 @@
     "room": 1,
     "unit": "",
     "known": {
-      "/homes/by_id: filters too late": 1,
-      "/homes/by_id_unlisted: filters too late": 1,
-      "/homes/merge: filters too late": 3,
+      "/homes/merge: reads a table again": 1,
       "/homes/nearest: filters too late": 1,
       "/homes/nearest: join explodes": 1,
       "/homes/rank_unlisted: filters too late": 2,
@@ -86,9 +84,9 @@
     "unit": "rows",
     "known": {
       "/fetch/land_records": 813867,
-      "/homes/by_id": 606593,
-      "/homes/by_id_unlisted": 564453,
-      "/homes/merge": 2803796,
+      "/homes/by_id": 815648,
+      "/homes/by_id_unlisted": 668865,
+      "/homes/merge": 824210,
       "/homes/nearest": 3724124,
       "/homes/rank_unlisted": 663980,
       "/places/areas": 2269408
@@ -99,7 +97,7 @@
     "room": 1.3,
     "unit": "MB",
     "known": {
-      "/homes/merge": 224,
+      "/homes/merge": 132,
       "/homes/nearest": 69,
       "/homes/on_map": 67,
       "/homes/rank": 71,

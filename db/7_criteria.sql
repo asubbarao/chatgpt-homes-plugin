@@ -47,12 +47,15 @@ CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line,
 
 -- The homes on the market in some areas as a search keeps them: with `has`, the features above. A line many homes share is read once: names is
 -- not filtered on, because DuckDB would move that filter, and the reading with it, below the DISTINCT.
-CREATE OR REPLACE MACRO homes_merged(p_areas, p_zips := NULL::VARCHAR[]) AS TABLE
-WITH homes AS (FROM listed_among(p_areas, p_zips := p_zips)),
-own_lines AS (SELECT home_id, unnest(features) AS line FROM homes),
+CREATE OR REPLACE MACRO homes_named(p_homes) AS TABLE
+WITH own_lines AS (SELECT home_id, unnest(features) AS line FROM query_table(p_homes)),
 lines AS (SELECT line, features_named(line) AS names FROM (SELECT DISTINCT line FROM own_lines)),
 named AS (SELECT home_id, list_distinct(flatten(list(names))) AS has FROM own_lines JOIN lines USING (line) GROUP BY home_id)
-SELECT homes.*, coalesce(named.has, []) AS has FROM homes LEFT JOIN named USING (home_id);
+SELECT homes.*, coalesce(named.has, []) AS has FROM query_table(p_homes) homes LEFT JOIN named USING (home_id);
+-- All the steps of a merge in one statement, for tests and checks: the merge route takes them one by one.
+CREATE OR REPLACE MACRO homes_merged(p_areas, p_zips := NULL::VARCHAR[]) AS TABLE
+WITH area_listings AS (FROM listings_among(p_areas) WHERE in_part(p_zips, zip_code)), area_places AS (FROM same_places('area_listings')),
+area_homes AS (FROM listed_among('area_listings', 'area_places')) FROM homes_named('area_homes');
 
 -- What the home records' lists of features name: 683,380 homes have 64 lists between them, so each is read once, when it lands, and never by a search.
 -- A trigger keeps it in step with the records. Two
@@ -95,7 +98,10 @@ WITH asks AS (SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name
   SELECT state, x, y FROM tile_states SEMI JOIN (SELECT cells.x + dx AS x, cells.y + dy AS y FROM cells CROSS JOIN around) USING (x, y)
 -- by tile first and alone: the scan then skips the rest of the country, which it does not when the asks are joined in the same step
 ), points AS (
-  SELECT kind, name, detail, students, latitude, longitude, x, y FROM static_points JOIN tiles USING (state, x, y) WHERE kind IN (SELECT kind FROM asks)
+  SELECT kind, name, detail, students, latitude, longitude, x, y FROM static_points JOIN tiles USING (state, x, y)
+  -- the kinds as values, so that the scan itself skips the others. As a join, whether it did hung on how many homes DuckDB guessed: for one home it
+  -- guessed none, and read four times the places (1.7 million rows moved in place of 0.4)
+  WHERE list_contains(list_transform(p_asks, lambda asked: asked.kind), kind)
 ), places AS (  -- the places that answer an ask
   SELECT a.ask, t.kind, t.name, t.latitude, t.longitude, t.x, t.y FROM points t JOIN asks a ON answers_ask(t, a)
 ), seen AS (  -- within five miles of one of its squares, at best

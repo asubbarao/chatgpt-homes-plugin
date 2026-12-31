@@ -106,6 +106,23 @@ What it costs: opening one home that no site lists reads the records of its ZIP 
 
 88 searches in two places were asked of both versions, each with its map and with a later look at the same list, 272 answers in all: 264 are the same to the letter. In seven, one spot of the map lies 0.00001 degrees (about a meter) off, because an average was added up in another order. In one, homes kept on screen past the best twelve come in another order.
 
+## Putting the listed homes of a city together
+
+`/homes/merge` finds which listings are the same home and makes the table that every search of a place reads. As one statement DuckDB held all listings whole several times over. Since 2026-12-31 it runs in four steps, each a small table that goes at the end: the listings, which addresses are one place, the homes, and what their features name. Measured with the live settings (400 MB, 2 threads) on 26,208 listings of Austin with the real home records of their ZIP codes; memory is what the homes' process holds at most.
+
+| At once | Before | After |
+|---|---|---|
+| 1 merge | 434 MB, 2.0 s | 247 MB, 1.8 s |
+| 2 merges | 450 MB, 4.1 s | 340 MB, 2.8 s |
+| 3 merges | all three fail for want of memory | 368 MB, 4.4 s, none fails |
+| 1 ZIP code of the city again, after a landing | 0.73 s | 0.65 s |
+
+The homes are the same to the letter. What it costs: planning four statements, 25 to 30 ms, which shows where a search is of one ZIP code only (0.35 s in place of 0.32). About 36 MB of pages of the listings stay in DuckDB's cache afterwards, which it drops when it needs the room; it does not grow over seven merges.
+
+Tried and left out: holding the home records of the ZIP codes for the three places that read them (213 MB more at most in place of 110, no faster), and only the records with a listing's house number (150 MB held; 110 read three times, as without it).
+
+The speed check found one more thing on the way. The places near a home were limited to the kinds asked for by a join, and whether that join helped the scan hung on how many homes DuckDB guessed there would be. For a single home it could guess none, and then read 568,000 places in place of about 150,000. The kinds are now values in the scan's own condition, which hangs on no guess.
+
 ## Every query, before and after
 
 On 2026-12-23 the same 413 requests, from the scenario above, were asked of `main` at `73c60c3` and of the rewritten queries, on two threads each. Every answer was compared, row by row and whatever the order of the rows: they are the same, but for the stamps that say when a list must be made again: they hold the time a page was read, so they differ from run to run on the same version too. In all the requests took 22.0 s instead of 31.9.

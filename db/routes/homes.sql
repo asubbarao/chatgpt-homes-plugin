@@ -13,15 +13,23 @@ CREATE OR REPLACE MACRO kept_table(name) AS CASE WHEN regexp_full_match(name, 'm
 CREATE OR REPLACE ROUTE homes_stamps POST '/stamps' GROUP homes BODY TYPE '{"areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}]}' AS
 SELECT part, stamp FROM merge_stamps($body.areas);
 
+-- In steps, each a table that goes at the end: db/3_homes.sql says why. All or none.
 -- With `was`, an earlier merge of the same areas, only the ZIP codes in `changed` are merged again and the rest is taken from it.
 CREATE OR REPLACE ROUTE homes_merge POST '/merge' GROUP homes
   BODY TYPE '{"table":"VARCHAR","areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}],"was":"VARCHAR",
     "changed":["VARCHAR"]}' AS
-SELECT answered(quackapi_selfdispatch(concat('CREATE TABLE ', kept_table($body.table), ' AS FROM homes_merged(', quoted($body.areas::JSON),
-  '::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[]',
-  CASE WHEN $body.was IS NULL THEN ')' ELSE concat(', p_zips := ', quoted($body.changed::JSON), '::JSON::VARCHAR[]) UNION ALL BY NAME FROM ',
-    kept_table($body.was),
-    ' WHERE NOT in_part(', quoted($body.changed::JSON), '::JSON::VARCHAR[], zip_code)') END))) AS made;
+WITH said AS (
+  SELECT kept_table($body.table) AS homes, concat(kept_table($body.table), '_listings') AS listings, concat(kept_table($body.table), '_places') AS places,
+    concat(kept_table($body.table), '_listed') AS listed, CASE WHEN $body.was IS NOT NULL THEN kept_table($body.was) END AS was,
+    CASE WHEN $body.was IS NULL THEN 'NULL::VARCHAR[]' ELSE concat(quoted($body.changed::JSON), '::JSON::VARCHAR[]') END AS changed
+)
+SELECT answered(quackapi_selfdispatch(concat('BEGIN; CREATE TABLE ', listings, ' AS FROM listings_among(', quoted($body.areas::JSON),
+  '::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[]) WHERE in_part(', changed, ', zip_code); CREATE TABLE ', places,
+  ' AS FROM same_places(', quoted(listings), '); CREATE TABLE ', listed, ' AS FROM listed_among(', quoted(listings), ', ', quoted(places),
+  '); CREATE TABLE ', homes, ' AS FROM homes_named(', quoted(listed), ')',
+  CASE WHEN was IS NOT NULL THEN concat(' UNION ALL BY NAME FROM ', was, ' WHERE NOT in_part(', changed, ', zip_code)') END,
+  -- review: allow three small tables that are this statement's own, in memory, and are gone before anybody can see them
+  '; DROP TABLE ', listings, '; DROP TABLE ', places, '; DROP TABLE ', listed, '; COMMIT; SELECT 1 AS made'))) AS made FROM said;
 
 -- The nearest of each place asked for, by square of the map: made for a first merge, and for a later one the squares it brings are added.
 CREATE OR REPLACE ROUTE homes_nearest POST '/nearest' GROUP homes
