@@ -152,7 +152,7 @@ The same day a second round looked for work written out more than once. An argum
 
 Old and new were asked the same 151 questions, streets and odd addresses among them: the same answers, but for the last digit of an average position, which also differs from one run of the old code to the next.
 
-Tried and not kept: writing the judging of a wish as one general form, which took as long to plan. Reading a list's coverage from its own pages' listings first. It saved one millisecond in nine.
+Tried and not kept: writing the judging of a wish as one general form, which took as long to plan. Reading a list's coverage from its own pages' listings first. It saved one millisecond in nine. Landing only the home records whose house number is on a listing: tried at its best, with every number known beforehand, on the Austin search replayed from saved pages, two runs each. It saves 0.5 s of 4.3 s of processor time and about 28 MB of 450 at the peak, but the best 12 homes stand after 3.6 s and all is done after 8 s, as before: records land while the sites are waited for. It would need a file read again whenever a listing with a new number lands, so it is left out.
 
 ## Every setting of DuckDB
 
