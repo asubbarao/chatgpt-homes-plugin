@@ -239,9 +239,22 @@ Two things on 2026-12-30 that no setting of DuckDB does. Both were measured with
 | **Two**, three runs | 220, 268, 237 MB | 460, 491, 496 MB | 36, 38, 37 s | 15 to 17 s, 21 to 26 s |
 | One | 228 MB | 485 MB | 37 s | 18 s, 28 s |
 
-It is faster because a list is made again each time more homes land: while one waits, several landings go by, and one new list does for all of them. It was asked 83 times for a list without the limit and 48 times with it. A small search beside the 18, of homes not for sale in one ZIP code, took 3.8 s in place of 5.2 in the middle (6 and 8 searches). Letting small questions pass the line, by the number of ZIP codes, gave the gain away: probably because most lists of a big city are made again for only a few ZIP codes (not looked into). Putting the landing of pages and records in the same line saved another 40 MB and took 44 s, and was left out.
+It is faster because a list is made again each time more homes land: while one waits, several landings go by, and one new list does for all of them. It was asked 83 times for a list without the limit and 48 times with it. A small search beside the 18, of homes not for sale in one ZIP code, took 3.8 s in place of 5.2 in the middle (6 and 8 searches). Letting small questions run beside the two without a limit, by the number of ZIP codes that had changed, gave the gain away: most lists of a big city are made again for only a few of them. What works instead is below. Putting the landing of pages and records in the same line saved another 40 MB and took 44 s, and was left out.
 
-A risk: two slow ones hold up every search. A question may run for 120 s, and ChatGPT waits about a minute. The longest of these was about 7 s with its wait, so it was not seen; `waited_ms` in the [log](telemetry.md) would show it.
+A risk: two slow ones hold up every search but the small ones. A question may run for 120 s, and ChatGPT waits about a minute. The longest of these was about 7 s with its wait, so it was not seen; `waited_ms` in the [log](telemetry.md) would show it.
+
+**One more place for small searches.** Behind big cities a search of one ZIP code waited for all of them. Since 2026-12-31 a third place is kept for searches of at most 50,000 homes by the Census count of what was asked for: any one ZIP code, and many a town. When it is taken, small ones also wait in the line for the other two, where nobody is passed. Measured on the merged database of Austin, 26,000 listings with their records, two processors, 400 MB, each case twice in a run, one run before and three after:
+
+| Asked just before | Small search, before | After | Big ones until the last is done, before and after |
+|---|---|---|---|
+| Nothing | 0.5 s | 0.5 to 0.6 s | |
+| 2 big cities | 3.7, 3.8 s | 1.1 to 1.5 s | 5.4 s, 4.5 to 5.5 s |
+| 4 | 6.4, 6.3 s | 1.3 to 1.6 s | 9.5 to 10.0 s, 9.0 to 11.2 s |
+| 6 | 8.8, 8.6 s | 1.5 to 1.8 s | 14.9 to 15.2 s, 13.5 to 14.9 s |
+
+At its most the homes' process held 468 MB in the run before, and 478, 461 and 480 in those after. With six people asking small ones without a pause beside six big cities, the last big one is done after 26 to 27 s in place of 20, and none failed. Beside the 18 replayed searches (two runs each) the first small one took 2.7 and 3.0 s in place of 9.1 and 10.6, the middle one 1.0 and 0.7 s in place of 4.1 and 8.5; all processes held 446 and 456 MB in place of 482 and 432, and the 18 were done after 43 and 38 s in place of 39 and 37, with four times as many small ones answered beside them.
+
+Tried and left out: small ones first in the same line (3.5, 5.3 and 6.0 s, because two big ones are still running); small ones first and a place of their own (as fast, but a crowd of them held the last big city up for 48 s); size by the ZIP codes read so far, or by the part of a city being read (a big city passes for small, and the replay gained nothing). Quack API has no such lanes for requests, only priorities for jobs in its queue, which nobody waits for.
 
 **The ceiling of the process for ChatGPT's SQL** was 3,000 MB of address space, three times what the live server has. DuckDB's own limit (180 MB) does not count a list while it is made. Measured on the smaller map of 2026-12-31:
 
