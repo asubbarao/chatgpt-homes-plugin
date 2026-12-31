@@ -2,7 +2,7 @@
 
 ```sh
 cd plugin
-npm run flame                             # one round, under a minute
+npm run flame                             # one round, under a minute; --rounds 3 for more
 npm run flame -- --against <commit>       # this code against another commit, three rounds of each in turns: about five minutes
 ```
 
@@ -20,7 +20,7 @@ A bar's width is how long that work took. What is below it happened inside it. L
 | Color | Work | What makes it smaller |
 |---|---|---|
 | Orange | Planning: DuckDB looks up names, writes macros out and rewrites the question, at every request and before it reads a row | Shorter SQL, macros not nested in macros, fewer requests |
-| Blue | Running: reading, joining, grouping. A bar "step x" is `WITH x AS` | Filters that reach the scan, joining what is already small, tables made ahead of time |
+| Blue | Running: reading, joining, grouping. A bar "step x" is `WITH x AS`; a step DuckDB merged into what uses it is counted under "outside the named steps" | Filters that reach the scan, joining what is already small, tables made ahead of time |
 | Gray | What DuckDB does not break down: reading the SQL's text, saving, waiting | |
 
 ## Comparing

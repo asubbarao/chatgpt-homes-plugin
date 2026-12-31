@@ -1,8 +1,9 @@
-// npm run flame [-- --against <commit>] [--rounds <n>]
+// npm run flame [-- [--against <commit>] [--rounds <n>]]
 // Where the database's time goes, as a flame graph: every question of perf/scenario.ts is asked, and DuckDB's profile of every statement behind it is
 // folded into one picture. dist/flame/flame.html is for a person (tap a bar), flame.md for a session. --against asks the same of another commit, in a
 // folder of its own, the two in turns so that whatever else the machine does falls on both. How to read it: docs/evaluation/flame.md
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -26,20 +27,24 @@ export function writeFlame(after: Folded[], before: Folded[] = [], against?: str
   writeFileSync(`${FLAME}/flame.md`, report(after, before, `DuckDB's own profiles of every question in plugin/perf/scenario.ts, on made-up homes and the real map. Commit ${commit}${mended}${against ? `, against ${against}` : ""}, ${when} UTC, ${rounds}.`));
 }
 
-function measure(folder: string): Folded {
+let measuring: ChildProcess | undefined;
+async function measure(folder: string): Promise<Folded> {
   const made = mkdtempSync(join(tmpdir(), "flame-")), file = join(made, "folded.json");
   try {
-    const ran = spawnSync(resolve("node_modules/.bin/tsx"), [resolve("perf/flame_measure.ts"), file], { cwd: folder, stdio: ["ignore", "ignore", "inherit"] });
-    if (ran.status !== 0) throw new Error(`the questions could not all be asked in ${folder}`);
+    measuring = spawn(resolve("node_modules/.bin/tsx"), [resolve("perf/flame_measure.ts"), file], { cwd: folder, stdio: ["ignore", "ignore", "inherit"] });
+    const [code] = await once(measuring, "exit") as [number | null];
+    if (code !== 0) throw new Error(`the questions could not all be asked in ${folder}`);
     return new Map(JSON.parse(readFileSync(file, "utf8")) as [string, number][]);
   } finally { rmSync(made, { recursive: true, force: true }); }
 }
 
-function main() {
-  const { values: { against, rounds } } = parseArgs({ options: { against: { type: "string" }, rounds: { type: "string", default: "3" } } });
-  const times = against ? Number(rounds) : 1, other = against && git("rev-parse", "--short", `${against}^{commit}`), after: Folded[] = [], before: Folded[] = [];
+async function main() {
+  const { values: { against, rounds } } = parseArgs({ options: { against: { type: "string" }, rounds: { type: "string" } } });
+  const times = Number(rounds ?? (against ? 3 : 1)), other = against && git("rev-parse", "--short", `${against}^{commit}`), after: Folded[] = [], before: Folded[] = [];
   if (!(times >= 1)) throw new Error("--rounds takes a number");
   const folder = other && mkdtempSync(join(tmpdir(), "flame-other-"));
+  // Stopped halfway, as by a time limit, the round fails and the other commit's folder still goes.
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { measuring?.kill(); });
   try {
     if (folder) {
       git("worktree", "add", "--detach", "--force", folder, other);
@@ -47,12 +52,12 @@ function main() {
       execFileSync("node", ["build.mjs"], { cwd: `${folder}/plugin`, stdio: "ignore" });
     }
     for (let round = 0; round < times; round++) {
-      if (folder) before.push(measure(`${folder}/plugin`));
-      after.push(measure("."));
+      if (folder) before.push(await measure(`${folder}/plugin`));
+      after.push(await measure("."));
     }
   } finally { if (folder) { git("worktree", "remove", "--force", folder); rmSync(folder, { recursive: true, force: true }); } }
   writeFlame(after, before, other || undefined);
   console.log(readFileSync(`${FLAME}/flame.md`, "utf8"));
   console.log(`For a person: plugin/${FLAME}/flame.html`);
 }
-if (process.argv[1]?.endsWith("flame.ts")) main();
+if (process.argv[1]?.endsWith("flame.ts")) await main();

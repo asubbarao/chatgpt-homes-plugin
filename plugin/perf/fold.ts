@@ -8,7 +8,7 @@ export type Source = { file: string; line: number; sql: string; said: string };
 type Operator = { type?: string; timing?: number; extra_info?: Record<string, string | string[]>; children?: Operator[] };
 type Plan = { query?: { total_time: number }; planner?: { total_time: number }; optimizer?: Record<string, number>; physical_planner?: { total_time: number }; operator?: Operator[] };
 export const SEP = "\t", PLANNING = "Planning", RUNNING = "Running", REST = "Reading the text, saving, waiting";
-export const STEP = "step ", MAIN = "the last SELECT";
+export const STEP = "step ", MAIN = "outside the named steps";
 
 const WORDS: Record<string, string> = { PROJECTION: "Work out columns", FILTER: "Filter", WINDOW: "Rank or number rows", STREAMING_WINDOW: "Rank or number rows", HASH_GROUP_BY: "Group",
   PERFECT_HASH_GROUP_BY: "Group", UNGROUPED_AGGREGATE: "Group", ORDER_BY: "Sort", TOP_N: "Sort", UNNEST: "Unpack lists", CROSS_PRODUCT: "Pair every row with every row",
@@ -72,21 +72,27 @@ export function fold(profiles: Pick<Profile, "step" | "path" | "statement" | "sq
 // The comment right above a statement, which says what it is for.
 const above = (sql: string, at: number) => (/(?:^|\n)((?:--[^\n]*\n)+)$/.exec(sql.slice(0, at))?.[1] ?? "").replaceAll(/^-- ?/gm, "").replaceAll(/\s+/g, " ").trim();
 
-// Where each route is written, and where a step that is not in the route itself comes from: a macro or a view.
+// Where each route is written, and where a step that is not in the route itself comes from: the nearest macro or view the route calls that has it,
+// by the route and the step. Many macros have a step of the same name.
 export function sources(files: { file: string; sql: string }[], folded: Folded): { routes: Record<string, Source>; steps: Record<string, Source> } {
   const prefixes = new Map(files.flatMap(({ sql }) => [...sql.matchAll(/CREATE OR REPLACE GROUP (\w+) WITH \(prefix='([^']+)'/g)].map(([, group, prefix]) => [group!, prefix!] as const)));
-  const routes: Record<string, Source> = {}, steps: Record<string, Source> = {}, other: Source[] = [];
+  const routes: Record<string, Source> = {}, steps: Record<string, Source> = {}, made = new Map<string, Source[]>();
   for (const { file, sql } of files) for (const { sql: text, at } of statements(sql)) {
     const source = { file, line: sql.slice(0, at).split("\n").length, sql: text, said: above(sql, at) }, [, path, group] = /^CREATE OR REPLACE ROUTE \w+ (?:POST|GET) '([^']+)'(?:\s+GROUP (\w+))?/.exec(text) ?? [];
-    if (path) routes[`${group ? prefixes.get(group) ?? "" : ""}${path}`] = source; else other.push(source);
+    if (path) { routes[`${group ? prefixes.get(group) ?? "" : ""}${path}`] = source; continue; }
+    const name = /^CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP\s+)?(?:MACRO|FUNCTION|VIEW|TABLE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:\w+\.)?(\w+)/i.exec(text)?.[1];
+    if (name) made.set(name, [...made.get(name) ?? [], source]);
   }
-  for (const key of folded.keys()) {
-    const [, path = "", ...inside] = key.split(SEP);
-    for (const step of inside.filter((name) => name.startsWith(STEP))) {
-      const begins = new RegExp(`\\b${step.slice(STEP.length).replaceAll(/\W/g, "\\$&")}\\s+AS\\s+(?:(?:NOT\\s+)?MATERIALIZED\\s+)?\\(`, "i");
-      if (steps[step] || begins.test(routes[path]?.sql ?? "")) continue;
-      const found = other.filter((source) => begins.test(source.sql));
-      if (found.length === 1) steps[step] = found[0]!; // of two with one name nobody can say which it was
+  const called = (route: Source) => { // the route, then what it calls, then what that calls
+    const found = new Set([route]);
+    for (const source of found) for (const [word] of source.sql.matchAll(/\w+/g)) for (const next of made.get(word) ?? []) found.add(next);
+    return [...found];
+  };
+  for (const [path, inside] of Map.groupBy([...folded.keys()].map((key) => key.split(SEP)), ([, path]) => path!)) {
+    const near = routes[path] ? called(routes[path]) : [];
+    for (const step of new Set(inside.flat().filter((name) => name.startsWith(STEP)))) {
+      const begins = new RegExp(`\\b${step.slice(STEP.length).replaceAll(/\W/g, "\\$&")}\\s+AS\\s+(?:(?:NOT\\s+)?MATERIALIZED\\s+)?\\(`, "i"), from = near.find((source) => begins.test(source.sql));
+      if (from && from !== near[0]) steps[path + SEP + step] = from;
     }
   }
   return { routes, steps };

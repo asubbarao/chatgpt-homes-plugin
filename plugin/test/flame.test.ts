@@ -20,7 +20,7 @@ test("every step of the SQL has its own bar, and what comes after a step is not 
   const asked = profile(SQL), folded = fold([asked]), keys = [...folded.keys()];
   const has = (...names: string[]) => expect(keys.filter((key) => key.startsWith(place("a question", "/q", ...names))), names.join(" > ")).not.toEqual([]);
   has("Planning", "Names, types and macros"); has("Planning", "Looking for a better plan", "join order");
-  has("Running", "step near", "Read homes"); has("Running", "step best", "Join on id"); has("Running", "step best", "Read step near"); has("Running", "the last SELECT", "Sort");
+  has("Running", "step near", "Read homes"); has("Running", "step best", "Join on id"); has("Running", "step best", "Read step near"); has("Running", "outside the named steps", "Sort");
   expect(keys.filter((key) => key.includes(place("step near", "step best")))).toEqual([]);
   expect(sum(folded)).toBeCloseTo(asked.plan.query.total_time * 1000, 0); // one processor: the parts make the whole
 });
@@ -57,11 +57,11 @@ test("what is too thin to draw is kept in what it is inside of", () => {
   expect(stacks.reduce((all, [, after]) => all + after[0]!, 0)).toBeCloseTo(300.01);
 });
 
-test("a bar leads to the SQL behind it: the route's own, or the macro its step comes from", () => {
+test("a bar leads to the SQL behind it: the route's own, or the macro it calls, though others have a step of that name", () => {
   const files = [{ file: "db/routes/x.sql", sql: "CREATE OR REPLACE GROUP homes WITH (prefix='/homes', auth=plugin);\n\n-- Puts the homes in order.\nCREATE OR REPLACE ROUTE homes_rank POST '/rank' GROUP homes AS\nWITH judged AS (SELECT 1 AS a) FROM judged JOIN near();" },
-    { file: "db/near.sql", sql: "CREATE MACRO near() AS TABLE WITH seen AS (SELECT 2 AS b) FROM seen;" }];
+    { file: "db/near.sql", sql: "CREATE MACRO far() AS TABLE WITH seen AS (SELECT 1 AS b) FROM seen;\nCREATE MACRO near() AS TABLE FROM close;\nCREATE VIEW close AS WITH seen AS (SELECT 2 AS b) FROM seen;" }];
   const { routes, steps } = sources(files, new Map([[place("q", "/homes/rank", "Running", "step judged", "Group"), 1], [place("q", "/homes/rank", "Running", "step seen", "Group"), 1]]));
   expect(routes["/homes/rank"]).toMatchObject({ file: "db/routes/x.sql", line: 4, said: "Puts the homes in order." });
-  expect(Object.keys(steps)).toEqual(["step seen"]);
-  expect(steps["step seen"]).toMatchObject({ file: "db/near.sql", line: 1 });
+  expect(Object.keys(steps)).toEqual([place("/homes/rank", "step seen")]);
+  expect(steps[place("/homes/rank", "step seen")]).toMatchObject({ file: "db/near.sql", line: 3 });
 });

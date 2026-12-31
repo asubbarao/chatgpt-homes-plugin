@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Flame graph of the homes plugin</title>
 <style>
-:root { color-scheme: light; --page: #f9f9f9; --card: #fff; --ink: #191919; --ink2: #666; --line: #e1e1e1; --frame: #e7e7e7; --plan: #f47230; --run: #257de0; --on-run: #fff; --rest: #c9c9c9; --worse: #ec4647; --better: #257de0; --same: #e4e4e4; --mark: #fff1c9 }
+:root { color-scheme: light; --page: #f9f9f9; --card: #fff; --ink: #191919; --ink2: #666; --line: #e1e1e1; --frame: #e7e7e7; --plan: #f47230; --run: #2370cd; --on-run: #fff; --rest: #c9c9c9; --worse: #ec4647; --better: #257de0; --same: #e4e4e4; --mark: #fff1c9 }
 @media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) { color-scheme: dark; --page: #0b0b0b; --card: #191919; --ink: #efefef; --ink2: #9c9c9c; --line: #303030; --frame: #303030; --plan: #e76624; --run: #338ced; --on-run: #0b0b0b; --rest: #5a5a5a; --worse: #eb6263; --better: #338ced; --same: #383838; --mark: #4a3c12 } }
 :root[data-theme="dark"] { color-scheme: dark; --page: #0b0b0b; --card: #191919; --ink: #efefef; --ink2: #9c9c9c; --line: #303030; --frame: #303030; --plan: #e76624; --run: #338ced; --on-run: #0b0b0b; --rest: #5a5a5a; --worse: #eb6263; --better: #338ced; --same: #383838; --mark: #4a3c12 }
 * { box-sizing: border-box }
@@ -83,7 +83,7 @@ const MEANS = [
   [/^Running$/, "The work on the rows. Each bar below that begins with “step” is a named part of the SQL (WITH name AS …)."],
   [/^Reading the text, saving, waiting$/, "What the database's own report does not break down: reading the SQL's text, writing to disk, and waiting."],
   [/^step /, "A named part of the SQL (WITH … AS). The time is that part's own work."],
-  [/^the last SELECT$/, "What comes after all the named steps: it puts the answer together."],
+  [/^outside the named steps$/, "The last SELECT, and every step (WITH … AS) that the database did not keep apart. A step that is used only once is usually merged into what uses it, so its work is counted here."],
   [/^Read step/, "Taking the rows an earlier step has made."],
   [/^Read /, "Reading rows of a table or file. If it is wide, ask whether a filter could reach it, whether all its columns are needed, or whether a smaller table made ahead of time would do."],
   [/^Join on/, "Matching the rows of two sides by a key. If it is wide, one side is often bigger than it needs to be: filter it before the join."],
@@ -125,7 +125,7 @@ function colors(n) {
   if (paint === "kind") { const k = kind(n); return [`var(--${k})`, k === "run" ? "var(--on-run)" : k === "plan" ? "#191919" : "var(--ink)"]; }
   const by = change(n);
   if (!by) return ["var(--same)", "var(--ink)"];
-  const strong = Math.round(25 + 75 * Math.min(1, Math.abs(by) / Math.max(was(n), 1)));
+  const strong = Math.round(20 + 45 * Math.min(1, Math.abs(by) / Math.max(was(n), 1)));
   return [`color-mix(in oklab, var(--${by > 0 ? "worse" : "better"}) ${strong}%, var(--same))`, "var(--ink)"];
 }
 const moved = (n) => { const by = change(n); return !compared ? "" : by ? `${time(Math.abs(by))} ${by > 0 ? "slower" : "faster"} than before (${time(was(n))})` : `no real change (${time(was(n))} before)`; };
@@ -140,7 +140,7 @@ function draw() {
     b.title = `${n.name}: ${time(now(n))}`; b.setAttribute("aria-label", `${n.name}, ${time(now(n))}${compared ? `, ${moved(n)}` : ""}`);
     if (n === chosen) b.setAttribute("aria-current", "true");
     if (w <= 26) b.tabIndex = -1; // reached through the list below the graph
-    b.onclick = () => choose(n);
+    b.onclick = () => { choose(n); graph.querySelector("[aria-current]").focus({ preventScroll: true }); };
     bars.push(b);
   };
   let deepest = line.length;
@@ -160,7 +160,7 @@ function draw() {
 
 function marked(sql, step) {
   const pre = $("sql"), at = step ? new RegExp(`\\b${step}\\s+AS\\s+(?:(?:NOT\\s+)?MATERIALIZED\\s+)?\\(`, "i").exec(sql) : null;
-  if (!at) { pre.textContent = sql; pre.scrollTop = 0; return; }
+  if (!at) { pre.textContent = sql; pre.scrollTop = 0; return false; }
   let end = at.index + at[0].length;
   for (let open = 1, quoted = false; open && end < sql.length; end++) {
     const c = sql[end];
@@ -169,6 +169,7 @@ function marked(sql, step) {
   const part = make("mark", sql.slice(at.index, end));
   pre.replaceChildren(sql.slice(0, at.index), part, sql.slice(end));
   pre.scrollTop = part.offsetTop - pre.offsetTop - 24;
+  return true;
 }
 
 function tell() {
@@ -188,14 +189,15 @@ function tell() {
     item.append(b);
     return item;
   }));
-  const elsewhere = step && D.steps[step], own = route && D.routes[route], source = own && step && elsewhere && !new RegExp(`\\b${step.slice(5)}\\s+AS\\b`, "i").test(own.sql) ? elsewhere : own;
+  const own = route && D.routes[route], elsewhere = step && D.steps[`${route}\t${step}`], source = elsewhere ?? own;
   $("written").hidden = !source;
   if (!source) return;
   $("where").textContent = `The SQL of ${source === own ? route : step}`;
   const link = make("a", `${source.file}, line ${source.line}`);
   link.href = `https://github.com/asubbarao/chatgpt-homes-plugin/blob/${D.commit.split(",")[0]}/${source.file}#L${source.line}`;
-  $("link").replaceChildren(link, step && source === own ? make("span", ". The part that is marked is what you chose.") : "");
-  marked(source.sql, step?.slice(5));
+  $("link").replaceChildren(link, "");
+  const found = marked(source.sql, step?.slice(5));
+  if (step) $("link").append(found ? `. The marked part is ${step}.` : `. ${step[0].toUpperCase()}${step.slice(1)} is not written here by that name.`);
 }
 function choose(n) { chosen = n; draw(); tell(); }
 
