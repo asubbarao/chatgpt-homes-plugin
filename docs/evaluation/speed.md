@@ -64,6 +64,26 @@ Weighed and not built:
 - **One reading for each ZIP code**, as a map loads tiles: Austin would need 90 first pages to show 12 homes, more than reading the city.
 - **Reading popular cities ahead of time:** no visitor pays the wait, but the server does all day, and it runs on a fixed free credit. A page that was read is already kept for a day and shared by everybody.
 
+### The same search a week later
+
+On 2026-12-31, `d9aca5d`, the same Austin search on the same saved pages, on two processors. The homes' own pages had answered "not there" in the replay; now the test pages stand in for them, since a search in life reads some sixteen. A page takes 1.2 s to come and home records 0.3 s, as on the network.
+
+| | Before | After |
+|---|---|---|
+| The first homes | 1.8 s, of which 1.2 s is the first page of each list | the same |
+| All is in (middle of three runs) | 9.3 s | 7.9 s |
+| Waiting for a site | 8.3 s | 7.3 s |
+| Our own work with no site to wait for | 1.2 s | 0.7 s |
+| Processor time, one question at a time | 6.6 s | 5.3 s |
+| Raleigh, all is in (one run) | 9.7 s | 8.8 s |
+
+The largest part that was ours was reading the homes' own pages: 135 ms of processor time each, now 49, nearly all of it planning. What a home has (`what_it_has`) was written out nine times in the statement for Xome and seven in the one for Coldwell Banker, and what Xome says under a label was looked up by a function of its own for each of 29 labels. Both are now worked out for all things at once. The speed test had only a rental's page, so nothing told; now it reads a page of either site too. The same 804 pages, the test pages and odd ones made from them, give the same rows.
+
+What is left is the sites' own time: five answers one after another, the first page of a list, its later pages, and three rounds of own pages, as a site is asked for four at a time.
+
+- **Asking them earlier** was tried: own pages of the first 12 homes at once, beside the later pages of the lists. It is slower, 8.9 and 9.0 s against 8.7 and 8.6 in Austin and 10.9 against 8.9 in Raleigh (runs side by side, before the last of these changes), and asks for 23 and 39 own pages in place of 15 and 20: most of the first 12 leave the list when the later pages land.
+- **Asking them for less** would help the end, not the start: own pages of 8 homes in place of 12 would save a round, a little over a second, and leave four homes without their fees and garage. Not done.
+
 ## Every kind of question, one after another
 
 `MCP_URL=... npx tsx test/stress.mts` asks 40 questions of a running server and follows each as the list in the chat does: huge cities and tiny towns, one ZIP code and six, a neighborhood, near an address; to buy, to rent, off the market, any; investors, the cheapest, the newest; then showing, comparing, opening and costing the homes, and seven questions to the map. It reads the listing sites, so it is run by hand and not against the live server, whose credit is fixed.
@@ -109,6 +129,28 @@ Two lookups were wrong besides. Every search read all the records of its ZIP cod
 What it costs: opening one home that no site lists reads the records of its ZIP code, 0.55 s in place of 0.45. Records of a ZIP code land about 5% more rows of work, for the trigger. Where homes for sale and others are wanted at once, two statements are asked in place of one: 0.86 s in place of 0.53 for 44,000 homes, asked of a table already made. Searches of homes for sale or to rent did not change.
 
 88 searches in two places were asked of both versions, each with its map and with a later look at the same list, 272 answers in all: 264 are the same to the letter. In seven, one spot of the map lies 0.00001 degrees (about a meter) off, because an average was added up in another order. In one, homes kept on screen past the best twelve come in another order.
+
+## Putting the listed homes of a city together
+
+`/homes/merge` finds which listings are the same home and makes the table that every search of a place reads. As one statement DuckDB held all listings whole several times over. Since 2026-12-31 it runs in four steps, each a small table that goes at the end: the listings, which addresses are one place, the homes, and what their features name.
+
+Measured with the settings of the server (400 MB, one thread for each question, heavy questions two at a time) on 26,208 listings of Austin with the real home records of their ZIP codes; memory is what the homes' process holds at most.
+
+| Asked at once | Before | After |
+|---|---|---|
+| 1 big city | 425 MB, 1.9 s | 247 MB, 1.6 s |
+| 2 | 451 MB, 3.5 s | 345 MB, 2.3 s |
+| 3 | 460 MB, 5.7 s | 347 MB, 3.8 s |
+| 4 | 460 MB, 7.5 s | 364 MB, 4.6 s |
+| 6 | 478 MB, 12.0 s | 389 MB, 7.3 s |
+
+No search failed before or after, also with four people ranking a list again and again beside four or six big cities. That is the work of the limit of two ([heavy questions two at a time](#heavy-questions-two-at-a-time-and-a-lower-ceiling)), and the steps need it: without it four at once failed more often than one statement did (25 of 32 against 13), because each step asks for its memory at the same moment as the others'.
+
+The homes are the same, but for a building whose records name two years or two kinds equally often: it got whichever was read first, and now always gets the lower one. What the steps cost: planning four statements in place of one, up to 20 ms in a search of one ZIP code (0.3 s) and 40 when a landing merges one ZIP code of a city again (0.5 s).
+
+Tried and left out: holding the home records of the ZIP codes for the three places that read them (348 MB for one city in place of 241, no faster), and only the records with a listing's house number (no less memory).
+
+The speed check found one more thing on the way. The places near a home were limited to the kinds asked for by a join, and whether that join helped the scan hung on how many homes DuckDB guessed there would be. For a single home it could guess none, and then read 568,000 places in place of about 150,000. The kinds are now values in the scan's own condition, which hangs on no guess.
 
 ## Every query, before and after
 

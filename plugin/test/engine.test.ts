@@ -398,7 +398,16 @@ test("what is on record in a big city is looked through a few ZIP codes at a tim
   // With plenty in the first part it stops there and offers the next, which holds what the first held and more.
   const again = new Homes((homes as unknown as { quack: Data }).quack, (homes as unknown as { runner: ReturnType<typeof taskRunner> }).runner);
   await record(first[0]!, 60);
+  // The place kept for small searches goes by what was asked for: a part of the city is as small as a ZIP code, and its searches would crowd it.
+  const asked = vi.spyOn((homes as unknown as { quack: Data }).quack, "rows"), small = () => [...new Set(asked.mock.calls.splice(0)
+    .filter(([path]) => HEAVY.routes.test(path)).map(([path, , how]) => `${path} ${how?.small}`))].toSorted();
   const one = await again.search(OFF, {}, 10);
+  expect(small()).toEqual(["/homes/merge false", "/homes/rank_unlisted false"]);
+  const ZIP = { zip_code: first.at(-1)!, state: "TX", looking_to: "off_market" } as const, zip = await again.search(ZIP, {}, 10);
+  await again.saved(zip.homes_table);
+  await again.onMap(ZIP, {}, []);
+  expect(small()).toEqual(["/homes/merge true", "/homes/on_map_unlisted true", "/homes/rank_unlisted true", "/homes/save true"]);
+  asked.mockRestore();
   expect(one.total_matches).toBe(60);
   expect(one.next_round).toBe(2);
   const [left] = /in (\d+) more ZIP codes of what was asked/.exec(one.coverage.summary)!.slice(1), two = await again.search(OFF, {}, 10, { round: 2 });
@@ -1119,6 +1128,20 @@ test("what its own page says of a home for sale is on the home and can be asked 
   expect(dear.homes.map((h) => h.home_id)).toEqual(["xome:2"]);
 });
 
+// Written out nine times, it was most of the 135 ms that reading one such page took, and a search reads sixteen of them.
+test("the reader of a home's own page names the long macro for what a home has once, and once more for the lines it does not know", async () => {
+  const db = new Homes(await database());
+  const named = await db.query(`SELECT function_name, len(regexp_extract_all(macro_definition, '\\bwhat_(it|each)_has\\b'))::INTEGER AS times FROM duckdb_functions()
+    WHERE function_name IN ('xome_details', 'coldwellbanker_details') ORDER BY 1`);
+  expect(named).toEqual([{ function_name: "coldwellbanker_details", times: 2 }, { function_name: "xome_details", times: 2 }]);
+  // the basement is what is left without the crawl space, and a thing nobody said stays unsaid
+  expect(await db.query("SELECT basement_of(has['basement']) AS basement, has['heating'] AS heating FROM (SELECT what_each_has([{'what': 'basement', 'said': 'Finished, Crawl Space, No Bath'}, {'what': 'heating', 'said': 'None'}]) AS has)"))
+    .toEqual([{ basement: "Finished", heating: null }]);
+  // a map takes no key twice and none that is NULL, a page may say both: the first of two counts, and what has no name is passed over
+  expect(await db.query("SELECT said['Garage'] AS garage, said['Pool'] AS pool FROM (SELECT xome_said([{'label': 'Garage', 'value': '2'}, {'label': NULL, 'value': 'x'}, {'label': 'Garage', 'value': '9'}]) AS said)"))
+    .toEqual([{ garage: "2", pool: null }]);
+}, 60_000);
+
 // Live in Austin, 2026-12-23: of 89 homes read on two sites, only Xome gave the stories of 83 and only Coldwell Banker the monthly fee
 // of 56, and a home with a known $135 fee counted as "not known" when $100 at most was asked. In Columbus an auction's minimum bid led as the lowest price.
 test("what two sites' pages say of one home for sale is put together, and an auction's minimum bid is not an asking price", async () => {
@@ -1277,6 +1300,38 @@ test("of the questions over all of a search's homes two run at a time, one that 
   held.pop()!.end(200);
   expect(await last).toEqual([]);
   expect(readFileSync("src/homes.ts", "utf8")).toContain('new Quack("db/serve_homes.sql", { database: path, heavy: HEAVY,');
+});
+
+// Found on 2026-12-31: a search of one ZIP code waited 9 s behind six big cities.
+test("one more place is kept for small searches, and in the line for the others nobody is passed", async () => {
+  const data = new Data("plugin/test/serve.sql", { root: fileURLToPath(new URL("../..", import.meta.url)), heavy: HEAVY });
+  const held = new Map<string, () => void>(), real = globalThis.fetch;
+  vi.spyOn(data, "start").mockResolvedValue(undefined);
+  Object.assign(data, { running: Promise.resolve({ url: "http://quack.test", key: "", ended: new Promise(() => {}), process: {} }) });
+  vi.stubGlobal("fetch", (url: string, how: RequestInit) => !url.startsWith("http://quack.test/") ? real(url, how) : new Promise<Response>((answer) => {
+    const { name } = JSON.parse(String(how.body)) as { name: string };
+    held.set(name, () => { held.delete(name); answer(new Response("[]")); }); }));
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const ask = (name: string, small = false) => data.rows("/homes/rank", { name }, { small }), under = (...names: string[]) =>
+    vi.waitFor(() => expect([...held.keys()].toSorted()).toEqual(names));
+  const asked = [ask("big 1"), ask("big 2"), ask("big 3"), ask("small 1", true), ask("small 2", true), ask("big 4"), ask("small 3", true)];
+  await under("big 1", "big 2", "small 1"); // it passes big 3
+  held.get("small 1")!();
+  await under("big 1", "big 2", "small 2"); // its place goes to a small one again, not to big 3
+  held.get("big 1")!();
+  await under("big 2", "big 3", "small 2"); // and theirs to who came first, so small ones hold no big one up for good
+  held.get("big 2")!();
+  await under("big 3", "big 4", "small 2");
+  held.get("big 3")!();
+  await under("big 4", "small 2", "small 3"); // which may be a small one
+  for (const end of [...held.values()]) end();
+  await Promise.all(asked);
+  const last = [ask("big 5"), ask("big 6"), ask("big 7"), ask("small 4", true)]; // every place is free again, and none has been added
+  await under("big 5", "big 6", "small 4");
+  for (const name of ["big 5", "big 6", "small 4"]) held.get(name)!();
+  await under("big 7");
+  held.get("big 7")!();
+  await Promise.all(last);
 });
 
 // A list made for the process that ended would take a name that the next one gives to another, and its search fail.

@@ -121,7 +121,10 @@ WITH pages AS (
 ), parsed AS (  -- step two: the columns read from it
   SELECT fetched_at, facts, TRY_CAST(facts->>'$.hoa.fee_usd' AS DOUBLE) AS hoa_usd, nullif(lower(facts->>'$.hoa.every'), '') AS hoa_every,
          TRY_CAST(facts->>'$.tax.usd' AS DOUBLE) AS tax_usd, TRY_CAST(facts->>'$.price_usd' AS DOUBLE) AS price_usd,
-         TRY_CAST(facts->>'$.price_first_usd' AS DOUBLE) AS price_first_usd, what_it_has(facts->>'$.cooling') AS cooling,
+         TRY_CAST(facts->>'$.price_first_usd' AS DOUBLE) AS price_first_usd, what_each_has([{'what': 'parking', 'said': facts->>'$.parking'},
+           {'what': 'fireplace', 'said': facts->>'$.fireplace'}, {'what': 'basement', 'said': facts->>'$.basement'},
+           {'what': 'cooling', 'said': facts->>'$.cooling'}, {'what': 'heating', 'said': facts->>'$.heating'},
+           {'what': 'style', 'said': facts->>'$.style'}]) AS has, has['cooling'] AS cooling,
          TRY_CAST(facts->>'$.listed_at' AS TIMESTAMPTZ)::DATE AS listed_on, replace(lower(facts->>'$.status'), '_', ' ') AS status
   FROM landed
 )
@@ -131,13 +134,13 @@ SELECT 'coldwellbanker' AS source, fetched_at AS read_at,
        nullif(TRY_CAST(facts->>'$.place.longitude' AS DOUBLE), 0) AS longitude, nullif(TRY_CAST(facts->>'$.year_built' AS INTEGER), 0) AS year_built,
        nullif(fact_lines(list_concat([
          {'what': 'Garage', 'said': coalesce(spaces(facts->>'$.garage_spaces'), CASE WHEN facts->>'$.has_garage' = 'true' THEN 'Yes' END)},
-         {'what': 'Parking', 'said': concat_ws(', ', spaces(facts->>'$.parking_spaces'), what_it_has(facts->>'$.parking'))},
-         {'what': 'Fireplace', 'said': coalesce(what_it_has(facts->>'$.fireplace'), CASE WHEN facts->>'$.has_fireplace' = 'true' THEN 'Yes' END)},
-         {'what': 'Basement', 'said': basement_of(facts->>'$.basement')},
+         {'what': 'Parking', 'said': concat_ws(', ', spaces(facts->>'$.parking_spaces'), has['parking'])},
+         {'what': 'Fireplace', 'said': coalesce(has['fireplace'], CASE WHEN facts->>'$.has_fireplace' = 'true' THEN 'Yes' END)},
+         {'what': 'Basement', 'said': basement_of(has['basement'])},
          {'what': 'Cooling', 'said': CASE WHEN facts->>'$.has_air_conditioning' = 'true'
          AND NOT coalesce(regexp_matches(cooling, 'air condition|central air', 'i'), false)
            THEN concat_ws(', ', cooling, 'Air conditioning') ELSE cooling END},
-         {'what': 'Heating', 'said': what_it_has(facts->>'$.heating')},
+         {'what': 'Heating', 'said': has['heating']},
          {'what': 'Outside', 'said': concat_ws(', ', CASE WHEN facts->>'$.has_patio' = 'true' THEN 'Patio' END, CASE WHEN facts->>'$.has_deck' = 'true'
          THEN 'Deck' END,
            CASE WHEN facts->>'$.has_view' = 'true' THEN 'View' END, CASE WHEN facts->>'$.has_spa' = 'true' THEN 'Spa' END)},
@@ -147,7 +150,7 @@ SELECT 'coldwellbanker' AS source, fetched_at AS read_at,
          {'what': 'HOA Fee', 'said': dollars(hoa_usd) || coalesce(' ' || hoa_every, ' (the page does not say how often)')},
          {'what': 'Property Tax', 'said': dollars(tax_usd) || coalesce(' in ' || (facts->>'$.tax.year'), '')},
          {'what': 'Price Reduced', 'said': CASE WHEN price_first_usd > price_usd THEN 'from ' || dollars(price_first_usd) END},
-         {'what': 'Style', 'said': what_it_has(facts->>'$.style')}],
+         {'what': 'Style', 'said': has['style']}],
          list_transform(from_json(facts->'$.more', '[{"what":"VARCHAR","said":"VARCHAR"}]'), lambda f: {'what': f.what, 'said': what_it_has(f.said)}))),
          []) AS features,
        -- a studio, or not said
