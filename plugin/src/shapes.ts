@@ -35,7 +35,7 @@ export const criteriaShape = {
   property_types: z.array(z.enum(["single-family", "condo", "townhouse", "multi-family", "apartment"])).optional(),
   features: z.array(z.enum(FEATURES)).optional()
     .describe("Every one of these. Put anything not in this list in other_wishes. A dog or a cat is pets_allowed here, and dogs_allowed or " +
-    "cats_allowed in nice_to_have: many listings say only that pets are welcome. new_this_week is 'just listed', primary_on_main_floor 'main bedroom " +
+    "cats_allowed in nice_to_have: many listings say only that pets are welcome. For sale: new_this_week is 'just listed', primary_on_main_floor 'main bedroom " +
       "downstairs', " +
     "fixer_upper a home its seller says needs work."),
   any_features: z.array(z.enum(FEATURES)).min(2).optional().describe("At least one of these: 'a pool or a gym, either one'."),

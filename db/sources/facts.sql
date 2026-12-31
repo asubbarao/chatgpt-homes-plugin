@@ -62,5 +62,5 @@ CREATE OR REPLACE MACRO once_each(lines) AS list_sort(list_transform(list_distin
     lambda line: {'n': len(line), 'line': line}))[1].line));
 
 -- Whether a home was put on the market in the seven days before its list was read, as a line of the listing. Two sites tell it: they agree on 249 of the 251
--- homes both list, and differ only over the day after a week (2026-12-30).
-CREATE OR REPLACE MACRO listed_lately(is_new) AS CASE is_new WHEN true THEN 'New this week' WHEN false THEN 'Listed more than a week ago' END;
+-- homes both list, and differ only over the day after a week (2026-12-30): then once_each keeps the longer line, the new one.
+CREATE OR REPLACE MACRO listed_lately(is_new) AS CASE is_new WHEN true THEN 'Listed: in the last seven days' WHEN false THEN 'Listed: over a week ago' END;

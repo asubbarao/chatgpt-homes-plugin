@@ -479,7 +479,7 @@ test("a field nobody has seen before lands in facts and reads back; who sells th
   await load.query(`COPY (SELECT 'https://www.coldwellbanker.com/city/tx/testville' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [body]);
   await load.query(`INSERT INTO listings BY NAME SELECT *, 'p' AS page FROM page_homes('coldwellbanker', '${file}')`);
   expect(await load.query("SELECT price_usd, bedrooms, features, facts.solarPanels.count::INTEGER AS panels, typeof(facts) AS type FROM listings"))
-    .toEqual([{ price_usd: 350000, bedrooms: 3, features: ["Listed more than a week ago", "New construction"], panels: 12, type: "VARIANT" }]);
+    .toEqual([{ price_usd: 350000, bedrooms: 3, features: ["Listed: over a week ago", "New construction"], panels: 12, type: "VARIANT" }]);
   const { listingAgentName, contacts, ...kept } = home;
   const [{ facts }] = await load.query("SELECT facts::JSON::VARCHAR AS facts FROM listings") as [{ facts: string }];
   expect(JSON.parse(facts)).toEqual({ ...kept, office: { floor: 2 }, note: "Call  or  or  or write to  about lot 12-345-6789" });
@@ -507,7 +507,7 @@ test("what a seller writes is read on Xome where the page sends it apart from th
     { home_id: "xome:1", price_usd: 90000, features: null }, { home_id: "xome:2", price_usd: null, features: ["Price is for a share of the home"] },
     { home_id: "xome:3", price_usd: 90000, features: null }, { home_id: "xome:4", price_usd: null, features: ["Price is for a share of the home"] },
     { home_id: "xome:5", price_usd: 90000, features: null }, { home_id: "xome:6", price_usd: 90000, features: null }, { home_id: "xome:7", price_usd: 90000, features: null },
-    { home_id: "xome:8", price_usd: 90000, features: ["New this week", "In-law suite"] }]);
+    { home_id: "xome:8", price_usd: 90000, features: ["Listed: in the last seven days", "In-law suite"] }]);
 });
 
 // What the first round of the slow loop kept (loop/ledger.jsonl): of 851 texts on Xome these say a home has it, and as many only that it could.
@@ -523,6 +523,13 @@ test("a seller's words name an in-law suite, a main bedroom downstairs or a fixe
     ["The main-level primary suite features a bath", [MAIN]], ["The primary bedroom is conveniently located on the main level", [MAIN]], ["1st floor owner's suite", [MAIN]],
     ["Two bedrooms on the main floor, a large primary bedroom on the second", []], ["Main level laundry. Primary suite upstairs", []],
     ["Fixer-upper opportunity", [FIXER]], ["The house needs some TLC", [FIXER]], ["A handyman's dream", [FIXER]], ["Investor special", [FIXER]],
+    ["Laundry on the first floor with primary suite upstairs", []], ["Main level office and second-floor primary suite", []], ["No primary bedroom on the main floor", []],
+    ["Primary suite upstairs and a guest bedroom on the main level", []], ["A primary suite on the main level, while a second one upstairs has a view", [MAIN]],
+    ["Primary bedroom on main level", [MAIN]], ["First floor master", [MAIN]], ["Primary Bedroom (Main Level)", [MAIN]], ["On the main level, the primary retreat has a view", [MAIN]],
+    ["No in-law suite", []], ["HOA amenities include pool, clubhouse, guest house and gym", []], ["Close to Casita Mexican Restaurant", []], ["ADU ready", []],
+    ["Zoning permits ADU", []], ["Lower level is plumbed for an in-law suite", []], ["Has a mother in law suite and 2 casitas", [LAW]], ["Currently used as an in-law suite", [LAW]],
+    ["Beautiful 3 bed home with recent renovations", []], ["Fully renovated with new repairs", []], ["Seller will help with repairs", []], ["Built in 1920 and needs TLC", [FIXER]],
+    ["Fixer-upper with detached garage", [FIXER]],
     ["Sold as-is", []], ["Needs no work", []], ["All I want for Christmas is 4408 W Leona", []],
     ["Needs TLC. First-floor primary suite. Detached casita.", [LAW, MAIN, FIXER]],
   ] as const) expect(await told(words), words).toEqual(says);
@@ -534,6 +541,7 @@ test("new this week is met by a home listed in the last seven days, missed by on
   for (const [id, line] of [["a", "listed_lately(true)"], ["b", "listed_lately(false)"], ["c", "listed_lately(NULL)"]]) await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page,
     '${id}:1' AS home_id, '${id}' AS source, 'https://${id}' AS source_url, now() AS fetched_at, 'for_sale' AS status, 'unit' AS listing_level, 'single-family' AS property_type, '${id} Elm St' AS address,
     'Freshville' AS city, 'TX' AS state, '00003' AS zip_code, 200000 AS price_usd, 'list' AS price_kind, 3 AS bedrooms, [${line}, 'In-law suite'] AS features`);
+  expect(await load.query("SELECT once_each([listed_lately(false), listed_lately(true)]) AS said")).toEqual([{ said: ["Listed: in the last seven days"] }]); // two sites, a day apart
   const ask = (wishes: object) => load.search({ city: "Freshville", state: "TX", looking_to: "buy" }, wishes, 10).then((found) => found.homes.map((h) => [h.home_id[0], h.criteria[0]!.result]));
   expect(await ask({ must_have: { features: ["new_this_week"] } })).toEqual([["a", "met"], ["c", "not_known"]]);
   expect(await ask({ nice_to_have: { features: ["new_this_week"] } })).toEqual([["a", "met"], ["b", "missed"], ["c", "not_known"]]);
