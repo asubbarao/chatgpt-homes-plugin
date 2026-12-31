@@ -5,7 +5,7 @@ CREATE OR REPLACE MACRO xome_homes(p_file) AS TABLE
 WITH pages AS (
   SELECT fetched_at, next_stream(body) AS stream FROM read_parquet(p_file)
 ), marks AS (  -- a longer text stands apart as '12f:T5a3,' and 0x5a3 bytes of it, and the listing says only "$12f"
-  SELECT fetched_at, stream, regexp_extract_all(stream, '([0-9a-f]+):T[0-9a-f]+,', 1) AS names, string_split_regex(stream, '[0-9a-f]+:T[0-9a-f]+,')[2:] AS texts,
+), marks AS (  -- a longer text stands apart as '12f:T5a3,' and 0x5a3 bytes of it; the listing says only "$12f"
          [TRY_CAST(concat('0x', size) AS INTEGER) FOR size IN regexp_extract_all(stream, '[0-9a-f]+:T([0-9a-f]+),', 1)] AS sizes
   FROM pages
 ), long_texts AS (  -- nothing stands between a text and the next name, so 'a 1/8th share12f:T5a3,' gives 'e12f' as the name: the size says whose the e is
