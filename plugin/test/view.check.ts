@@ -282,6 +282,9 @@ test("saved homes are compared inside the view, and ChatGPT can be asked to pick
   await expect.poll(async () => (await chat.seen()).messages[0]?.content[0]?.text).toBe("Which would you pick for me, and why: Larkspur Flats and 1912 Holly St?");
   // The view closed with that, and what it says now must still hold what there is to weigh: before, ChatGPT was asked to pick and had only the list.
   await expect.poll(() => chat.onScreen()).toMatch(/what is not said is not known:\n1\. Larkspur Flats \(x:1\), .+\. Built: \d{4}.*\n2\. 1912 Holly St \(x:2\), /);
+  await chat.button("Save 1912 Holly St").click(); // not saved any more, and another is
+  await chat.button("Save 1407 Cherrywood Rd").click();
+  await expect.poll(() => chat.onScreen()).toMatch(/what is not said is not known:\n1\. Larkspur Flats .+\n3\. 1407 Cherrywood Rd \(x:3\), [^\n]+$/);
 });
 
 test("a home can be saved in the chat, ChatGPT is told, and the saved ones come first when asked for", async ({ chat }) => {

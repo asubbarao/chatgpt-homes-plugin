@@ -54,7 +54,7 @@ const numbers = new Map<string, number>(), detailed = new Map<string, Home["near
 const learn = (from: Extra) => { for (const [id, steps] of Object.entries(from.walks ?? {})) walks.set(id, steps);
   for (const [url, more] of Object.entries(from.told ?? {})) told.set(url, more); };
 let comparison: { ids: string[]; homes: Home[] | null; failed: boolean } | null = null; // the saved homes side by side, in full screen
-// The homes ChatGPT was asked to pick from. The view closes with that, and ChatGPT reads what the view says only afterwards.
+// The homes ChatGPT was asked to pick from, until another is saved. The view closes with that, and ChatGPT reads what it says only afterwards.
 let toPick: Home[] = [];
 // What stands for a home on screen: its number in the list, or a letter in a comparison ChatGPT drew, so that no home gets two numbers.
 // None for a home that is only on the map beside the list: it has no row.
@@ -283,7 +283,7 @@ function tell() {
   if (shown === "areas") return app.updateModelContext({ content: [{ type: "text", text: areasSay(areas, area) }] }).catch(() => undefined);
   const line = (h: Home) => `${tag(h.home_id) ? `${tag(h.home_id)}.` : "-"} ${words.name(h)} (${h.home_id}), ${[words.price(h), h.price_note].filter(Boolean)
     .join(", ")}, ${words.facts(h)}`;
-  const list = current(), weighed = comparison ? comparison.homes ?? [] : toPick, text = [
+  const list = current(), weighed = comparison ? comparison.homes ?? [] : toPick.length ? toPick : get([...picked].slice(-4)), text = [
     area ? `In the view the person asked for the homes in ${words.areaName(area)}, out of the areas you showed.` : "",
     shown === "list" && list.ids.length > 1 ? "To compare some of these, call compare_homes with their ids; do not search the web." : "",
     input !== own && input.search
@@ -303,7 +303,7 @@ function tell() {
     open && chosen ? `They are looking at home ${called(chosen)}.` : "",
     comparison ? `They are looking at these side by side: ${words.list(get(comparison.ids).map((h) => called(h.home_id)))}.` : picked.size
       ? `They saved these homes with the heart: ${get([...picked]).map((h) => `${called(h.home_id)} (${h.home_id})`).join(", ")}.` : "",
-    weighed.length > 1 ? "What is on file about the homes they compare, to weigh them; what is not said is not known:" : "",
+    weighed.length > 1 ? "What is on file about the homes they choose between; what is not said is not known:" : "",
     ...(weighed.length > 1 ? weighed.map((h) => `${line(h)}. ${words.onFile(h).join(", ") || "Nothing more"}`) : []),
   ].filter(Boolean).join("\n");
   return app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => undefined);
@@ -685,7 +685,7 @@ async function moreLike(h: Home) {
   const { search, wants } = similar(h, asked());
   const mine = listing({ like: h.home_id, done: false });
   alikes.unshift(mine);
-  like = mine; open = false; chosen = null; comparison = null;
+  like = mine; toPick = []; open = false; chosen = null; comparison = null;
   draw();
   try {
     const { data } = await searchHomes(search, wants);
@@ -927,7 +927,7 @@ const whyLine = (h: Home, list: Home[], l: Listing) => { const why = words.why(h
 function heart(h: Home, says?: string) {
   const on = picked.has(h.home_id),
     node = button(`heart${on ? " on" : ""}`,
-    () => { if (!picked.delete(h.home_id)) picked.add(h.home_id);
+    () => { toPick = []; if (!picked.delete(h.home_id)) picked.add(h.home_id);
     live.textContent = `${words.name(h)} ${picked.has(h.home_id) ? "saved" : "is no longer saved"}`; draw(); void tell(); }, icon("heart", 22));
   label(node, `${says ?? "Save"} ${words.name(h)}`).setAttribute("aria-pressed", String(on));
   return keyed(`save ${h.home_id}`, node);
