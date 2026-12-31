@@ -135,7 +135,7 @@ SELECT city_key, state, coalesce(named.rent, by_zip.rent) AS rent, by_zip.fair F
 -- Price is always a listing's own. A size or bath count borrowed from the building is a range.
 -- It is made in steps, each from what the one before left (the merge route, db/routes/homes.sql): the listings of the areas, which addresses are the
 -- same place, the homes, and what their features name (db/7_criteria.sql). As one statement DuckDB held every listing whole several times over:
--- 283 MB for a city with 26,000 of them, where the steps take about 115 and no more time.
+-- 305 MB for a city with 26,000 of them, where the steps take about 115 and less time.
 -- in_part: only these ZIP codes of the areas ('' for homes without one). Nothing below joins homes of two ZIP codes, so the parts
 -- put together are the whole; a rule that did would have to end db/routes/homes.sql's merging by ZIP code.
 CREATE OR REPLACE MACRO in_part(p_zips, zip_code) AS coalesce(list_contains(p_zips, coalesce(zip_code, '')), true);
@@ -258,7 +258,7 @@ places AS (  -- the union of what every site says about a place
         FROM placed GROUP BY place_id, source)
   GROUP BY place_id
 ), around_here AS NOT MATERIALIZED (  -- the records of these ZIP codes; asked for by ZIP code, the scan skips the rest of the country.
-  -- Read three times, a few columns each: held whole for all three, a merge of 26,000 listings takes 213 MB in place of 110 and no less time
+  -- Read three times, a few columns each: held whole for all three, a merge of 26,000 listings takes 218 MB in place of 111 and no less time
   SELECT record_id, address_key, building, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft, year_built,
     features, last_sold_usd, last_sold_date
   FROM records SEMI JOIN l USING (zip_code)
@@ -278,7 +278,9 @@ places AS (  -- the union of what every site says about a place
   SELECT DISTINCT ON (f.address_key) r.* REPLACE (f.address_key AS address_key), f.record_key
   FROM found f JOIN around_here r ON r.address_key = f.record_key ORDER BY f.address_key, f.record_key <> f.address_key, r.record_id
 ), buildings AS (  -- what the records of a building's other homes agree on
-  SELECT building, mode(property_type) AS property_type, mode(year_built) AS year_built, avg(latitude) AS latitude, avg(longitude) AS longitude
+  -- of two said as often, the same one every time: the records come in any order
+  SELECT building, mode(property_type ORDER BY property_type) AS property_type, mode(year_built ORDER BY year_built) AS year_built, avg(latitude) AS latitude,
+    avg(longitude) AS longitude
   FROM around_here SEMI JOIN placed USING (building) GROUP BY building
 )
 -- A record describes one home, so it fills a one-home listing fully and a whole-building listing only

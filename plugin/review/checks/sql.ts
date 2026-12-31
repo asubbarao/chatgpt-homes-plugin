@@ -6,7 +6,7 @@ const SQL = /^((db|loop)\/.*\.sql|plugin\/src\/.*\.ts)$/;
 export const null_in_not_in = linesLike(SQL, /\bNOT IN \((SELECT|FROM)\b/i, "Can that column ever be NULL? If so nothing passes: use NOT EXISTS or an anti join.");
 
 // The same rows must always give the same answer.
-export const unstable_picks = linesLike(/^(db\/(sources\/)?\w+\.sql|plugin\/src\/.*\.ts)$/, /\bany_value\(|\b(first|last|list|string_agg|array_agg)\((?![^()]*(\([^()]*\)[^()]*)*ORDER BY)/i,
+export const unstable_picks = linesLike(/^(db\/(sources\/)?\w+\.sql|plugin\/src\/.*\.ts)$/, /\bany_value\(|\b(first|last|list|mode|string_agg|array_agg)\((?![^()]*(\([^()]*\)[^()]*)*ORDER BY)/i,
   "Is the order fixed, or can two runs over the same rows differ?", /^\s*(--|\/\/)|\.(first|last|list)\(|\bconst\b/i);
 
 // Work on every row that a smaller step would have saved, and readers that take a file whole.

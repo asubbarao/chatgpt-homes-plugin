@@ -108,18 +108,23 @@ What it costs: opening one home that no site lists reads the records of its ZIP 
 
 ## Putting the listed homes of a city together
 
-`/homes/merge` finds which listings are the same home and makes the table that every search of a place reads. As one statement DuckDB held all listings whole several times over. Since 2026-12-31 it runs in four steps, each a small table that goes at the end: the listings, which addresses are one place, the homes, and what their features name. Measured with the live settings (400 MB, 2 threads) on 26,208 listings of Austin with the real home records of their ZIP codes; memory is what the homes' process holds at most.
+`/homes/merge` finds which listings are the same home and makes the table that every search of a place reads. As one statement DuckDB held all listings whole several times over. Since 2026-12-31 it runs in four steps, each a small table that goes at the end: the listings, which addresses are one place, the homes, and what their features name. And no more than two run at once (`MERGES_AT_ONCE` in `plugin/src/homes.ts`): the host has two processors and a merge uses one, so a third would only take memory.
 
-| At once | Before | After |
+Measured with the settings of the server (400 MB, one thread for each question, two processors) on 26,208 listings of Austin with the real home records of their ZIP codes; memory is what the homes' process holds at most.
+
+| Asked at once | Before | After |
 |---|---|---|
-| 1 merge | 434 MB, 2.0 s | 247 MB, 1.8 s |
-| 2 merges | 450 MB, 4.1 s | 340 MB, 2.8 s |
-| 3 merges | all three fail for want of memory | 368 MB, 4.4 s, none fails |
-| 1 ZIP code of the city again, after a landing | 0.73 s | 0.65 s |
+| 1 big city | 435 MB, 1.9 s | 243 MB, 1.5 s |
+| 2 | 451 MB, 3.6 s | 339 MB, 2.2 s |
+| 3 | 451 MB, 5.5 s | 342 MB, 3.6 s |
+| 4 | 456 MB, 7.9 s, and 13 of 32 failed for want of memory in another run | 372 MB, 4.4 s, none of 20 failed |
+| 6 | not measured | 387 MB, 7.2 s, none failed |
 
-The homes are the same to the letter. What it costs: planning four statements, 25 to 30 ms, which shows where a search is of one ZIP code only (0.35 s in place of 0.32). About 36 MB of pages of the listings stay in DuckDB's cache afterwards, which it drops when it needs the room; it does not grow over seven merges.
+In steps but without the limit of two, four at once failed more often than before (25 of 32): each step asks for its memory at the same moment as the others'.
 
-Tried and left out: holding the home records of the ZIP codes for the three places that read them (213 MB more at most in place of 110, no faster), and only the records with a listing's house number (150 MB held; 110 read three times, as without it).
+The homes are the same, but for a building whose records name two years or two kinds equally often: it got whichever was read first, and now always gets the lower one. What the steps cost: planning four statements in place of one, up to 20 ms in a search of one ZIP code (0.3 s) and 40 when a landing merges one ZIP code of a city again (0.5 s). A small place can wait for two big ones, 1.5 s.
+
+Tried and left out: holding the home records of the ZIP codes for the three places that read them (348 MB for one city in place of 241, no faster), and only the records with a listing's house number (no less memory).
 
 The speed check found one more thing on the way. The places near a home were limited to the kinds asked for by a join, and whether that join helped the scan hung on how many homes DuckDB guessed there would be. For a single home it could guess none, and then read 568,000 places in place of about 150,000. The kinds are now values in the scan's own condition, which hangs on no guess.
 

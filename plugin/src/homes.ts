@@ -274,7 +274,7 @@ type AreaRows = ReturnType<typeof areaRows>;
 // longer, as they were, the merges of one city's forty landings filled the memory, and the next searches were turned down.
 type Merge = { areas: AreaRows; whole: number; stamps: Map<string, string>; table: Promise<string>; readers: number; gone: boolean };
 type Store = { kept: Map<string, Merge>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; ranked: Map<string,
-  Promise<Ranked>>; saved: Map<string, Promise<{ name: string; homes: number }>>; tables: number };
+  Promise<Ranked>>; saved: Map<string, Promise<{ name: string; homes: number }>>; tables: number; merging: number; line: (() => void)[] };
 type Ranked = { homes_in_area: number; total_matches: number; known_matches: number; one_away: { criterion: number; homes: number }[]; found: Row[];
   replaced: { was: string; now: string }[] };
 const STORES = new WeakMap<object, Store>();
@@ -304,6 +304,9 @@ function together(listed: Ranked, unlisted: Ranked, criteria: Criterion[], limit
 }
 const KEPT_SEARCHES = 500; // a few hundred bytes each
 const KEPT_SAVED = 24; // files of homes for ChatGPT's SQL, a few hundred kB each
+// A merge of a big city holds about 110 MB while it is made: four at once ran out of the 400 MB of the live server, six by twos do not. The host has two
+// processors and a merge uses one, so more at once would not be done sooner.
+const MERGES_AT_ONCE = 2;
 const NO_SQUARES = "merged.no_squares";
 
 export class Homes {
@@ -326,7 +329,7 @@ export class Homes {
   private async store(): Promise<Store> {
     await this.quack.start();
     const process = this.quack.answering!;
-    if (!STORES.has(process)) STORES.set(process, { kept: new Map(), near: new Map(), ranked: new Map(), saved: new Map(), tables: 0 });
+    if (!STORES.has(process)) STORES.set(process, { kept: new Map(), near: new Map(), ranked: new Map(), saved: new Map(), tables: 0, merging: 0, line: [] });
     return STORES.get(process)!;
   }
 
@@ -345,7 +348,8 @@ export class Homes {
     if (held && changed?.length === 0) return this.reading(held, read);
     const name = `merged.homes_${++store.tables}`;
     // Only the ZIP codes that something landed in are merged again; the others are taken from the merge before, if there is one.
-    const make = (was: string | null) => this.quack.rows("/homes/merge", { table: name, areas, was, changed: was && changed }).then(() => name);
+    const make = (was: string | null) => this.inTurn(store, () => this.quack.rows("/homes/merge", { table: name, areas, was, changed: was && changed }))
+      .then(() => name);
     const table = changed ? this.reading(held!, (was) => make(was), () => make(null)) : make(null);
     kept.delete(key); // so that the newest is last
     const mine: Merge = { areas, whole: changed ? held!.whole : Date.now(), stamps, table, readers: 0, gone: false };
@@ -355,6 +359,16 @@ export class Homes {
     for (const old of [...(held ? [held] : []), ...[...kept.entries()].slice(0, -12).map(([k, v]) => (kept.delete(k), v))]) {
       old.gone = true; this.letGo(old); }
     return this.reading(mine, read);
+  }
+
+  // First come, first served; a turn that ends, well or not, is handed to the next in line.
+  private async inTurn<T>(store: Store, merge: () => Promise<T>): Promise<T> {
+    if (store.merging < MERGES_AT_ONCE) store.merging++;
+    else await new Promise<void>((go) => store.line.push(go));
+    try { return await merge(); } finally {
+      const next = store.line.shift();
+      if (next) next(); else store.merging--;
+    }
   }
 
   // Counted from before the table is there until it has been read. `failed`: what to do when it was never made.
