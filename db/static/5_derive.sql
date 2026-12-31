@@ -273,7 +273,13 @@ COPY (SELECT tag, meaning, rule, count(l.id) FILTER (id LIKE '860%')::INTEGER AS
 COPY (FROM alike ORDER BY zip_code, difference) TO 'db/static/data/ask/alike.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19,
   PARQUET_VERSION v2);
 -- Minutes by car between ZIP codes, without traffic (OpenTimes, from OpenStreetMap's roads).
-COPY (SELECT origin AS from_zip_code, destination AS to_zip_code, minutes FROM 'data/static/landed/drive_times.parquet' WHERE origin <> destination
+-- From a ZIP code to itself the source says 0, as it drives from one middle to the same middle. In its place stands what traffic planners take for a
+-- drive within a zone: half of the mean time to the three nearest others, at least a minute. One that no other reaches within 90 minutes is left out.
+COPY (WITH within AS (SELECT to_zip_code, greatest(1, round(list_avg(min(minutes, 3)) / 2))::USMALLINT AS minutes FROM (
+    SELECT destination AS to_zip_code, CASE WHEN origin = destination THEN NULL ELSE minutes END AS minutes FROM 'data/static/landed/drive_times.parquet')
+    GROUP BY to_zip_code HAVING count(minutes) > 0)
+  SELECT origin AS from_zip_code, to_zip_code, CASE WHEN origin = to_zip_code THEN within.minutes ELSE d.minutes END AS minutes
+  FROM 'data/static/landed/drive_times.parquet' d JOIN within ON to_zip_code = destination
   ORDER BY ALL) TO 'db/static/data/ask/drive_times.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19, PARQUET_VERSION v2, ROW_GROUP_SIZE 122880);
 COPY (FROM nearby ORDER BY kind, zip_code) TO 'db/static/data/ask/nearby.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19, PARQUET_VERSION v2,
   ROW_GROUP_SIZE 40960);
@@ -376,11 +382,12 @@ INSERT INTO said SELECT unnest([
   ('places', 'math_percent', 'Students of the school who passed the state''s math test, 2018-19.', 'percent'),
   ('places', 'graduation_percent', 'Students who finished high school in four years, 2019-20.', 'percent'),
   ('drive_times', '*', 'Minutes by car between ZIP codes, for every pair up to 90 minutes apart, without traffic. For "within 40 minutes of work": filter on '
-  'to_zip_code and join areas on from_zip_code.', NULL),
+  'to_zip_code and join areas on from_zip_code, and '
+  'always add the ZIP code of the work itself: a remote one can be missing.', NULL),
   ('drive_times', 'from_zip_code', 'Where the drive starts.', NULL),
-  ('drive_times', 'to_zip_code', 'Where it ends. A ZIP code is not listed with itself.', NULL),
-  ('drive_times', 'minutes', 'Minutes on empty roads. In a big city at rush hour count on half as much again or double; say that it is without traffic.',
-  'minutes'),
+  ('drive_times', 'to_zip_code', 'Where it ends. From a ZIP code to itself the minutes are an estimate.', NULL),
+  ('drive_times', 'minutes', 'Minutes on empty roads. In a big city at rush hour count on half as much again or double; say that it is without traffic. '
+  'From a ZIP code to itself it is an estimate, not a route: half of the mean time to the three nearest other ZIP codes.', 'minutes'),
   ('ranks', '*', 'Every number of every ZIP code, city, county and school district in long form, with its place in the state and the country. For the most, '
   'the least, or how unusual a place is.', NULL),
   ('ranks', 'id', 'Key of the area, as in areas.', NULL),

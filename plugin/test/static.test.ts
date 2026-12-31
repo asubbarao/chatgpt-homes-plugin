@@ -32,3 +32,18 @@ test("the areas a search asks are the same rows as in the whole map", () => {
   const unlike = (one: string, other: string) => answer<{ n: number }>(`SELECT count(kind)::INTEGER AS n FROM ((${one}) EXCEPT ALL (${other}))`, folder)[0]!.n;
   expect([unlike(asked, whole), unlike(whole, asked)]).toEqual([0, 0]);
 }, 30_000);
+
+// "Within 30 minutes of 78701" left out 78701 until 2026-12-30: the source gives 0 minutes from a middle to itself, and those pairs were dropped.
+test("every ZIP code others can drive to has a drive time to itself, and the dictionary calls it an estimate", () => {
+  const folder = "../db/static/data/ask", build = readFileSync("../db/static/5_derive.sql", "utf8");
+  const [found] = answer<{ zips: number; without: number; none: number; figures: number }>(`WITH reached AS (
+      SELECT to_zip_code AS zip_code, max(CASE WHEN from_zip_code = to_zip_code THEN minutes END) AS itself FROM 'drive_times.parquet' GROUP BY to_zip_code)
+    SELECT count(zip_code)::INTEGER AS zips, count(zip_code) FILTER (itself IS NULL)::INTEGER AS without, count(zip_code) FILTER (itself = 0)::INTEGER AS none,
+      count(DISTINCT itself)::INTEGER AS figures FROM reached`, folder);
+  expect(found).toMatchObject({ without: 0, none: 0 });
+  expect(found!.zips).toBeGreaterThan(33_000);
+  expect(found!.figures, "one figure for every ZIP code is made up").toBeGreaterThan(3);
+  expect(build).not.toMatch(/(origin|destination)\s*(<>|!=)\s*(origin|destination)|A ZIP code is not listed with itself/);
+  const said = answer<{ meaning: string }>("SELECT meaning FROM 'dictionary.parquet' WHERE table_name = 'drive_times' AND column_name = 'minutes'", folder);
+  expect(said[0]!.meaning).toContain("to itself it is an estimate");
+}, 30_000);
