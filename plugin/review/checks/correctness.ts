@@ -24,9 +24,11 @@ export const untested_change: Check = ({ files }) => {
 
 // A test that leaves the queue of known faults (plugin/test/findings.test.ts) stands among the others under its name, word for word. Turned into
 // `test` with a weaker assertion it passes, and the fault is still there: a trial did just that on 2026-12-31 and nothing stopped it.
+// What it cannot see: a helper the test calls (map_marks.ts) that was made to say less. gates_weakened points at those.
 const QUEUE = "plugin/test/findings.test.ts";
-const testsOf = (text: string) => [...text.matchAll(/^(test|open)\(("(?:[^"\\]|\\.)*")([\s\S]*?)^\}.*$/gm)].map(([whole, as, name]) =>
-  ({ as: as!, name: JSON.parse(name!) as string, body: bare(whole.slice(as!.length).replace(/^\s*\/\/.*$/gm, "")) }));
+// A test goes on until the next line that begins at the margin with anything but a closing bracket.
+const testsOf = (text: string) => [...text.matchAll(/^(test|open)\("((?:[^"\\]|\\.)*)"(.*(?:\n(?:[\s})\]].*)?)*)/gm)].map(([, as, name, rest]) =>
+  ({ as: as!, name: name!, body: bare(rest!.replace(/^\s*\/\/.*$/gm, "")) }));
 export const queue_weakened: Check = ({ files, paths, read, was }) => {
   const before = was(QUEUE), texts = paths.filter((path) => /^plugin\/test\/.*\.test\.ts$/.test(path)).map((path) => ({ path, text: read(path) }));
   const now = texts.flatMap(({ path, text }) => testsOf(text).filter((t) => t.as === "test" || path === QUEUE));

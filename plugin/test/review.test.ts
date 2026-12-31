@@ -60,6 +60,12 @@ test("a test that leaves the queue of known faults keeps its name and its words,
     [HOW + written("test", "  const most = 9000;", HOLDS)], [HOW + written("test", "/*", ...SAME, "*/", LESS)], [HOW + written("test.skip", ...SAME)], [HOW, written("open", ...SAME)],
     [`const open = test.skip;\n${written("open", ...SAME)}`]]) expect(await said(...weak as [string, string?]), weak.join("\n")).toBe(1);
   expect(await correctness.queue_weakened(madeUp({ [QUEUE]: before }))).toEqual([]); // no queue before
+  // Tests of one line, one below the other: each ends where the next begins.
+  const short = (one: string, two: string) => `${HOW}${one}("a is 1", () => expect(a).toBe(1));\n${two}("b is 2", () => expect(b).toBe(2));\n`, was = { [QUEUE]: short("open", "open") };
+  const left = async (queue: string) => (await correctness.queue_weakened(madeUp({ [QUEUE]: queue }, {}, was))).map((l) => l.text);
+  expect(await left(short("test", "open"))).toEqual([]);
+  expect(await left(short("open", "test").replace("(b).toBe(2)", "(b).toBeDefined()"))).toEqual(["b is 2"]);
+  expect(await left(HOW)).toEqual(["a is 1", "b is 2"]);
 });
 
 test("a chosen piece counts as used only where the product calls it, and is noticed when it goes", async () => {
