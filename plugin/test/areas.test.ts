@@ -100,3 +100,17 @@ test("the ZIP codes of the city asked for come before those of the towns beside 
   expect(around).toEqual(around.toSorted((a, b) => a - b));
   expect(late).toEqual(Object.fromEntries(Object.keys(late).map((what) => [what, 0])));
 }, 120_000);
+
+// Found by the reader of the change above: which ZIP codes are a city's own was told by spelling, and a city is also found by a nickname or
+// lies in a place of another name (Lexington in Lexington-Fayette, Nashville in Nashville-Davidson, where Antioch is a part of the city).
+test("a city found by another name than its place still has its own ZIP codes first", async () => {
+  const data = await database(true);
+  const first = (city: string, state: string) => data.query<{ zip_code: string; place: string | null; post_city: string | null }>(`
+    SELECT a.zip_code, z.place, z.post_city FROM (SELECT *, row_number() OVER () AS nth FROM areas_for(?, ?, NULL, NULL, NULL,
+      []::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, max_miles DOUBLE, min_count INTEGER, min_students INTEGER, max_students INTEGER)[],
+      []::STRUCT(fact VARCHAR, min DOUBLE, max DOUBLE)[], NULL, NULL)) AS a JOIN static_zips AS z USING (zip_code, state) ORDER BY a.nth LIMIT 6`, [state, city]);
+  expect((await first("Lexington", "KY")).map((a) => a.place)).toEqual(Array(6).fill("Lexington-Fayette"));
+  expect((await first("Augusta", "GA")).map((a) => a.place?.startsWith("Augusta-Richmond County"))).toEqual(Array(6).fill(true)); // not Martinez or Grovetown
+  expect((await first("Jax", "FL")).map((a) => a.place)).toEqual(Array(6).fill("Jacksonville"));
+  expect((await first("Nashville", "TN"))[0]).toMatchObject({ zip_code: "37013", post_city: "Antioch" }); // the largest of the city, as before
+});
