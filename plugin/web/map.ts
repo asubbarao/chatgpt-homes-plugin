@@ -15,6 +15,13 @@ type Spot = { latitude: number; longitude: number };
 // Homes that fit and have no mark of their own, by where they are. Drawn together where they are close: the map never leaves one out.
 export type Rest = Spot & { homes: number; price: number | null; ids: string[] };
 type Bunch = { spots: Rest[]; homes: number; price: number | null; at: Spot };
+const saidOf = ({ homes, price }: Bunch) => homes > 1 ? `+${homes.toLocaleString("en-US")}` : price === null ? "" : shortUsd(price);
+const join = (spots: Rest[]): Bunch => {
+  const homes = spots.reduce((n, s) => n + s.homes, 0), mean = (of: (s: Rest) => number) => spots.reduce((sum, s) => sum + of(s) * s.homes, 0) / homes,
+    prices = spots.flatMap((s) => s.price ?? []);
+  return { spots, homes, price: prices.length ? Math.min(...prices) : null,
+    at: { latitude: mean((s) => s.latitude), longitude: mean((s) => s.longitude) } };
+};
 const APART = 48, SAME = 0.03; // pixels between two bunches at least; miles within which homes cannot be told apart, however close the map is
 type Rect = [left: number, top: number, right: number, bottom: number];
 const clear = (taken: Rect[], l: number, t: number, r: number, b: number) => taken.every(([l2, t2, r2, b2]) => r < l2 || l > r2 || b < t2 || t > b2);
@@ -58,6 +65,7 @@ export class HomesMap {
   private rest: Rest[] = [];
   private bunches: { bunch: Bunch; node: HTMLElement }[] = [];
   private bunched = "";
+  private apart: Bunch[] = []; // the bunches at this scale, before any joined another for want of room
   private spot: (Spot & { label: string }) | null = null;
   private chosen: string | null = null;
   private drawn = new Map<string, { node: HTMLElement; at: Spot }>();
@@ -106,8 +114,8 @@ export class HomesMap {
       // Its words come with the street style, maybe after the homes, and whoever folds it can open it again: the counts then move aside.
       const credits = this.ground.querySelector(".maplibregl-ctrl-attrib");
       if (credits) new ResizeObserver(() => this.place()).observe(credits);
-      streets.on("move", () => this.place());
-      streets.on("moveend", () => this.on.moved(this.bounds()));
+      streets.on("move", () => this.place(false));
+      streets.on("moveend", () => { this.place(); this.on.moved(this.bounds()); });
       streets.on("dragstart", () => { this.touched = true; });
       let styled = false;
       streets.on("style.load", () => {
@@ -294,33 +302,44 @@ export class HomesMap {
     g.node.style.transform = `translate(${Math.round(Math.max(8, Math.min(w - wide - 8, x - wide / 2)))}px, ${Math.round(above > 8 ? above : y + 22)}px)`;
   }
   // The rest of the homes that fit, in bunches of those that would lie over each other at this scale. The squares they are gathered by stay
-  // where they are on the ground, so that nothing regroups while the map is dragged.
-  private bunch(at: (s: Spot) => { x: number; y: number }) {
+  // where they are on the ground, so that nothing regroups while the map is dragged. Says whether they were gathered anew.
+  private gather(at: (s: Spot) => { x: number; y: number }) {
     const { latitude, longitude } = this.rest[0]!, wide = at({ latitude, longitude: longitude + 1 }).x - at({ latitude, longitude })
       .x, step = 2 ** Math.ceil(Math.log2(APART / wide)), key = `${step} ${this.rest.length}`;
-    if (key === this.bunched) return;
+    if (key === this.bunched) return false;
     this.bunched = key;
     const squares = Map.groupBy(this.rest, (s) => `${Math.floor(s.longitude / step)} ${Math.floor((mercator(s.latitude) * 180) / Math.PI / step)}`);
-    const made: Bunch[] = [], join = (spots: Rest[]): Bunch => {
-      const homes = spots.reduce((n, s) => n + s.homes, 0), mean = (of: (s: Rest) => number) => spots.reduce((sum, s) => sum + of(s) * s.homes, 0) / homes,
-        prices = spots.flatMap((s) => s.price ?? []);
-      return { spots, homes, price: prices.length ? Math.min(...prices) : null,
-        at: { latitude: mean((s) => s.latitude), longitude: mean((s) => s.longitude) } };
-    };
+    const made: Bunch[] = [];
     for (const one of [...squares.values()].map(join).sort((a, b) => b.homes - a.homes)) {
       const p = at(one.at), close = made.findIndex((o) => { const q = at(o.at); return Math.hypot(p.x - q.x, p.y - q.y) < APART; });
       if (close < 0) made.push(one); else made[close] = join([...made[close]!.spots, ...one.spots]);
     }
-    for (const { node } of this.bunches) node.remove();
-    this.bunches = made.map((bunch) => {
-      const from = bunch.price === null ? "" : shortUsd(bunch.price), node = button(`bunch${bunch.homes > 1 ? " many" : ""}`, () => this.into(bunch),
-        el("span", "", bunch.homes > 1 ? `+${bunch.homes.toLocaleString("en-US")}` : from || icon("home", 12)));
-      node.title = bunch.homes > 1 ? `${bunch.homes.toLocaleString("en-US")} more homes that fit${from && `, from ${from}`}`
-        : `One more home that fits${from && `, ${from}`}`;
-      label(node, node.title);
-      return { bunch, node };
-    });
-    this.marks.prepend(...this.bunches.map((b) => b.node));
+    this.apart = made;
+    return true;
+  }
+  // The counts on the map become these. One that stands for the same homes as before keeps its node, and so the keyboard's place on it.
+  private draw(bunches: Bunch[]) {
+    const same = ({ homes, at }: Bunch) => `${homes} ${at.latitude} ${at.longitude}`, had = new Map(this.bunches.map((b) => [same(b.bunch), b]));
+    const now = bunches.map((bunch) => { const old = had.get(same(bunch));
+      if (!old || !bunch.spots.every((s, i) => s === old.bunch.spots[i])) return this.count(bunch);
+      had.delete(same(bunch)); return old; });
+    for (const { node } of had.values()) node.remove();
+    // Before the other marks and the largest first, as the Tab key goes through them; one that has the keyboard is not moved, or it would lose it.
+    const nodes = now.map((b) => b.node), ours = new Set<Element>(nodes);
+    let next = [...this.marks.children].find((n) => !ours.has(n)) ?? null;
+    for (const node of nodes.toReversed()) {
+      if ((node.nextElementSibling !== next || node.parentNode !== this.marks) && node !== document.activeElement) this.marks.insertBefore(node, next);
+      next = node;
+    }
+    this.bunches = now;
+  }
+  private count(bunch: Bunch) {
+    const from = bunch.price === null ? "" : shortUsd(bunch.price), node = button(`bunch${bunch.homes > 1 ? " many" : ""}`, () => this.into(bunch),
+      el("span", "", saidOf(bunch) || icon("home", 12)));
+    node.title = bunch.homes > 1 ? `${bunch.homes.toLocaleString("en-US")} more homes that fit${from && `, from ${from}`}`
+      : `One more home that fits${from && `, ${from}`}`;
+    label(node, node.title);
+    return { bunch, node };
   }
   // Closer, until its homes stand apart; those that never will, as in one building, are put on the list.
   private into({ spots }: Bunch) {
@@ -333,7 +352,7 @@ export class HomesMap {
     this.place();
   }
   private placeRest(at: (s: Spot) => { x: number; y: number }, w: number, h: number, pins: { x: number; y: number }[],
-    taken: Rect[], lids: Rect[]) {
+    taken: Rect[], lids: Rect[], still: boolean) {
     if (!this.rest.length) { for (const { node } of this.bunches) node.remove(); this.bunches = []; return; }
     // Nor under the map's credits, which can be folded away and are as wide as their words.
     const ground = this.element.getBoundingClientRect(), credits = this.ground.querySelector(".maplibregl-ctrl-attrib")?.getBoundingClientRect();
@@ -346,33 +365,54 @@ export class HomesMap {
       .filter((button) => button?.width).map((button) => within(button!));
     const lid: Rect[] = [...lids, ...buttons, ...(credits?.width ? [within(credits)] : [])];
     const homes = [...taken, ...lid];
-    taken.push(...lid);
-    this.bunch(at);
-    for (const { bunch, node } of this.bunches) {
+    // A count without room joins its nearest neighbour, whose number grows by it, and all are placed anew: each time there is one fewer. Only
+    // on a map at rest, and each time from all of them apart, so that no number changes under a finger and none stays joined once there is room.
+    let bunches = this.gather(at) || still ? this.apart : this.bunches.map((b) => b.bunch), stand = this.standing(bunches, at, w, h, pins, homes);
+    while (still && stand.full) {
+      const { full, onto } = stand, both = join([...onto!.spots, ...full.spots]);
+      bunches = bunches.flatMap((b) => b === onto ? both : b === full ? [] : b);
+      stand = this.standing(bunches, at, w, h, pins, homes);
+    }
+    this.draw(bunches);
+    for (const [i, { node }] of this.bunches.entries()) {
+      const p = stand.places[i];
+      node.style.visibility = p ? "" : "hidden";
+      if (p) node.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`;
+    }
+    taken.push(...lid, ...stand.taken);
+  }
+  // Where each count stands, none for one off the map, and what they cover; and the first that found no room, with the one that is nearest to it.
+  private standing(bunches: Bunch[], at: (s: Spot) => { x: number; y: number }, w: number, h: number, pins: { x: number; y: number }[], homes: Rect[]) {
+    const taken = [...homes], stood: { bunch: Bunch; x: number; y: number }[] = [], places: ({ x: number; y: number } | null)[] = [];
+    let full: Bunch | undefined, onto: Bunch | undefined;
+    for (const bunch of bunches) {
       let { x, y } = at(bunch.at);
-      const out = x < -20 || y < -20 || x > w + 20 || y > h + 20;
-      node.style.visibility = out ? "hidden" : "";
-      if (out) continue;
+      const out = x < -20 || y < -20 || x > w + 20 || y > h + 20, from = { x, y };
+      if (out) { places.push(null); continue; }
       // Beside the homes' marks, never under one: the nearest free spot, asked for first on the side away from the home it would lie on.
-      const says = node.textContent!, half = Math.max(14, 9 + (says ? long(says, 0.8125, 600) / 2 : 6)), open = (all: Rect[]) =>
+      const says = saidOf(bunch), half = Math.max(14, 9 + (says ? long(says, 0.8125, 600) / 2 : 6)), open = (all: Rect[]) =>
         (p: { x: number; y: number }) =>
         clear(all, p.x - half, p.y - 14, p.x + half, p.y + 14);
       if (!open(taken)({ x, y })) {
-        const near = pins.toSorted((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0], spot = { x, y },
+        const near = pins.toSorted((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0],
           away = near ? Math.atan2(y - near.y, x - near.x || 0.01) : 0,
-          spots = TURNS.map(({ r, turn }) => ({ x: spot.x + r * Math.cos(away + turn), y: spot.y + r * Math.sin(away + turn) }));
+          spots = TURNS.map(({ r, turn }) => ({ x: from.x + r * Math.cos(away + turn), y: from.y + r * Math.sin(away + turn) }));
         // Never pushed off the map: a count nobody can see stands for homes nobody can find.
-        const inside = (p: { x: number; y: number }) => p.x >= half && p.y >= 14 && p.x <= w - half && p.y <= h - 14, kept = spots.filter(inside);
-        ({ x, y } = kept.find(open(taken)) ?? kept.find(open(homes)) ?? spot); // where it is too full for that, on another bunch before on a home
+        const inside = (p: { x: number; y: number }) => p.x >= half && p.y >= 14 && p.x <= w - half && p.y <= h - 14, kept = spots.filter(inside),
+          free = kept.find(open(taken)), far = (o: { x: number; y: number }) => Math.hypot(o.x - from.x, o.y - from.y);
+        if (!free && !full && stood.length) { full = bunch; onto = stood.reduce((a, b) => (far(b) < far(a) ? b : a)).bunch; }
+        ({ x, y } = free ?? kept.find(open(homes)) ?? from); // while the map moves, on another count before on a home
       }
-      node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+      places.push({ x, y });
       taken.push([x - half, y - 14, x + half, y + 14]);
+      stood.push({ bunch, ...from });
     }
+    return { places, taken: taken.slice(homes.length), full, onto };
   }
   // The home whose row is under the pointer.
   light(id: string | null) { for (const p of this.pins) this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("lit", p.id === id); }
   // Puts every mark where its spot is on the map now.
-  private place() {
+  private place(still = true) {
     if (!this.sized()) return;
     const { clientWidth: w, clientHeight: h } = this.element, v = this.view;
     const top = mercator(v.north), tall = top - mercator(v.south), wide = ((v.east - v.west) * Math.PI) / 180,
@@ -425,7 +465,7 @@ export class HomesMap {
       this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("wide", wide);
       if (wide) taken.push([p.x - p.half, p.y - 14, p.x + p.half, p.y + 14]);
     }
-    this.placeRest(at, w, h, whole, taken, lids);
+    this.placeRest(at, w, h, whole, taken, lids, still);
     // Seen from far off, a place is a dot in its colour: whole neighborhoods of names say nothing about one home.
     const middle = { latitude: (this.bounds().south + this.bounds().north) / 2, longitude: (this.bounds().west + this.bounds().east) / 2 },
       far = Math.abs(at(middle).y - at({ ...middle, latitude: middle.latitude + 1 / DEGREE }).y) < FAR;
