@@ -1156,20 +1156,14 @@ test("Apartment List's units are read by building; a line of another shape bring
   expect(await units("no such line")).toEqual([]);
 });
 
-// Found on 2026-12-30, after the live server had run out of memory: DuckDB kept the headers of all 52 files of the map, 95 MB, and its limit counts a quarter.
-test("the homes' process keeps the headers of the states it was asked about, and not of the whole country", async () => {
-  const data = await database(), url = (file: string) => readFileSync(new URL(`../../db/${file}`, import.meta.url), "utf8");
+// Found on 2026-12-30, after the live server had run out of memory: DuckDB kept the headers of the map's 52 files, 95 MB, and its limit counted a quarter.
+test("the homes' process keeps the headers of the whole map, and they are small", async () => {
+  const data = await database();
   const kept = async () => (await data.query<{ mb: number }>("SELECT memory_usage_bytes / 1e6 AS mb FROM duckdb_memory() WHERE tag = 'OBJECT_CACHE'"))[0]!.mb;
-  const zips = (state: string) => data.query(`SELECT count(zip_code)::INTEGER AS n FROM static_zips WHERE state = '${state}'`);
-  for (const state of ["TX", "CO"]) expect((await zips(state))[0]!.n).toBeGreaterThan(300);
-  const two = await kept();
-  expect(two).toBeGreaterThan(0.5); // so that a search does not read them again and again
-  expect(two).toBeLessThan(5); // 23 with all of them
-  await zips("TX");
-  expect(await kept()).toBe(two);
-  // The tests load a list of files of their own: this is the server's.
-  expect(url("load.sql").trimEnd()).toMatch(/\nSET GLOBAL parquet_metadata_cache = true;$/);
-  expect(url("static/read.sql")).toContain("SET GLOBAL parquet_metadata_cache = false;");
+  await data.query("SELECT (SELECT count(kind) FROM static_us WHERE state = 'TX')::INTEGER AS areas, (SELECT count(kind) FROM every_point WHERE state = 'TX')::INTEGER AS points");
+  const all = await kept();
+  expect(all).toBeGreaterThan(0.1); // so that a search does not read them again and again
+  expect(all).toBeLessThan(2); // it was 23
 });
 
 test("the homes' process has a worker for every fetch that may be open, 16 for questions, and none for a source it never reads", async () => {

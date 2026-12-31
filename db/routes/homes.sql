@@ -209,7 +209,8 @@ CREATE OR REPLACE ROUTE homes_by_id POST '/by_id' GROUP homes
     "max_students":"INTEGER"}],"near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE",
     "most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER",
     "latitude":"DOUBLE","longitude":"DOUBLE"}]}' AS
-WITH picked AS (SELECT * EXCLUDE (address_key, record_key) FROM query_table($body.table) WHERE list_contains($body.ids, home_id))
+-- not materialized: held as a step of its own, DuckDB no longer sees how few they are and read three times as many places of the map (1.7 million)
+WITH picked AS NOT MATERIALIZED (SELECT * EXCLUDE (address_key, record_key) FROM query_table($body.table) WHERE list_contains($body.ids, home_id))
 FROM homes_opened('picked', $body.asks, $body.near.latitude, $body.near.longitude, $body.criteria);
 
 CREATE OR REPLACE ROUTE homes_by_id_unlisted POST '/by_id_unlisted' GROUP homes
