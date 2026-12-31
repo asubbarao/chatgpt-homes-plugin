@@ -156,7 +156,7 @@ built("S3 a home record places an address at once, and the Census Bureau is stil
   expect(await load.query("FROM lost_addresses")).toEqual([]);
 });
 
-todo("S4 planning a search asks the database as many questions for twelve ZIP codes as for one", async () => {
+built("S4 planning a search asks the database as many questions for twelve ZIP codes as for one", async () => {
   const questions = async (zips: string[]) => {
     const asked = vi.spyOn(data, "rows");
     await planAll(data, zips.map((zip_code) => ({ city: "Austin", state: "TX", zip_code, looking_to: "rent" })), {});

@@ -454,7 +454,7 @@ test("what is near a home is measured against the map that ships with the plugin
 });
 
 test("each site is asked for what it can filter on, and asked again gives the same address", async () => {
-  const asked = async (kind: string, filters: object) => (await homes.query("SELECT source, url, filters::JSON::VARCHAR AS filters FROM site_pages('Saint Louis', 'mo', ?::VARCHAR, 1, filters_from(?::JSON))", [kind, JSON.stringify(filters)]));
+  const asked = async (kind: string, filters: object) => (await homes.query("SELECT source, url, filters::JSON::VARCHAR AS filters FROM site_pages([{'city': 'Saint Louis', 'state': 'mo', 'kind': ?::VARCHAR, 'page': 1, 'filters': ?::VARCHAR, 'source': NULL}])", [kind, JSON.stringify(filters)]));
   const urls = async (kind: string, filters: object) => (await asked(kind, filters)).map((a) => a.url);
   expect(await urls("rent", {})).toEqual(["https://www.apartmentlist.com/mo/st-louis", "https://www.rentable.co/st-louis-mo"]);
   expect(await urls("rent", { min_bedrooms: 3, max_price: 2000 })).toEqual(["https://www.apartmentlist.com/mo/st-louis?beds=3&price_max=2000",
@@ -656,7 +656,7 @@ test("a street is its whole name and house number, 'no pets' is not pets allowed
   expect(wantsShape.must_have.safeParse({ min_bedrooms: 2, max_bedrooms: 100000 }).success).toBe(false);
   // Rentable's lists stop at four bedrooms: never more than three of them are asked for, and "3 or more" says what is left out
   expect(await load.query(`SELECT len(rentable_asks(site_filters(NULL, NULL, NULL, 2, 100000, NULL)))::INTEGER AS lists,
-    (SELECT list(DISTINCT leaves_out) FROM site_pages('Austin', 'TX', 'rent', 1, site_filters(NULL, NULL, NULL, 3, NULL, NULL)) WHERE source = 'rentable') AS warning`))
+    (SELECT list(DISTINCT leaves_out) FROM site_pages([{'city': 'Austin', 'state': 'TX', 'kind': 'rent', 'page': 1, 'filters': '{"min_bedrooms": 3}', 'source': NULL}]) WHERE source = 'rentable') AS warning`))
     .toEqual([{ lists: 3, warning: ["homes with 5 or more bedrooms"] }]);
   // asked by ZIP code, or for one bedroom and up, the page has every size: nothing is left out
   expect(await load.query(`SELECT rentable_leaves_out(site_filters('78704', NULL, NULL, 3, NULL, NULL)) AS by_zip, rentable_leaves_out(site_filters(NULL, NULL, NULL, 1, NULL, NULL)) AS whole_city`)).toEqual([{ by_zip: null, whole_city: null }]);

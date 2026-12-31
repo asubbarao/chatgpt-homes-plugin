@@ -54,7 +54,8 @@ SELECT asked, 30.0 + dice(asked, 'lat', 1000) / 1000 AS latitude, -97.0 AS longi
 
 -- What was fetched for them, page by page, and what each site said of itself.
 CREATE TABLE perf_readings AS
-SELECT city, state, kind, p.* FROM (SELECT *, unnest(['rent', 'sale']) AS kind FROM perf_cities) c JOIN LATERAL (FROM site_pages(c.city, c.state, c.kind, 1, no_filters())) p ON p.area = concat_ws('|', city_key(c.city), c.state, c.kind);
+SELECT ask.city AS city, ask.state AS state, ask.kind AS kind, p.* EXCLUDE (n, page) FROM (SELECT list({'city': city, 'state': state, 'kind': kind, 'page': 1, 'filters': '{}', 'source': NULL} ORDER BY city, kind) AS asks
+  FROM (SELECT *, unnest(['rent', 'sale']) AS kind FROM perf_cities)) CROSS JOIN LATERAL (FROM site_pages(asks)) p CROSS JOIN LATERAL (SELECT asks[p.n] AS ask);
 INSERT INTO site_totals BY NAME SELECT reading, area, source, filters::JSON AS filters, 1000 AS reported, 40 AS pages, now() AS read_at FROM perf_readings;
 INSERT INTO fetch_tasks BY NAME
 SELECT concat('page|https://', source, '.example/', city_key(city), '/', page) AS task, source, reading AS area, name AS label, json_object('kind', kind, 'page', page) AS detail, page AS place, 'done' AS state,

@@ -50,15 +50,13 @@ WHERE source = 'census' AND state = 'due' AND NOT EXISTS (FROM lost_addresses) R
 
 ---- what a question needs, and how far it is
 
--- The first page of every site for one area. Its filters come and go as JSON text, which is also how a reading is named.
+-- The first page of every site for each area asked for, n in the list. Filters come and go as JSON text, which is also how a reading is named.
 CREATE OR REPLACE ROUTE fetch_first_pages POST '/first_pages' GROUP fetch
-  BODY TYPE '{"city":"VARCHAR","state":"VARCHAR","kind":"VARCHAR","filters":"VARCHAR"}' AS
-FROM first_pages($body.city, $body.state, $body.kind, filters_from($body.filters::JSON));
+  BODY TYPE '{"asks":[{"city":"VARCHAR","state":"VARCHAR","kind":"VARCHAR","filters":"VARCHAR","page":"INTEGER","source":"VARCHAR"}]}' AS
+FROM first_pages($body.asks);
 CREATE OR REPLACE ROUTE fetch_later_pages POST '/later_pages' GROUP fetch
-  BODY TYPE '{"city":"VARCHAR","state":"VARCHAR","kind":"VARCHAR","filters":"VARCHAR","source":"VARCHAR","pages":["INTEGER"]}' AS
-SELECT p.* REPLACE (p.filters::JSON::VARCHAR AS filters), page FROM (SELECT unnest($body.pages) AS page)
-  CROSS JOIN LATERAL (FROM site_pages($body.city, $body.state, $body.kind, page, filters_from($body.filters::JSON))) p WHERE p.source = $body.source
-    ORDER BY page;
+  BODY TYPE '{"asks":[{"city":"VARCHAR","state":"VARCHAR","kind":"VARCHAR","filters":"VARCHAR","page":"INTEGER","source":"VARCHAR"}]}' AS
+SELECT * REPLACE (filters::JSON::VARCHAR AS filters) FROM site_pages($body.asks);
 
 -- The pages of some readings that nobody has asked for yet, or that failed or went stale since, up to page `upto` of each list, the most
 -- we read of one (fetch_sources.pages) and the last there is. `first` is the task of its first page, which says what its list is of.
