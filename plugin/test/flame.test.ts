@@ -1,0 +1,67 @@
+// The flame graph (npm run flame): the time DuckDB tells is all in it, under names a person can follow, and a change is told from chance.
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { answer, quoted } from "../evals/duckdb.js";
+import { bars, changed, drawn, fold, report, SEP, sources, type Folded } from "../perf/fold.js";
+
+const sum = (folded: Folded) => [...folded.values()].reduce((a, b) => a + b, 0);
+const place = (...names: string[]) => names.join(SEP);
+function profile(sql: string, path = "/q", step = "a question") {
+  const file = join(mkdtempSync(join(tmpdir(), "flame-test-")), "plan.json");
+  answer(`CREATE TABLE homes AS SELECT range AS id, range % 1000 AS zip FROM range(300000);\nSET threads = 1; SET enable_profiling = 'json'; SET profiling_output = ${quoted(file)};\n${sql};\nRESET enable_profiling;`);
+  return { step, path, statement: 0, sql, plan: JSON.parse(readFileSync(file, "utf8")) as { query: { total_time: number } } };
+}
+const SQL = `WITH near AS MATERIALIZED (SELECT id, zip FROM homes WHERE id % 3 = 0), best AS MATERIALIZED (SELECT n.zip, max(h.id) AS top FROM near n JOIN homes h ON h.id = n.id GROUP BY n.zip)
+SELECT zip, top FROM best JOIN near USING (zip) ORDER BY top, id`;
+
+test("every step of the SQL has its own bar, and what comes after a step is not inside it", () => {
+  const asked = profile(SQL), folded = fold([asked]), keys = [...folded.keys()];
+  const has = (...names: string[]) => expect(keys.filter((key) => key.startsWith(place("a question", "/q", ...names))), names.join(" > ")).not.toEqual([]);
+  has("Planning", "Names, types and macros"); has("Planning", "Looking for a better plan", "join order");
+  has("Running", "step near", "Read homes"); has("Running", "step best", "Join on id"); has("Running", "step best", "Read step near"); has("Running", "the last SELECT", "Sort");
+  expect(keys.filter((key) => key.includes(place("step near", "step best")))).toEqual([]);
+  expect(sum(folded)).toBeCloseTo(asked.plan.query.total_time * 1000, 0); // one processor: the parts make the whole
+});
+
+test("names do not differ from one list of homes to the next, or two graphs could not be compared", () => {
+  const read = (n: number) => ({ query: { total_time: 1 }, operator: [{ type: "TABLE_SCAN", timing: 1, extra_info: { Table: `merged.main.homes_${n}` }, children: [] }] });
+  const [first, ninth] = [1, 9].map((n) => fold([{ step: "s", path: "/p", statement: 0, sql: `SELECT id FROM merged.homes_${n}`, plan: read(n) }]));
+  expect([...ninth!.keys()]).toEqual([...first!.keys()]);
+  expect([...first!.keys()].join()).toContain("Read merged.homes");
+});
+
+const round = (merge: number, rank = 100): Folded => new Map([[place("q", "/merge", "Running", "step homes", "Sort"), merge], [place("q", "/rank", "Planning"), rank], [place("q", "/rank", "Running", "step a", "Group"), 0.01]]);
+const byRoute = ([, path]: string[]) => [[path!]];
+test("a change counts only when every round shows it and it is large enough to matter", () => {
+  const by = (after: number[], before: number[]) => changed(bars(after.map((n) => round(n)), before.map((n) => round(n)), byRoute).find((b) => b.key === "/merge")!);
+  expect(by([200, 210, 205], [100, 110, 105])).toBeCloseTo(100);
+  expect(by([100, 210, 205], [100, 110, 105]), "one round was as fast as before").toBe(0);
+  expect(by([106, 107, 108], [100, 101, 102]), "less than a tenth").toBe(0);
+  expect(by([4, 4, 4], [1, 1, 1]), "3 ms").toBe(0);
+  expect(by([200], []), "nothing to compare with").toBe(0);
+});
+test("the report names the route and the part that changed, and stays short enough to be read with other notes", () => {
+  const said = report([round(200), round(205)], [round(100), round(104)], "About.");
+  expect(said).toContain("| /merge | 102 | 203 | +101 |");
+  expect(said).toContain("| /merge > Running > step homes > Sort | 102 | 203 | +101 |");
+  expect(said, "the same change once, where it happened").not.toContain("| /merge > Running | 102");
+  expect(said).not.toContain("| /rank | 100 | 100 |");
+  const many = (ms: number): Folded => new Map(Array.from({ length: 400 }, (_, n) => [place("a question", `/fetch/a_long_name_${n}`, "Running", "step with_a_name", "Join by comparing pairs"), ms + n]));
+  expect(report([many(500)], [many(50)], "About.").length).toBeLessThan(6000);
+});
+test("what is too thin to draw is kept in what it is inside of", () => {
+  const { names, stacks } = drawn([round(200)], []);
+  expect(stacks.map(([stack]) => stack.map((i) => names[i]).join(" > "))).toContain("q > /rank > Running > step a");
+  expect(stacks.reduce((all, [, after]) => all + after[0]!, 0)).toBeCloseTo(300.01);
+});
+
+test("a bar leads to the SQL behind it: the route's own, or the macro its step comes from", () => {
+  const files = [{ file: "db/routes/x.sql", sql: "CREATE OR REPLACE GROUP homes WITH (prefix='/homes', auth=plugin);\n\n-- Puts the homes in order.\nCREATE OR REPLACE ROUTE homes_rank POST '/rank' GROUP homes AS\nWITH judged AS (SELECT 1 AS a) FROM judged JOIN near();" },
+    { file: "db/near.sql", sql: "CREATE MACRO near() AS TABLE WITH seen AS (SELECT 2 AS b) FROM seen;" }];
+  const { routes, steps } = sources(files, new Map([[place("q", "/homes/rank", "Running", "step judged", "Group"), 1], [place("q", "/homes/rank", "Running", "step seen", "Group"), 1]]));
+  expect(routes["/homes/rank"]).toMatchObject({ file: "db/routes/x.sql", line: 4, said: "Puts the homes in order." });
+  expect(Object.keys(steps)).toEqual(["step seen"]);
+  expect(steps["step seen"]).toMatchObject({ file: "db/near.sql", line: 1 });
+});
