@@ -73,3 +73,12 @@ export function onlyMoved(text: string, removed: string[], lines: string[] = [],
   }
   return false;
 }
+
+// The leads that may stop a merge. A line that was only moved, indented again or broken in two was not written by this branch, and one that says
+// `review: allow` with its reason was looked at. A limit that is measured takes neither excuse: a line indented further is wider, whoever wrote it.
+const MEASURED = ["wide_lines", "sql_over_limit"];
+export function fresh(name: string, leads: Lead[], scope: Scope): Lead[] {
+  if (MEASURED.includes(name)) return leads;
+  const moved = (l: Lead) => { const f = scope.files.find((f) => f.path === l.file); return onlyMoved(l.text, f?.removed ?? [], f?.text.split("\n") ?? [], l.line); };
+  return leads.filter((l) => !/review: allow \S/.test(l.text) && !moved(l));
+}
