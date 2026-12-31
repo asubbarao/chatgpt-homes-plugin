@@ -9,7 +9,8 @@
 -- asked for is not known is left out. p_district: words its school district's name must contain. A ZIP code answers an ask when at least min_count such places
 -- lie in it,
 -- or so near that a home in it can be within max_miles: its homes spread about as far from their middle as a circle of
--- its land does. The closest come first. Scope: around a spot if p_lat is given, else a city, else a state.
+-- its land does. Of a city, its own ZIP codes come before those of the towns beside it; then the closest come first. Scope: around a spot if p_lat
+-- is given, else a city, else a state.
 CREATE OR REPLACE MACRO zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank) AS MAP {
   'people': people::DOUBLE, 'home_value_usd': living.home_value::DOUBLE, 'rent_usd': living.rent::DOUBLE, 'property_tax_usd': living.property_tax::DOUBLE,
   'commute_minutes': living.commute_minutes::DOUBLE, 'homes_built_year': living.year_built::DOUBLE, 'walkability': getting_around.walkability::DOUBLE,
@@ -28,11 +29,17 @@ WITH looked_in AS (  -- from the small table, so that of the map only these ZIP 
              WHEN p_city IS NOT NULL THEN zip_code IN (SELECT zip_code FROM zips_of(p_city, p_state))
              ELSE state = upper(p_state) END
     AND homes IS DISTINCT FROM 0  -- a campus or an office block: nobody can look for a home there
+), named AS (  -- the ZIP code a city's list begins with lies in the city: its place is the city's, whatever name the city was found by
+  SELECT state, arg_min(zip_code, turn) AS zip_code
+  FROM (FROM static_city_zips WHERE state = upper(p_state) AND city = city_key(p_city) AND p_lat IS NULL QUALIFY rank = min(rank) OVER ()) GROUP BY state
+), its_place AS (SELECT state, city_key(place) AS place_key FROM static_zips JOIN named USING (state, zip_code) WHERE state = upper(p_state)
 ), scope AS (
   SELECT zip_code, state, post_city, place, county, latitude, longitude, homes, sqrt(coalesce(land_sq_miles, 0) / pi()) AS reach, school_district,
          zip_facts_of(people, living, crime, risk, climate, getting_around, school_rank) AS facts,
-         round(miles, 1) AS miles_from_spot
-  FROM static_zips JOIN looked_in USING (state, zip_code)
+         round(miles, 1) AS miles_from_spot,
+         -- a city's list also holds the ZIP codes of the towns beside it; around a spot the nearest come first, whatever city was named with it
+         CASE WHEN p_lat IS NULL THEN list_has_any([city_key(post_city), city_key(place)], [city_key(p_city), place_key]) ELSE false END AS in_the_city
+  FROM static_zips JOIN looked_in USING (state, zip_code) LEFT JOIN its_place USING (state)
 ), holding AS (  -- what is asked of the ZIP code itself, before any place is looked at
   FROM scope WHERE coalesce(contains(lower(school_district), lower(p_district)), p_district IS NULL)
     AND coalesce(county_key(county) = county_key(p_county), p_county IS NULL)
@@ -78,7 +85,8 @@ SELECT s.zip_code, s.state, coalesce(s.post_city, s.place) AS city, s.county, s.
        coalesce(w.why, []) AS why, count(s.zip_code) OVER ()::INTEGER AS fitting, (SELECT count(zip_code) FROM scope)::INTEGER AS looked_at
 FROM holding s LEFT JOIN whole w USING (zip_code)
 WHERE CASE WHEN len(p_asks) > 0 THEN w.zip_code IS NOT NULL ELSE true END
-ORDER BY w.closeness NULLS LAST, s.miles_from_spot NULLS LAST, s.homes.total DESC NULLS LAST, s.zip_code;
+-- Only the first few are searched for homes: those of the city asked for, then those of the towns beside it.
+ORDER BY s.in_the_city DESC, w.closeness NULLS LAST, s.miles_from_spot NULLS LAST, s.homes.total DESC NULLS LAST, s.zip_code;
 
 -- The city and state each of some ZIP codes is in, as listing sites name them.
 CREATE OR REPLACE MACRO zip_places(p_zips) AS TABLE
