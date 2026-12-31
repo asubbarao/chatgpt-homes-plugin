@@ -112,24 +112,23 @@ What it costs: opening one home that no site lists reads the records of its ZIP 
 
 ## Putting the listed homes of a city together
 
-`/homes/merge` finds which listings are the same home and makes the table that every search of a place reads. As one statement DuckDB held all listings whole several times over. Since 2026-12-31 it runs in four steps, each a small table that goes at the end: the listings, which addresses are one place, the homes, and what their features name. And no more than two run at once (`MERGES_AT_ONCE` in `plugin/src/homes.ts`): the host has two processors and a merge uses one, so a third would only take memory.
+`/homes/merge` finds which listings are the same home and makes the table that every search of a place reads. As one statement DuckDB held all listings whole several times over. Since 2026-12-31 it runs in four steps, each a small table that goes at the end: the listings, which addresses are one place, the homes, and what their features name.
 
-Measured with the settings of the server (400 MB, one thread for each question, two processors) on 26,208 listings of Austin with the real home records of their ZIP codes; memory is what the homes' process holds at most.
+Measured with the settings of the server (400 MB, one thread for each question, heavy questions two at a time) on 26,208 listings of Austin with the real home records of their ZIP codes; memory is what the homes' process holds at most.
 
 | Asked at once | Before | After |
 |---|---|---|
-| 1 big city | 435 MB, 1.9 s | 243 MB, 1.5 s |
-| 2 | 451 MB, 3.6 s | 339 MB, 2.2 s |
-| 3 | 451 MB, 5.5 s | 342 MB, 3.6 s |
-| 4 | 456 MB, 7.9 s, and 13 of 32 failed for want of memory in another run | 372 MB, 4.4 s, none of 20 failed |
-| 6 | not measured | 387 MB, 7.2 s, none failed |
-| 4 or 6, with four people ranking a list again and again beside them | 14 of 20 failed | 10 of 40 failed |
+| 1 big city | 425 MB, 1.9 s | 247 MB, 1.6 s |
+| 2 | 451 MB, 3.5 s | 345 MB, 2.3 s |
+| 3 | 460 MB, 5.7 s | 347 MB, 3.8 s |
+| 4 | 460 MB, 7.5 s | 364 MB, 4.6 s |
+| 6 | 478 MB, 12.0 s | 389 MB, 7.3 s |
 
-In steps but without the limit of two, four at once failed more often than before (25 of 32): each step asks for its memory at the same moment as the others'.
+No search failed before or after, also with four people ranking a list again and again beside four or six big cities. That is the work of the limit of two ([heavy questions two at a time](#heavy-questions-two-at-a-time-and-a-lower-ceiling)), and the steps need it: without it four at once failed more often than one statement did (25 of 32 against 13), because each step asks for its memory at the same moment as the others'.
 
-The homes are the same, but for a building whose records name two years or two kinds equally often: it got whichever was read first, and now always gets the lower one. What the steps cost: planning four statements in place of one, up to 20 ms in a search of one ZIP code (0.3 s) and 40 when a landing merges one ZIP code of a city again (0.5 s). A big city waits for the big ones asked for before it. A merge of up to four ZIP codes does not stand in line: asked for just after 2, 4 or 6 big cities, a search of one ZIP code takes 1.3 to 1.6 s, where it took 1.1, 2.5 and 4.2 (0.6 with nobody before it).
+The homes are the same, but for a building whose records name two years or two kinds equally often: it got whichever was read first, and now always gets the lower one. What the steps cost: planning four statements in place of one, up to 20 ms in a search of one ZIP code (0.3 s) and 40 when a landing merges one ZIP code of a city again (0.5 s).
 
-Tried and left out: one merge at a time (too slow under load: the measurement with rankings beside it did not end in two minutes), holding the home records of the ZIP codes for the three places that read them (348 MB for one city in place of 241, no faster), and only the records with a listing's house number (no less memory).
+Tried and left out: holding the home records of the ZIP codes for the three places that read them (348 MB for one city in place of 241, no faster), and only the records with a listing's house number (no less memory).
 
 The speed check found one more thing on the way. The places near a home were limited to the kinds asked for by a join, and whether that join helped the scan hung on how many homes DuckDB guessed there would be. For a single home it could guess none, and then read 568,000 places in place of about 150,000. The kinds are now values in the scan's own condition, which hangs on no guess.
 
@@ -207,3 +206,32 @@ A question has a worker of its own already, so more threads for each only add to
 **Not tried**: the other settings are about something the plugin does not do (Arrow, remote files, secrets, dialects, display), or are kept for finding faults (`disabled_optimizers`, `debug_…`). `PRAGMA enable_object_cache` and `enable_verification` do nothing any more in 2.0.
 
 **The process that runs ChatGPT's SQL** refuses files outside the map, the network, secrets, keys, `getenv` and every change of a setting (`enable_external_access = false`, `allowed_directories`, `lock_configuration`), tried again that day.
+
+## Heavy questions two at a time, and a lower ceiling
+
+Two things on 2026-12-30 that no setting of DuckDB does. Both were measured with pull requests 131, 133 and 134 in place, on two processors, with the live server's limits.
+
+**Two at a time.** The questions over all the homes of a search (`/homes/merge`, `/homes/rank`, `/homes/rank_unlisted`, `/homes/on_map`, `/homes/save`) wait for each other in `plugin/src/quack.ts`: two run, the rest wait in the order they came, and fail if the process ends meanwhile. 18 searches of Austin and Raleigh at once, replayed from saved pages, with SQL from ChatGPT beside them:
+
+| At once | Homes' process | All processes | Until all are done | First homes of the middle search, of the last |
+|---|---|---|---|---|
+| No limit, three runs | 294, 298, 310 MB | 557, 556, 575 MB | 50, 52, 48 s | 13 to 19 s, 23 to 27 s |
+| **Two**, three runs | 220, 268, 237 MB | 460, 491, 496 MB | 36, 38, 37 s | 15 to 17 s, 21 to 26 s |
+| One | 228 MB | 485 MB | 37 s | 18 s, 28 s |
+
+It is faster because a list is made again each time more homes land: while one waits, several landings go by, and one new list does for all of them. It was asked 83 times for a list without the limit and 48 times with it. A small search beside the 18, of homes not for sale in one ZIP code, took 3.8 s in place of 5.2 in the middle (6 and 8 searches). Letting small questions pass the line, by the number of ZIP codes, gave the gain away: probably because most lists of a big city are made again for only a few ZIP codes (not looked into). Putting the landing of pages and records in the same line saved another 40 MB and took 44 s, and was left out.
+
+A risk: two slow ones hold up every search. A question may run for 120 s, and ChatGPT waits about a minute. The longest of these was about 7 s with its wait, so it was not seen; `waited_ms` in the [log](telemetry.md) would show it.
+
+**The ceiling of the process for ChatGPT's SQL** was 3,000 MB of address space, three times what the live server has. DuckDB's own limit (180 MB) does not count a list while it is made. Measured on the smaller map of 2026-12-31:
+
+| Ceiling | One list of 60 million numbers, or more | 48 heavy questions, 16 at once | 72 good questions, nine at once |
+|---|---|---|---|
+| 3,000 MB | Answered, the process held 1,670 MB | It held 2,159 MB | All answered |
+| 1,500 MB | Up to 60 million answered, 766 MB | 886 MB | All answered |
+| 1,250 MB | Up to 60 million answered, 668 MB | 722 MB | All answered |
+| 1,000 MB | Up to 20 million answered, 355 MB | 355 MB | All answered |
+
+At 1,000 MB on GitHub's machine a list of ZIP codes was refused, because the same process stands at more addresses there before anybody asks anything. So the ceiling is not a fixed one: once the process answers, it is set to **500 MB more than it stands at then** (`leaveRoom` in `plugin/src/quack.ts`), which is about 1,000 on the machine of this table. The log says at how many it stood (`addresses_mb` of `data.start`).
+
+Most of the 48 heavy ones were refused under every ceiling (41 under 3,000 MB, 46 under 1,000), by DuckDB's own limit. Twelve larger questions over the map (the larger one of before), one at a time, had the same outcome under every ceiling, also under 800 MB: eight answered, four refused by DuckDB's own limit.

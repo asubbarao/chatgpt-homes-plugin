@@ -134,49 +134,6 @@ built("S8 a merge is made in steps over tables of its own, which are gone afterw
   expect(await load.query("SELECT count(home_id) AS homes FROM merged.homes_92")).toEqual(await load.query("SELECT count(home_id) AS homes FROM merged.homes_91"));
 }, 60_000);
 
-// Searches of places of six ZIP codes each, whose merges wait until they are let go. `running` holds what is being merged, by how many ZIP codes.
-const held_up = async () => {
-  const instance = await database(true), load = new Homes(instance), rows = instance.rows.bind(instance), running: number[] = [];
-  const seen = { most: 0, merges: 0 }, gate = { open: () => {} }, opened = new Promise<void>((open) => { gate.open = open; });
-  await list(load, crowd(120));
-  vi.spyOn(instance, "rows").mockImplementation(async (path: string, body?: unknown) => {
-    if (path !== "/homes/merge") return rows(path, body) as never;
-    const zips = (body as { areas: unknown[] }).areas.length, asked = instance.answering;
-    running.push(zips);
-    seen.most = Math.max(seen.most, running.filter((n) => n > 4).length);
-    try {
-      if (zips > 4) await opened;
-      if (instance.answering !== asked) throw new Error("the database ended while it answered");
-      if (zips > 4 && ++seen.merges === 1) throw new Error("one that fails gives its place back");
-      return await rows(path, body) as never;
-    } finally { running.splice(running.indexOf(zips), 1); }
-  });
-  const search = (zip_codes: string[]) => load.search({ state: "TX", zip_codes, looking_to: "rent" }, {}, 12), big = Array.from({ length: 6 }, (_, i) => ZIPS.slice(i, i + 6));
-  return { instance, load, search, big, running, seen, gate };
-};
-
-built("S8 big places searched at the same moment are put together two at a time, and a small one does not wait for them", async () => {
-  const { search, big, running, seen, gate } = await held_up(), asked = Promise.allSettled(big.map(search));
-  await expect.poll(() => running).toEqual([6, 6]);
-  const small = search([ZIPS[0]!]);
-  await expect(Promise.race([small.then(() => "there"), new Promise((late) => setTimeout(() => late("waits"), 5000))])).resolves.toBe("there");
-  gate.open();
-  expect((await asked).map((a) => a.status).toSorted()).toEqual([...Array(5).fill("fulfilled"), "rejected"]);
-  expect(seen).toEqual({ most: 2, merges: 6 });
-}, 60_000);
-
-built("S8 when the database ends, the places in line end with it and take no name from the tables of the next one", async () => {
-  const { instance, load, search, big, running, gate } = await held_up(), asked = Promise.allSettled(big.map(search));
-  await expect.poll(() => running).toEqual([6, 6]);
-  process.kill((instance.answering as { pid: number }).pid, "SIGKILL");
-  await expect.poll(() => instance.answering).toBeFalsy();
-  await load.query("SELECT 1 AS up"); // the next one is there
-  gate.open();
-  await asked;
-  const left = await load.query("SELECT table_name FROM duckdb_tables() WHERE database_name = 'merged' AND starts_with(table_name, 'homes_')");
-  expect(left).toEqual([]);
-}, 60_000);
-
 built("S8 a building with two kinds and two years on record as often gets the same one whatever landed first", async () => {
   const built_in = async (order: number[]) => {
     const load = new Homes(await database(true));

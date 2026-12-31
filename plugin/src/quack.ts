@@ -1,13 +1,13 @@
 // The data this plugin serves lives in DuckDB, and DuckDB is only ever spoken to over HTTP: Quack API (the quackapi extension)
 // turns a database into a web server whose routes are written in SQL (db/routes). This file starts such a server, one process
 // per file db/serve_*.sql, and calls its routes. What a route takes and returns is typed there, by the database.
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { basename, dirname, resolve } from "node:path";
 import { log, memoryByPart, PARTS, reason } from "./log.js";
-import { asking, atHeight, endedForMemory, lastSeen, lastWords, memoryOf, routesUnderWay, Statements } from "./recorder.js";
+import { asking, atHeight, endedForMemory, lastSeen, lastWords, memoryOf, addressesOf, routesUnderWay, Statements } from "./recorder.js";
 
 // The route answered, and said no. The status is Quack API's: 422 for a value of the wrong type or SQL that cannot run, 504 for
 // a question stopped for taking too long, 507 for an answer larger than the server sends.
@@ -56,6 +56,8 @@ export class Quack {
   private readonly closed = new WeakSet<ChildProcess>();
   private readonly faulty = new WeakSet<ChildProcess>(); // ended here after a fatal fault
   private asking = 0;
+  private heavy = 0; // heavy questions under way
+  private readonly waiting: (() => void)[] = []; // and those whose turn it is not yet
   private quiet?: NodeJS.Timeout;
   private giving?: Promise<unknown>;
   private toldMemory = -Infinity;
@@ -63,9 +65,12 @@ export class Quack {
   // `database` the file it keeps its tables in (in memory if left out). `megabytes` is all the memory the
   // process may ever ask the system for. DuckDB's own limit does not cover every function
   // (len(range(100000000)) alone takes 7 GB); past this one the question fails and the server goes on. A Mac has no such limit.
+  // `room` is how many more it may ask for once it answers: how much it stands at by then differs from machine to machine.
+  // `heavy` are the routes of which only so many run at once; the rest wait, first come first served. Each holds tens of megabytes for as long as it runs,
+  // and with more of them than processors each only takes longer.
   // `quiet` is a route asked once nothing has been under way for `after` milliseconds, to hand back memory that is only kept in case.
   constructor(private readonly serve: string, private readonly set: { root?: string; env?: Record<string, string>; database?: string;
-    megabytes?: number; quiet?: { path: string; after: number } } = {}) {}
+    megabytes?: number; room?: number; heavy?: { routes: RegExp; at_once: number }; quiet?: { path: string; after: number } } = {}) {}
 
   // The folder the files it is given are named from.
   get root() { return resolve(this.set.root ?? "."); }
@@ -103,8 +108,8 @@ export class Quack {
     const { port, release } = await heldPort(), key = randomUUID(), folder = this.root, began = performance.now(), endedBefore = endedForMemory() ?? 0;
     const limits = megabytes ? `ulimit -v ${megabytes * 1000} 2>/dev/null; echo 1000 2>/dev/null >/proc/$$/oom_score_adj; ` : "";
     // DuckDB's allocator keeps memory it was given back, and the limit counts addresses, used or not: after heavy questions at once the
-    // process stood at 2,800 of 3,000 MB with 250 MB in use, and refused what a new one answers. Zero decay gives memory back the moment
-    // it is free, and retain:false its addresses too: it then stays under 650 MB.
+    // process stood at 2,800 MB of the 3,000 it then had, with 250 MB in use, and refused what a new one answers. Zero decay gives memory back the moment
+    // it is free, and retain:false its addresses too: it then stays under 800 MB.
     // The C library's allocator now and then kept 50 MB after a burst, and maybe 500 once; with both its thresholds held low it did not in
     // 144 bursts.
     const allocator: Record<string, string> = megabytes ? { DUCKDB_JE_MALLOC_CONF: "retain:false,dirty_decay_ms:0,muzzy_decay_ms:0",
@@ -149,8 +154,10 @@ export class Quack {
       if (await fetch(`${begun.url}/health`).then((answer) => answer.ok, () => false)) {
         answered = true;
         running = begun;
+        const addresses_mb = await this.leaveRoom(child);
+        if (ended) throw new QuackEnded(`${this.serve} ended as soon as it had started`);
         atHeight.add(tellHeight);
-        void this.tellStart(begun, { duration_ms: Math.round(performance.now() - began), allocator: DUCKDB_JE_MALLOC_CONF });
+        void this.tellStart(begun, { duration_ms: Math.round(performance.now() - began), allocator: DUCKDB_JE_MALLOC_CONF, addresses_mb });
         return begun;
       }
       await new Promise((go) => setTimeout(go, 25));
@@ -159,14 +166,40 @@ export class Quack {
     throw new Error(`${this.serve} did not answer within a minute`);
   }
 
+  // A process may lower the limit of one it started, but the shell's ulimit is set before anybody knows what a start takes. Where that cannot be done (a Mac),
+  // the first limit stays, if there is one. Answers the addresses it stands at.
+  private async leaveRoom(child: ChildProcess): Promise<number | undefined> {
+    const { room } = this.set;
+    if (!room) return undefined;
+    const at = addressesOf(child.pid), most = ((at ?? 0) + room) * 1e6;
+    const error = at ? await new Promise((done) => execFile("prlimit", ["--pid", String(child.pid), `--as=${most}:${most}`], done))
+      : new Error("how much it stands at cannot be read");
+    if (error) log("data.no_ceiling", { serve: basename(this.serve), "error.type": reason(error) }, "WARN");
+    return at;
+  }
+
   // The rows of a route. With a body it is a POST.
   async rows<Row>(path: string, body?: unknown): Promise<Row[]> {
     this.asking++;
     clearTimeout(this.quiet);
     try {
       await this.giving; // for its few milliseconds a question would have too little memory
-      return await this.answer<Row>(path, body);
+      return await this.inTurn(path, (waited_ms) => this.answer<Row>(path, body, waited_ms));
     } finally { if (--this.asking === 0) this.whenQuiet(); }
+  }
+  // One that waited goes to the process it was asked of or to none, as one under way does: a table it names, or is to make, means something else in the next.
+  private async inTurn<T>(path: string, ask: (waited_ms?: number) => Promise<T>): Promise<T> {
+    const { heavy } = this.set, { running } = this, began = performance.now(), full = this.heavy >= (heavy?.at_once ?? 0);
+    if (!heavy?.routes.test(path)) return ask();
+    if (full) await new Promise<void>((go) => this.waiting.push(go)); // the one that ends hands its turn on
+    else this.heavy++;
+    try {
+      if (full && this.running !== running) throw new QuackEnded(`${this.serve} ended before ${path} had its turn`);
+      return await ask(full ? Math.round(performance.now() - began) : undefined);
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next(); else this.heavy--;
+    }
   }
   private whenQuiet() {
     const { quiet } = this.set;
@@ -179,9 +212,9 @@ export class Quack {
     }, quiet.after).unref();
   }
 
-  private async answer<Row>(path: string, body?: unknown): Promise<Row[]> {
+  private async answer<Row>(path: string, body?: unknown, waited_ms?: number): Promise<Row[]> {
     await this.start();
-    const running = await this.running!, told = asking(this.part, path, () => running.process.pid);
+    const running = await this.running!, told = asking(this.part, path, () => running.process.pid, waited_ms);
     try {
       const rows = await this.put<Row>(running, path, body);
       told();
@@ -213,7 +246,7 @@ export class Quack {
   }
 
   // Which DuckDB and which Quack API answer, and how they are set. A question of the log's own is not one of the plugin's, so it is not counted.
-  private async tellStart(running: Running, how: { duration_ms: number; allocator?: string }) {
+  private async tellStart(running: Running, how: { duration_ms: number; allocator?: string; addresses_mb?: number }) {
     const set = await this.put<{ name: string; value: string | null }>(running, "/server/settings").catch(() => []);
     const { duckdb, quackapi, ...settings } = Object.fromEntries(set.map((s) => [s.name, s.value]));
     log("data.start", { serve: basename(this.serve), pid: running.process.pid, ...how, duckdb, quackapi,

@@ -9,7 +9,7 @@ import { log, reason } from "./log.js";
 import type { Local } from "./money.js";
 import { onRecord, planAll, STATUS, unread, zipTasks, type Area, type Filters, type LookingTo, type Plan, type Where } from "./plan.js";
 import { once } from "./once.js";
-import { Quack, QuackEnded } from "./quack.js";
+import { Quack } from "./quack.js";
 import { Places } from "./query.js";
 import type { Runner } from "./runner.js";
 import * as words from "./words.js";
@@ -269,7 +269,7 @@ type AreaRows = ReturnType<typeof areaRows>;
 // longer, as they were, the merges of one city's forty landings filled the memory, and the next searches were turned down.
 type Merge = { areas: AreaRows; whole: number; stamps: Map<string, string>; table: Promise<string>; readers: number; gone: boolean };
 type Store = { kept: Map<string, Merge>; near: Map<string, { name: string; filled: Promise<unknown>; has: Set<string> }>; ranked: Map<string,
-  Promise<Ranked>>; saved: Map<string, Promise<{ name: string; homes: number }>>; tables: number; merging: number; line: (() => void)[] };
+  Promise<Ranked>>; saved: Map<string, Promise<{ name: string; homes: number }>>; tables: number };
 type Ranked = { homes_in_area: number; total_matches: number; known_matches: number; one_away: { criterion: number; homes: number }[]; found: Row[];
   replaced: { was: string; now: string }[] };
 const STORES = new WeakMap<object, Store>();
@@ -299,9 +299,10 @@ function together(listed: Ranked, unlisted: Ranked, criteria: Criterion[], limit
 }
 const KEPT_SEARCHES = 500; // a few hundred bytes each
 const KEPT_SAVED = 24; // files of homes for ChatGPT's SQL, a few hundred kB each
-// A merge of a big city holds about 110 MB while it is made: four at once ran out of the 400 MB of the live server, by twos they do not. The host has
-// two processors and a merge uses one, so more at once would not be done sooner. One of a few ZIP codes is small and does not wait for the big ones.
-const MERGES_AT_ONCE = 2, SMALL_MERGE = 4;
+// The questions over all the homes of a search. Two at a time, measured on two processors: 18 searches at once were done in 37 s in place of 50, and
+// all processes together held about 80 MB less, because a list is made again fewer times while more lands (docs/evaluation/speed.md, "Heavy
+// questions two at a time").
+export const HEAVY = { routes: /^\/homes\/(merge|rank|on_map|save)/, at_once: 2 };
 const NO_SQUARES = "merged.no_squares";
 
 export class Homes {
@@ -310,7 +311,7 @@ export class Homes {
 
   // `path` is the database file. Live: also asks the listing sites.
   static async open(path: string, live = false): Promise<Homes> {
-    const quack = new Quack("db/serve_homes.sql", { database: path, quiet: { path: "/homes/give_back", after: 3000 } });
+    const quack = new Quack("db/serve_homes.sql", { database: path, heavy: HEAVY, quiet: { path: "/homes/give_back", after: 3000 } });
     await quack.start();
     return new Homes(quack, live ? liveRunner(quack) : undefined);
   }
@@ -324,7 +325,7 @@ export class Homes {
   private async store(): Promise<Store> {
     await this.quack.start();
     const process = this.quack.answering!;
-    if (!STORES.has(process)) STORES.set(process, { kept: new Map(), near: new Map(), ranked: new Map(), saved: new Map(), tables: 0, merging: 0, line: [] });
+    if (!STORES.has(process)) STORES.set(process, { kept: new Map(), near: new Map(), ranked: new Map(), saved: new Map(), tables: 0 });
     return STORES.get(process)!;
   }
 
@@ -343,9 +344,7 @@ export class Homes {
     if (held && changed?.length === 0) return this.reading(held, read);
     const name = `merged.homes_${++store.tables}`;
     // Only the ZIP codes that something landed in are merged again; the others are taken from the merge before, if there is one.
-    const make = (was: string | null) =>
-      this.inTurn(store, was ? changed!.length : stamps.size, () => this.quack.rows("/homes/merge", { table: name, areas, was, changed: was && changed }))
-      .then(() => name);
+    const make = (was: string | null) => this.quack.rows("/homes/merge", { table: name, areas, was, changed: was && changed }).then(() => name);
     const table = changed ? this.reading(held!, (was) => make(was), () => make(null)) : make(null);
     kept.delete(key); // so that the newest is last
     const mine: Merge = { areas, whole: changed ? held!.whole : Date.now(), stamps, table, readers: 0, gone: false };
@@ -355,21 +354,6 @@ export class Homes {
     for (const old of [...(held ? [held] : []), ...[...kept.entries()].slice(0, -12).map(([k, v]) => (kept.delete(k), v))]) {
       old.gone = true; this.letGo(old); }
     return this.reading(mine, read);
-  }
-
-  // First come, first served; a turn that ends, well or not, is handed to the next in line. The tables' names are counted for one process of the
-  // database: who was in line when it ended must not make theirs in the next.
-  private async inTurn<T>(store: Store, zips: number, merge: () => Promise<T>): Promise<T> {
-    if (zips <= SMALL_MERGE) return merge();
-    if (store.merging < MERGES_AT_ONCE) store.merging++;
-    else await new Promise<void>((go) => store.line.push(go));
-    try {
-      if (STORES.get(this.quack.answering ?? store) !== store) throw new QuackEnded("the homes' database ended before these homes were put together");
-      return await merge();
-    } finally {
-      const next = store.line.shift();
-      if (next) next(); else store.merging--;
-    }
   }
 
   // Counted from before the table is there until it has been read. `failed`: what to do when it was never made.
