@@ -70,7 +70,7 @@
  {
   "id": "unstable_picks",
   "level": "block",
-  "rule": "No pick without an order: any_value, first, last or a list with no ORDER BY.",
+  "rule": "No pick without an order: any_value, first, last, mode or a list with no ORDER BY.",
   "instead": "arg_max, or ORDER BY ending in something unique.",
   "source": "duckstack hook sql_any_value",
   "check": "unstable_picks"

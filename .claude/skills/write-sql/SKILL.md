@@ -25,7 +25,7 @@ measured reason.
 - `or_in_queries` (stops a merge). No OR in a query. **Instead:** IN on a plain column, list_has_any(tags, [...]) on a list, coalesce(a = b, true) for 'unless it is not known'.
 - `words_by_pattern` (stops a merge). No LIKE in a query. **Instead:** starts_with, ends_with, contains, or equality on a part of the key.
 - `star_count` (stops a merge). No count(*) and no count(). **Instead:** count(<key column>); DESCRIBE or SUMMARIZE for the shape.
-- `unstable_picks` (stops a merge). No pick without an order: any_value, first, last or a list with no ORDER BY. **Instead:** arg_max, or ORDER BY ending in something unique.
+- `unstable_picks` (stops a merge). No pick without an order: any_value, first, last, mode or a list with no ORDER BY. **Instead:** arg_max, or ORDER BY ending in something unique.
 - `limit_one` (stops a merge). No LIMIT 1 without an ORDER BY beside it. **Instead:** ORDER BY ... LIMIT 1 ending in something unique, or arg_max.
 - `row_number_pick` (is pointed at). No QUALIFY row_number() to pick a row. **Instead:** arg_max / max_by, or a join on keys.
 - `join_shape` (stops a merge). Join on keys: no comma join, no JOIN ... ON true, no LEFT JOIN LATERAL. **Instead:** JOIN ... ON the keys; CROSS JOIN UNNEST to open a list.
