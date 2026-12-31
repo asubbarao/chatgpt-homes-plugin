@@ -1,6 +1,6 @@
 # Speed tests
 
-A slow query fails `npm run verify`, which runs before every merge. Nobody has to go and look for one.
+A slow query fails `npm run verify`, which runs before every merge. Nobody has to go and look for one. What is kept so as not to be asked twice is in [caches.md](../caches.md).
 
 ```sh
 cd plugin

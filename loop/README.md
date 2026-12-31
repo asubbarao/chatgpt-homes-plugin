@@ -16,6 +16,8 @@ Only asking a model for ideas gives a list nobody acts on: [the first attempts](
 
 What passes between the steps is in `.tmp/loop/`, which git leaves out. [The skill](../.claude/skills/step-back/SKILL.md) tells a session how to run a round.
 
+An idea in the ledger is **open** (a bet), **won** or **lost** (a bet that ended), **kept** (true, but not now), **turned down**, **fell** (its evidence or number was not there) or **done** (built without having been a bet, which counts for nothing when the loop is judged).
+
 ## To change it
 
 - **Another document**: a place in `sources.json`. Another kind of document: a template `templates/read_<reader>.tera` that inserts into `documents`, and its name as the `reader`.
