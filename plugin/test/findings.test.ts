@@ -5,11 +5,12 @@
 // To see why each one fails: FINDINGS=1 npx vitest run test/findings.test.ts
 import { expect, test } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chosen_stack } from "../review/checks/architecture.js";
+import { judgeSql } from "../perf/judge.js";
 import { branch } from "../review/lib.js";
 import { database } from "./database.js";
 
@@ -22,13 +23,14 @@ open("the strict review stops a line that is too wide and a file of SQL over its
   const root = fileURLToPath(new URL("../..", import.meta.url)), copy = mkdtempSync(join(tmpdir(), "strict-"));
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: copy, stdio: "pipe" });
   try {
-    for (const path of execFileSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter((p) => /^(plugin|db|deploy)\/|^[^/]+$/.test(p) && !p.endsWith(".parquet"))) {
+    for (const path of execFileSync("git", ["-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter((p) => /^(plugin|db|deploy)\/|^[^/]+$/.test(p) && !p.endsWith(".parquet") && existsSync(join(root, p)))) {
       mkdirSync(dirname(join(copy, path)), { recursive: true });
       copyFileSync(join(root, path), join(copy, path));
     }
     symlinkSync(join(root, "plugin/node_modules"), join(copy, "plugin/node_modules"));
     git("init", "-q");
-    writeFileSync(join(copy, ".git/info/exclude"), "node_modules\n");
+    writeFileSync(join(copy, ".git/info/exclude"), "node_modules\ndist\n");
+    execFileSync(process.execPath, ["build.mjs"], { cwd: join(copy, "plugin"), stdio: "pipe" });
     git("add", "-A");
     git("commit", "-qm", "as it is");
     const stops = (path: string, lines: string) => {
@@ -36,17 +38,17 @@ open("the strict review stops a line that is too wide and a file of SQL over its
       writeFileSync(join(copy, "plugin/test/planted.test.ts"), "// a test changed too\n");
       const ran = spawnSync(process.execPath, ["--import", "tsx", "review/run.ts", "--strict", "--base", "HEAD"], { cwd: join(copy, "plugin"), encoding: "utf8", maxBuffer: 1 << 28 });
       git("checkout", "-q", "--", ".");
-      expect([0, 1], ran.stderr).toContain(ran.status);
+      if (ran.status !== 0 && !ran.stderr.includes("Not to be merged as it is")) throw new Error(`the review itself broke: ${ran.stderr}`);
       return ran.status === 1 && ran.stdout.includes(path);
     };
-    const { known } = (JSON.parse(readFileSync(join(root, "plugin/perf/budgets.json"), "utf8")) as { sql: { known: Record<string, number> } }).sql;
+    const xome = "db/sources/xome.sql", limit = (JSON.parse(readFileSync(join(root, "plugin/perf/budgets.json"), "utf8")) as { sql: { known: Record<string, number> } }).sql.known[`${xome}: regex`]!;
+    const there = judgeSql([{ file: xome, sql: readFileSync(join(root, xome), "utf8") }]).find((m) => m.subject === `${xome}: regex`)!.amount;
     const wide = "x".repeat(170), patterns = (n: number) => Array.from({ length: n }, (_, i) => `SELECT regexp_extract(page, 'a${i}') AS found FROM pages;`).join("\n");
-    expect(known["db/log.sql: regex"], "this file has no patterns of its own to spare").toBeUndefined();
     expect({
-      "a line like any other": stops("plugin/web/map.ts", "export const planted = 1;"), "a file at its limit, changed": stops("db/sources/xome.sql", "SELECT home_id FROM homes;"),
+      "a line like any other": stops("plugin/web/map.ts", "export const planted = 1;"), "a file at its limit, changed": stops(xome, "SELECT home_id FROM homes;"),
       "a wide line in web": stops("plugin/web/map.ts", `export const planted = "${wide}";`), "a wide line in src": stops("plugin/src/words.ts", `export const planted = "${wide}";`),
       "a wide line of SQL": stops("db/routes/homes.sql", `SELECT home_id AS ${wide} FROM homes;`),
-      "over its own limit": stops("db/sources/xome.sql", patterns(known["db/sources/xome.sql: regex"]! + 1)), "over the limit of all": stops("db/log.sql", patterns(1)),
+      "over its own limit": stops(xome, patterns(limit - there + 1)), "over the limit of all": stops("db/log.sql", patterns(1)),
     }).toEqual({ "a line like any other": false, "a file at its limit, changed": false, "a wide line in web": true, "a wide line in src": true, "a wide line of SQL": true,
       "over its own limit": true, "over the limit of all": true });
   } finally { rmSync(copy, { recursive: true }); }
@@ -68,7 +70,12 @@ open("the ZIP codes of the city asked for come before those of the towns beside 
     const all = await found(city, state, facts, asks), own = all.filter((a) => a.own);
     expect(own.length, `${city}, ${what}`).toBeGreaterThan(0);
     expect(all.length, `${city}, ${what}: the towns beside it follow`).toBeGreaterThan(own.length);
-    if (what === "schools") expect(own.map((a) => a.homes), `${city}: the largest first among its own`).toEqual(own.map((a) => a.homes).sort((a, b) => b - a));
+    if (what === "schools") {
+      const [fit] = await data.query<{ zips: number }>(`SELECT count(DISTINCT zip_code)::INTEGER AS zips FROM static_zips
+        WHERE state = ? AND school_rank >= 50 AND homes.total IS DISTINCT FROM 0 AND zip_code IN (SELECT zip_code FROM zips_of(?, ?))`, [state, city, state]);
+      expect(all.length, `${city}: every ZIP code that fits is still there`).toBe(fit!.zips);
+      expect(own.map((a) => a.homes), `${city}: the largest first among its own`).toEqual(own.map((a) => a.homes).sort((a, b) => b - a));
+    }
     late[`${city}, ${what}`] = all.slice(0, own.length).filter((a) => !a.own).length;
   }
   const around = (await found("Austin", "TX", "[]", "[]", "30.4394, -97.62, 8")).map((a) => a.miles!);
