@@ -91,6 +91,7 @@ CREATE OR REPLACE ROUTE fetch_records_read POST '/records_read' GROUP fetch BODY
 ---- one page of one site
 
 -- Asks for it and saves it as it came: data/raw/source=<site>/day=<day>/<id>0.parquet. Then what kind of answer it is.
+-- Kept so that a better reader can be run on it again; ZSTD because it takes a third of what Snappy does, and as long to write and read (docs/caches.md).
 CREATE OR REPLACE ROUTE fetch_page POST '/page' GROUP fetch
   BODY TYPE '{"source":"VARCHAR","url":"VARCHAR","city":"VARCHAR","state":"VARCHAR","kind":"VARCHAR"}' AS
 WITH named AS (SELECT uuid()::VARCHAR AS id, make_timestamp(epoch_us(now()))::DATE::VARCHAR AS day),
@@ -98,7 +99,7 @@ placed AS (SELECT id, day, concat('data/raw/source=', $body.source, '/day=', day
 saved AS (
   SELECT answered(quackapi_selfdispatch(concat('COPY (SELECT *, ', quoted($body.source), ' AS source, ', quoted(day), ' AS day FROM page_answer(',
     quoted($body.url), ', ', quoted($body.city), ', ', quoted($body.state), ', ', quoted($body.kind),
-    ')) TO ''data/raw'' (FORMAT parquet, PARTITION_BY (source, day), OVERWRITE_OR_IGNORE, FILENAME_PATTERN ', quoted(id), ');
+    ')) TO ''data/raw'' (FORMAT parquet, COMPRESSION zstd, PARTITION_BY (source, day), OVERWRITE_OR_IGNORE, FILENAME_PATTERN ', quoted(id), ');
     SELECT ', quoted(file), ' AS file, status, headers->>''$.retry-after[0]'' AS retry_after, is_challenge(body) AS challenge FROM read_parquet(', quoted(file),
       ')'))) AS rows FROM placed
 )
@@ -175,7 +176,7 @@ CREATE OR REPLACE ROUTE fetch_no_answer POST '/no_answer' GROUP fetch BODY TYPE 
 
 CREATE OR REPLACE ROUTE fetch_records POST '/records' GROUP fetch BODY TYPE '{"from":"VARCHAR","file":"VARCHAR"}' AS
 SELECT answered(quackapi_selfdispatch(concat('COPY (FROM read_parquet(', quoted($body.from), ', hive_partitioning = false)) TO ', quoted($body.file),
-  ' (FORMAT parquet, USE_TMP_FILE true)'))) AS saved;
+  ' (FORMAT parquet, COMPRESSION zstd, USE_TMP_FILE true)'))) AS saved;
 CREATE OR REPLACE ROUTE fetch_land_records POST '/land_records' GROUP fetch BODY TYPE '{"zip_code":"VARCHAR","file":"VARCHAR"}' AS
 SELECT answered(quackapi_selfdispatch(concat('BEGIN; DELETE FROM records WHERE zip_code = ', quoted($body.zip_code),
   '; INSERT INTO records BY NAME FROM record_rows(', quoted($body.file), '); DELETE FROM record_zips WHERE zip_code = ', quoted($body.zip_code),
