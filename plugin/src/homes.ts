@@ -9,7 +9,7 @@ import { log, reason } from "./log.js";
 import type { Local } from "./money.js";
 import { onRecord, planAll, STATUS, unread, zipTasks, type Area, type Filters, type LookingTo, type Plan, type Where } from "./plan.js";
 import { once } from "./once.js";
-import { Quack } from "./quack.js";
+import { Quack, QuackEnded } from "./quack.js";
 import { Places } from "./query.js";
 import type { Runner } from "./runner.js";
 import * as words from "./words.js";
@@ -304,9 +304,9 @@ function together(listed: Ranked, unlisted: Ranked, criteria: Criterion[], limit
 }
 const KEPT_SEARCHES = 500; // a few hundred bytes each
 const KEPT_SAVED = 24; // files of homes for ChatGPT's SQL, a few hundred kB each
-// A merge of a big city holds about 110 MB while it is made: four at once ran out of the 400 MB of the live server, six by twos do not. The host has two
-// processors and a merge uses one, so more at once would not be done sooner.
-const MERGES_AT_ONCE = 2;
+// A merge of a big city holds about 110 MB while it is made: four at once ran out of the 400 MB of the live server, by twos they do not. The host has
+// two processors and a merge uses one, so more at once would not be done sooner. One of a few ZIP codes is small and does not wait for the big ones.
+const MERGES_AT_ONCE = 2, SMALL_MERGE = 4;
 const NO_SQUARES = "merged.no_squares";
 
 export class Homes {
@@ -348,7 +348,8 @@ export class Homes {
     if (held && changed?.length === 0) return this.reading(held, read);
     const name = `merged.homes_${++store.tables}`;
     // Only the ZIP codes that something landed in are merged again; the others are taken from the merge before, if there is one.
-    const make = (was: string | null) => this.inTurn(store, () => this.quack.rows("/homes/merge", { table: name, areas, was, changed: was && changed }))
+    const make = (was: string | null) =>
+      this.inTurn(store, was ? changed!.length : stamps.size, () => this.quack.rows("/homes/merge", { table: name, areas, was, changed: was && changed }))
       .then(() => name);
     const table = changed ? this.reading(held!, (was) => make(was), () => make(null)) : make(null);
     kept.delete(key); // so that the newest is last
@@ -361,11 +362,16 @@ export class Homes {
     return this.reading(mine, read);
   }
 
-  // First come, first served; a turn that ends, well or not, is handed to the next in line.
-  private async inTurn<T>(store: Store, merge: () => Promise<T>): Promise<T> {
+  // First come, first served; a turn that ends, well or not, is handed to the next in line. The tables' names are counted for one process of the
+  // database: who was in line when it ended must not make theirs in the next.
+  private async inTurn<T>(store: Store, zips: number, merge: () => Promise<T>): Promise<T> {
+    if (zips <= SMALL_MERGE) return merge();
     if (store.merging < MERGES_AT_ONCE) store.merging++;
     else await new Promise<void>((go) => store.line.push(go));
-    try { return await merge(); } finally {
+    try {
+      if (STORES.get(this.quack.answering ?? store) !== store) throw new QuackEnded("the homes' database ended before these homes were put together");
+      return await merge();
+    } finally {
       const next = store.line.shift();
       if (next) next(); else store.merging--;
     }

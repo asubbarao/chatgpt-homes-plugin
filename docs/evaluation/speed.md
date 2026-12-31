@@ -18,6 +18,10 @@ npm run perf -- sql --write  # after a fix: lowers the limits that can come down
 
 The homes are made up by `plugin/perf/homes.sql`, always the same ones: 24,000 listings and 320,000 home records in five cities, on the real map of the country. Tools are called the way ChatGPT calls them (`plugin/perf/scenario.ts`), starting with the README's prompts. A route that nothing there reaches fails the run, and so does a README prompt that is not measured. The listing sites are not asked: how long they take is theirs, and is measured on the live server.
 
+## Where the time goes
+
+`npm run flame` draws it: [flame graphs](flame.md). The part `plans` leaves one as well each time it runs, in `plugin/dist/flame/`.
+
 ## Limits
 
 `plugin/perf/budgets.json`. `all` is what every query has to keep to: 100 ms and 50 MB for a route, 500,000 rows moved, 1 second for a tool, no fault in a plan, no broken rule. For a statement that makes the map of the whole country: 10 seconds, 3 GB, 50 million rows. `known` names what was worse when it was measured, with the figure it had; that list is the work still to do, and it only gets shorter. Rows, faults and rules do not depend on the machine, so their limits are close. Times have room for a slow one: twice what was measured, and never less than 200 ms for a route, because closer than that it fails by the machine and not by the query.
@@ -119,12 +123,13 @@ Measured with the settings of the server (400 MB, one thread for each question, 
 | 3 | 451 MB, 5.5 s | 342 MB, 3.6 s |
 | 4 | 456 MB, 7.9 s, and 13 of 32 failed for want of memory in another run | 372 MB, 4.4 s, none of 20 failed |
 | 6 | not measured | 387 MB, 7.2 s, none failed |
+| 4 or 6, with four people ranking a list again and again beside them | 14 of 20 failed | 10 of 40 failed |
 
 In steps but without the limit of two, four at once failed more often than before (25 of 32): each step asks for its memory at the same moment as the others'.
 
-The homes are the same, but for a building whose records name two years or two kinds equally often: it got whichever was read first, and now always gets the lower one. What the steps cost: planning four statements in place of one, up to 20 ms in a search of one ZIP code (0.3 s) and 40 when a landing merges one ZIP code of a city again (0.5 s). A small place can wait for two big ones, 1.5 s.
+The homes are the same, but for a building whose records name two years or two kinds equally often: it got whichever was read first, and now always gets the lower one. What the steps cost: planning four statements in place of one, up to 20 ms in a search of one ZIP code (0.3 s) and 40 when a landing merges one ZIP code of a city again (0.5 s). A big city waits for the big ones asked for before it. A merge of up to four ZIP codes does not stand in line: asked for just after 2, 4 or 6 big cities, a search of one ZIP code takes 1.3 to 1.6 s, where it took 1.1, 2.5 and 4.2 (0.6 with nobody before it).
 
-Tried and left out: holding the home records of the ZIP codes for the three places that read them (348 MB for one city in place of 241, no faster), and only the records with a listing's house number (no less memory).
+Tried and left out: one merge at a time (too slow under load: the measurement with rankings beside it did not end in two minutes), holding the home records of the ZIP codes for the three places that read them (348 MB for one city in place of 241, no faster), and only the records with a listing's house number (no less memory).
 
 The speed check found one more thing on the way. The places near a home were limited to the kinds asked for by a join, and whether that join helped the scan hung on how many homes DuckDB guessed there would be. For a single home it could guess none, and then read 568,000 places in place of about 150,000. The kinds are now values in the scan's own condition, which hangs on no guess.
 
