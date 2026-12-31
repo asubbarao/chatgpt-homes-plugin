@@ -10,7 +10,10 @@ FROM profiles;
 CREATE OR REPLACE TABLE operators AS
 SELECT statement_id, step, statements.path, tree.path AS spot, tree.value->>'type' AS operator, tree.value->'extra_info' AS info,
        (tree.value->>'intermediate_rows')::BIGINT AS made, (tree.value->>'rows_scanned')::BIGINT AS scanned,
-       list_transform((tree.value->'children')::JSON[], lambda child: (child->>'intermediate_rows')::BIGINT) AS given,
+       -- a union counts no rows of its own: what it hands on is what its sides made
+       list_transform((tree.value->'children')::JSON[], lambda child: CASE WHEN child->>'type' = 'UNION'
+         THEN list_sum(list_transform((child->'children')::JSON[], lambda side: (side->>'intermediate_rows')::BIGINT))
+         ELSE (child->>'intermediate_rows')::BIGINT END) AS given,
        list_transform((tree.value->'children')::JSON[], lambda child: child->>'type') AS given_by
 FROM statements CROSS JOIN LATERAL json_tree(plan) AS tree
 WHERE tree.type = 'OBJECT' AND (tree.value->'extra_info') IS NOT NULL;

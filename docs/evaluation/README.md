@@ -23,6 +23,7 @@ There are two kinds of question. **Engineering**: do the data, the tools and the
 | What | Question | Measure | Where | When |
 |---|---|---|---|---|
 | Static data | Is the map of the country whole and right? | Counts per kind and state; known cities found | `db/static/check.sql` | After each rebuild, by hand |
+| Size of the map | Is it as small as it can be with the same answers? | Megabytes sent to the server, rows compared both ways | [map-size.md](map-size.md); `plugin/test/static.test.ts` holds the limit | With each map |
 | Static map | Does it answer what people ask about places, with no home involved? | The 55 questions of `db/static/questions.sql` that have an answer in the data | `plugin/evals/places.ts` (`npm run eval:ci`) | Before a merge |
 | `find_areas` | Are these ZIP codes right, and the reasons true? | 58 questions with known answers; a home's own ZIP code is in the answer | `evals/golden/places.jsonl` through `plugin/test/golden.test.ts`; `plugin/test/random.mts` (live) | Before a merge; before release |
 | Each source | Does the parser still read the site? | Homes read against the site's own total | Made-up pages in `plugin.test.ts`; `plugin/evals/live.mts` on five searches a week; `states.mts` and `coverage.mts` for all states | Before a merge; every Monday; by hand |
