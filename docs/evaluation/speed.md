@@ -140,7 +140,19 @@ On 2026-12-31 every query was gone through again, starting with those that took 
 
 Compared with `EXCEPT ALL` both ways, the old and the new give the same rows: 160 questions for pages (408 rows), and 686,473 home records of 61 real files and one of odd addresses. A real search in Austin, replayed from saved pages, gains less, as most of its time is elsewhere: done after 8.4 s in place of 8.8, with 5.0 s of processor time in place of 5.3.
 
-Tried and not kept: reading a list's coverage from its own pages' listings first. It saved one millisecond in nine.
+The same day a second round looked for work written out more than once. An argument of a macro is pasted as text at every mention, so an expression handed to one is planned, and often run, that many times.
+
+| Request | Before | After | What was wrong |
+|---|---|---|---|
+| Putting a list in order, `/homes/rank` | 83 ms a call | 61 ms | Every home's street was spelled again at each ranking. It is now a column of the merged homes, and the street asked for comes as its key |
+| One home's page, `/homes/by_id` | 85 ms | 68 ms | The same |
+| The homes that fit kept for ChatGPT's SQL, `/homes/save` | 70 ms | 48 ms | The same |
+| The map of every home that fits, `/homes/on_map` | 125 to 133 ms, 177 for homes not for sale | about 50 ms, 130 | One statement for listed and unlisted homes was planned whole for either. Homes no site lists have a route of their own, `/homes/on_map_unlisted` |
+| An answer of the Census Bureau read | 534 ms | 34 ms | Both streets of each address were spelled out some twelve times in one statement, 400 ms of it planning. They are spelled once, in a step before |
+
+Old and new were asked the same 151 questions, streets and odd addresses among them: the same answers, but for the last digit of an average position, which also differs from one run of the old code to the next.
+
+Tried and not kept: writing the judging of a wish as one general form, which took as long to plan. Reading a list's coverage from its own pages' listings first. It saved one millisecond in nine.
 
 ## Every setting of DuckDB
 

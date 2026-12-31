@@ -86,7 +86,7 @@
       "/homes/by_id": 606593,
       "/homes/merge": 2803796,
       "/homes/nearest": 3724124,
-      "/homes/rank_unlisted": 663980,
+      "/homes/rank_unlisted": 663944,
       "/places/areas": 2269408
     }
   },
@@ -97,8 +97,7 @@
     "known": {
       "/homes/merge": 215,
       "/homes/nearest": 69,
-      "/homes/on_map": 67,
-      "/homes/rank": 67,
+      "/homes/rank": 64,
       "/places/areas": 61
     }
   },
@@ -109,18 +108,19 @@
     "known": {
       "/fetch/first_pages": 200,
       "/fetch/land": 200,
-      "/fetch/land_records": 206,
+      "/fetch/land_records": 200,
       "/fetch/take": 200,
-      "/homes/by_id": 204,
+      "/homes/by_id": 200,
       "/homes/by_id_unlisted": 200,
-      "/homes/merge": 760,
-      "/homes/nearest": 315,
-      "/homes/on_map": 387,
-      "/homes/rank": 209,
-      "/homes/rank_unlisted": 425,
+      "/homes/merge": 651,
+      "/homes/nearest": 287,
+      "/homes/on_map": 200,
+      "/homes/on_map_unlisted": 241,
+      "/homes/rank": 200,
+      "/homes/rank_unlisted": 344,
       "/homes/stamps": 200,
       "/map/areas": 200,
-      "/places/areas": 374,
+      "/places/areas": 337,
       "/sql": 200
     }
   },
@@ -132,11 +132,9 @@
       "homes_updates: after a landing": 2000,
       "search_homes: a city to buy": 2000,
       "search_homes: any home on record in a city": 2000,
-      "search_homes: four ZIP codes by a station": 2000,
       "search_homes: homes no site lists, in two ZIP codes": 2000,
       "search_homes: near an address": 2000,
-      "search_homes: README, first time: Find a 3 bedroom house in Austin under $450,000 near a public elementary school and a park": 2000,
-      "search_homes: the same with 3 wishes and 2 places": 2000
+      "search_homes: README, first time: Find a 3 bedroom house in Austin under $450,000 near a public elementary school and a park": 2000
     }
   },
   "map_plans": {

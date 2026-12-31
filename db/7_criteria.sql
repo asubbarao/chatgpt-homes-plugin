@@ -137,12 +137,13 @@ SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS 
   NULL::VARCHAR AS source_url, NULL::VARCHAR AS photo_url, NULL::VARCHAR AS building_name, NULL::BOOLEAN AS price_includes_fees
 FROM unlisted_among(p_table, p_areas) h LEFT JOIN query_table(p_squares) s ON s.square = map_square(latitude, longitude);
 
--- The criteria of a search, a row for each, with the street, if one was named, as a key to compare addresses with. They are rows so that
+-- The criteria of a search, a row for each. A street comes as its key (homes_street in db/routes/homes.sql), to compare addresses with: with
+-- street_key written out here and for each home, planning a search took 40 ms in place of 24, though hardly one names a street. They are rows so that
 -- homes are joined to them: a lambda over a list of them copies a home once for each, which took 14 seconds for a big city.
 CREATE OR REPLACE MACRO criteria_read(p_criteria) AS TABLE
 SELECT n::INTEGER AS n, c.must_have AS must_have, {'what': c.what, 'least': c.least, 'most': c.most, 'low': c.low, 'high': c.high, 'words': c.words,
   'ask': c.ask, 'latitude': c.latitude, 'longitude': c.longitude,
-         'street': CASE WHEN c.what = 'street' THEN street_key(c.text) END} AS c
+  'street': c.text} AS c
 FROM unnest(p_criteria) WITH ORDINALITY AS asked(c, n);
 
 -- Does home h meet criterion c? NULL is "not known": a missing fact makes a comparison NULL. Some sites list a whole building as a
