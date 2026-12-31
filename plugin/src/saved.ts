@@ -23,8 +23,11 @@ export function savedIn(env: NodeJS.ProcessEnv = process.env, { most = MOST_ON_V
   const name = `homes-${version(root)}.duckdb`, path = join(volume, name), files = [path, `${path}.wal`].filter((file) => existsSync(file));
   const others = readdirSync(volume).filter((file) => /^homes-[0-9a-f]+\.duckdb/.test(file) && !file.startsWith(name)).map((file) => join(volume, file));
   const held = files.reduce((sum, file) => sum + statSync(file).size, 0), full = held > most;
-  for (const file of [...(full ? files : []), ...others, `${path}.broken`, `${path}.broken.wal`]) rmSync(file, { force: true });
+  for (const file of [...(full ? files : []), ...others, `${path}.broken`, `${path}.broken.wal`]) rmSync(file, { force: true, recursive: true });
   const outcome = full ? "too large, begun afresh" : files.length ? "kept" : others.length ? "read by other SQL, begun afresh" : "none yet";
   log("homes.saved", { outcome, mb: Math.round(held / 1e6) });
   return path;
 }
+
+// Where the server notes that it runs (keepNotes), under one name whatever the SQL: the first start after a deploy reads how the version before ended.
+export const notesFor = (saved: string) => `${saved.replace(/homes-[0-9a-f]+\.duckdb$/, "homes.duckdb")}.running.json`;

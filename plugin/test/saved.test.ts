@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { database, webbed } from "./database.js";
 import { Quack } from "../src/quack.js";
-import { savedIn } from "../src/saved.js";
+import { notesFor, savedIn } from "../src/saved.js";
 
 test("on Railway the homes are saved on the volume; a file grown too large and one put aside go at the next start", () => {
   const volume = mkdtempSync(join(tmpdir(), "volume-")), on = { RAILWAY_VOLUME_MOUNT_PATH: volume }, path = savedIn(on, { root: ".." });
@@ -25,11 +25,14 @@ test("homes read by other SQL are not used, and leave the volume; the map beside
   for (const folder of ["db/sources", "db/routes"]) mkdirSync(join(root, folder), { recursive: true });
   writeFileSync(join(root, "db/sources/xome.sql"), "SELECT 1"); mkdirSync(join(volume, "ask"));
   const before = savedIn(on, { root });
-  writeFileSync(before, "x"); writeFileSync(`${before}.wal`, "x");
+  writeFileSync(before, "x"); writeFileSync(`${before}.wal`, "x"); mkdirSync(`${before}.tmp`);
+  writeFileSync(notesFor(before), "how it ended");
   expect(savedIn(on, { root })).toBe(before);
   writeFileSync(join(root, "db/sources/xome.sql"), "SELECT 2");
-  expect(savedIn(on, { root })).not.toBe(before);
-  expect(readdirSync(volume)).toEqual(["ask"]);
+  const after = savedIn(on, { root });
+  expect(after).not.toBe(before);
+  expect(readFileSync(notesFor(after), "utf8")).toBe("how it ended");
+  expect(readdirSync(volume).sort()).toEqual(["ask", "homes.duckdb.running.json"]);
 });
 
 test("what is too old to be shown leaves at the next start, and what is not stays", async () => {
