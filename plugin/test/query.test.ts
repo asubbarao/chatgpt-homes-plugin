@@ -163,6 +163,12 @@ test("after bursts of heavy questions the map has its room back, and answers as 
     "SELECT * FROM areas ORDER BY zip_code DESC LIMIT 5", "SELECT len(range(60000000))", "SELECT len(string_agg(name, ',')) FROM places", "SELECT len(list(a)) FROM areas a"];
   expect((await real.ask(large)).rows).toEqual([{ n: 20000000 }]);
   const of = (file: string) => readFileSync(`/proc/${((real as unknown as { sql: Quack }).sql.answering as ChildProcess).pid}/${file}`, "utf8");
+  // no more than 500 MB beyond what it stood at when it had started, whatever that is on this machine
+  if (process.platform === "linux") {
+    const most = Number(/Max address space\s+(\d+)/.exec(of("limits"))![1]) / 1e6;
+    expect(most).toBeGreaterThan(900);
+    expect(most).toBeLessThan(2000);
+  }
   const room = () => Number(/VmSize:\s+(\d+)/.exec(of("status"))![1]) / 1000; // MB of addresses
   const before = process.platform === "linux" ? room() : 0;
   // Without these the C library now and then keeps what a burst used, too seldom for the bursts below to show it every time.

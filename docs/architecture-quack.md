@@ -146,7 +146,7 @@ What a question may do:
 
 - DuckDB's own parser reads the text. It must be one `SELECT`, and may not call `query()` or any `quackapi_` function, since those run other SQL or stop the server. As a table it may call only `range`, `generate_series`, `unnest` and `repeat`, and no table may be named like a file, so that it finds no other search's homes. A list of what is refused was not enough: DuckDB's own `histogram` opens any file it is given, and `"data/asked/*"."parquet"` is a schema and a table to the parser.
 - The process can open the ten files of the map and the folder of saved homes and nothing else: no network, no other file, no setting, no environment.
-- 200 rows, 200 thousand characters, 10 seconds, and 1,000 MB of address space ([why](evaluation/speed.md#heavy-questions-two-at-a-time-and-a-lower-ceiling)).
+- 200 rows, 200 thousand characters, 10 seconds, and 500 MB of address space beyond what the process stands at when it has started ([why](evaluation/speed.md#heavy-questions-two-at-a-time-and-a-lower-ceiling)).
 
 ### Core Quack, tried in its place
 

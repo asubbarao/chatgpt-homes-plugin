@@ -90,7 +90,7 @@ A site that is already closed to us is not asked, so it leaves no line; `homes.c
 | `data.memory` | At the same moments, DuckDB's own view: what its memory is `used_for` ([`duckdb_memory()`](https://duckdb.org/docs/2.0/sql/meta/duckdb_table_functions)), how much each of the `statements` took and wrote to disk ([`duckdb_live_query_metrics()`](https://duckdb.org/docs/2.0/dev/metrics)), the merged tables it keeps, and `uncounted_mb`: what the process holds that DuckDB does not count, so that `memory_limit` cannot keep it down |
 | `data.out_of_memory` | An `ERROR` with the same fields, at the moment a question ran out of DuckDB's own limit |
 | `data.ended` | See below. It now also has the routes `under_way`, the `statements` that had begun and not ended, the last and the most memory seen, and the kind of trouble in its `last_words` |
-| `data.start` | A database process started: how long it took, the versions of DuckDB and Quack API, and its settings |
+| `data.start` | A database process started: how long it took, the versions of DuckDB and Quack API, its settings and, of the one for ChatGPT's SQL, the addresses it stood at (`addresses_mb`) |
 | `server.exit` | The server ended: its exit `code`, for how long it had been up, and the memory held |
 | `server.vanished` | Told by the next start, because a server the system kills cannot say so. A small file beside the homes says when it was last seen, with how much memory and what under way; a server that ends in order takes it away. An `ERROR` if something was under way, else a `WARN`. A deploy starts with a new disk, so it finds no such file |
 

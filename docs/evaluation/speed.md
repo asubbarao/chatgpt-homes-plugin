@@ -192,6 +192,8 @@ A risk: two slow ones hold up every search. A question may run for 120 s, and Ch
 | 3,000 MB | Answered, the process held 1,670 MB | It held 2,159 MB | All answered |
 | 1,500 MB | Up to 60 million answered, 766 MB | 886 MB | All answered |
 | 1,250 MB | Up to 60 million answered, 668 MB | 722 MB | All answered |
-| **1,000 MB** | Up to 20 million answered, 355 MB | 355 MB | All answered |
+| 1,000 MB | Up to 20 million answered, 355 MB | 355 MB | All answered |
+
+At 1,000 MB on GitHub's machine a list of ZIP codes was refused, because the same process stands at more addresses there before anybody asks anything. So the ceiling is not a fixed one: once the process answers, it is set to **500 MB more than it stands at then** (`leaveRoom` in `plugin/src/quack.ts`), which is about 1,000 on the machine of this table. The log says at how many it stood (`addresses_mb` of `data.start`).
 
 Most of the 48 heavy ones were refused under every ceiling (41 under 3,000 MB, 46 under 1,000), by DuckDB's own limit. Twelve larger questions over the map (the larger one of before), one at a time, had the same outcome under every ceiling, also under 800 MB: eight answered, four refused by DuckDB's own limit.

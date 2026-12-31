@@ -11,6 +11,10 @@ const SLOW_MS = 250, GREW_MB = 20, SUM_EVERY_MS = 10_000, LOOK_EVERY_MS = 250, S
 export function memoryOf(pid: number | undefined, status = (of: number) => readFileSync(`/proc/${of}/status`, "utf8")): number | undefined {
   try { return Math.round(Number(/^RssAnon:\s+(\d+) kB$/m.exec(status(pid!))![1]) * 1024 / 1e6); } catch { return undefined; }
 }
+// How many addresses it has, used or not, in MB: what `ulimit -v` counts.
+export function addressesOf(pid: number | undefined): number | undefined {
+  try { return Math.round(Number(/^VmSize:\s+(\d+) kB$/m.exec(readFileSync(`/proc/${pid!}/status`, "utf8"))![1]) * 1024 / 1e6); } catch { return undefined; }
+}
 // How many processes the system has ended in this container because memory ran out.
 export function endedForMemory(file = "/sys/fs/cgroup/memory.events"): number | undefined {
   try { return Number(/^oom_kill (\d+)$/m.exec(readFileSync(file, "utf8"))![1]); } catch { return undefined; }

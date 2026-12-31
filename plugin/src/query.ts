@@ -46,12 +46,12 @@ export const HOMES_COLUMNS: Column[] = ([
 export class Places {
   private constructor(private readonly own: Quack, private readonly sql: Quack, readonly dictionary: Column[]) {}
 
-  // `own` is the homes' process, `root` the repo folder. 1,000 MB of address space, of which the process for ChatGPT's SQL stands at 510 when it does
-  // nothing, and at 710 with 16 questions at once over the whole country. With the live server's SQL_MEMORY of
-  // 180 MB, what DuckDB's own limit does not count can then take no more than about 350 MB of
-  // memory; under the 3,000 MB it had before that was 2,200, on a server with 1,000 (docs/evaluation/speed.md).
+  // `own` is the homes' process, `root` the repo folder. The process for ChatGPT's SQL may ask for 500 MB more than it stands at once it answers; 16
+  // questions at once over the whole country ask for 200. With the live server's SQL_MEMORY of 180 MB, what DuckDB's own limit does not count can then
+  // take no more than about 350 MB of memory; under the 3,000 MB of addresses it had before that was 2,200, on a server with 1,000
+  // (docs/evaluation/speed.md).
   static async open(own: Quack, root = "."): Promise<Places> {
-    return Places.over(own, new Quack("db/serve_sql.sql", { root, megabytes: 1000 }));
+    return Places.over(own, new Quack("db/serve_sql.sql", { root, megabytes: 3000, room: 500 }));
   }
   // Over a server that somebody else set up, as the speed tests do.
   static async over(own: Quack, sql: Quack): Promise<Places> { return new Places(own, sql, await sql.rows<Column>("/dictionary")); }
