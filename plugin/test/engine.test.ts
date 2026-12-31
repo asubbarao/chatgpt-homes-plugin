@@ -1132,6 +1132,20 @@ test("what its own page says of a home for sale is on the home and can be asked 
   expect(dear.homes.map((h) => h.home_id)).toEqual(["xome:2"]);
 });
 
+// Found by the reader of the change that tells ChatGPT these facts: they were shared by every listing of an address.
+test("a rental is not told the status, the fee and the tax of the sale at its address", async () => {
+  const db = new Homes(await database());
+  const listed = (id: string, source: string, status: string, kind: string, price: number) => db.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, '${id}' AS home_id, '${source}' AS source,
+    'https://www.${source}.com/${id}' AS source_url, now() AS fetched_at, '${status}' AS status, 'unit' AS listing_level, '1 Sale St' AS address, 'Testville' AS city, 'TX' AS state, '00001' AS zip_code,
+    3 AS bedrooms, 2 AS bathrooms, ${price} AS price_usd, '${kind}' AS price_kind`);
+  await listed("xome:1", "xome", "for_sale", "list", 300000); await listed("rentable:1", "rentable", "for_rent", "rent_monthly", 2100);
+  await db.query(`INSERT INTO details BY NAME SELECT 'https://www.xome.com/xome:1' AS source_url, 'xome' AS source, now() AS read_at, [] AS features, {'bedrooms': 3, 'bathrooms': 2, 'sqft': 1500, 'lot_sqft': 10890,
+    'property_type': 'townhouse', 'stories': 1, 'garage_spaces': 2, 'hoa_usd_month': 100, 'tax_usd_year': 6390, 'days_on_market': 97, 'listed_on': NULL, 'sale_status': 'pending'} AS home`);
+  const own = { stories: 1, garage_spaces: 2 }, found = await db.byIds(["xome:1", "rentable:1"]);
+  expect(found.map((h) => h.sale)).toEqual([{ ...own, hoa_usd_month: 100, tax_usd_year: 6390, days_on_market: 97, listed_on: null, sale_status: "pending" },
+    { ...own, hoa_usd_month: null, tax_usd_year: null, days_on_market: null, listed_on: null, sale_status: null }]);
+});
+
 // Written out nine times, it was most of the 135 ms that reading one such page took, and a search reads sixteen of them.
 test("the reader of a home's own page names the long macro for what a home has once, and once more for the lines it does not know", async () => {
   const db = new Homes(await database());

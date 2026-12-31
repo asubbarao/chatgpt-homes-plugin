@@ -217,7 +217,10 @@ const line = z.object({
   met: z.array(z.string()), missed: z.array(z.string()), not_known: z.array(z.string()),
 });
 // A comparison gives no numbers: a home keeps the one it has in the list.
-const compared = line.omit({ number: true });
+const compared = line.omit({ number: true }).extend({
+  on_file: z.array(z.string()).describe("What else there is to weigh, from the listing. A fee, a tax or a status that is not here is not known: say so, " +
+    "never take it for none."),
+});
 const lines = (homes: Home[], outside: Record<string, Step[]>) => homes.map((h, i) => {
   const asks = (result: string) => h.criteria.filter((c) => c.result === result).map((c) => (c.detail ? `${c.ask} (${c.detail})` : c.ask));
   return { number: i + 1, home_id: h.home_id, name: words.name(h), price: [words.price(h), h.price_note, words.smallest(h).toLowerCase()].filter(Boolean)
@@ -470,7 +473,8 @@ export function createServer(homes: Homes, threw?: Parameters<typeof noteThrows>
     const asked = await homes.settle(wants), found = await homes.recall(home_ids, asked, search, ctx.mcpReq.signal, 2);
     if (found.length < 2) return problem("not_on_file", `Fewer than two of those homes are on file. ${NOT_ON_FILE}`);
     const extra = { ...await beside(places, found), near: spotOf(asked) };
-    return { structuredContent: { view: "compare" as const, homes: lines(found, extra.walks).map(({ number: _, ...rest }) => rest) },
+    return { structuredContent: { view: "compare" as const, homes: lines(found, extra.walks)
+      .map(({ number: _, ...rest }, i) => ({ ...rest, on_file: words.onFile(found[i]!) })) },
       _meta: { homes: found, ...extra },
       content: [{ type: "text" as const,
       text: `Comparing ${found.length} homes. On screen they are lettered in this order: ${found.map((h, i) => `${words.letter(i)} is ${words.name(h)}`)

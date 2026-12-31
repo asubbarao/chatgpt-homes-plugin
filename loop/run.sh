@@ -2,6 +2,7 @@
 # One step of a round of the loop: sh loop/run.sh read | brief | choose | close. What each does stands at the top of its .sql file.
 # Everything a round makes is in .tmp/loop, which git leaves out; `close` puts what is kept in its place once every check has passed.
 set -e
+export TZ=UTC # a round has one date wherever it runs: the Mac is a day behind the cloud every evening
 cd "$(dirname "$0")/.."
 step=${1:?read, brief, choose or close}
 mkdir -p .tmp/loop/notes .tmp/loop/briefs .tmp/loop/ideas

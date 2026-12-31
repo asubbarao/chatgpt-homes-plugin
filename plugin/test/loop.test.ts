@@ -17,6 +17,16 @@ test("every reader has its template, and every lens reads sources there are", ()
   for (const lens of json<{ reads: string[] }[]>("lenses.json")) expect(lens.reads.filter((name) => !names.includes(name))).toEqual([]);
 });
 
+// The Mac is a day behind the cloud every evening, and a round has one date, which `close` holds against the last one's.
+test("a round has the same date wherever it runs", () => {
+  const root = mkdtempSync(join(tmpdir(), "date-")), duckdb = join(root, "duckdb");
+  mkdirSync(join(root, "loop"));
+  cpSync(join(ROOT, "loop/run.sh"), join(root, "loop/run.sh"));
+  writeFileSync(join(root, "loop/brief.sql"), "");
+  writeFileSync(duckdb, "#!/bin/sh\necho $TZ\n", { mode: 0o755 });
+  expect(spawnSync("sh", ["loop/run.sh", "brief"], { cwd: root, encoding: "utf8", env: { ...process.env, DUCKDB: duckdb, TZ: "America/Los_Angeles" } }).stdout).toBe("UTC\n");
+});
+
 // SQL decides and a template only has holes: a rule of alok's, and what makes a page of the loop readable without knowing Tera.
 test("no template of the loop decides anything", () => {
   const folder = join(ROOT, "loop/templates");

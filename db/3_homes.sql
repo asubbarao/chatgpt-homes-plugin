@@ -301,9 +301,13 @@ SELECT l.home_id, l.source, l.source_url, l.fetched_at, l.status, l.listing_leve
        list_sort(list_distinct(list_concat(p.features, coalesce(r.features, [])))) AS features,
        r.last_sold_usd, r.last_sold_date,
        CASE WHEN p.page_read THEN {'stories': coalesce(l.sale.stories, p.stories), 'garage_spaces': coalesce(l.sale.garage_spaces, p.garage_spaces),
-         'hoa_usd_month': coalesce(l.sale.hoa_usd_month, p.hoa_usd_month), 'tax_usd_year': coalesce(l.sale.tax_usd_year, p.tax_usd_year),
-         'days_on_market': coalesce(l.sale.days_on_market, p.days_on_market), 'listed_on': coalesce(l.sale.listed_on, p.listed_on),
-         'sale_status': coalesce(l.sale.sale_status, p.sale_status)} END AS sale, l.place_id, l.address_key, r.record_key, p.own_street, s.listed_on
+         -- What only a sale has is not said of the same address let: a rental is not pending, and its tenant pays no HOA fee.
+         'hoa_usd_month': CASE WHEN l.status = 'for_sale' THEN coalesce(l.sale.hoa_usd_month, p.hoa_usd_month) END,
+         'tax_usd_year': CASE WHEN l.status = 'for_sale' THEN coalesce(l.sale.tax_usd_year, p.tax_usd_year) END,
+         'days_on_market': CASE WHEN l.status = 'for_sale' THEN coalesce(l.sale.days_on_market, p.days_on_market) END,
+         'listed_on': CASE WHEN l.status = 'for_sale' THEN coalesce(l.sale.listed_on, p.listed_on) END,
+         'sale_status': CASE WHEN l.status = 'for_sale' THEN coalesce(l.sale.sale_status, p.sale_status) END} END AS sale, l.place_id, l.address_key,
+         r.record_key, p.own_street, s.listed_on
 FROM placed l JOIN places p USING (place_id) JOIN sites s USING (place_id) LEFT JOIN doubts d USING (home_id) LEFT JOIN sized z USING (home_id)
 LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.building = l.building
 -- For sale with no type, bedrooms, bathrooms or size from anybody, and no home on record there: an empty lot, not a home.

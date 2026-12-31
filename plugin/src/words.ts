@@ -113,6 +113,9 @@ export function sheet(h: Home, among: Home[] = []): { name: string; text: string
   ];
   return rows.flatMap(([name, text, note]) => (text === null ? [] : [{ name, text, ...(note ? { note } : {}) }]));
 }
+// The same in a line each, for ChatGPT, which is told that what is missing is not known: so also what the sheet leaves out as a matter of course.
+export const onFile = (h: Home) => [...sheet(h).map((r) => `${r.name}: ${r.text}${r.note ? ` ${r.note}` : ""}`),
+  ...(h.sale?.sale_status === "active" ? ["Status: Active"] : []), ...(h.sale?.garage_spaces === 0 ? ["Garage: None"] : [])];
 // A home for sale by the month: the loan, its own tax and fee or what is typical there, and what of that nobody says.
 export function byTheMonth(h: Home, down: number, percent: number) {
   if (h.status !== "for_sale" || h.price_usd === null || h.price_note || (h.price_max_usd ?? h.price_usd) !== h.price_usd) return null;

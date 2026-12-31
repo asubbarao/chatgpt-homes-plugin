@@ -54,6 +54,8 @@ const numbers = new Map<string, number>(), detailed = new Map<string, Home["near
 const learn = (from: Extra) => { for (const [id, steps] of Object.entries(from.walks ?? {})) walks.set(id, steps);
   for (const [url, more] of Object.entries(from.told ?? {})) told.set(url, more); };
 let comparison: { ids: string[]; homes: Home[] | null; failed: boolean } | null = null; // the saved homes side by side, in full screen
+// The homes ChatGPT was asked to pick from, until another is saved. The view closes with that, and ChatGPT reads what it says only afterwards.
+let toPick: Home[] = [];
 // What stands for a home on screen: its number in the list, or a letter in a comparison ChatGPT drew, so that no home gets two numbers.
 // None for a home that is only on the map beside the list: it has no row.
 const tag = (id: string) => (shown === "compare" ? words.letter(numbers.get(id)! - 1) : String(numbers.get(id) ?? ""));
@@ -281,7 +283,7 @@ function tell() {
   if (shown === "areas") return app.updateModelContext({ content: [{ type: "text", text: areasSay(areas, area) }] }).catch(() => undefined);
   const line = (h: Home) => `${tag(h.home_id) ? `${tag(h.home_id)}.` : "-"} ${words.name(h)} (${h.home_id}), ${[words.price(h), h.price_note].filter(Boolean)
     .join(", ")}, ${words.facts(h)}`;
-  const list = current(), text = [
+  const list = current(), weighed = comparison ? comparison.homes ?? [] : toPick.length ? toPick : get([...picked].slice(-4)), text = [
     area ? `In the view the person asked for the homes in ${words.areaName(area)}, out of the areas you showed.` : "",
     shown === "list" && list.ids.length > 1 ? "To compare some of these, call compare_homes with their ids; do not search the web." : "",
     input !== own && input.search
@@ -301,6 +303,8 @@ function tell() {
     open && chosen ? `They are looking at home ${called(chosen)}.` : "",
     comparison ? `They are looking at these side by side: ${words.list(get(comparison.ids).map((h) => called(h.home_id)))}.` : picked.size
       ? `They saved these homes with the heart: ${get([...picked]).map((h) => `${called(h.home_id)} (${h.home_id})`).join(", ")}.` : "",
+    weighed.length > 1 ? "What is on file about the homes they choose between; what is not said is not known:" : "",
+    ...(weighed.length > 1 ? weighed.map((h) => `${line(h)}. ${words.onFile(h).join(", ") || "Nothing more"}`) : []),
   ].filter(Boolean).join("\n");
   return app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => undefined);
 }
@@ -327,7 +331,7 @@ async function lookCloser(id: string) {
 async function compareTicked() {
   const ids = [...picked].slice(-4), held = get(ids);
   const alike = !like && ids.every((id) => main.homes.has(id)), mine = { ids, homes: alike ? held : null as Home[] | null, failed: false };
-  comparison = mine; open = false; chosen = null;
+  comparison = mine; toPick = []; open = false; chosen = null;
   draw();
   void tell();
   if (alike) return;
@@ -336,7 +340,9 @@ async function compareTicked() {
     if ((extra.homes?.length ?? 0) < 2) throw new Error("home_details");
     mine.homes = extra.homes!;
   } catch { mine.failed = true; }
-  if (comparison === mine) draw();
+  if (comparison !== mine) return;
+  draw();
+  void tell(); // now with what was read
 }
 
 // Nothing fits: search again without one ask, here, for the reason compareTicked gives.
@@ -356,7 +362,7 @@ async function searchOn(search: Search, wants: Asked) {
 async function searchAgain(search: Search, wants: Asked): Promise<string | undefined> {
   const mine = listing({ done: false });
   input = { search, ...wants };
-  main = mine; drops = []; needs = []; trouble = "";
+  main = mine; toPick = []; drops = []; needs = []; trouble = "";
   draw();
   live.textContent = headline(mine);
   try {
@@ -404,7 +410,7 @@ async function enter(q: Question, turning = false, inside: Circle | null = null)
     for (const id of v.picked) picked.add(id);
   };
   const inArea = area;
-  like = null; comparison = null; chosen = null; open = false; reopen = null; area = null; form = null; trouble = ""; last = null; listScroll = 0;
+  toPick = []; like = null; comparison = null; chosen = null; open = false; reopen = null; area = null; form = null; trouble = ""; last = null; listScroll = 0;
   if (!turning) circle = inside;
   drawn = "another"; // the list of another search is another page
   const cameBefore = came, been = visits.get(nameOf(q));
@@ -636,7 +642,7 @@ function openForm(said = "", from: { place?: string } = {}) {
 function homesIn(a: Area, looking_to: "rent" | "buy") {
   const { areas: _, tags: __, looking_to: ___, ...wants } = areasAsk;
   area = a; shown = "list"; all = false; gaveUp = []; undo = null; like = null; comparison = null; chosen = null; open = false; box = around(corners(a.parts));
-  numbers.clear(); picked.clear(); sides.clear();
+  numbers.clear(); picked.clear(); sides.clear(); toPick = [];
   void searchOn({ state: a.state, looking_to, ...(a.zip_code && a.kind !== "city" ? { zip_code: a.zip_code } : { city: a.name }) }, wants);
 }
 function toAreas() {
@@ -679,7 +685,7 @@ async function moreLike(h: Home) {
   const { search, wants } = similar(h, asked());
   const mine = listing({ like: h.home_id, done: false });
   alikes.unshift(mine);
-  like = mine; open = false; chosen = null; comparison = null;
+  like = mine; toPick = []; open = false; chosen = null; comparison = null;
   draw();
   try {
     const { data } = await searchHomes(search, wants);
@@ -921,7 +927,7 @@ const whyLine = (h: Home, list: Home[], l: Listing) => { const why = words.why(h
 function heart(h: Home, says?: string) {
   const on = picked.has(h.home_id),
     node = button(`heart${on ? " on" : ""}`,
-    () => { if (!picked.delete(h.home_id)) picked.add(h.home_id);
+    () => { toPick = []; if (!picked.delete(h.home_id)) picked.add(h.home_id);
     live.textContent = `${words.name(h)} ${picked.has(h.home_id) ? "saved" : "is no longer saved"}`; draw(); void tell(); }, icon("heart", 22));
   label(node, `${says ?? "Save"} ${words.name(h)}`).setAttribute("aria-pressed", String(on));
   return keyed(`save ${h.home_id}`, node);
@@ -1253,7 +1259,8 @@ function compareBeside(c: NonNullable<typeof comparison>): Child[] {
         el("div", "acts", keyed("again", button("pri", () => void compareTicked(), "Try again"))))]
       : [el("div", "pad", el("p", "s", `Checking ${names} against what you asked for`), el("ul", "rows", ...bones(4)))]),
     c.homes && el("div", "pad",
-      el("div", "acts", keyed("choose", button("pri", () => void say(`Which would you pick for me, and why: ${names}?`), "Ask ChatGPT to pick"))))];
+      el("div", "acts", keyed("choose", button("pri", () => { toPick = c.homes!; void say(`Which would you pick for me, and why: ${names}?`); },
+        "Ask ChatGPT to pick"))))];
 }
 function compare(list: Home[]): Child[] {
   const text = (v: string | null) => v ?? "Not known";
@@ -1272,6 +1279,12 @@ function compare(list: Home[]): Child[] {
   };
   const sale = list.every((h) => h.status === "for_sale") ? [
     ...figure("Price per sq ft", (h) => (plain && h.price_usd && h.sqft ? Math.round(h.price_usd / h.sqft) : null), words.usd, "Lowest"),
+    // Said only where it matters: that homes on a list can still be bought goes without saying.
+    ...(list.some((h) => h.sale?.sale_status && h.sale.sale_status !== "active")
+      ? [{ label: "Status", cells: list.map((h) => ({ text: h.sale?.sale_status ? words.capital(h.sale.sale_status) : "Not known" })) }] : []),
+    ...figure("On the market", (h) => h.sale?.days_on_market ?? null, (n) => (n === 0 ? "New today" : words.count(n, "day"))),
+    ...figure("Garage", (h) => h.sale?.garage_spaces ?? null, (n) => (n === 0 ? "None" : words.count(n, "car"))),
+    ...figure("Stories", (h) => h.sale?.stories ?? null, String),
     ...figure("Land", (h) => h.lot_sqft, words.land, "Largest", -1),
     ...figure("Tax, insurance, power", words.monthly, (n) => `About ${words.usd(n)} a month`, "Lowest"),
     ...figure("HOA fee", (h) => h.sale?.hoa_usd_month ?? null, (n) => `${words.usd(n)} a month`, "Lowest"),

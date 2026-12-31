@@ -407,6 +407,23 @@ built("U2 a home has one number in a chat: comparing gives no second one", async
   await on.close();
 });
 
+// A round of the slow loop (loop/ledger.jsonl, 2026-12-31-seeker-1): ChatGPT was asked which of two homes to pick, and told that everything on file
+// was in the answer, while the fee, the tax, the days on the market and that one is already pending were only in what the view gets.
+built("X1 a comparison tells the model what there is to weigh about each home, and leaves out what nobody says", async () => {
+  const one = { home_id: "a:1", address: "1 Test St", building_name: null, unit: null, status: "for_sale", price_kind: "list", price_usd: 300000, price_max_usd: 300000, price_note: null,
+    sqft: 1500, sqft_max: 1500, bedrooms: 3, bedrooms_max: 3, bathrooms: 2, bathrooms_max: 2, year_built: 1987, lot_sqft: 10890, last_sold_usd: 210000, last_sold_date: "2019-05-01",
+    sale: { stories: 7, garage_spaces: 2, hoa_usd_month: 310, tax_usd_year: 6390, days_on_market: 97, listed_on: null, sale_status: "pending" }, latitude: null, longitude: null,
+    miles_away: null, listed_on: [], criteria: [], nearby: [], features: [] };
+  const bare = { ...one, home_id: "a:2", address: "2 Test St", year_built: null, lot_sqft: null, last_sold_usd: null, last_sold_date: null, sqft: null, sqft_max: null, sale: null };
+  const on = await connect({ settle: async (w: object) => w, recall: async () => [one, bare] } as unknown as Homes);
+  const { structuredContent } = await on.callTool({ name: "compare_homes", arguments: { home_ids: ["a:1", "a:2"] } });
+  expect((structuredContent as { homes: { on_file: string[] }[] }).homes.map((h) => h.on_file)).toEqual([["Price per sq ft: $200", "On the market: 97 days", "Status: Pending",
+    "Built: 1987", "Land: 10,890 sq ft", "Garage: 2 cars", "Stories: 7", "HOA fee: $310 a month", "Property tax: $6,390 a year", "Last sold: $210,000 in 2019"], []]);
+  const open = { ...bare, sale: { ...one.sale, sale_status: "active", garage_spaces: 0, hoa_usd_month: 0, tax_usd_year: null, days_on_market: 0, stories: null } };
+  expect(words.onFile(open as unknown as Home)).toEqual(["On the market: New today", "HOA fee: $0 a month", "Status: Active", "Garage: None"]);
+  await on.close();
+});
+
 todo("U3 the list can fill itself in through a tool that ChatGPT may call too", async () => {
   const { tools } = await client.listTools();
   expect((tools.find((t) => t.name === "search_homes")!.inputSchema as { properties: object }).properties).toHaveProperty("marker");
