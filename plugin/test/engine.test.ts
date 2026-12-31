@@ -478,6 +478,16 @@ test("a street is asked for by its key: every spelling of it is found, on a list
   expect(spelled).toEqual([]);
 }, 60_000);
 
+test("a place two sites spell differently is on the street of the spelling that is shown", async () => {
+  const { homes, instance, lists } = await city(), load = new Homes(instance);
+  await lists("a:1", 1000);
+  await homes.query("INSERT INTO listings BY NAME SELECT listings.* REPLACE ('b:1' AS home_id, 'b' AS source, 'https://b' AS source_url, '1742 N Westland Dr' AS address) FROM listings WHERE home_id = 'a:1'");
+  await homes.query("UPDATE listings SET address = '1742 Westland' WHERE home_id = 'a:1'");
+  const on = async (street: string) => (await load.search(RENT, { must_have: { street } }, 10)).homes.map((h) => h.address);
+  expect(await on("N Westland Dr")).toEqual(["1742 N Westland Dr"]);
+  expect([await on("S Westland"), await on("Westland Ave")]).toEqual([[], []]);
+}, 60_000);
+
 test("a merge that a newer one has replaced goes at once, but never from under who reads it", async () => {
   const { homes, instance, lists } = await city(), load = new Homes(instance), rows = instance.rows.bind(instance);
   const tables = async () => (await homes.query("SELECT table_name FROM duckdb_tables() WHERE database_name = 'merged' AND starts_with(table_name, 'homes_') ORDER BY table_name")).length;

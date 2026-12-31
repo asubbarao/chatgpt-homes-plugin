@@ -431,7 +431,8 @@ export class Homes {
     });
   }
 
-  // What the map says of a place is asked once: one search asks its city's name twice, and the map changes only with the process that reads it.
+  // What the map says of a place, and the key of a street, are asked once: one search asks its
+  // city's name twice, and the map changes only with the process that reads it.
   // This can go when a released Quack API has CACHE for a route.
   private facts = { of: undefined as object | undefined, kept: new Map<string, Promise<unknown[]>>() };
   private fact<T>(route: string, body: Record<string, unknown>): Promise<T[]> {
