@@ -2,7 +2,7 @@
 
 Only what the code and the README do not say. alok decided each of these; do not reopen them.
 
-- **Check before every merge**: `npm run verify` in `plugin/`. Put its summary lines in the pull request, and say which parts could not run where you are.
+- **Check before every merge**: `npm run verify` in `plugin/`. Put its summary lines in the pull request, and say which parts could not run where you are. Then the full check on GitHub has to be green on the very commit that is merged, documents too: `gh api -X POST repos/{owner}/{repo}/actions/workflows/checks.yml/dispatches -f ref=<branch>`, about 19 minutes. It costs nothing while the repository is public.
 - **No GitHub workflow on push or on a daily schedule.** The free minutes ran out once. No paid service of any kind.
 - **App code never talks to DuckDB directly.** SQL is a route in `db/routes`, asked through Quack API ([how](docs/architecture-quack.md)).
 - **Never drop a piece alok chose** ([the list](docs/internal/stack.md)). If nothing calls it, put it to its job.
