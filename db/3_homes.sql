@@ -133,12 +133,17 @@ SELECT city_key, state, coalesce(named.rent, by_zip.rent) AS rent, by_zip.fair F
 -- The areas' homes on the market, one row per listing. Listings that are the same place on different sites share a
 -- place_id and each other's facts; what is still missing comes from the home's public record.
 -- Price is always a listing's own. A size or bath count borrowed from the building is a range.
--- p_zips: only these ZIP codes of the areas ('' for homes without one). Nothing below joins homes of two ZIP codes, so the parts
+-- It is made in steps, each from what the one before left (the merge route, db/routes/homes.sql): the listings of the areas, which addresses are the
+-- same place, the homes, and what their features name (db/7_criteria.sql). As one statement DuckDB held every listing whole several times over:
+-- 305 MB for a city with 26,000 of them, where the steps take about 115 and less time.
+-- in_part: only these ZIP codes of the areas ('' for homes without one). Nothing below joins homes of two ZIP codes, so the parts
 -- put together are the whole; a rule that did would have to end db/routes/homes.sql's merging by ZIP code.
 CREATE OR REPLACE MACRO in_part(p_zips, zip_code) AS coalesce(list_contains(p_zips, coalesce(zip_code, '')), true);
-CREATE OR REPLACE MACRO listed_among(p_areas, p_zips := NULL::VARCHAR[]) AS TABLE
+-- Which addresses are one place: the key of each that is the same as another, and the first key of them all. p_listings: rows of listings_among, a table or
+-- a step of the statement that asks.
+CREATE OR REPLACE MACRO same_places(p_listings) AS TABLE
 WITH RECURSIVE  -- review: allow one home is found through a chain of others (a = b, b = c), as long as the longest chain: flat steps cannot follow it
-l AS (FROM listings_among(p_areas) WHERE in_part(p_zips, zip_code)), spots AS (
+spots AS (
   -- every part of a key is worked out here, once for each address: inside a join it would be worked out for every pair. A kind of street
   -- or a direction that nobody gives is NULL.
   SELECT address_key, min(zip_code) AS zip_code,  -- min, not any_value: the same rows must always give the same places
@@ -148,7 +153,7 @@ l AS (FROM listings_among(p_areas) WHERE in_part(p_zips, zip_code)), spots AS (
          contains(address_key, ' ') AS is_address,  -- not a listing known only by its id
          key_house(address_key) AS house, key_name(address_key) AS street, nullif(key_kind(address_key), '-') AS street_kind,
          nullif(key_direction(address_key), '-') AS direction, key_unit(address_key) AS unit
-  FROM l GROUP BY address_key
+  FROM query_table(p_listings) GROUP BY address_key
 ), addresses AS (SELECT * EXCLUDE (name_key, is_address), untyped_key(address_key) AS untyped_key,
   regexp_replace(street, '[^0-9]+', ' ', 'g') AS numbers FROM spots WHERE is_address
 ), same AS (
@@ -179,10 +184,15 @@ l AS (FROM listings_among(p_areas) WHERE in_part(p_zips, zip_code)), spots AS (
   SELECT DISTINCT one AS address_key, one AS place_key FROM same
   UNION
   SELECT same.other, reached.place_key FROM reached JOIN same ON same.one = reached.address_key
-), roots AS (SELECT address_key, min(place_key) AS place_id FROM reached GROUP BY address_key),
-placed AS (  -- building: building_key of the address, read from its key, since street_key is slow to plan and to run
+)
+SELECT address_key, min(place_key) AS place_id FROM reached GROUP BY address_key;
+
+-- The homes themselves. p_places: rows of same_places. Not materialized, so that each step reads only the columns it needs from the table.
+CREATE OR REPLACE MACRO listed_among(p_listings, p_places) AS TABLE
+WITH l AS NOT MATERIALIZED (FROM query_table(p_listings)),
+placed AS NOT MATERIALIZED (  -- building: building_key of the address, read from its key, since street_key is slow to plan and to run
   SELECT l.*, coalesce(place_id, address_key) AS place_id, regexp_replace(address_key, ' [^ |]+\|', ' -|') AS building FROM l
-    LEFT JOIN roots USING (address_key)),
+    LEFT JOIN query_table(p_places) USING (address_key)),
 -- A rent that cannot be the whole home's. Under half the fair rent of the ZIP code for the listing's size, a building's smallest
 -- size: a room, or a home kept for people under an income limit, which is honest and is not what was asked for. And student
 -- housing is let by the bedroom, its card giving that rent beside "4 BR" without saying so: three or more bedrooms for under
@@ -248,12 +258,14 @@ places AS (  -- the union of what every site says about a place
                CASE WHEN one_home THEN min(sqft) END AS sqft
         FROM placed GROUP BY place_id, source)
   GROUP BY place_id
-), around_here AS (  -- the records of these ZIP codes; asked for by ZIP code, the scan skips the rest of the country
+), around_here AS NOT MATERIALIZED (  -- the records of these ZIP codes; asked for by ZIP code, the scan skips the rest of the country.
+  -- Read three times, a few columns each: held whole for all three, a merge of 26,000 listings takes 218 MB in place of 111 and no less time
   SELECT record_id, address_key, building, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft, year_built,
     features, last_sold_usd, last_sold_date
   FROM records SEMI JOIN l USING (zip_code)
 ), kindless AS (  -- listings that leave out the kind of street
-  SELECT address_key, untyped_key(address_key) AS untyped_key, nullif(key_direction(address_key), '-') AS direction FROM addresses WHERE street_kind IS NULL
+  SELECT address_key, untyped_key(address_key) AS untyped_key, nullif(key_direction(address_key), '-') AS direction
+  FROM (SELECT DISTINCT address_key FROM l WHERE contains(address_key, ' ')) WHERE nullif(key_kind(address_key), '-') IS NULL
 ), found AS (  -- a home's own record: the one at its address, or for a listing that leaves out the kind of street, the only one it can mean
   SELECT address_key, address_key AS record_key FROM around_here SEMI JOIN l USING (address_key)
   UNION ALL
@@ -267,7 +279,9 @@ places AS (  -- the union of what every site says about a place
   SELECT DISTINCT ON (f.address_key) r.* REPLACE (f.address_key AS address_key), f.record_key
   FROM found f JOIN around_here r ON r.address_key = f.record_key ORDER BY f.address_key, f.record_key <> f.address_key, r.record_id
 ), buildings AS (  -- what the records of a building's other homes agree on
-  SELECT building, mode(property_type) AS property_type, mode(year_built) AS year_built, avg(latitude) AS latitude, avg(longitude) AS longitude
+  -- of two said as often, the same one every time: the records come in any order
+  SELECT building, mode(property_type ORDER BY property_type) AS property_type, mode(year_built ORDER BY year_built) AS year_built, avg(latitude) AS latitude,
+    avg(longitude) AS longitude
   FROM around_here SEMI JOIN placed USING (building) GROUP BY building
 )
 -- A record describes one home, so it fills a one-home listing fully and a whole-building listing only

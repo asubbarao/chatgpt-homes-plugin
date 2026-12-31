@@ -118,6 +118,35 @@ built("S8 a landing merges only the ZIP codes it brought something to, and what 
   expect(await same({ state: "TX", city: "Austin", looking_to: "rent" })).toEqual(expect.arrayContaining(["", "78701"]));
 }, 90_000);
 
+built("S8 a merge is made in steps over tables of its own, which are gone afterwards, also when it fails", async () => {
+  const instance = await database(true), load = new Homes(instance), areas = [{ city: "Austin", state: "TX", zip_code: null }];
+  await list(load, crowd(60));
+  const merge = (table: string, was: string | null = null, changed: string[] | null = null) => instance.rows("/homes/merge", { table, areas, was, changed });
+  const left = async () => (await load.query("SELECT table_name FROM duckdb_tables() WHERE database_name = 'merged' AND starts_with(table_name, 'homes_') ORDER BY 1")).map((t) => t.table_name);
+  await merge("merged.homes_91");
+  expect(await left()).toEqual(["homes_91"]);
+  // every step before the last has run when this one finds its name taken
+  await expect(merge("merged.homes_91")).rejects.toThrow(/already exists/);
+  await expect(merge("merged.homes_92", "merged.homes_90", [ZIPS[0]!])).rejects.toThrow(/homes_90/);
+  expect(await left()).toEqual(["homes_91"]);
+  await merge("merged.homes_92", "merged.homes_91", [ZIPS[0]!]);
+  expect(await left()).toEqual(["homes_91", "homes_92"]);
+  expect(await load.query("SELECT count(home_id) AS homes FROM merged.homes_92")).toEqual(await load.query("SELECT count(home_id) AS homes FROM merged.homes_91"));
+}, 60_000);
+
+built("S8 a building with two kinds and two years on record as often gets the same one whatever landed first", async () => {
+  const built_in = async (order: number[]) => {
+    const load = new Homes(await database(true));
+    await list(load, [{ home_id: "rentable:b", address: "500 Alder Street # 3", zip_code: ZIPS[0]! }]);
+    for (const n of order) await load.query(`INSERT INTO records BY NAME SELECT concat('r', ?::INTEGER) AS record_id, now() AS fetched_at, '500 Alder Street' AS street, 'Austin' AS city, 'TX' AS state, ?::VARCHAR AS zip_code, 'austin' AS city_key,
+      concat(street_key(concat(street, ' # ', ?::INTEGER)), '|', zip_code) AS address_key, concat(building_key(street), '|', zip_code) AS building, ?::VARCHAR AS property_type, ?::INTEGER AS year_built`, [n, ZIPS[0], n, ["condo", "townhouse"][n - 1], [1982, 2022][n - 1]]);
+    return (await load.query("SELECT property_type, year_built FROM homes_merged([area('Austin', 'TX', NULL)])"))[0];
+  };
+  const one = await built_in([1, 2]), other = await built_in([2, 1]);
+  expect(one).toEqual({ property_type: "condo", year_built: 1982 });
+  expect(other).toEqual(one);
+}, 60_000);
+
 // On 2026-12-29 several searches at once ran the live server out of memory: each copied every home on record in its ZIP codes, up to 50,000, into its merge.
 built("S8 homes that no site lists are read where they lie: a merge holds none of them, and a search, its map and an opened home still find them", async () => {
   const instance = await database(true), load = new Homes(instance), zip = ZIPS[0]!, where = { state: "TX", zip_codes: [zip], looking_to: "any" as const }, off = { ...where, looking_to: "off_market" as const };
