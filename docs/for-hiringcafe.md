@@ -22,8 +22,8 @@ The times are from single runs on 2026-12-23, one search at a time, versions `1d
 
 ## What HiringCafe does that this should learn next
 
-1. **Turn free text into wishes.** HiringCafe reads "visa sponsorship" out of a job post. The same reading of a seller's description would answer "in-law suite", "natural light" or "fixer-upper". It is the largest gain left.
-2. **Lead with age.** Days on the market, a price cut and "new this week" on every row.
+1. **Turn free text into wishes.** HiringCafe reads "visa sponsorship" out of a job post. The same reading of a seller's description now answers "in-law suite", "main bedroom downstairs" and "fixer-upper" on Xome. "Natural light" and the other sites are left.
+2. **Lead with age.** "New this week" can be asked for since 2026-12-31. Days on the market and a price cut on every row are left.
 3. **Show what was left out,** and offer "only homes that say so" for one wish.
 
 How it is built is in [design.md](design.md), and how the work was done in [how-it-was-made.md](how-it-was-made.md).

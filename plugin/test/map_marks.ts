@@ -29,11 +29,38 @@ window.go = (reach, open, arrow) => {
   const a = homes.map((h) => h.latitude), o = homes.map((h) => h.longitude);
   map.fit({ south: Math.min(...a), north: Math.max(...a), west: Math.min(...o), east: Math.max(...o) }, true);
   map.start("light");
+};
+const said = () => [...document.querySelectorAll(".bunch")].map((e) => e.title).sort().join();
+// On streets that draw nothing and only say, as the real ones do, "move" while a finger drags them and "moveend" when they are let go: far off to
+// each side and back. At rest far off counts may join and part, under the finger none may, and back at the start all are as they were.
+window.changes = () => {
+  const at = { x: 0, y: 0 }, told = {}, { south, north, west, east } = map.view, k = map.element.clientWidth * 0.7 / (east - west);
+  const nothing = new Proxy(() => {}, { get: () => nothing, apply: () => undefined });
+  const own = { on: (what, then) => { (told[what] ??= []).push(then); },
+    project: ([lon, lat]) => ({ x: at.x + map.element.clientWidth * 0.1 + (lon - west) * k, y: at.y + 90 + (north - lat) * k * 1.16 }) };
+  globalThis.streets = { StreetMap: function () { return new Proxy(own, { get: (o, name) => o[name] ?? nothing }); }, AttributionControl: function () {} };
+  map.start("light");
+  const tell = (what) => told[what].forEach((then) => then()), found = { drags: 0, under_the_finger: 0, at_rest_far_off: 0, back_at_the_start: 0, out_of_order: 0 };
+  tell("moveend");
+  const first = said(), start = { ...at };
+  for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const far of [100, 200, 300]) {
+    let before = said();
+    for (const way of [1, -1]) {
+      for (let i = 1; i <= 10; i++) { at.x += way * x * far / 10; at.y += way * y * far / 10; tell("move"); if (said() !== before) found.under_the_finger++; }
+      tell("moveend"); before = said();
+      if (way === 1 && before !== first) found.at_rest_far_off++;
+    }
+    found.drags++; if (said() !== first) found.back_at_the_start++;
+    const drawn = [...document.querySelectorAll(".bunch")], meant = map.bunches.map((b) => b.node);
+    if (drawn.some((node, i) => node !== meant[i])) found.out_of_order++;
+    Object.assign(at, start);
+  }
+  return found;
 };`;
 
 // With `panel`, "Near a place" is open over the map, as large as its choices make it: the counts are then to stand where they stood.
-// With `arrow` its button has the arrow the page gives it.
-export async function counts_on_the_map(panel = false, arrow = false) {
+// With `arrow` its button has the arrow the page gives it. With `font` the page is set in it, where the machine has it: each is wider or narrower.
+export async function counts_on_the_map(panel = false, arrow = false, font?: string) {
   const { outputFiles } = await build({ stdin: { contents: SCENE, resolveDir: web }, bundle: true, format: "iife", write: false, target: "es2022" });
   const html = readFileSync(`${web}widget.html`, "utf8"), at = html.lastIndexOf("<style>"), css = html.slice(at, html.indexOf("</style>", at) + 8);
   const browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -41,7 +68,7 @@ export async function counts_on_the_map(panel = false, arrow = false) {
   try {
     await Promise.all(([[320, 640], [390, 844], [648, 640], [1200, 900]] as const).map(async ([width, height]) => { for (const reach of [null, 1, 2]) {
       const page = await browser.newPage({ viewport: { width, height } });
-      await page.setContent(`<!doctype html>${css}<body></body>`);
+      await page.setContent(`<!doctype html>${css}<style>:root { ${font ? `--font-sans: "${font}"` : ""} }</style><body></body>`);
       await page.addScriptTag({ content: outputFiles[0]!.text });
       await page.evaluate(`window.go(${reach}, ${panel}, ${arrow})`);
       for (const step of [0, 1, 1, -1, -1, -1]) {
@@ -64,6 +91,24 @@ export async function counts_on_the_map(panel = false, arrow = false) {
       }
       await page.close();
     } }));
+  } finally { await browser.close(); }
+  return found;
+}
+
+// How often what the counts say changes while the map is dragged, once it rests far off, and back where it began.
+export async function changes_of_the_counts() {
+  const { outputFiles } = await build({ stdin: { contents: SCENE, resolveDir: web }, bundle: true, format: "iife", write: false, target: "es2022" });
+  const html = readFileSync(`${web}widget.html`, "utf8"), at = html.lastIndexOf("<style>"), css = html.slice(at, html.indexOf("</style>", at) + 8);
+  const browser = await chromium.launch({ executablePath: CHROMIUM }), found: Record<string, number> = {};
+  try {
+    for (const [width, height] of [[320, 640], [390, 844]] as const) for (const reach of [null, 1, 2]) {
+      const page = await browser.newPage({ viewport: { width, height } });
+      await page.setContent(`<!doctype html>${css}<style>:root { --font-sans: "DejaVu Sans" }</style><body></body>`);
+      await page.addScriptTag({ content: outputFiles[0]!.text });
+      await page.evaluate(`window.go(${reach}, false, true)`);
+      for (const [key, times] of Object.entries(await page.evaluate("window.changes()") as Record<string, number>)) found[key] = (found[key] ?? 0) + times;
+      await page.close();
+    }
   } finally { await browser.close(); }
   return found;
 }

@@ -68,8 +68,8 @@ FROM inside
 QUALIFY row_number() OVER (PARTITION BY home_id ORDER BY fetched_at DESC, lost, by_record, page) = 1;
 -- The same with the key of each address, for what compares addresses: DuckDB takes 20 ms to read street_key alone, so who can does without.
 CREATE OR REPLACE MACRO listings_among(p_areas) AS TABLE
-SELECT *, CASE WHEN address IS NOT NULL AND zip_code IS NOT NULL THEN concat(street_key(address), '|', zip_code) ELSE split_part(home_id, '#', 1)
-  END AS address_key FROM listings_placed(p_areas);
+SELECT *, CASE WHEN own_street IS NOT NULL AND zip_code IS NOT NULL THEN concat(own_street, '|', zip_code) ELSE split_part(home_id, '#', 1)
+  END AS address_key FROM (SELECT *, street_key(address) AS own_street FROM listings_placed(p_areas));
 
 -- Only the ZIP codes of those listings, of one status. It is asked twice each time a list is made, so it reads nothing else of a listing.
 CREATE OR REPLACE MACRO zips_listed(p_areas, p_status) AS TABLE
@@ -237,6 +237,7 @@ places AS (  -- the union of what every site says about a place
   SELECT place_id, avg(latitude) AS latitude, avg(longitude) AS longitude,
          -- one site writes '1742 Westland' where another writes '1742 N Westland Dr': the fullest spelling of the place is shown
          first(address ORDER BY len(address) DESC, address) FILTER (address IS NOT NULL) AS address,
+         first(own_street ORDER BY len(address) DESC, address) FILTER (address IS NOT NULL) AS own_street,  -- the key of that one
          min(building_name) AS building_name, min(property_type) AS property_type, first(photo_url ORDER BY home_id)
          FILTER (photo_url IS NOT NULL) AS photo_url, min(year_built) AS year_built,
          min(bathrooms) AS bathrooms, max(coalesce(bathrooms_max, bathrooms)) AS bathrooms_max, min(sqft) AS sqft, max(coalesce(sqft_max, sqft)) AS sqft_max,
@@ -302,7 +303,7 @@ SELECT l.home_id, l.source, l.source_url, l.fetched_at, l.status, l.listing_leve
        CASE WHEN p.page_read THEN {'stories': coalesce(l.sale.stories, p.stories), 'garage_spaces': coalesce(l.sale.garage_spaces, p.garage_spaces),
          'hoa_usd_month': coalesce(l.sale.hoa_usd_month, p.hoa_usd_month), 'tax_usd_year': coalesce(l.sale.tax_usd_year, p.tax_usd_year),
          'days_on_market': coalesce(l.sale.days_on_market, p.days_on_market), 'listed_on': coalesce(l.sale.listed_on, p.listed_on),
-         'sale_status': coalesce(l.sale.sale_status, p.sale_status)} END AS sale, l.place_id, l.address_key, r.record_key, s.listed_on
+         'sale_status': coalesce(l.sale.sale_status, p.sale_status)} END AS sale, l.place_id, l.address_key, r.record_key, p.own_street, s.listed_on
 FROM placed l JOIN places p USING (place_id) JOIN sites s USING (place_id) LEFT JOIN doubts d USING (home_id) LEFT JOIN sized z USING (home_id)
 LEFT JOIN record r ON r.address_key = l.address_key LEFT JOIN buildings b ON b.building = l.building
 -- For sale with no type, bedrooms, bathrooms or size from anybody, and no home on record there: an empty lot, not a home.

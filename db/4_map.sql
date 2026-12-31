@@ -12,9 +12,9 @@ CREATE OR REPLACE VIEW tile_states_of_map AS SELECT DISTINCT state, x, y FROM st
 CREATE OR REPLACE TABLE tile_states AS FROM tile_states_of_map;
 CREATE OR REPLACE VIEW around AS SELECT dx, dy FROM (SELECT unnest([-1, 0, 1]) AS dx) CROSS JOIN (SELECT unnest([-1, 0, 1]) AS dy);
 
-CREATE OR REPLACE MACRO same_street(p_matched,
-  p_asked) AS coalesce(on_street(street_key(split_part(p_matched, ',', 1)), street_key(split_part(p_asked, ',', 1)))
-  AND key_house(street_key(split_part(p_matched, ',', 1))) = key_house(street_key(split_part(p_asked, ',', 1))), false);
+-- Both are keys (street_key), worked out in a step before: a macro's argument is written out wherever the macro names it, here twelve times.
+CREATE OR REPLACE MACRO same_street(matched_key, asked_key) AS coalesce(on_street(matched_key, asked_key) AND key_house(matched_key) = key_house(asked_key),
+  false);
 
 -- The addresses of a file are placed by the US Census geocoder (free, no key) in one request, which also gives their ZIP codes. curl saves the
 -- answer beside the file, which then goes, and says only how it went. Read straight from curl, an answer that took the Bureau 20 seconds had
@@ -33,12 +33,12 @@ CREATE OR REPLACE MACRO placed_addresses(p_answer) AS TABLE
 SELECT asked, CASE WHEN same_street THEN TRY_CAST(split_part(lon_lat, ',', 2) AS DOUBLE) END AS latitude, CASE WHEN same_street
   THEN TRY_CAST(split_part(lon_lat, ',', 1) AS DOUBLE) END AS longitude,
        CASE WHEN same_street THEN nullif(regexp_extract(matched, '(\d{5})$', 1), '') END AS zip_code, now() AS looked_up_at, 'census' AS placed_by
-FROM (SELECT *, same_street(matched, address) AS same_street
-  FROM read_csv(p_answer,
+FROM (SELECT *, same_street(matched_key, asked_key) AS same_street
+  FROM (SELECT *, street_key(split_part(matched, ',', 1)) AS matched_key, street_key(split_part(address, ',', 1)) AS asked_key FROM read_csv(p_answer,
   -- the columns are spelled out because an answer in which nothing matched has only the first three
   auto_detect = false, header = false, buffer_size = 1048576, max_line_size = 65536, delim = ',', quote = '"', escape = '"', null_padding = true,
   columns = {asked: 'VARCHAR', address: 'VARCHAR', found: 'VARCHAR', how: 'VARCHAR', matched: 'VARCHAR', lon_lat: 'VARCHAR', tiger_id: 'VARCHAR',
-  side: 'VARCHAR'}));
+  side: 'VARCHAR'})));
 
 -- One address as a person wrote it, placed by the same geocoder: where somebody works, for homes near it. No row: it knows none.
 CREATE OR REPLACE MACRO placed_address(p_address) AS TABLE

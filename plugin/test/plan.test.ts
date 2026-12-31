@@ -525,7 +525,7 @@ for (const [matched, asked, same] of [["400 WEST AVE, AUSTIN, TX, 78701", "400 W
   ["402 WEST ST, AUSTIN, TX, 78701", "400 West St, Austin, TX, 78701", false], ["3211 TOM GREEN ST, AUSTIN, TX, 78705", "3211 Tom Green Street, Austin, TX, 78705", true],
   ["600 CONGRESS AVE, AUSTIN, TX, 78701", "600 Congress, Austin, TX, 78701", true], ["1200 N LAMAR BLVD, AUSTIN, TX, 78703", "1200 North Lamar Boulevard, Austin, TX, 78703", true]] as const)
   built(`an address the Census Bureau matched to "${matched}" ${same ? "places" : "does not place"} "${asked}"`, async () => {
-    expect((await homes.query("SELECT same_street(?, ?) AS same", [matched, asked]))[0]!.same).toBe(same);
+    expect((await homes.query("SELECT same_street(matched, asked) AS same FROM (SELECT street_key(split_part(?, ',', 1)) AS matched, street_key(split_part(?, ',', 1)) AS asked)", [matched, asked]))[0]!.same).toBe(same);
   });
 
 built("a home record's point far from its ZIP code places no listing", async () => {

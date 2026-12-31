@@ -35,11 +35,6 @@ export type Neighborhood = { name: string; city: string; zip_codes: string[]; ou
 type Check = { what: string; least?: number; most?: number; low?: number; high?: number; words?: string[]; text?: string; nearby?: number;
   latitude?: number; longitude?: number };
 type Criterion = Check & { ask: string; must_have: boolean; trip?: Trip; to?: string };
-// As the routes take them: every field, or null.
-const asRows = (criteria: Criterion[]) =>
-  criteria.map(({ what, must_have, least = null, most = null, low = null, high = null, words = null, text = null, nearby = null, latitude = null,
-  longitude = null }) => ({ what, must_have, least, most, low, high, words, text, ask: nearby, latitude, longitude }));
-
 const money = (n: number) => `$${n.toLocaleString("en-US")}`;
 const named = (feature: string) => feature.replaceAll("_", " ");
 
@@ -437,6 +432,14 @@ export class Homes {
     return areas.length ? this.merged(areas, (table) => read(table, records(areas))) : undefined;
   }
 
+  // As the routes take them: every field, or null. A street is asked for by its key.
+  private asRows(criteria: Criterion[]) {
+    return Promise.all(criteria.map(async ({ what, must_have, least = null, most = null, low = null, high = null, words = null, text, nearby = null,
+      latitude = null, longitude = null }) => ({ what, must_have, least, most, low, high, words,
+      text: text === undefined ? null : (await this.fact<{ key: string }>("/homes/street", { street: text }))[0]!.key,
+      ask: nearby, latitude, longitude })));
+  }
+
   private toHome(row: Row, criteria: Criterion[]): Home {
     return home.parse({
       ...row,
@@ -448,7 +451,8 @@ export class Homes {
     });
   }
 
-  // What the map says of a place is asked once: one search asks its city's name twice, and the map changes only with the process that reads it.
+  // What the map says of a place, and the key of a street, are asked once: one search asks its
+  // city's name twice, and the map changes only with the process that reads it.
   // This can go when a released Quack API has CACHE for a route.
   private facts = { of: undefined as object | undefined, kept: new Map<string, Promise<unknown[]>>() };
   private fact<T>(route: string, body: Record<string, unknown>): Promise<T[]> {
@@ -592,7 +596,8 @@ export class Homes {
       made = performance.now();
       const squares = asks.length ? await this.withNearest(table, records, asks) : NO_SQUARES;
       merged = performance.now();
-      const question = { table, squares, near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: asRows(criteria), most: limit,
+      const question = { table, squares, near: near ? { latitude: near.latitude, longitude: near.longitude } : null,
+        criteria: await this.asRows(criteria), most: limit,
         shown, sort: asked.sort ?? null };
       // One after the other: two statements at once would hold twice the memory. No listed home is off the market.
       const status = STATUS[areas[0]!.looking_to], listed = status === "not_listed" ? null : await this.ranked("/homes/rank", { ...question, status });
@@ -622,10 +627,12 @@ export class Homes {
       { ...(must.max_price_usd ? { min_bedrooms: asked.must_have?.min_bedrooms, max_bedrooms: asked.must_have?.max_bedrooms } : {}), ...must }, true)[0]!);
     const records = onRecord(where.looking_to) ? areaRows(areas) : null;
     const { left_by, ...found } = await this.merged(areaRows(areas), async (table) =>
-      (await this.quack.rows<Omit<OnMap, "narrower"> & { left_by: { criterion: number; homes: number }[] }>("/homes/on_map", {
-      table, areas: records, squares: asks.length ? await this.withNearest(table, records, asks) : NO_SQUARES, status: STATUS[where.looking_to], near: near
+      (await this.quack.rows<Omit<OnMap, "narrower"> & { left_by: { criterion: number; homes: number }[] }>(
+        records ? "/homes/on_map_unlisted" : "/homes/on_map", {
+      table, ...records && { areas: records }, squares: asks.length ? await this.withNearest(table, records, asks) : NO_SQUARES,
+        status: STATUS[where.looking_to], near: near
         ? { latitude: near.latitude, longitude: near.longitude } : null,
-      criteria: asRows(criteriaFor(asked)), tries: asRows(added), shown,
+      criteria: await this.asRows(criteriaFor(asked)), tries: await this.asRows(added), shown,
     }))[0]!);
     const homes = new Map(left_by.map((l) => [l.criterion - 1, l.homes])), off = (i: number) => Math.abs(homes.get(i)! - found.total / 3);
     let from = 0;
@@ -667,7 +674,8 @@ export class Homes {
     return this.merged(every, async (table) => {
       const question = { table, areas: records, squares: asks.length ? await this.withNearest(table, records, asks) : NO_SQUARES,
         status: STATUS[where.looking_to],
-        near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: asRows(criteriaFor(asked)) }, key = JSON.stringify(question);
+        near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: await this.asRows(criteriaFor(asked)) },
+          key = JSON.stringify(question);
       const { saved } = await this.store(), held = saved.get(key); // of the process that has just merged them
       if (held) return held;
       const name = randomBytes(16).toString("hex"), made = this.quack.rows<{ homes: number }>("/homes/save", { name, ...question })
@@ -1000,7 +1008,7 @@ export class Homes {
     const criteria = criteriaFor(asked), near = spot(asked), wanted = [...new Set(ids)], mine = nearbyAsks(asked);
     const asks = [...mine, ...HOME_KINDS.filter((kind) => !mine.some((a) => a.kind === kind && !a.detail && !a.name && !a.min_students && !a.max_students))
       .map((kind) => ({ kind, detail: null, name: null, min_students: null, max_students: null }))];
-    const question = { asks, near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: asRows(criteria) };
+    const question = { asks, near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: await this.asRows(criteria) };
     const [on_record, listed] = [wanted.filter((id) => id.startsWith("record:")), wanted.filter((id) => !id.startsWith("record:"))];
     const rows = await this.mergedWith(wanted, async (table, areas) => [
       ...listed.length ? await this.quack.rows<Row>("/homes/by_id", { table, ids: listed, ...question }) : [],

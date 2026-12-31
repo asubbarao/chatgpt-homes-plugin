@@ -39,6 +39,9 @@ CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line,
   CASE WHEN regexp_matches(line, 'new construction', 'i') THEN 'new_construction' END,
   CASE WHEN regexp_matches(line, '^(sale|auction): .*(foreclos|short sale)|^auction:', 'i') THEN 'distressed_sale' END,
   CASE WHEN regexp_matches(line, '\bfenc(e|ed|ing)\b', 'i') THEN 'fenced_yard' END,
+  -- a line can also say that a home is not so: not_<name> (home_meets)
+  CASE line WHEN 'Listed: in the last seven days' THEN 'new_this_week' WHEN 'Listed: over a week ago' THEN 'not_new_this_week'
+    WHEN 'In-law suite' THEN 'in_law_suite' WHEN 'Primary bedroom on the main floor' THEN 'primary_on_main_floor' WHEN 'Fixer-upper' THEN 'fixer_upper' END,
   -- "pet friendly" does not say which animal: only a line that names it does
   CASE WHEN regexp_matches(line, 'dogs?[- ]?friendly|dogs? (allowed|welcome|ok)|(dog|bark) parks?|dog (run|wash|spa|fee|rent|deposit)', 'i') THEN 'dogs_allowed'
     END,
@@ -143,12 +146,14 @@ SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS 
   NULL::VARCHAR AS source_url, NULL::VARCHAR AS photo_url, NULL::VARCHAR AS building_name, NULL::BOOLEAN AS price_includes_fees
 FROM unlisted_among(p_table, p_areas) h LEFT JOIN query_table(p_squares) s ON s.square = map_square(latitude, longitude);
 
--- The criteria of a search, a row for each, with the street, if one was named, as a key to compare addresses with. They are rows so that
+-- The criteria of a search, a row for each. A street comes as its key (homes_street in db/routes/homes.sql), to compare addresses with: with
+-- street_key written out here and for each home, planning a search took 40 ms in place of 24, though hardly one names a street. They are rows so that
 -- homes are joined to them: a lambda over a list of them copies a home once for each, which took 14 seconds for a big city.
 CREATE OR REPLACE MACRO criteria_read(p_criteria) AS TABLE
 SELECT n::INTEGER AS n, c.must_have AS must_have, {'what': c.what, 'least': c.least, 'most': c.most, 'low': c.low, 'high': c.high, 'words': c.words,
+  'denied': [concat('not_', word) FOR word IN c.words],
   'ask': c.ask, 'latitude': c.latitude, 'longitude': c.longitude,
-         'street': CASE WHEN c.what = 'street' THEN street_key(c.text) END} AS c
+  'street': c.text} AS c
 FROM unnest(p_criteria) WITH ORDINALITY AS asked(c, n);
 
 -- Does home h meet criterion c? NULL is "not known": a missing fact makes a comparison NULL. Some sites list a whole building as a
@@ -189,7 +194,8 @@ CREATE OR REPLACE MACRO home_meets(h, c) AS CASE c.what
   WHEN 'property_type' THEN CASE WHEN h.property_type IS NOT NULL THEN list_contains(c.words, h.property_type)
     WHEN h.listing_level = 'building' AND h.bedrooms_max > h.bedrooms AND NOT list_has_any(c.words, ['apartment', 'condo', 'multi-family']) THEN false END
   -- listings name what a home has, not what it lacks, so an unlisted feature is unknown, not missing
-  WHEN 'any_feature' THEN CASE WHEN list_has_any(h.has, c.words) THEN true END
+  -- (but for one a listing can deny, as new_this_week: missed when every one asked for is denied)
+  WHEN 'any_feature' THEN CASE WHEN list_has_any(h.has, c.words) THEN true WHEN list_has_all(h.has, c.denied) THEN false END
   WHEN 'near' THEN h.miles <= c.most
   WHEN 'also_near' THEN miles_between(h.latitude, h.longitude, c.latitude, c.longitude) <= c.most
   WHEN 'nearby' THEN CASE WHEN h.map_known THEN coalesce(list_filter(h.nearby, lambda n: n.ask = c.ask)[1].miles <= c.most, false) END
