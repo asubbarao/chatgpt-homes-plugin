@@ -88,10 +88,10 @@ built("S8 a landing merges only the ZIP codes it brought something to, and what 
   const same = async (where: { state: string; city?: string; zip_codes?: string[]; looking_to: "rent" | "any" }) => {
     asked.mockClear();
     await load.search(where, {}, 12);
-    const [made] = asked.mock.calls.filter(([path]) => path === "/homes/merge").map(([, body]) => body as { table: string; areas: unknown; listed: boolean; changed: string[] | null });
+    const [made] = asked.mock.calls.filter(([path]) => path === "/homes/merge").map(([, body]) => body as { table: string; areas: unknown; changed: string[] | null });
     if (!made) return "nothing";
     const rows = (from: string) => `(SELECT * REPLACE (list_sort(features) AS features, list_sort(has) AS has) FROM ${from})`;
-    const kept = rows(made.table), whole = rows(`homes_merged('${JSON.stringify(made.areas)}'::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ${made.listed})`);
+    const kept = rows(made.table), whole = rows(`homes_merged('${JSON.stringify(made.areas)}'::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[])`);
     expect(await load.query(`(FROM ${kept} EXCEPT ALL FROM ${whole}) UNION ALL (FROM ${whole} EXCEPT ALL FROM ${kept})`)).toEqual([]);
     return made.changed && [...made.changed].sort();
   };
@@ -116,6 +116,70 @@ built("S8 a landing merges only the ZIP codes it brought something to, and what 
   // a home without a ZIP code gets one from the Census Bureau: it leaves the ones without
   await load.query("INSERT INTO geocodes SELECT asked, 30.27, -97.74, '78701', now(), 'census' FROM lost_addresses");
   expect(await same({ state: "TX", city: "Austin", looking_to: "rent" })).toEqual(expect.arrayContaining(["", "78701"]));
+}, 90_000);
+
+// On 2026-12-29 several searches at once ran the live server out of memory: each copied every home on record in its ZIP codes, up to 50,000, into its merge.
+built("S8 homes that no site lists are read where they lie: a merge holds none of them, and a search, its map and an opened home still find them", async () => {
+  const instance = await database(true), load = new Homes(instance), zip = ZIPS[0]!, where = { state: "TX", zip_codes: [zip], looking_to: "any" as const }, off = { ...where, looking_to: "off_market" as const };
+  await load.query(`INSERT INTO records BY NAME SELECT concat('r', n) AS record_id, now() AS fetched_at, concat(100 + n, ' Alder St') AS street, 'Austin' AS city, 'TX' AS state, ?::VARCHAR AS zip_code, 'austin' AS city_key,
+    concat(street_key(street), '|', zip_code) AS address_key, concat(building_key(street), '|', zip_code) AS building, 'condo' AS property_type, 900 AS sqft, n % 4 + 1 AS bedrooms, 1 AS bathrooms, 1970 + n AS year_built,
+    ['Central air', 'Community pool'] AS features, 30.27 + n / 10000 AS latitude, -97.74 AS longitude FROM range(40) t(n)`, [zip]);
+  // one of them is for sale: it is the listing's place and not one of its own
+  await list(load, [{ home_id: "xome:7", source: "xome", status: "for_sale", price_kind: "list", price_usd: 300000, address: "107 Alder Street", zip_code: zip, bedrooms: 4, latitude: 30.2707, longitude: -97.74 }]);
+  const wants = { must_have: { min_bedrooms: 3, features: ["pool"] as ["pool"] }, nearby: PARK.nearby }, ids = (homes: { home_id: string }[]) => homes.map((h) => h.home_id);
+  expect((await load.search(where, {}, 12))).toMatchObject({ homes_in_area: 40, total_matches: 40, homes: [{ home_id: "xome:7" }, ...Array.from({ length: 11 }, () => ({ status: "not_listed", price_usd: null, source_url: null }))] });
+  const found = await load.search(off, wants, 12), all = await load.search(off, wants, 100);
+  expect([found.homes_in_area, found.total_matches, found.known_matches, all.homes.length]).toEqual([39, 19, 19, 19]);
+  expect(ids(found.homes)).toEqual(ids(all.homes).slice(0, 12));
+  expect(found.homes[0]!.nearby).toMatchObject([{ kind: "park" }]);
+  // what is on screen stays: a home past the best after them, and one that no longer fits after every one that does. r1 has 2 bedrooms, xome:7 has no pool
+  const late = ids(all.homes)[15]!, shown = { [late]: "", "record:r1": "" };
+  expect(ids((await load.updates(off, wants, 3, 0, shown)).homes)).toEqual([...ids(all.homes).slice(0, 3), late, "record:r1"]);
+  const both = { must_have: { min_bedrooms: 3 } }, any = ids((await load.search(where, both, 100)).homes);
+  expect([any[0], any.length]).toEqual(["xome:7", 20]);
+  expect(ids((await load.updates(where, both, 3, 0, { [any[15]!]: "", "record:r1": "" })).homes)).toEqual([...any.slice(0, 3), any[15], "record:r1"]);
+  // nothing fits, and one wish less would bring homes of both kinds: 9 on record and the one for sale
+  expect((await load.search(where, { must_have: { min_bedrooms: 4, max_year_built: 1900 } }, 12)).if_you_drop.map((d) => d.homes)).toEqual([10]);
+  expect(ids((await load.search(off, { sort: "newest_built" }, 2)).homes)).toEqual(["record:r39", "record:r38"]);
+  // nothing fits: how many would if one wish went
+  expect((await load.search(off, { must_have: { min_bedrooms: 4, max_sqft: 500 } }, 12)).if_you_drop.map((d) => d.homes)).toEqual([9]);
+  const map = await load.onMap(off, wants, ids(found.homes));
+  expect([map.total, map.spots.reduce((n, s) => n + s.homes, 0)]).toEqual([19, 7]);
+  expect((await load.byIds([ids(all.homes)[15]!, "xome:7"], wants)).map((h) => [h.status, h.nearby.some((n) => n.kind === "park")])).toEqual([["not_listed", true], ["for_sale", true]]);
+  // ChatGPT's own SQL gets the same homes, of both kinds, with the same verdicts
+  for (const [from, wish, fits] of [[off, wants, 19], [where, both, 20]] as const) {
+    const search = await load.search(from, wish, 100), saved = (await load.saved(search.homes_table))!;
+    const rows = await load.query(`SELECT home_id, status, fits_for_sure FROM read_parquet('data/asked/${saved.name}.parquet')`);
+    expect([saved.homes, rows.length, rows.filter((row) => row.fits_for_sure).length]).toEqual([fits, search.total_matches, search.known_matches]);
+    expect(new Set(rows.map((row) => row.home_id))).toEqual(new Set(ids(search.homes)));
+    expect(new Set(rows.map((row) => row.status))).toEqual(new Set(search.homes.map((h) => h.status)));
+  }
+  const asked = vi.spyOn(instance, "rows"); // one that nobody holds any more is looked for once, and in no merge
+  expect([await load.byIds(["record:gone"], wants), asked.mock.calls.map(([path]) => path)]).toEqual([[], ["/homes/areas_of"]]);
+  asked.mockRestore();
+  const merges = await load.query<{ table_name: string }>("SELECT table_name FROM duckdb_tables() WHERE database_name = 'merged' AND starts_with(table_name, 'homes_') ORDER BY 1");
+  expect(merges.length).toBeGreaterThan(0);
+  for (const { table_name } of merges) expect(await load.query(`SELECT home_id FROM merged.${table_name}`)).toEqual([{ home_id: "xome:7" }]);
+}, 90_000);
+
+built("S8 a home on record at the address a place is named by is that place, though the listing of land that named it is no home", async () => {
+  const load = new Homes(await database(true)), zip = ZIPS[0]!, at = { source: "xome", status: "for_sale", price_kind: "list", price_usd: 300000, zip_code: zip, bedrooms: 2, latitude: 30.27, longitude: -97.74 };
+  await load.query(`INSERT INTO records BY NAME SELECT 'same' AS record_id, now() AS fetched_at, '100 Aldermoor St' AS street, 'Austin' AS city, 'TX' AS state, ?::VARCHAR AS zip_code, 'austin' AS city_key,
+    concat(street_key(street), '|', zip_code) AS address_key, 'condo' AS property_type, 2 AS bedrooms, []::VARCHAR[] AS features, 30.27 AS latitude, -97.74 AS longitude`, [zip]);
+  await list(load, [{ ...at, home_id: "xome:land", address: "100 Aldermoor St", property_type: "land" }, { ...at, home_id: "xome:house", address: "100 Aldermoore St", property_type: "single-family" }]);
+  expect(await load.search({ state: "TX", zip_codes: [zip], looking_to: "any" }, {}, 12)).toMatchObject({ homes_in_area: 1, homes: [{ home_id: "xome:house" }] });
+}, 90_000);
+
+// Found before it was merged: DuckDB replaces no macro that a trigger uses, so a database file started again failed, and was put aside for an empty one.
+built("S8 what the home records' features name is written down as they land, and its SQL can be read again over a database that has it", async () => {
+  const load = await database(true), named = () => load.query("SELECT DISTINCT unnest(has) AS name FROM record_features ORDER BY 1");
+  const land = (id: string, feature: string) => load.query("INSERT INTO records BY NAME SELECT ?::VARCHAR AS record_id, ?::VARCHAR AS address_key, [?::VARCHAR] AS features", [id, id, feature]);
+  await land("a", "Community pool");
+  await land("b", "Community pool");
+  expect([await named(), (await load.query("SELECT has FROM record_features")).length]).toEqual([[{ name: "pool" }], 1]);
+  await load.rows("/test/run", { sql: readFileSync(new URL("../../db/7_criteria.sql", import.meta.url), "utf8") });
+  await land("c", "Elevator");
+  expect(await named()).toEqual([{ name: "elevator" }, { name: "pool" }]);
 }, 90_000);
 
 built("S1 twelve ZIP codes hold the homes that each of them holds", async () => {

@@ -3,16 +3,27 @@
 -- Its long remarks are kept only as whether they speak of a share.
 CREATE OR REPLACE MACRO xome_homes(p_file) AS TABLE
 WITH pages AS (
-  SELECT fetched_at,
-         next_stream(body) AS stream
-  FROM read_parquet(p_file)
-), listings AS (
-  SELECT fetched_at, unnest(from_json(regexp_extract(stream,
-    '(?s)"prefetchedTraditionalListings":\{"data":\{[^\[]*"items":(\[.*?\]),"hasPreviousPage"', 1), '["JSON"]')) AS l
+  SELECT fetched_at, next_stream(body) AS stream FROM read_parquet(p_file)
+), marks AS (  -- a longer text stands apart as '12f:T5a3,' and 0x5a3 bytes of it, and the listing says only "$12f"
+  SELECT fetched_at, stream, [string_split(mark, ':T') FOR mark IN regexp_extract_all(stream, '([0-9a-f]+:T[0-9a-f]+),', 1)] AS found,
+         [f[1] FOR f IN found] AS names, [TRY_CAST(concat('0x', f[2]) AS INTEGER) FOR f IN found] AS sizes,
+         string_split_regex(stream, '[0-9a-f]+:T[0-9a-f]+,')[2:] AS texts
   FROM pages
-), landed AS (  -- step one: everything the site says of a listing
-  SELECT fetched_at, without_contacts(l) AS facts, is_share(concat_ws(' ', l->>'$.unstructuredAddress', l->>'$.publicRemarks')) AS share
+), long_texts AS (  -- nothing stands between a text and the next name, so 'a 1/8th share12f:T5a3,' gives 'e12f' as the name: the size says whose the e is
+  SELECT fetched_at, stream, [{'name': t[1][greatest(coalesce(t[4] - strlen(t[5]), 0), 0) + 1:], 'text': decode(encode(concat(t[3], t[6]))[:t[2]], 'ignore')}
+    FOR t IN list_zip(names, sizes, texts, list_prepend(0, sizes), list_prepend('', texts), names[2:])] AS texts
+  FROM marks
+), listings AS (
+  SELECT fetched_at, texts, unnest(from_json(regexp_extract(stream,
+    '(?s)"prefetchedTraditionalListings":\{"data":\{[^\[]*"items":(\[.*?\]),"hasPreviousPage"', 1), '["JSON"]')) AS l
+  FROM long_texts
+), told AS (  -- what the seller writes
+  SELECT fetched_at, l, l->>'$.publicRemarks' AS remarks,
+         CASE WHEN regexp_full_match(remarks, '\$[0-9a-f]+') THEN list_filter(texts, lambda t: t.name = remarks[2:])[1].text ELSE remarks END AS words
   FROM listings
+), landed AS (  -- step one: everything the site says of a listing
+  SELECT fetched_at, without_contacts(l) AS facts, is_share(concat_ws(' ', l->>'$.unstructuredAddress', words)) AS share
+  FROM told
 ), parsed AS (  -- step two: the columns read from it
   SELECT fetched_at, share, facts, facts AS l, regexp_extract(l->>'$.bathroomsText', '(\d+) Full', 1) AS full_baths,
          regexp_extract(l->>'$.bathroomsText', '(\d+) Half', 1) AS half_baths
@@ -153,7 +164,8 @@ SELECT 'xome' AS source, fetched_at AS read_at, numbered_street(facts->>'$.place
         'lot_sqft': nullif(round(TRY_CAST(facts->>'$.lot_acres' AS DOUBLE) * 43560), 0)::INTEGER,
         -- Xome calls some condos single family: a numbered unit is not one, and the page does not say what it is
         'property_type': CASE WHEN type = 'land' THEN 'land' WHEN contains(type, 'condo') THEN 'condo' WHEN contains(type, 'town') THEN 'townhouse'
-          WHEN regexp_matches(type, 'plex|multi') THEN 'multi-family' WHEN regexp_matches(type, 'manufactured|mobile') THEN 'manufactured'
+          WHEN contains(type, 'plex') THEN 'multi-family' WHEN contains(type, 'multi') THEN 'multi-family'
+          WHEN contains(type, 'manufactured') THEN 'manufactured' WHEN contains(type, 'mobile') THEN 'manufactured'
           WHEN type = 'single family' AND facts->>'$.place.unit' IS NULL THEN 'single-family' END::VARCHAR,
         'stories': nullif(TRY_CAST(facts->>'$.stories' AS DOUBLE), 0)::INTEGER,
         'garage_spaces': nullif(TRY_CAST(facts->>'$.garage_spaces' AS DOUBLE), 0)::INTEGER,

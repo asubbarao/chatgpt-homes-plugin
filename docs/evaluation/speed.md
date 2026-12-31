@@ -1,6 +1,6 @@
 # Speed tests
 
-A slow query fails `npm run verify`, which runs before every merge. Nobody has to go and look for one.
+A slow query fails `npm run verify`, which runs before every merge. Nobody has to go and look for one. What is kept so as not to be asked twice is in [caches.md](../caches.md).
 
 ```sh
 cd plugin
@@ -87,6 +87,25 @@ Asking for more, a comparison and one home each came within 3 s. The Houston que
 
 Left as it is: "newest first" reads every page and the home records of every ZIP code, since no list gives a year. Its first homes come as fast as any, and the list goes on filling (Nashville 38.6 s on the Mac the first time, 16.4 s the last).
 
+## Homes not for sale, several people at once
+
+On 2026-12-29 several searches at once ran the live server out of memory. The homes' DuckDB may hold 400 MB, and a search for homes that are not for sale copied every home on record in its ZIP codes, up to 50,000, into a table of its own: 72 MB while it was made and 25 MB for as long as it was kept, once more at every landing. Ranking then compared all of them by the text of their address to count places, though each home on record is a place of its own. Since then only homes on the market are copied. The others are judged while they are read from the saved records, and only the best few are kept.
+
+Measured on 2026-12-30 with the live settings (400 MB, 2 threads), on 683,380 real records of 61 ZIP codes. Every person searches other ZIP codes, of about 50,000 homes in all, with three sets of wishes one after another. Memory is what the homes' process holds at most.
+
+| At once | Before | After |
+|---|---|---|
+| 1 search, one ZIP code of 42,016 homes: making the table, ranking, map | 72, 45 to 53 and 53 MB more | 10, 22 and 14 MB more |
+| 5 people | 413 MB, slowest answer 3.0 s, 18 MB written to disk for want of room | 234 MB, 1.9 s, nothing written |
+| 8 people | 433 MB, 6.7 s | 273 MB, 2.9 s |
+| 1 person, all of Austin (363,728 homes), school and park near by, by itself | 10.9 s, asked again 3.3 s | 6.4 s, 2.5 s |
+
+Two lookups were wrong besides. Every search read all the records of its ZIP codes once more only to find out which features they name, though 683,380 homes have 64 different lists of features between them. What each list names is now stored in a small table, `record_features`, and a trigger adds to it when records land. And the records were looked through twice, by ZIP code and by city; the small table `record_zips` now says first which ZIP codes a city means. With both, ranking 42,016 homes takes 0.30 s, from 0.45 without them and 0.31 to 0.43 before the change.
+
+What it costs: opening one home that no site lists reads the records of its ZIP code, 0.55 s in place of 0.45. Records of a ZIP code land about 5% more rows of work, for the trigger. Where homes for sale and others are wanted at once, two statements are asked in place of one: 0.86 s in place of 0.53 for 44,000 homes, asked of a table already made. Searches of homes for sale or to rent did not change.
+
+88 searches in two places were asked of both versions, each with its map and with a later look at the same list, 272 answers in all: 264 are the same to the letter. In seven, one spot of the map lies 0.00001 degrees (about a meter) off, because an average was added up in another order. In one, homes kept on screen past the best twelve come in another order.
+
 ## Every query, before and after
 
 On 2026-12-23 the same 413 requests, from the scenario above, were asked of `main` at `73c60c3` and of the rewritten queries, on two threads each. Every answer was compared, row by row and whatever the order of the rows: they are the same, but for the stamps that say when a list must be made again: they hold the time a page was read, so they differ from run to run on the same version too. In all the requests took 22.0 s instead of 31.9.
@@ -105,3 +124,34 @@ On 2026-12-23 the same 413 requests, from the scenario above, were asked of `mai
 One order was not always the same: ZIP codes equally close to what was asked for came in the order their distances happened to be added up. The distance is now rounded first, and the ZIP code settles a tie.
 
 Left as it is: making a big city's list (about 450 ms for 6,000 listings and 160,000 home records) and putting it in order (about 170 ms). Their time is spread over some forty steps, none of which reads more than it needs. Landing 20,000 home records (about 220 ms) is mostly writing each address as a key. What is near a door was one pass over the places of the country (about 75 ms); since 2026-12-30 the file is laid out by place and it takes half that ([map-size.md](map-size.md)).
+
+## Every setting of DuckDB
+
+On 2026-12-30 all 164 settings of DuckDB 2.0.1 (`duckdb_settings()`), its pragmas and Quack API's own options were gone through, and those that could matter were tried one at a time on two processors: the homes' process with searches of Austin and Raleigh replayed from saved pages, inside the live server's 400 MB; the process for ChatGPT's SQL with nine kinds of question over the map, inside its 180 MB. No site was asked for anything.
+
+**Changed**
+
+| Setting | From, to | Measured |
+|---|---|---|
+| `keep_alive_timeout_sec` of both processes | 10, 1 | A connection kept open holds a worker while nobody asks anything. With as many questions at once as workers, or more, some waited for those: five rounds of 16 questions to the map, seven of them over the whole country, took 33 s, and take 4. At 1, Node opens a connection for each request, which costs nothing to notice on the same machine |
+| `threads` of the homes' process | 2, 1 | Single searches as fast, about a tenth less processor time. With too little memory on purpose (170 MB) 6 of 36 searches failed, with two threads 16 of 48 |
+| `threads` of the process for ChatGPT's SQL | 2, 1 | Of 45 questions in five bursts, 0 ran out of memory in place of 2 to 5. A count over the whole country took 390 ms in place of 540 |
+
+A question has a worker of its own already, so more threads for each only add to what is held at once.
+
+**Tried, and left as they were**
+
+| Setting | Why |
+|---|---|
+| `preserve_insertion_order = false`, `async_threads = 2`, `read_ahead_depth = 0`, `scheduler_process_partial`, `allocator_flush_threshold = 16MB`, `allocator_background_threads`, `write_buffer_row_group_count = 1`, `checkpoint_threshold = 64MB`, `enable_external_file_cache` | Seven searches: 32 to 36 s and 278 to 313 MB, and 32 to 34 s and 262 to 301 MB with nothing changed |
+| The allocator of the homes' process giving freed memory back after 30 ms by a thread of its own, not at once (`dirty_decay_ms:30`, `background_thread:true`, `narenas:2`) | The largest gain in speed, and it costs memory, of which the live server has too little. 18 searches at once, one thread each: 34 s in place of 40 and 47, and 448 MB in place of 334 and 356. Real sites on GitHub's machine, together with one thread, against the old settings: eight searches took 50 and 52 s in place of 69 and 68, and held 469 and 472 MB in place of 433 and 398. Worth trying again on a server with more memory, or once the searches need less |
+| `parquet_metadata_cache` of the process for ChatGPT's SQL | Off, small questions took 26 ms in place of 19 to 22, and it held 3 MB more |
+| `cache_local_files` | 385 MB, and no faster |
+| A database file with blocks of 16 KB | 37 s in place of 32 to 34, and no less memory |
+| `memory_limit` of the homes under 400 MB | With 250 MB twelve searches still fit; below 200 MB searches fail, and at 190 MB some starts do. No reason to give less: what is not needed is not taken |
+| The allocator's cache for each thread, made smaller | 44 s in place of 32 |
+| `operator_memory_limit` | Can only be set for one connection, not for the process |
+
+**Not tried**: the other settings are about something the plugin does not do (Arrow, remote files, secrets, dialects, display), or are kept for finding faults (`disabled_optimizers`, `debug_…`). `PRAGMA enable_object_cache` and `enable_verification` do nothing any more in 2.0.
+
+**The process that runs ChatGPT's SQL** refuses files outside the map, the network, secrets, keys, `getenv` and every change of a setting (`enable_external_access = false`, `allowed_directories`, `lock_configuration`), tried again that day.
