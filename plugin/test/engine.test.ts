@@ -1,6 +1,6 @@
 // How fetching runs. The fetches here are stand-ins that end when the test says so, so what is proven is the order of
 // events, never a duration.
-import { execFileSync } from "node:child_process";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
@@ -8,11 +8,12 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { Refused, taskRunner, type Task } from "../src/runner.js";
 import { fetchWith } from "../src/fetch.js";
 import * as words from "../src/words.js";
 import { Quack } from "../src/quack.js";
+import { HEAVY } from "../src/homes.js";
 import { Data, database, Homes, webbed } from "./database.js";
 
 type Running = { task: string; end: (error?: unknown) => void; ask: (tasks: Task[]) => Promise<void> };
@@ -1244,4 +1245,52 @@ test("once nobody asks anything the homes' process hands back what it only kept 
     expect(await waiting).toEqual(first);
     expect(asked).toEqual(["/homes/give_back", "/test/run"]);
   } finally { data.close(); rmSync(folder, { recursive: true, force: true }); }
+}, 40_000);
+
+// Found on 2026-12-30: 18 searches at once asked for all their lists at the same time, on two processors, and each list held its memory for as long as that took.
+test("of the questions over all of a search's homes two run at a time, one that fails lets the next one go, and short ones wait for none of them", async () => {
+  const data = new Data("plugin/test/serve.sql", { root: fileURLToPath(new URL("../..", import.meta.url)), heavy: HEAVY });
+  const held: { path: string; end: (status: number) => void }[] = [], real = globalThis.fetch;
+  vi.spyOn(data, "start").mockResolvedValue(undefined);
+  Object.assign(data, { running: Promise.resolve({ url: "http://quack.test", key: "", ended: new Promise(() => {}), process: {} }) });
+  vi.stubGlobal("fetch", (url: string, how: RequestInit) => !url.startsWith("http://quack.test/") ? real(url, how) : new Promise<Response>((answer) => {
+    held.push({ path: new URL(url).pathname, end: (status) => answer(new Response("[]", { status })) }); }));
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const under = () => vi.waitFor(() => { expect(held.length).toBe(2); return held.map((h) => h.path); });
+  const asked = ["merge", "rank", "on_map", "rank", "merge"].map((name) => data.rows(`/homes/${name}`, {}).then(() => "ok", () => "failed"));
+  expect(await under()).toEqual(["/homes/merge", "/homes/rank"]);
+  // a short one goes past those that wait
+  const short = data.rows("/homes/stamps", {});
+  await vi.waitFor(() => expect(held.map((h) => h.path)).toEqual(["/homes/merge", "/homes/rank", "/homes/stamps"]));
+  held.pop()!.end(200);
+  expect(await short).toEqual([]);
+  held.shift()!.end(500); // fails
+  expect(await under()).toEqual(["/homes/rank", "/homes/on_map"]);
+  held.shift()!.end(200);
+  expect(await under()).toEqual(["/homes/on_map", "/homes/rank"]);
+  held.shift()!.end(200);
+  expect(await under()).toEqual(["/homes/rank", "/homes/merge"]);
+  for (const h of held.splice(0)) h.end(200);
+  expect(await Promise.all(asked)).toEqual(["failed", "ok", "ok", "ok", "ok"]);
+  const last = data.rows("/homes/merge", {}); // and nothing is left waiting or counted
+  await vi.waitFor(() => expect(held.length).toBe(1));
+  held.pop()!.end(200);
+  expect(await last).toEqual([]);
+  expect(readFileSync("src/homes.ts", "utf8")).toContain('new Quack("db/serve_homes.sql", { database: path, heavy: HEAVY,');
+});
+
+// A list made for the process that ended would take a name that the next one gives to another, and its search fail.
+test("heavy questions still waiting when their process ends fail with it, start none of their own, and the next searches find it clean", async () => {
+  const data = new Data(`plugin/test/${webbed ? "with" : "without"}_webbed.sql`, { root: fileURLToPath(new URL("../..", import.meta.url)), env: { REAL_MAP: "no" }, heavy: HEAVY });
+  onTestFinished(() => data.close());
+  await data.start();
+  const first = data.answering as ChildProcess, areas = [{ city: "Austin", state: "TX", zip_code: null }];
+  const merge = (n: number) => data.rows("/homes/merge", { table: `merged.homes_${n}`, areas, was: null, changed: null });
+  first.kill("SIGSTOP"); // so that they are all still there when it ends
+  const asked = [1, 2, 3, 4, 5, 6].map((n) => merge(n).then(() => "ok", (error: Error) => error.constructor.name));
+  await new Promise((go) => setTimeout(go, 100));
+  first.kill("SIGKILL");
+  expect(await Promise.all(asked)).toEqual(Array(6).fill("QuackEnded"));
+  expect(data.answering).toBeUndefined();
+  for (const n of [1, 2, 3, 4, 5, 6]) await merge(n);
 }, 40_000);

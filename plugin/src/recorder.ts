@@ -11,6 +11,10 @@ const SLOW_MS = 250, GREW_MB = 20, SUM_EVERY_MS = 10_000, LOOK_EVERY_MS = 250, S
 export function memoryOf(pid: number | undefined, status = (of: number) => readFileSync(`/proc/${of}/status`, "utf8")): number | undefined {
   try { return Math.round(Number(/^RssAnon:\s+(\d+) kB$/m.exec(status(pid!))![1]) * 1024 / 1e6); } catch { return undefined; }
 }
+// How many addresses it has, used or not, in MB: what `ulimit -v` counts.
+export function addressesOf(pid: number | undefined): number | undefined {
+  try { return Math.round(Number(/^VmSize:\s+(\d+) kB$/m.exec(readFileSync(`/proc/${pid!}/status`, "utf8"))![1]) * 1024 / 1e6); } catch { return undefined; }
+}
 // How many processes the system has ended in this container because memory ran out.
 export function endedForMemory(file = "/sys/fs/cgroup/memory.events"): number | undefined {
   try { return Number(/^oom_kill (\d+)$/m.exec(readFileSync(file, "utf8"))![1]); } catch { return undefined; }
@@ -44,8 +48,9 @@ export function tellQuick() {
   log("data.questions", { routes, memory_mb: memoryHeld(), ...memoryByPart() });
 }
 
-// Call when a question to a database begins, and what it returns when it ends: with the error, if there was one.
-export function asking(part: string, path: string, pid: () => number | undefined) {
+// Call when a question to a database begins, and what it returns when it ends: with the error, if there was one. `waited_ms` is how long it waited for
+// its turn before that.
+export function asking(part: string, path: string, pid: () => number | undefined, waited_ms?: number) {
   const before = memoryOf(pid()), asked: Asked = { part, path, began: performance.now(), pid: pid(), most: before ?? 0 };
   // How many others the same process was answering when this one began, and how many of those were of the same route.
   const others = [...underWay].filter((a) => a.part === part), beside = others.length, same_beside = others.filter((a) => a.path === path).length;
@@ -54,7 +59,7 @@ export function asking(part: string, path: string, pid: () => number | undefined
   return (error?: unknown, status?: number) => {
     underWay.delete(asked);
     const ms = performance.now() - asked.began, after = memoryOf(pid()), grew = after !== undefined && before !== undefined ? after - before : undefined;
-    if (error === undefined && ms < SLOW_MS && (grew ?? 0) < GREW_MB) {
+    if (error === undefined && ms + (waited_ms ?? 0) < SLOW_MS && (grew ?? 0) < GREW_MB) {
       const name = `${part} ${path}`, q = quick.get(name) ?? { times: 0, ms: 0, most: 0 };
       quick.set(name, { times: q.times + 1, ms: q.ms + ms, most: Math.max(q.most, ms) });
       summing ??= setTimeout(tellQuick, SUM_EVERY_MS).unref();
@@ -62,7 +67,7 @@ export function asking(part: string, path: string, pid: () => number | undefined
     }
     log("data.question", { part, route: path, outcome: error === undefined ? "ok" : "error", status, "error.type": error === undefined ? undefined
       : error instanceof Error && error.message.includes("Out of Memory") ? "Out of Memory Error" : reason(error),
-      duration_ms: Math.round(ms), memory_before_mb: before, memory_after_mb: after,
+      duration_ms: Math.round(ms), waited_ms, memory_before_mb: before, memory_after_mb: after,
       memory_most_mb: before === undefined ? undefined : Math.max(asked.most, after ?? 0), beside, same_beside }, error === undefined ? "INFO" : "WARN");
   };
 }
