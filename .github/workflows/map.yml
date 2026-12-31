@@ -25,13 +25,13 @@ jobs:
       - run: python3 deploy/refresh_map.py
       - name: Keep it, and say so
         run: |
-          tar cf map.tar -C db/static/data ask us
+          tar cf map.tar -C db/static/data ask us build
           gh release view map > /dev/null 2>&1 || gh release create map --target "$GITHUB_SHA" --title "The map of the country" --notes "" --latest=false
           gh release upload map map.tar --clobber
           gh release edit map --notes "Made on $(date -u +%F) by the SQL of $GITHUB_SHA. It passed every check and question."
           cat > ready.md <<'IN'
           Made on this run, and passed every check and question. To put it live, in a checkout of `main` where Railway is signed in:
 
-              gh release download map -p map.tar && tar xf map.tar -C db/static/data && sh deploy/railway.sh map
+              gh release download map -p map.tar && tar xf map.tar -C db/static/data && sh deploy/railway.sh
           IN
           bash .github/finding.sh "A newer map can go live" ready.md

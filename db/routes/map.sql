@@ -47,8 +47,10 @@ CREATE OR REPLACE ROUTE map_places POST '/places' GROUP map
 WITH asks AS (
   SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students FROM (SELECT unnest($body.asks) AS a)
 ), seen AS (  -- the box first: the join on the asks then reads only what is in it
-  SELECT kind, name, detail, students, latitude, longitude FROM places
-  WHERE latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east AND kind IN (SELECT kind FROM asks)
+  SELECT kind, name, detail, students, latitude, longitude FROM places_by_tile
+  WHERE y BETWEEN floor($body.south / 0.075)::INTEGER AND floor($body.north / 0.075)::INTEGER
+    AND x BETWEEN floor($body.west / 0.15)::INTEGER AND floor($body.east / 0.15)::INTEGER
+    AND latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east AND kind IN (SELECT kind FROM asks)
 )
 SELECT kind, name, latitude, longitude FROM seen p
 WHERE EXISTS (FROM asks a WHERE answers_ask(p, a))
@@ -61,8 +63,10 @@ QUALIFY row_number() OVER (PARTITION BY kind ORDER BY static_miles(latitude, lon
 CREATE OR REPLACE ROUTE map_called POST '/called' GROUP map
   BODY TYPE '{"south":"DOUBLE","west":"DOUBLE","north":"DOUBLE","east":"DOUBLE","words":"VARCHAR"}' AS
 WITH seen AS (
-  SELECT kind, name, latitude, longitude FROM places
-  WHERE latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east
+  SELECT kind, name, latitude, longitude FROM places_by_tile
+  WHERE y BETWEEN floor($body.south / 0.075)::INTEGER AND floor($body.north / 0.075)::INTEGER
+    AND x BETWEEN floor($body.west / 0.15)::INTEGER AND floor($body.east / 0.15)::INTEGER
+    AND latitude BETWEEN $body.south AND $body.north AND longitude BETWEEN $body.west AND $body.east
     AND kind NOT IN ('bus_stop', 'ev_charger', 'superfund_site')
     AND list_bool_and(list_transform(string_split_regex(trim(lower($body.words)), '\s+'), lambda word: contains(lower(name), word)))
 )
@@ -75,12 +79,17 @@ ORDER BY lower(name) <> lower($body.words),
 CREATE OR REPLACE ROUTE map_walks POST '/walks' GROUP map BODY TYPE '{"doors":[{"latitude":"DOUBLE","longitude":"DOUBLE"}],"kinds":["VARCHAR"]}' AS
 WITH doors AS (
   SELECT n - 1 AS door, d.latitude AS la, d.longitude AS lo FROM unnest($body.doors[:12]) WITH ORDINALITY AS asked(d, n)
-), near AS (  -- a degree of latitude is 69 miles
+), tiles AS (  -- those a mile around each door touches; a degree of latitude is 69 miles
+  SELECT door, la, lo, y, unnest(range(floor((lo - 1 / (69 * cos(radians(la)))) / 0.15)::INTEGER, floor((lo + 1 / (69 * cos(radians(la)))) / 0.15)::INTEGER
+    + 1))::INTEGER
+    AS x
+  FROM (SELECT door, la, lo, unnest(range(floor((la - 1 / 69) / 0.075)::INTEGER, floor((la + 1 / 69) / 0.075)::INTEGER + 1))::INTEGER AS y FROM doors)
+), near AS (
   SELECT door, kind, name, p.latitude, p.longitude, static_miles(p.latitude, p.longitude, la, lo) AS miles
-  FROM doors JOIN places p ON p.latitude BETWEEN la - 1 / 69 AND la + 1 / 69
+  FROM tiles JOIN places_by_tile p ON p.x = tiles.x AND p.y = tiles.y AND p.latitude BETWEEN la - 1 / 69 AND la + 1 / 69
     AND p.longitude BETWEEN lo - 1 / (69 * cos(radians(la))) AND lo + 1 / (69 * cos(radians(la)))
-  WHERE list_contains($body.kinds, kind) AND CASE WHEN kind NOT IN ('park', 'playground') THEN name IS NOT NULL ELSE true END
-    AND NOT regexp_matches(coalesce(name, ''), '\.(com|net|org)$', 'i')
+  WHERE kind IN (SELECT unnest($body.kinds))
+    AND CASE WHEN name IS NULL THEN kind IN ('park', 'playground') ELSE NOT regexp_matches(name, '\.(com|net|org)$', 'i') END
 )
 SELECT door, kind, name, round(near.miles, 2) AS miles, round(latitude, 5) AS latitude, round(longitude, 5) AS longitude
 FROM near WHERE near.miles <= 1

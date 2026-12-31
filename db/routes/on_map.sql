@@ -5,7 +5,7 @@ CREATE OR REPLACE MACRO homes_that_fit(p_table, p_squares, p_status, p_latitude,
 WITH streets AS (  -- the address as a key, if a street was asked for
   SELECT address, street_key(address) AS own_street
     FROM (SELECT DISTINCT address FROM query_table(p_table)
-      WHERE (SELECT bool_or(c.what = 'street') FROM criteria_read(p_criteria) WHERE must_have))
+      WHERE len(list_filter(p_criteria, lambda c: c.must_have AND c.what = 'street')) > 0)  -- not criteria_read: planned twice, a tenth more
 ), homes AS (
   SELECT home_id, place_id, listing_level, price_kind, price_usd, price_max_usd, price_note, unit_prices, bedrooms, bedrooms_max, bathrooms, bathrooms_max,
     sqft, sqft_max, year_built, lot_sqft, property_type, has, sale, latitude, longitude, own_street, nearby, map_known, r.fair,
@@ -14,7 +14,8 @@ WITH streets AS (  -- the address as a key, if a street was asked for
   WHERE coalesce(status = p_status, true)
 ), verdicts AS (
   SELECT home_id, bool_or(NOT met) AS fails, bool_or(met IS NULL) AS unknown
-    FROM (SELECT home_id, home_meets(h, c) AS met FROM homes h CROSS JOIN criteria_read(p_criteria) WHERE must_have) GROUP BY home_id
+    FROM (SELECT home_id, home_meets(h, c) AS met FROM (SELECT home_id, homes AS h FROM homes) CROSS JOIN criteria_read(p_criteria) WHERE must_have)
+      GROUP BY home_id
 )
 SELECT homes.*, NOT coalesce(unknown, false) AS sure FROM homes LEFT JOIN verdicts USING (home_id) WHERE NOT coalesce(fails, false);
 

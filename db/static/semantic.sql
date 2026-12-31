@@ -1,6 +1,6 @@
 -- The semantic layer: names for what can be asked, so that a question becomes a choice of names and not SQL over structs.
 -- Two views: areas (what a place is like) and places (what is there, joined to the ZIP code it is in). Needs the community
--- extension semantic_views; the plugin runs without it. Run after read.sql, for example:
+-- extension semantic_views; the plugin runs without it. Run after read.sql and whole.sql, for example:
 --   FROM semantic_view('areas', dimensions := ['name', 'state'], metrics := ['typical_rent', 'typical_walkability'],
 --                      where_clause := 'kind = ''city'' AND people_here > 200000') ORDER BY typical_walkability DESC LIMIT 10;
 --   FROM semantic_view('places', dimensions := ['zip_city', 'place_kind'], metrics := ['how_many'], where_clause := 'zip_state = ''VT''');
