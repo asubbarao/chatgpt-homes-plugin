@@ -116,9 +116,10 @@ describe.skipIf(!extensions)("a whole round", () => {
     put("plugin/test/findings.test.ts", '// open("Houston is quick" comes later\n');
     refused([good, kept], [lost], `${id} needs its own failing test`);
     put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\nopen("no run is empty", () => {});\n');
-    refused([good, kept], [{ ...lost, state: "won" }], "old-1 cannot be won");
-    put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\n'); // nor by taking its test away
-    refused([good, kept], [{ ...lost, state: "won" }], "old-1 cannot be won");
+    refused([good, kept], [{ ...lost, state: "won" }], "old-1 cannot be won: its test still fails in the queue");
+    // Nor by taking its test away, or by only writing about it.
+    put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\n// test("no run is empty" comes later\n');
+    refused([good, kept], [{ ...lost, state: "won" }], "old-1 cannot be won: no test called so passes");
     put(".tmp/loop/results.jsonl", lines(lost));
     put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\n');
     // Read in an earlier round, and on no page of this one: it stays read.

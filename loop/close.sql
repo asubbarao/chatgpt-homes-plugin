@@ -38,8 +38,10 @@ UNION ALL SELECT concat(id, ' has more than one result') FROM results GROUP BY i
 UNION ALL SELECT concat('no idea of this round is called ', id) FROM choices ANTI JOIN ideas USING (id)
 UNION ALL SELECT concat('no open bet is called ', id) FROM results ANTI JOIN open_before USING (id)
 UNION ALL SELECT concat(id, ' has a result that does not say won, lost or open, or not why') FROM results WHERE NOT coalesce(state IN ('won', 'lost', 'open') AND trim(result) <> '', false)
-UNION ALL SELECT concat(id, ' cannot be won: no test called so passes yet, it has to have left the queue as test("', test, '"')
-    FROM results JOIN open_before USING (id) WHERE state = 'won' AND NOT EXISTS (FROM tests WHERE contains(line, concat('test("', test, '"')))
+UNION ALL SELECT concat(id, ' cannot be won: its test still fails in the queue')
+    FROM results JOIN open_before USING (id) WHERE state = 'won' AND EXISTS (FROM tests WHERE starts_with(ltrim(line), concat('open("', test, '"')))
+UNION ALL SELECT concat(id, ' cannot be won: no test called so passes, it has to have left the queue as test("', test, '"')
+    FROM results JOIN open_before USING (id) WHERE state = 'won' AND NOT EXISTS (FROM tests WHERE starts_with(ltrim(line), concat('test("', test, '"')))
 UNION ALL SELECT concat(id, ' is due and has no result') FROM open_before ANTI JOIN results USING (id) WHERE due <= current_date
 UNION ALL SELECT 'a round was written down today already: one round a day' FROM read_csv('loop/rounds.csv', header := true) WHERE round::DATE = current_date
 UNION ALL SELECT concat(count(id), ' bets are open, and two is the most') FROM next_ledger WHERE state = 'open' HAVING count(id) > 2
