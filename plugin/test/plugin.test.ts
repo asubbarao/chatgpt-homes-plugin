@@ -345,6 +345,7 @@ test("records land whole, whatever fields a file has, and merge with the listing
     { zip_code: "00001", city_key: "testville", homes: 1 }, { zip_code: "00003", city_key: "elsewhere", homes: 1 }, { zip_code: "00003", city_key: "testville", homes: 1 },
   ]);
   expect(await load.query(`SELECT brand_new_field AS kept FROM '${folder}/saved/zip=00001.parquet'`)).toEqual([{ kept: "gas" }]);
+  expect(await load.query(`SELECT DISTINCT compression FROM parquet_metadata('${folder}/saved/*.parquet')`)).toEqual([{ compression: "ZSTD" }]);
 
   // One listing site shows r1's address for sale with no year or size; the record fills them in.
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:1' AS home_id, 's' AS source, 'https://s/1' AS source_url, now() AS fetched_at, 'for_sale' AS status,
@@ -360,6 +361,14 @@ test("records land whole, whatever fields a file has, and merge with the listing
   const offMarket = await load.search({ city: "Testville", state: "TX", looking_to: "off_market" }, {}, 10);
   expect(offMarket.homes.map((h) => [h.home_id, h.status])).toEqual([["record:r2", "not_listed"]]);
   expect((await load.byIds(["record:r2", "s:1"])).map((h) => h.home_id)).toEqual(["record:r2", "s:1"]);
+});
+
+test("a page is kept word for word, in ZSTD: Snappy took three times the room for it", async () => {
+  const instance = await database(), url = "https://www.rentable.co/kept-tx/one", body = "<html>".concat("a word of the page ".repeat(500));
+  await instance.query("INSERT INTO made_up_pages VALUES (?, 200, '{}', ?)", [url, body]);
+  const [saved] = await instance.rows<{ file: string }>("/fetch/page", { source: "rentable", url, city: "", state: "", kind: "detail" });
+  expect(await instance.query(`SELECT body, source FROM read_parquet('${saved!.file}')`)).toEqual([{ body, source: "rentable" }]);
+  expect(await instance.query(`SELECT DISTINCT compression FROM parquet_metadata('${saved!.file}')`)).toEqual([{ compression: "ZSTD" }]);
 });
 
 test("a listing without a ZIP code or location gets both from its address, and then meets its twin", async () => {
