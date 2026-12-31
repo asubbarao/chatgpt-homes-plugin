@@ -10,7 +10,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { MadeUpHomes } from "../evals/homes.js";
 import { readPage } from "../src/fetch.js";
 import { NEW_CITIES, wantsShape, type Home, type Wants } from "../src/homes.js";
-import { planAll, type Page } from "../src/plan.js";
+import { planAll, unread, type Page } from "../src/plan.js";
 import { type Task } from "../src/runner.js";
 import { createServer } from "../src/server.js";
 import * as words from "../src/words.js";
@@ -236,7 +236,7 @@ built("S3 a home record places an address at once, and the Census Bureau is stil
   expect(await load.query("FROM lost_addresses")).toEqual([]);
 });
 
-todo("S4 planning a search asks the database as many questions for twelve ZIP codes as for one", async () => {
+built("S4 planning a search asks the database as many questions for twelve ZIP codes as for one", async () => {
   const questions = async (zips: string[]) => {
     const asked = vi.spyOn(data, "rows");
     await planAll(data, zips.map((zip_code) => ({ city: "Austin", state: "TX", zip_code, looking_to: "rent" })), {});
@@ -245,6 +245,19 @@ todo("S4 planning a search asks the database as many questions for twelve ZIP co
     return n;
   };
   expect(await questions(ZIPS)).toBe(await questions(ZIPS.slice(0, 1)));
+});
+
+built("later pages of two lists asked for in one question keep the city and kind of their own list", async () => {
+  const load = await database(true);
+  const { tasks } = await planAll(load, [{ city: "Austin", state: "TX", looking_to: "rent" }, { city: "Dallas", state: "TX", looking_to: "buy" }], {});
+  const lists = ["austin", "dallas"].map((city) => tasks.find((t) => t.area!.includes(city) && t.source === (city === "austin" ? "rentable" : "xome"))!);
+  for (const { task, source, area, label, detail } of lists) {
+    await load.query("INSERT INTO fetch_tasks BY NAME SELECT ? AS task, ? AS source, ? AS area, ? AS label, ?::JSON AS detail, 1 AS place, 'done' AS state, now() + INTERVAL 1 HOUR AS due_again, now() AS asked_at", [task, source, area, label, JSON.stringify(detail)]);
+    await load.query("INSERT INTO site_totals BY NAME SELECT ? AS reading, reading AS area, ? AS source, '{}'::JSON AS filters, 90 AS reported, 3 AS pages, now() AS read_at", [area, source]);
+  }
+  const more = await unread(load, lists.map((t) => t.area!), 3);
+  expect(more.map((t) => { const { city, kind, page } = t.detail as { city: string; kind: string; page: number }; return [t.source, t.area, city, kind, page].join(); }).sort())
+    .toEqual(lists.flatMap((t, i) => [2, 3].map((page) => [t.source, t.area, ["Austin", "Dallas"][i], ["rent", "sale"][i], page].join())).sort());
 });
 
 built("S5 ChatGPT gets twelve homes in under 2,500 tokens", async () => {

@@ -64,7 +64,7 @@ flat tables with the work already done, and `ask.sql` opens them:
 | `places` | place | every school, station, restaurant, park and so on, with `tags` such as `top_results`, `subway`, `emergency_room`, `thai` |
 | `ranks` | area and number | its place in the state and in the country, 0 to 100 |
 | `ranges` | number, kind of area and state | lowest, middle and highest, to know what is cheap or cold there |
-| `drive_times` | pair of ZIP codes up to 90 minutes apart | minutes by car, without traffic |
+| `drive_times` | pair of ZIP codes up to 90 minutes apart | minutes by car, without traffic; from a ZIP code to itself an estimate, half of the mean time to its three nearest others |
 | `alike` | ZIP code and one like it | "a place like this, but cheaper" |
 | `tags`, `dictionary` | tag; column | what each means |
 

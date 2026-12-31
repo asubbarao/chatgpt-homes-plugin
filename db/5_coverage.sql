@@ -28,24 +28,27 @@ SELECT p.area AS reading, p.source, first(p.label) AS name, first(p.kind) AS kin
        pages_read >= first(p.page_count) AND NOT said_nothing AS complete, bool_and(p.due_again > now()) AS fresh
 FROM pages p LEFT JOIN held h ON h.reading = p.area GROUP BY p.area, p.source;
 
--- The first pages a question needs. A site read whole and lately for this or something broader is not asked again: `covered_by`
+-- The first pages a question needs, for all its areas in one go (p_asks: see site_pages). A site read whole and lately for this or something broader is not
+-- asked again: `covered_by`
 -- is that reading, and everything that fits the question is already among its homes.
-CREATE OR REPLACE MACRO first_pages(p_city, p_state, p_kind, p_filters) AS TABLE
-WITH asked AS (FROM site_pages(p_city, p_state, p_kind, 1, p_filters)),
+CREATE OR REPLACE MACRO first_pages(p_asks) AS TABLE
+WITH asked AS (FROM site_pages(p_asks)),
 whole AS (
-  SELECT source, reading, zip_codes_known, filters_from(filters) AS broad
-  FROM readings_as((SELECT list(s.reading) FROM site_totals s WHERE s.area IN (SELECT area FROM asked)))
-  WHERE complete AND fresh AND coalesce(read >= reported / 2, true)
+  SELECT s.area, r.source, reading, zip_codes_known, filters_from(r.filters) AS broad
+  FROM readings_as((SELECT list(s.reading ORDER BY s.reading) FROM site_totals s WHERE s.area IN (SELECT area FROM asked))) r JOIN site_totals s USING (reading)
+  WHERE complete AND fresh AND coalesce(read >= r.reported / 2, true)
 )
-SELECT a.source, a.name, a.url, a.leaves_out, a.filters::JSON::VARCHAR AS filters, a.area, a.reading,
+SELECT a.n, a.source, a.name, a.url, a.leaves_out, a.filters::JSON::VARCHAR AS filters, a.area, a.reading,
        c.covered_by
 FROM asked a LEFT JOIN (  -- its own reading before another
-  SELECT a.reading, arg_min(w.reading, {'another': w.reading <> a.reading, 'reading': w.reading}) AS covered_by
-  FROM asked a JOIN whole w USING (source) WHERE filters_cover(w.broad, a.filters)
+  SELECT a.n, a.reading, arg_min(w.reading, {'another': w.reading <> a.reading, 'reading': w.reading}) AS covered_by
+  -- of the areas this ask names, and no other's: a site may name one by its ZIP code where another names the city
+  FROM asked a JOIN (SELECT DISTINCT n, area FROM asked) named USING (n) JOIN whole w ON w.source = a.source AND w.area = named.area
+  WHERE filters_cover(w.broad, a.filters)
     -- a reading of the whole city stands in for one ZIP code only if its homes can be told apart by ZIP code
     AND CASE WHEN a.filters.zip_code IS NOT NULL AND w.broad.zip_code IS NULL THEN w.zip_codes_known ELSE true END
-  GROUP BY a.reading
-) c USING (reading) ORDER BY a.source, a.reading;
+  GROUP BY a.n, a.reading
+) c USING (n, reading) ORDER BY a.n, a.source, a.reading;
 
 -- One line per site for a set of readings. Complete: every page was read, and gave about as many homes as the site says. A
 -- site may show one home on two pages and so another on none, or list lots and rooms, which are left out.
