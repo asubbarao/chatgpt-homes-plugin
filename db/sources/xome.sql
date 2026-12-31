@@ -9,16 +9,17 @@ CREATE OR REPLACE MACRO xome_told(words) AS list_transform([string_split_regex(w
   CASE WHEN len([s FOR s IN sentences IF regexp_matches(s,
     '(?i)\bin-?law (suite|apartment|quarters|unit|home|accommodation|cottage)|'
       '\bguest (house|cottage)\b|\bcasita\b|\bgranny (flat|unit)|\baccessory dwelling|\badu\b')
-    AND NOT regexp_matches(s,
-      '(?i)potential|possib|\b(could|can|may|might|would|ideal|perfect|add|adding|build|allow\w*|verify|zon\w+|convert\w*|conversion)\b|'
-      '\b(room|space|plans?|permits?|approved|option\w*) (for|to)\b|\bas an?\b|\bor (an? )?(in-?law|adu|guest)|/adu')]) > 0 THEN 'In-law suite' END,
+    AND NOT regexp_matches(s, '(?i)\b(potential|possib\w*|could|can|may|might|would|ideal|perfect|add|adding|build|allow\w*|convert\w*|as an?|'
+      '(room|space|plans?|permits?|approved|option\w*) (for|to))\b.*\b(in-?law|guest (house|cottage)|casita|granny|accessory dwelling|adu)\b|'
+      '\bor (an? )?(in-?law|adu)\b|/adu\b|\b(suite|house|dwelling|adu)s?\b.{0,40}\b(possib\w*|potential|conversion|fit|verify|upside)\b')]) > 0
+      THEN 'In-law suite' END,
   CASE WHEN len([s FOR s IN sentences IF regexp_matches(s, '(?i)'
       '\b(main|first|ground|1st)[ -](floor|level|flr)[^,]{0,25}\b(primary|master|owner.?s)( and guest)? (bed|suite|retreat|br\b)|'
       '\b(primary|master|owner.?s) (bed(room)?|suite|retreat|br)s?\b[^,]{0,40}\bon the (main|first|ground|1st) (floor|level|flr)')
     AND NOT regexp_matches(s, '(?i)potential|possib|\b(could|can be)\b')]) > 0 THEN 'Primary bedroom on the main floor' END,
   CASE WHEN len([s FOR s IN sentences IF regexp_matches(s, '(?i)\bfixer|\bhandyman.?s? (special|dream)|\binvestor.?s? special|'
       '\b(needs|needing|in need of|ready for|with) (\w+ ){0,3}(tlc|rehab|renovations?|repairs?|updating)\b|\bneeds (some )?work\b|\btlc (is )?needed')
-    AND NOT regexp_matches(s, '(?i)\b(no|not|nothing|never|without|isn.t|was|were|been)\b')]) > 0 THEN 'Fixer-upper' END] IF line IS NOT NULL])[1];
+    AND NOT regexp_matches(s, '(?i)\b(no|not|nothing|never|without|isn.t|was|were|been|garage|shed)\b')]) > 0 THEN 'Fixer-upper' END] IF line IS NOT NULL])[1];
 
 CREATE OR REPLACE MACRO xome_homes(p_file) AS TABLE
 WITH pages AS (

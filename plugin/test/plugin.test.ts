@@ -516,6 +516,8 @@ test("a seller's words name an in-law suite, a main bedroom downstairs or a fixe
   const LAW = "In-law suite", MAIN = "Primary bedroom on the main floor", FIXER = "Fixer-upper";
   for (const [words, says] of [
     ["Light rooms. A private in-law suite with its own entrance.", [LAW]], ["The attached guest house offers an additional bedroom and kitchen", [LAW]],
+    ["A second in-law home or guest house, a pool", [LAW]], ["The attached guest house has a kitchen, perfect for family", [LAW]],
+    ["A shop, an ADU, gardens or a small farm all fit here", []], ["Garage in need of complete rehab", []],
     ["Basement with potential as an in-law suite", []], ["Could be a great mother-in-law suite!", []], ["ADU possible per city", []], ["Room to add a pool, an ADU, or a garage", []],
     ["A retreat or in-law suite", []], ["Enjoy a versatile mother-in-law floor plan", []],
     ["The main-level primary suite features a bath", [MAIN]], ["The primary bedroom is conveniently located on the main level", [MAIN]], ["1st floor owner's suite", [MAIN]],
