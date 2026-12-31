@@ -84,7 +84,7 @@ CREATE OR REPLACE MACRO rentable_asks(f) AS CASE
 CREATE OR REPLACE MACRO rentable_leaves_out(f) AS CASE WHEN f.zip_code IS NULL AND f.min_bedrooms BETWEEN 2 AND 4 AND coalesce(f.max_bedrooms, 5) > 4
   THEN 'homes with 5 or more bedrooms' END;
 CREATE OR REPLACE MACRO rentable_url(p_town, p_state, p_kind, p_page, f) AS CASE WHEN p_kind = 'rent' THEN
-  concat('https://www.rentable.co/', site_town('rentable', f.zip_code, p_state, p_town), '-', p_state,
+  concat('https://www.rentable.co/', p_town, '-', p_state,
     CASE WHEN f.zip_code IS NOT NULL THEN concat('/zip-codes/', f.zip_code) WHEN f.min_bedrooms IS NOT NULL
       THEN concat('/', f.min_bedrooms, '-bedroom-apartments-for-rent') ELSE '' END,
     CASE WHEN p_page > 1 THEN concat('?page=', p_page) ELSE '' END) END;

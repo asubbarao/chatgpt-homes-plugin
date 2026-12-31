@@ -17,13 +17,29 @@ SELECT NULL::VARCHAR AS id, NULL::VARCHAR AS street, NULL::VARCHAR AS unit, NULL
        NULL::BOOLEAN AS waterfront, NULL::BOOLEAN AS basement, NULL::DOUBLE AS last_sold_price, NULL::VARCHAR AS last_sold_date
 WHERE false;
 
--- Transformation of one saved file. One row per address.
+-- Transformation of one saved file. One row per address, spelled as db/3_homes.sql spells a listing's, so that the two can meet.
+-- The homes of a ZIP code stand on few streets (44,000 on 7,200 in 78660), and spelling a street is what costs: so the house number is
+-- set aside, each street is spelled once with a 1 in its place, and the number is put back. A house number that is not plain digits
+-- before a letter ('41-08', '1 1/2', '007') can change how the rest is read: such an address is spelled whole. The other columns of a home
+-- are read last, by its row in the file, and only for the homes that stay.
 CREATE OR REPLACE MACRO record_rows(p_file) AS TABLE
-WITH facts AS (
-  FROM record_fields UNION ALL BY NAME FROM read_parquet(p_file, hive_partitioning = false)
-), keyed AS (  -- the same spelling of an address that db/3_homes.sql gives a listing, so the two can meet
-  SELECT *, CASE WHEN street IS NOT NULL AND zip IS NOT NULL THEN concat(street_key(concat_ws(' # ', street, unit)), '|', zip) ELSE id END AS address_key
+WITH facts AS NOT MATERIALIZED (  -- so that each step below reads only the columns it needs
+  FROM record_fields UNION ALL BY NAME FROM read_parquet(p_file, hive_partitioning = false, file_row_number = true)
+), addressed AS (
+  SELECT file_row_number, id, zip, city, street IS NOT NULL AND zip IS NOT NULL AS has_address, concat_ws(' # ', street, unit) AS spelled,
+    CASE WHEN regexp_matches(spelled, '^[1-9][0-9]* +[A-Za-z]') THEN split_part(spelled, ' ', 1) ELSE '' END AS house,
+    CASE WHEN house <> '' THEN concat('1', spelled[len(house) + 1:]) ELSE spelled END AS road
   FROM facts WHERE property_type IS DISTINCT FROM 'land'  -- an empty lot is not a home
+), roads AS (  -- the key without the 1 that stands in for a house number; building_road: the same without its unit
+  SELECT road, whole_key[CASE WHEN numbered THEN 2 ELSE 1 END:] AS road_key,
+    regexp_replace(road_key, ' [^ ]+$', ' -') AS building_road
+  FROM (SELECT road, numbered, street_key(road) AS whole_key FROM (SELECT DISTINCT road, house <> '' AS numbered FROM addressed WHERE has_address))
+), cities AS (SELECT city, city_key(city) AS city_key FROM (SELECT DISTINCT city FROM addressed)
+), kept AS (  -- of two records at one address the first by id
+  SELECT min({'id': id, 'row': file_row_number}).row AS file_row_number,
+    CASE WHEN has_address THEN concat(house, road_key, '|', zip) ELSE id END AS address_key,
+    concat(CASE WHEN has_address THEN concat(house, building_road) ELSE id END, '|', zip) AS building
+  FROM addressed LEFT JOIN roads USING (road) GROUP BY ALL
 )
 SELECT fact.id::VARCHAR AS record_id, now() AS fetched_at,
        fact.street::VARCHAR AS street, fact.unit::VARCHAR AS unit, fact.city::VARCHAR AS city, fact.state::VARCHAR AS state,
@@ -38,10 +54,8 @@ SELECT fact.id::VARCHAR AS record_id, now() AS fetched_at,
                     CASE WHEN fact.waterfront::BOOLEAN THEN 'Waterfront' END, CASE WHEN fact.basement::BOOLEAN THEN 'Basement' END],
                    lambda f: f IS NOT NULL) AS features,
        TRY_CAST(fact.last_sold_price AS INTEGER) AS last_sold_usd, TRY_CAST(fact.last_sold_date AS DATE) AS last_sold_date,
-       address_key, concat(regexp_replace(split_part(address_key, '|', 1), ' [^ ]+$', ' -'), '|', fact.zip) AS building,  -- the same without its unit
-       city_key(fact.city) AS city_key
-FROM keyed fact
-QUALIFY row_number() OVER (PARTITION BY address_key ORDER BY record_id) = 1;
+       kept.address_key, kept.building, cities.city_key
+FROM facts fact JOIN kept USING (file_row_number) LEFT JOIN cities ON cities.city IS NOT DISTINCT FROM fact.city;
 
 -- Records landed before the address key was written in parts: the same key as today's, so that they still meet their listings.
 UPDATE records SET address_key = concat(street_key(concat_ws(' # ', street, unit)), '|', zip_code), building = concat(building_key(street), '|', zip_code)
