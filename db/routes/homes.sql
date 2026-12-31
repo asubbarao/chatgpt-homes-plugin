@@ -29,9 +29,9 @@ CREATE OR REPLACE ROUTE homes_nearest POST '/nearest' GROUP homes
     "detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER","max_students":"INTEGER"}],"new":"BOOLEAN"}' AS
 SELECT answered(quackapi_selfdispatch(concat(CASE WHEN $body.new THEN 'CREATE TABLE ' ELSE 'INSERT INTO ' END, kept_table($body.squares), CASE WHEN $body.new
   THEN ' AS ' ELSE ' ' END,
-  'FROM squares_nearest(', quoted(kept_table($body.table)), ', ', CASE WHEN $body.areas IS NULL THEN 'NULL'
-  ELSE concat(quoted($body.areas::JSON), '::JSON') END, '::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[], ',
-  quoted($body.asks::JSON),
+  CASE WHEN $body.areas IS NULL THEN concat('FROM squares_nearest(', quoted(kept_table($body.table)))
+    ELSE concat('FROM squares_nearest_all(', quoted(kept_table($body.table)), ', ', quoted($body.areas::JSON),
+      '::JSON::STRUCT(city VARCHAR, state VARCHAR, zip_code VARCHAR)[]') END, ', ', quoted($body.asks::JSON),
   '::JSON::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, min_students INTEGER, max_students INTEGER)[], ',
   quoted(CASE WHEN $body.new THEN 'merged.no_squares' ELSE $body.squares END), ')'))) AS made;
 
@@ -182,31 +182,46 @@ SELECT coalesce(sum(homes), 0)::INTEGER AS homes_in_area, coalesce(sum(fit), 0):
   (SELECT coalesce(list(f ORDER BY turn), []) FROM found f) AS found, [] AS replaced
 FROM tally;
 
--- Some homes by id, with the nearest place of each kind asked for, against the same criteria.
+-- Some homes with the nearest place of each kind asked for, against the same criteria. p_homes: a step of the statement that asks.
+CREATE OR REPLACE MACRO homes_opened(p_homes, p_asks, p_latitude, p_longitude, p_criteria) AS TABLE
+WITH homes AS (
+  SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
+         miles_between(latitude, longitude, p_latitude, p_longitude) AS miles, street_key(address) AS own_street, r.fair,
+         monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
+         as_rental(h.status, h.price_kind, h.price_usd, h.price_note, h.bedrooms, h.property_type, r.fair) AS as_rental
+  FROM query_table(p_homes) h LEFT JOIN zip_rents r USING (zip_code)
+  LEFT JOIN (FROM squares_nearest(p_homes, p_asks, 'merged.no_squares') WHERE len(p_asks) > 0) s ON s.square = map_square(h.latitude, h.longitude)
+), checked AS (
+  SELECT home_id, list(home_meets(h, c) ORDER BY n) AS checks FROM (SELECT home_id, homes AS h FROM homes) CROSS JOIN criteria_read(p_criteria)
+    GROUP BY home_id
+)
+SELECT homes.* EXCLUDE (miles, own_street, unit_prices, has, fair) REPLACE (once_each(features) AS features),
+  round(miles, 2) AS miles_away,
+  strftime(fetched_at, '%Y-%m-%d') AS as_of,
+  coalesce(checks, []) AS checks
+FROM homes LEFT JOIN checked USING (home_id);
+
+-- Listed homes by id, from a merge that has them. The ones no site lists have a route of their own: one statement for both was planned whole for
+-- either, and opening a list took half as long again (222 and 353 ms).
 CREATE OR REPLACE ROUTE homes_by_id POST '/by_id' GROUP homes
+  BODY TYPE '{"table":"VARCHAR","ids":["VARCHAR"],
+    "asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER",
+    "max_students":"INTEGER"}],"near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE",
+    "most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER",
+    "latitude":"DOUBLE","longitude":"DOUBLE"}]}' AS
+WITH picked AS (SELECT * EXCLUDE (address_key, record_key) FROM query_table($body.table) WHERE list_contains($body.ids, home_id))
+FROM homes_opened('picked', $body.asks, $body.near.latitude, $body.near.longitude, $body.criteria);
+
+CREATE OR REPLACE ROUTE homes_by_id_unlisted POST '/by_id_unlisted' GROUP homes
   BODY TYPE '{"table":"VARCHAR","areas":[{"city":"VARCHAR","state":"VARCHAR","zip_code":"VARCHAR"}],"ids":["VARCHAR"],
     "asks":[{"kind":"VARCHAR","detail":"VARCHAR","name":"VARCHAR","min_students":"INTEGER",
     "max_students":"INTEGER"}],"near":{"latitude":"DOUBLE","longitude":"DOUBLE"},"criteria":[{"what":"VARCHAR","must_have":"BOOLEAN","least":"DOUBLE",
     "most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER",
     "latitude":"DOUBLE","longitude":"DOUBLE"}]}' AS
-WITH homes AS (
-  SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
-         miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, street_key(address) AS own_street, r.fair,
-         monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
-         as_rental(h.status, h.price_kind, h.price_usd, h.price_note, h.bedrooms, h.property_type, r.fair) AS as_rental
-  FROM homes_of($body.table, $body.areas) h LEFT JOIN zip_rents r USING (zip_code)
-  LEFT JOIN (FROM squares_nearest($body.table, $body.areas, $body.asks, 'merged.no_squares', p_ids := $body.ids) WHERE len($body.asks) > 0) s
-    ON s.square = map_square(h.latitude, h.longitude)
-  WHERE list_contains($body.ids, home_id)
-), checked AS (
-  SELECT home_id, list(home_meets(h, c) ORDER BY n) AS checks FROM (SELECT home_id, homes AS h FROM homes) CROSS JOIN criteria_read($body.criteria)
-    GROUP BY home_id
-)
-SELECT homes.* EXCLUDE (address_key, record_key, miles, own_street, unit_prices, has, fair) REPLACE (once_each(features) AS features),
-  round(miles, 2) AS miles_away,
-  strftime(fetched_at, '%Y-%m-%d') AS as_of,
-  coalesce(checks, []) AS checks
-FROM homes LEFT JOIN checked USING (home_id);
+WITH picked AS (
+  SELECT * EXCLUDE (nearby, map_known, miles, own_street, known_of_it, fair)
+  FROM unlisted_judged($body.table, $body.areas, 'merged.no_squares', NULL::DOUBLE, NULL::DOUBLE) WHERE list_contains($body.ids, home_id))
+FROM homes_opened('picked', $body.asks, $body.near.latitude, $body.near.longitude, $body.criteria);
 
 -- What a listing says that is only shown once its home is opened, by the listing's address: its photos (from its own page where that was read,
 -- else Apartment List names them by id, at the same address as the first), how many its own page has, days on the market, and a tour.

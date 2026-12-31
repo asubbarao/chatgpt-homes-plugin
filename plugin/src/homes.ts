@@ -975,9 +975,11 @@ export class Homes {
     const criteria = criteriaFor(asked), near = spot(asked), wanted = [...new Set(ids)], mine = nearbyAsks(asked);
     const asks = [...mine, ...HOME_KINDS.filter((kind) => !mine.some((a) => a.kind === kind && !a.detail && !a.name && !a.min_students && !a.max_students))
       .map((kind) => ({ kind, detail: null, name: null, min_students: null, max_students: null }))];
-    const rows = await this.mergedWith(wanted, (table, areas) =>
-      this.quack.rows<Row>("/homes/by_id", { table, areas, ids: wanted, asks, near: near ? { latitude: near.latitude, longitude: near.longitude } : null,
-        criteria: asRows(criteria) })) ?? [];
+    const question = { asks, near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: asRows(criteria) };
+    const [on_record, listed] = [wanted.filter((id) => id.startsWith("record:")), wanted.filter((id) => !id.startsWith("record:"))];
+    const rows = await this.mergedWith(wanted, async (table, areas) => [
+      ...listed.length ? await this.quack.rows<Row>("/homes/by_id", { table, ids: listed, ...question }) : [],
+      ...areas ? await this.quack.rows<Row>("/homes/by_id_unlisted", { table, areas, ids: on_record, ...question }) : []]) ?? [];
     const found = new Map(rows.map((row) => [row.home_id, this.toHome(row, criteria)]));
     return ids.flatMap((id) => found.get(id) ?? []);
   }

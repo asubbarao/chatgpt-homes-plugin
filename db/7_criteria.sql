@@ -66,26 +66,25 @@ FROM (SELECT DISTINCT features FROM landed) ANTI JOIN record_features USING (fea
 -- The homes on record there that no site lists, as 'not_listed' and with no price: each its own place, read from the records where they lie and
 -- never copied. p_table is a merge of the same areas (homes_merged): it says which are listed. No areas, no homes.
 -- A ZIP code has up to 45,000 of them. Copied into every merge, as they were, five searches at once filled the memory of the live server.
--- Without areas there are none, and the listed ones need not be read to know it.
 CREATE OR REPLACE MACRO unlisted_among(p_table, p_areas) AS TABLE
 SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, fetched_at, 'not_listed' AS status, 'unit' AS listing_level,
        street AS address, unit, city, state, zip_code, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft,
        year_built, features, last_sold_usd, last_sold_date, address_key AS place_id, [] AS listed_on, coalesce(has, []) AS has
 FROM records_among(p_areas) LEFT JOIN (SELECT DISTINCT features, has FROM record_features) USING (features)
-  ANTI JOIN (SELECT unnest([address_key, record_key, place_id]) AS address_key FROM query_table(p_table) WHERE p_areas IS NOT NULL) USING (address_key);
--- Every home of a search: those of a merge and, where p_areas names areas, the ones on record there that no site lists.
+  ANTI JOIN (SELECT unnest([address_key, record_key, place_id]) AS address_key FROM query_table(p_table)) USING (address_key);
+-- Every home of a search: those of a merge and the ones on record in p_areas that no site lists.
 CREATE OR REPLACE MACRO homes_of(p_table, p_areas) AS TABLE FROM query_table(p_table) UNION ALL BY NAME FROM unlisted_among(p_table, p_areas);
 -- The nearest place for each of p_asks around the homes of a table, within five miles, measured against the static layer. An ask is
 -- a kind and, or NULL, words the place's detail and name must contain and a school's fewest and most students, as in db/6_areas.sql;
 -- `ask` in the answer is its number. One row for each square of about 100 metres that p_done does not hold yet: the squares are worked
--- out once and kept, and a landing only adds those it brings. p_ids: only the squares of these homes, or NULL for all.
-CREATE OR REPLACE MACRO squares_nearest(p_table, p_areas, p_asks, p_done, p_ids := NULL::VARCHAR[]) AS TABLE
+-- out once and kept, and a landing only adds those it brings. p_homes: a table, or a step of the statement that asks.
+CREATE OR REPLACE MACRO squares_nearest(p_homes, p_asks, p_done) AS TABLE
 WITH asks AS (SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask
   FROM unnest(p_asks) WITH ORDINALITY AS asked(a, ask)
 ), squares AS (
   SELECT square, lat, lon, tile_x(lon) AS x, tile_y(lat) AS y, floor(lon / 0.0125)::INTEGER AS cell_x, floor(lat / 0.0125)::INTEGER AS cell_y
-  FROM (SELECT map_square(latitude, longitude) AS square, avg(latitude) AS lat, avg(longitude) AS lon FROM homes_of(p_table, p_areas)
-        WHERE latitude IS NOT NULL AND coalesce(list_contains(p_ids, home_id), true) GROUP BY 1) ANTI JOIN query_table(p_done) USING (square)
+  FROM (SELECT map_square(latitude, longitude) AS square, avg(latitude) AS lat, avg(longitude) AS lon FROM query_table(p_homes)
+        WHERE latitude IS NOT NULL GROUP BY 1) ANTI JOIN query_table(p_done) USING (square)
 -- squares within a mile or two of each other look at the same places. By tile and never by state: the nearest school may be across the state line
 ), cells AS (
   SELECT x, y, cell_x, cell_y, avg(lat) AS cell_lat, avg(lon) AS cell_lon FROM squares GROUP BY ALL
@@ -114,6 +113,9 @@ WITH asks AS (SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name
 ), nearby AS (SELECT square, list({'ask': ask, 'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind, ask) AS spots FROM nearest
   GROUP BY square)
 SELECT square, coalesce(spots, []) AS spots FROM squares LEFT JOIN nearby USING (square);
+-- The same around the homes of a merge and those on record in p_areas that no site lists.
+CREATE OR REPLACE MACRO squares_nearest_all(p_table, p_areas, p_asks, p_done) AS TABLE
+WITH every AS (SELECT latitude, longitude FROM homes_of(p_table, p_areas)) FROM squares_nearest('every', p_asks, p_done);
 -- Homes with the nearest places of their squares. The distance is each home's own, not its square's: "within half a mile" is held to.
 -- map_known false: the home has no location, so nothing is claimed about what is near it.
 CREATE OR REPLACE MACRO miles_to_spots(spots, lat, lon) AS
