@@ -34,7 +34,7 @@ test("the areas a search asks are the same rows as in the whole map", () => {
 }, 30_000);
 
 // "Within 30 minutes of 78701" left out 78701 until 2026-12-30: the source gives 0 minutes from a middle to itself, and those pairs were dropped.
-test("every ZIP code others can drive to has a drive time to itself, and the dictionary calls it an estimate", () => {
+test("every ZIP code others can drive to has a drive time to itself", () => {
   const folder = "../db/static/data/ask", build = readFileSync("../db/static/5_derive.sql", "utf8");
   const [found] = answer<{ zips: number; without: number; none: number; figures: number }>(`WITH reached AS (
       SELECT to_zip_code AS zip_code, max(CASE WHEN from_zip_code = to_zip_code THEN minutes END) AS itself FROM 'drive_times.parquet' GROUP BY to_zip_code)

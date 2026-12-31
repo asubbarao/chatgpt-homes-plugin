@@ -41,7 +41,7 @@ UNION ALL SELECT concat(id, ' has a result that does not say won, lost or open, 
 UNION ALL SELECT concat(id, ' cannot be won: its test still fails in the queue')
     FROM results JOIN open_before USING (id) WHERE state = 'won' AND EXISTS (FROM tests WHERE starts_with(ltrim(line), concat('open("', test, '"')))
 UNION ALL SELECT concat(id, ' cannot be won: no test called so passes, it has to have left the queue as test("', test, '"')
-    FROM results JOIN open_before USING (id) WHERE state = 'won' AND NOT EXISTS (FROM tests WHERE starts_with(ltrim(line), concat('test("', test, '"')))
+    FROM results JOIN open_before USING (id) WHERE state = 'won' AND NOT EXISTS (FROM tests WHERE starts_with(regexp_replace(ltrim(line), '^test\.skipIf\(!browser_is_here\)\(', 'test('), concat('test("', test, '"')))  -- one that needs a browser says when it is left out
 UNION ALL SELECT concat(id, ' is due and has no result') FROM open_before ANTI JOIN results USING (id) WHERE due <= current_date
 UNION ALL SELECT 'a round was written down today already: one round a day' FROM read_csv('loop/rounds.csv', header := true) WHERE round::DATE = current_date
 UNION ALL SELECT concat(count(id), ' bets are open, and two is the most') FROM next_ledger WHERE state = 'open' HAVING count(id) > 2
