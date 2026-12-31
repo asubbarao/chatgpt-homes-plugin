@@ -42,7 +42,9 @@ SELECT concat('coldwellbanker:', l->>'$.listingMasterId') AS home_id, 'coldwellb
        CASE WHEN NOT coalesce((l->>'$.hidePrice')::BOOLEAN, false) AND NOT is_share(a.address)
             THEN nullif(TRY_CAST(regexp_replace(l->>'$.price', '[$,]', '', 'g') AS INTEGER), 0) END AS price_usd,
        price_usd AS price_max_usd, 'list' AS price_kind, NULL::BOOLEAN AS price_includes_fees,
-       l->>'$.photos[0].mediaUrl' AS photo_url, NULL::VARCHAR[] AS features, facts::VARIANT AS facts
+       l->>'$.photos[0].mediaUrl' AS photo_url, nullif([line FOR line IN [
+         listed_lately(TRY_CAST(l->>'$.daysOnMarket' AS INTEGER) <= 7),
+         CASE WHEN l->>'$.isNewConstruction' = 'true' THEN 'New construction' END] IF line IS NOT NULL], []) AS features, facts::VARIANT AS facts
 FROM parsed WHERE l->>'$.propertyTypeValue' IS DISTINCT FROM 'Land';  -- an empty lot is not a home
 
 CREATE OR REPLACE MACRO coldwellbanker_total(p_file) AS (

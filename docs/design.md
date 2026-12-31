@@ -48,7 +48,7 @@ flowchart LR
 | "I work at the hospital, my husband downtown, 30 minutes each" | `search_homes` with `near` and `also_near`, each with its own limit |
 | "Every home on this street, for sale or not" | `search_homes` with `looking_to: any`, from public home records |
 
-Homes can be asked for by price, bedrooms, bathrooms, size, year built, type, street, 26 features, distance from any named place, and distance to 32 kinds of place. Anything else a person wishes for is kept in their words and reported as not known, so that nothing they said is lost.
+Homes can be asked for by price, bedrooms, bathrooms, size, year built, type, street, 30 features, distance from any named place, and distance to 32 kinds of place. Anything else a person wishes for is kept in their words and reported as not known, so that nothing they said is lost.
 
 ## 3. The order of a search
 
