@@ -51,17 +51,14 @@ CREATE OR REPLACE ROUTE homes_rank POST '/rank' GROUP homes
     "latitude":"DOUBLE","longitude":"DOUBLE"}],
     "most":"INTEGER","shown":["VARCHAR"],"sort":"VARCHAR"}' AS
 WITH criteria AS (FROM criteria_read($body.criteria)),
-streets AS (  -- the address as a key, if a street was asked for
-  SELECT address, street_key(address) AS own_street
-    FROM (SELECT DISTINCT address FROM query_table($body.table) WHERE (SELECT bool_or(c.what = 'street') FROM criteria))
-), homes AS (  -- what a home is judged and ordered by; the rest of it is read only if it is shown
+homes AS (  -- what a home is judged and ordered by; the rest of it is read only if it is shown
   SELECT home_id, place_id, status, listing_level, price_kind, price_usd, price_max_usd, price_note, unit_prices, bedrooms, bedrooms_max, bathrooms,
     bathrooms_max, sqft, sqft_max, year_built, lot_sqft, property_type, has, sale, zip_code, latitude, longitude,
          miles_between(latitude, longitude, $body.near.latitude, $body.near.longitude) AS miles, own_street, nearby, map_known, r.fair,
          CASE price_kind WHEN 'rent_monthly' THEN fair_rent(r.fair, bedrooms) WHEN 'list' THEN r.home_value END AS typical,
          coalesce(coalesce(bedrooms_max, bedrooms) = bedrooms, false)::INTEGER + coalesce(coalesce(price_max_usd, price_usd) = price_usd, false)::INTEGER
          + (photo_url IS NOT NULL)::INTEGER + (latitude IS NOT NULL)::INTEGER AS known_of_it
-  FROM homes_with_nearest($body.table, $body.squares) LEFT JOIN streets USING (address)
+  FROM homes_with_nearest($body.table, $body.squares)
     LEFT JOIN (FROM zip_rents SEMI JOIN query_table($body.table) USING (zip_code)) r USING (zip_code)  -- these few first: else the homes are what is hashed
     WHERE coalesce(status = $body.status, true)
 ), judged AS (  -- each home against each criterion, once: the counts below and the checks of the homes shown both read it
@@ -106,7 +103,7 @@ streets AS (  -- the address as a key, if a street was asked for
 ), checked AS (
   SELECT home_id, list(met ORDER BY n) AS checks FROM judged SEMI JOIN showing USING (home_id) GROUP BY home_id
 ), found AS (
-  SELECT h.* EXCLUDE (address_key, record_key, unit_prices, has) REPLACE (once_each(features) AS features),
+  SELECT h.* EXCLUDE (address_key, record_key, own_street, unit_prices, has) REPLACE (once_each(features) AS features),
     monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
          as_rental(h.status, h.price_kind, h.price_usd, h.price_note, h.bedrooms, h.property_type, r.fair) AS as_rental,
          round(miles_between(h.latitude, h.longitude, $body.near.latitude, $body.near.longitude), 2) AS miles_away,
@@ -186,7 +183,7 @@ FROM tally;
 CREATE OR REPLACE MACRO homes_opened(p_homes, p_asks, p_latitude, p_longitude, p_criteria) AS TABLE
 WITH homes AS (
   SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
-         miles_between(latitude, longitude, p_latitude, p_longitude) AS miles, street_key(address) AS own_street, r.fair,
+         miles_between(latitude, longitude, p_latitude, p_longitude) AS miles, r.fair,
          monthly_costs(h.status, h.price_kind, h.price_usd, h.price_note, r.owning) AS monthly_costs,
          as_rental(h.status, h.price_kind, h.price_usd, h.price_note, h.bedrooms, h.property_type, r.fair) AS as_rental
   FROM query_table(p_homes) h LEFT JOIN zip_rents r USING (zip_code)
@@ -200,6 +197,9 @@ SELECT homes.* EXCLUDE (miles, own_street, unit_prices, has, fair) REPLACE (once
   strftime(fetched_at, '%Y-%m-%d') AS as_of,
   coalesce(checks, []) AS checks
 FROM homes LEFT JOIN checked USING (home_id);
+
+-- A street somebody named, as the key that the criteria above compare addresses with.
+CREATE OR REPLACE ROUTE homes_street POST '/street' GROUP homes BODY TYPE '{"street":"VARCHAR"}' AS SELECT street_key($body.street) AS key;
 
 -- Listed homes by id, from a merge that has them. The ones no site lists have a route of their own: one statement for both was planned whole for
 -- either, and opening a list took half as long again (222 and 353 ms).
@@ -220,7 +220,7 @@ CREATE OR REPLACE ROUTE homes_by_id_unlisted POST '/by_id_unlisted' GROUP homes
     "most":"DOUBLE","low":"DOUBLE","high":"DOUBLE","words":["VARCHAR"],"text":"VARCHAR","ask":"INTEGER",
     "latitude":"DOUBLE","longitude":"DOUBLE"}]}' AS
 WITH picked AS (
-  SELECT * EXCLUDE (nearby, map_known, miles, own_street, known_of_it, fair)
+  SELECT * EXCLUDE (nearby, map_known, miles, known_of_it, fair)
   FROM unlisted_judged($body.table, $body.areas, 'merged.no_squares', NULL::DOUBLE, NULL::DOUBLE) WHERE list_contains($body.ids, home_id))
 FROM homes_opened('picked', $body.asks, $body.near.latitude, $body.near.longitude, $body.criteria);
 
