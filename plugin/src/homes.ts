@@ -282,7 +282,7 @@ type Cheap = { step: number; on: boolean; upto: number; readings: string[]; fres
 type Reach = Plan & { round: number; reached: number; read: Set<string>; asking: Promise<unknown>; part: number; parts: Area[][]; cheap: Cheap };
 const TOLD_MORE = 12; // of a list that is on screen, how many of the best have their own pages and home records read
 const withMore = (loading: string[], begun: string[]) => [...loading, ...begun.filter((what) => !loading.some((text) => text.startsWith(what)))];
-type Help = { areas: Area[]; more: (homes: Home[]) => Promise<{ asked: boolean; loading: string[] }>; deeper: () => Promise<boolean> };
+type Help = { areas: Area[]; small: boolean; more: (homes: Home[]) => Promise<{ asked: boolean; loading: string[] }>; deeper: () => Promise<boolean> };
 // The listed homes and the unlisted ones, each in its order, as one list: homes that fit before those on screen that do not, listed ones first.
 function together(listed: Ranked, unlisted: Ranked, criteria: Criterion[], limit: number, shown: string[]): Ranked {
   const fits = ({ checks }: Row) => !criteria.some((c, i) => c.must_have && checks[i] === false), kept = new Set(shown);
@@ -303,6 +303,8 @@ const KEPT_SAVED = 24; // files of homes for ChatGPT's SQL, a few hundred kB eac
 // all processes together held about 80 MB less, because a list is made again fewer times while more lands (docs/evaluation/speed.md, "Heavy
 // questions two at a time").
 export const HEAVY = { routes: /^\/homes\/(merge|rank|on_map|save)/, at_once: 2 };
+// A search of at most so many homes, listed or not, is a small one: any one ZIP code (the largest has 47,746), and many a town.
+const SMALL_HOMES = 50_000;
 const NO_SQUARES = "merged.no_squares";
 
 export class Homes {
@@ -332,7 +334,7 @@ export class Homes {
   // The merged homes on the market in some areas, kept as a table until anything they are made from changes. The homes on record there that
   // no site lists are in no merge: a question that wants them names their areas (`records`), and reads them where they lie.
   // Everybody who looks at the same areas meanwhile shares one merge, and afterwards reads the table.
-  private async merged<T>(areas: AreaRows, read: (table: string) => Promise<T>): Promise<T> {
+  private async merged<T>(areas: AreaRows, small: boolean, read: (table: string) => Promise<T>): Promise<T> {
     const store = await this.store(), { kept } = store;
     // What the homes of each ZIP code are made from (merge_stamps): a landing elsewhere does not move it. All of it
     // is made again ten minutes after it last was, since a listing also grows too old to show.
@@ -344,7 +346,7 @@ export class Homes {
     if (held && changed?.length === 0) return this.reading(held, read);
     const name = `merged.homes_${++store.tables}`;
     // Only the ZIP codes that something landed in are merged again; the others are taken from the merge before, if there is one.
-    const make = (was: string | null) => this.quack.rows("/homes/merge", { table: name, areas, was, changed: was && changed }).then(() => name);
+    const make = (was: string | null) => this.quack.rows("/homes/merge", { table: name, areas, was, changed: was && changed }, { small }).then(() => name);
     const table = changed ? this.reading(held!, (was) => make(was), () => make(null)) : make(null);
     kept.delete(key); // so that the newest is last
     const mine: Merge = { areas, whole: changed ? held!.whole : Date.now(), stamps, table, readers: 0, gone: false };
@@ -354,6 +356,15 @@ export class Homes {
     for (const old of [...(held ? [held] : []), ...[...kept.entries()].slice(0, -12).map(([k, v]) => (kept.delete(k), v))]) {
       old.gone = true; this.letGo(old); }
     return this.reading(mine, read);
+  }
+
+  // Whether the questions over all homes of a search may take the place kept for small ones. By the homes the Census Bureau counts where it was asked
+  // for: how many have been read says little, as a big city has few when its search begins, and so do the parts it is read in.
+  private async isSmall(asked: AreaRows): Promise<boolean> {
+    const zip_codes = asked.flatMap((area) => area.zip_code ?? []), [first] = asked;
+    if (zip_codes.length !== asked.length && asked.length > 1) return false;
+    const { addresses } = await this.extent(zip_codes.length ? zip_codes : null, first!.city, first!.state);
+    return addresses > 0 && addresses <= SMALL_HOMES;
   }
 
   // Counted from before the table is there until it has been read. `failed`: what to do when it was never made.
@@ -410,10 +421,10 @@ export class Homes {
     for (const merge of [...(await this.store()).kept.values()].reverse()) {
       if (merge.gone || !covers(merge.areas)) continue; // gone: while another was looked at
       const [has] = await this.reading(merge, (table) => this.quack.rows<{ every: boolean }>("/homes/holding", { table, ids: listed }), async () => []);
-      if (has?.every) return this.merged(merge.areas, (table) => read(table, records(merge.areas)));
+      if (has?.every) return this.merged(merge.areas, await this.isSmall(merge.areas), (table) => read(table, records(merge.areas)));
     }
     const areas = await where(ids);
-    return areas.length ? this.merged(areas, (table) => read(table, records(areas))) : undefined;
+    return areas.length ? this.merged(areas, await this.isSmall(areas), (table) => read(table, records(areas))) : undefined;
   }
 
   // As the routes take them: every field, or null. A street is asked for by its key.
@@ -558,11 +569,11 @@ export class Homes {
 
   // A kept table never changes and has a name of its own, so a question already answered from it has the same answer: a landing
   // that brought these areas nothing is told without working their list out again.
-  private async ranked(path: "/homes/rank" | "/homes/rank_unlisted", question: { table: string; [asked: string]: unknown }): Promise<Ranked> {
+  private async ranked(path: "/homes/rank" | "/homes/rank_unlisted", question: { table: string; [asked: string]: unknown }, small: boolean): Promise<Ranked> {
     const { ranked } = await this.store(), key = path + JSON.stringify(question);
     const held = ranked.get(key);
     if (held) return held;
-    const made = this.quack.rows<Ranked>(path, question).then(([one]) => one!);
+    const made = this.quack.rows<Ranked>(path, question, { small }).then(([one]) => one!);
     ranked.set(key, made);
     made.catch(() => { if (ranked.get(key) === made) ranked.delete(key); });
     for (const old of [...ranked.keys()].slice(0, -24)) ranked.delete(old);
@@ -570,13 +581,13 @@ export class Homes {
   }
 
   // Every home in the areas, best first: the best `limit`, and any already on screen.
-  private async rank(areas: Area[], asked: Wants, limit: number, shown: string[] = []) {
+  private async rank(areas: Area[], small: boolean, asked: Wants, limit: number, shown: string[] = []) {
     const criteria = criteriaFor(asked), asks = nearbyAsks(asked);
     // All the areas in one question, and for renting or buying without the homes that are not on the market.
     const every = areaRows(areas), records = onRecord(areas[0]!.looking_to) ? every : null;
     const began = performance.now(), near = spot(asked);
     let made = began, merged = began;
-    const ranked = await this.merged(every, async (table) => {
+    const ranked = await this.merged(every, small, async (table) => {
       made = performance.now();
       const squares = asks.length ? await this.withNearest(table, records, asks) : NO_SQUARES;
       merged = performance.now();
@@ -584,9 +595,9 @@ export class Homes {
         criteria: await this.asRows(criteria), most: limit,
         shown, sort: asked.sort ?? null };
       // One after the other: two statements at once would hold twice the memory. No listed home is off the market.
-      const status = STATUS[areas[0]!.looking_to], listed = status === "not_listed" ? null : await this.ranked("/homes/rank", { ...question, status });
+      const status = STATUS[areas[0]!.looking_to], listed = status === "not_listed" ? null : await this.ranked("/homes/rank", { ...question, status }, small);
       if (!records) return listed!;
-      const unlisted = await this.ranked("/homes/rank_unlisted", { ...question, areas: records });
+      const unlisted = await this.ranked("/homes/rank_unlisted", { ...question, areas: records }, small);
       return listed ? together(listed, unlisted, criteria, limit, shown) : unlisted;
     });
     const { homes_in_area, total_matches, known_matches, one_away, found, replaced } = ranked;
@@ -604,20 +615,20 @@ export class Homes {
   // Every home that fits among what has been read, for the map of a list that shows only the best. Asks no site for anything.
   async onMap(where: Where, wants: Wants, shown: string[]): Promise<OnMap> {
     const asked = await this.settle(wants), near = spot(asked), asks = nearbyAsks(asked), groups = triesFor(asked, where.looking_to);
-    const areas = await this.areasRead(where, asked), tries = groups.flat()
+    const { areas, small } = await this.areasRead(where, asked), tries = groups.flat()
       .map((must) => ({ ...asked, must_have: { ...asked.must_have, ...must } }));
     const added = groups.flat()
       .map((must) => requirementCriteria(
       { ...(must.max_price_usd ? { min_bedrooms: asked.must_have?.min_bedrooms, max_bedrooms: asked.must_have?.max_bedrooms } : {}), ...must }, true)[0]!);
     const records = onRecord(where.looking_to) ? areaRows(areas) : null;
-    const { left_by, ...found } = await this.merged(areaRows(areas), async (table) =>
+    const { left_by, ...found } = await this.merged(areaRows(areas), small, async (table) =>
       (await this.quack.rows<Omit<OnMap, "narrower"> & { left_by: { criterion: number; homes: number }[] }>(
         records ? "/homes/on_map_unlisted" : "/homes/on_map", {
       table, ...records && { areas: records }, squares: asks.length ? await this.withNearest(table, records, asks) : NO_SQUARES,
         status: STATUS[where.looking_to], near: near
         ? { latitude: near.latitude, longitude: near.longitude } : null,
       criteria: await this.asRows(criteriaFor(asked)), tries: await this.asRows(added), shown,
-    }))[0]!);
+    }, { small }))[0]!);
     const homes = new Map(left_by.map((l) => [l.criterion - 1, l.homes])), off = (i: number) => Math.abs(homes.get(i)! - found.total / 3);
     let from = 0;
     const narrower = groups.flatMap((group) => {
@@ -632,20 +643,23 @@ export class Homes {
   // The searches made lately, each by a short name by which a later question can ask about its homes, with the areas it looked through: one of
   // what is on record goes through a city in parts, and a later question must not start at the first again. Only which homes fit
   // matters to the name, not their order.
-  private readonly searches = new Map<string, { where: Where; asked: Wants; areas: Area[] }>();
+  private readonly searches = new Map<string, { where: Where; asked: Wants; areas: Area[]; small: boolean }>();
   private nameOf({ city, state, zip_code, zip_codes, looking_to }: Where, { must_have, near, also_near, nearby }: Wants): string {
     return createHash("md5").update(JSON.stringify([city, state, zip_code, zip_codes, looking_to, must_have, near, also_near, nearby])).digest("hex")
       .slice(0, 12);
   }
-  private keep(where: Where, asked: Wants, areas: Area[]): string {
+  private keep(where: Where, asked: Wants, areas: Area[], small: boolean): string {
     const id = this.nameOf(where, asked), held = this.searches.get(id);
     this.searches.delete(id); // so that the newest is last
-    this.searches.set(id, { where, asked, areas: held && held.areas.length > areas.length ? held.areas : areas });
+    this.searches.set(id, { where, asked, areas: held && held.areas.length > areas.length ? held.areas : areas, small });
     for (const old of [...this.searches.keys()].slice(0, -KEPT_SEARCHES)) this.searches.delete(old);
     return id;
   }
-  private async areasRead(where: Where, asked: Wants): Promise<Area[]> {
-    return this.searches.get(this.nameOf(where, asked))?.areas ?? (this.runner ? (await this.planned(where, asked)).areas : await this.areas(where, asked));
+  private async areasRead(where: Where, asked: Wants): Promise<{ areas: Area[]; small: boolean }> {
+    const kept = this.searches.get(this.nameOf(where, asked)) ?? (this.runner && await this.planned(where, asked));
+    if (kept) return kept;
+    const areas = await this.areas(where, asked);
+    return { areas, small: await this.isSmall(areaRows(areas)) };
   }
 
   // Every home that fits among what has been read, as a file that ChatGPT's own SQL can ask (Places.ask): its name, and how many homes are in
@@ -653,16 +667,16 @@ export class Homes {
   async saved(id: string): Promise<{ name: string; homes: number } | undefined> {
     const search = this.searches.get(id);
     if (!search) return undefined;
-    const { where, asked, areas } = search, near = spot(asked), asks = nearbyAsks(asked);
+    const { where, asked, areas, small } = search, near = spot(asked), asks = nearbyAsks(asked);
     const every = areaRows(areas), records = onRecord(where.looking_to) ? every : null;
-    return this.merged(every, async (table) => {
+    return this.merged(every, small, async (table) => {
       const question = { table, areas: records, squares: asks.length ? await this.withNearest(table, records, asks) : NO_SQUARES,
         status: STATUS[where.looking_to],
         near: near ? { latitude: near.latitude, longitude: near.longitude } : null, criteria: await this.asRows(criteriaFor(asked)) },
           key = JSON.stringify(question);
       const { saved } = await this.store(), held = saved.get(key); // of the process that has just merged them
       if (held) return held;
-      const name = randomBytes(16).toString("hex"), made = this.quack.rows<{ homes: number }>("/homes/save", { name, ...question })
+      const name = randomBytes(16).toString("hex"), made = this.quack.rows<{ homes: number }>("/homes/save", { name, ...question }, { small })
         .then(([one]) => ({ name, homes: one!.homes }));
       saved.set(key, made);
       made.catch(() => { if (saved.get(key) === made) saved.delete(key); });
@@ -710,7 +724,7 @@ export class Homes {
 
   // What a question needs read, worked out once: a list on screen asks again at every landing, and so does everybody who
   // asks the same. Kept for ten minutes at most, as a merge is, since what is fresh enough not to be read again changes.
-  private readonly plans = new Map<string, Promise<{ areas: Area[]; place: string; planned: Reach; addresses: number }>>();
+  private readonly plans = new Map<string, Promise<{ areas: Area[]; small: boolean; place: string; planned: Reach; addresses: number }>>();
   private planned(where: Where, asked: Wants) {
     const filters = filtersFor(where, asked), near = spot(asked);
     const key = JSON.stringify([where.city, where.state, where.zip_code, where.zip_codes, where.looking_to, filters, asked.sort === "lowest_price" && asked,
@@ -725,7 +739,7 @@ export class Homes {
         read: new Set<string>(), asking: Promise.resolve(), cheap: { step: 0, on: false, upto: 0, readings: [], fresh: [] } };
       log("search.plan", { areas: areas.length, plan_ms: Math.round(performance.now() - planning), readings: planned.readings.length });
       const { addresses } = await this.extent(where.zip_codes?.length ? where.zip_codes : null, every[0]!.city, where.state);
-      return { areas, place, planned, addresses };
+      return { areas, small: await this.isSmall(areaRows(every)), place, planned, addresses };
     })();
     this.plans.set(key, made);
     made.catch(() => { if (this.plans.get(key) === made) this.plans.delete(key); });
@@ -755,9 +769,10 @@ export class Homes {
       this.admit(areas);
       const place = where.zip_codes?.length ? `these ${areas.length} ZIP codes` : areas[0]!.city;
       return (await enough({ next_round: null, marker: 0, still_loading: [], could_not_read: [], done: true, first_round: true, lists_landing: false,
-        coverage: judge([], null, 0, place, true) }, { areas, more: async () => ({ asked: false, loading: [] }), deeper: async () => false })) as T;
+        coverage: judge([], null, 0, place, true) }, { areas, small: await this.isSmall(areaRows(areas)), more: async () => ({ asked: false, loading: [] }),
+          deeper: async () => false })) as T;
     }
-    const { ask } = this.runner, { areas, place, planned, addresses } = await this.planned(where, asked);
+    const { ask } = this.runner, { areas, small, place, planned, addresses } = await this.planned(where, asked);
     this.admit(areas);
     // Home records say what a list may leave out. Every ZIP code where a home was found has its own read only when one of these was asked for,
     // since any home may then be the one that fits. Else the ones of the homes shown do: Austin has 44 ZIP codes, a list 12 homes.
@@ -820,12 +835,12 @@ export class Homes {
       if (cheap.step > 1 || planned.round === LAST_ROUND) return false;
       cheap.step++;
       if (step === 1) {
-        const { homes } = await this.rank(areas, asked, MOST_SHOWN);
+        const { homes } = await this.rank(areas, small, asked, MOST_SHOWN);
         return homes.length === MOST_SHOWN && homes.every((h) => h.price_usd !== null && h.price_usd <= cheap.upto) ? false : all();
       }
       // the sample is all there is
       if (!(await this.quack.rows("/fetch/unread", { readings: planned.readings, upto: upto(LAST_ROUND, 1) })).length) { cheap.step = 2; return false; }
-      const prices = (await this.rank(areas, asked, MOST_SHOWN)).homes.flatMap((h) => h.price_usd ?? []);
+      const prices = (await this.rank(areas, small, asked, MOST_SHOWN)).homes.flatMap((h) => h.price_usd ?? []);
       if (prices.length < MOST_SHOWN) return all();
       cheap.upto = Math.ceil(Math.max(...prices));
       const { tasks, readings, named } = await planAll(this.quack, areas, { ...filtersFor(where, asked), max_price: cheap.upto });
@@ -855,7 +870,7 @@ export class Homes {
         if (planned.reached < round && loading.first_round) { await reach(); if (planned.part === part && planned.cheap.step === step) planned.reached =
           Math.max(planned.reached, round); continue; }
         if (byPrice && loading.done && await cheapest(step)) continue;
-        const answer = await enough(loading, { areas, more, deeper: () => deeper(round, part) });
+        const answer = await enough(loading, { areas, small, more, deeper: () => deeper(round, part) });
         if (answer === AGAIN) continue;
         // A listing that landed since the records were asked for is in the answer: its ZIP code's records are asked for before
         // it leaves. An answer that says something is loading leaves as it is: made again each time, it would wait until a whole
@@ -893,9 +908,9 @@ export class Homes {
     // server (Columbus 51 s, 2026-12-23). Such a wish is "not known" in the first answer and filled in as the pages land.
     const fromPage = where.looking_to === "rent" && h0.some((c) => c.must_have && /bathrooms|sqft/.test(c.what));
     let lists = 0;
-    return this.follow(where, asked, async (loading, { areas, more, deeper }) => {
+    return this.follow(where, asked, async (loading, { areas, small, more, deeper }) => {
       heard?.(loading);
-      const { done, first_round, lists_landing, ...rest } = loading, { replaced: _, ...found } = await this.rank(areas, asked, limit);
+      const { done, first_round, lists_landing, ...rest } = loading, { replaced: _, ...found } = await this.rank(areas, small, asked, limit);
       if (done && found.total_matches < PLENTY && await deeper()) return AGAIN;
       // As in updates: while the sites' lists are landing nothing is asked for that they would have to share the processor with.
       const begun = fromPage || !lists_landing ? await more(found.homes) : { asked: false, loading: [] }, reading = [...begun.loading, ...rest.still_loading]
@@ -916,7 +931,7 @@ export class Homes {
       // Answered at the first homes, whoever asked may never ask again: the lists that have yet to land are followed as far as the round goes all the same.
       if (!first_round) void this.follow(where, asked, async (later) => later.first_round || undefined, { round })
         .catch((error: unknown) => log("search.follow", { outcome: "error", "error.type": reason(error) }, "WARN"));
-      return { ...found, ...rest, homes_table: this.keep(where, asked, areas) };
+      return { ...found, ...rest, homes_table: this.keep(where, asked, areas, small) };
     }, { signal, round });
   }
 
@@ -924,16 +939,16 @@ export class Homes {
   async updates(where: Where, wants: Wants, limit: number, marker: number, shown: Record<string, string>,
     { signal, round }: { signal?: AbortSignal; round?: number } = {}): Promise<Update> {
     const asked = await this.settle(wants);
-    return this.follow(where, asked, async ({ first_round: _, lists_landing, ...loading }, { areas, more, deeper }) => {
+    return this.follow(where, asked, async ({ first_round: _, lists_landing, ...loading }, { areas, small, more, deeper }) => {
       if (loading.marker <= marker && !loading.done) return undefined;
-      const { homes, total_matches, known_matches, replaced } = await this.rank(areas, asked, limit, Object.keys(shown));
+      const { homes, total_matches, known_matches, replaced } = await this.rank(areas, small, asked, limit, Object.keys(shown));
       // ZIP codes the person named are all looked through, part after part, as far as that goes; of a city only until enough homes fit.
       if (loading.done && (total_matches < PLENTY || (onRecord(where.looking_to) && where.zip_codes?.length)) && await deeper()) return AGAIN;
       // The best homes have their own pages read too, once the sites' lists are in: until then they would hold up the lists, and each that
       // lands has the whole list made again. Not every home on screen: one that better homes have overtaken stays there. The list hears of each.
       const begun = lists_landing ? [] : (await more(homes.slice(0, Math.min(limit, TOLD_MORE)))).loading;
       if (begun.length) Object.assign(loading, { done: false, still_loading: withMore(loading.still_loading, begun) });
-      this.keep(where, asked, areas); // the list may have gone further than the search did, and its map goes as far
+      this.keep(where, asked, areas, small); // the list may have gone further than the search did, and its map goes as far
       return { ...loading, total_matches, known_matches, replaced, order: homes.map((h) => h.home_id),
         homes: homes.filter((h) => shown[h.home_id] !== versionOf(h)) };
     }, { signal, round });
