@@ -1,6 +1,41 @@
 -- Xome city page -> homes columns. One row per listing, 48 on the first page.
 -- Data: the page's own data stream. It also carries agent names and phones; they are never landed.
--- Its long remarks are kept only as whether they speak of a share.
+-- Its long remarks are read for whether they speak of a share and for a few plain lines (xome_told); the remarks themselves are not kept.
+-- What people ask for and no field of the page tells, out of the seller's own words, one sentence at a time. Only what the home has: 'potential
+-- ADU', 'could be an in-law suite' and 'room for a guest house' are not one. A 'mother-in-law floor plan' (Florida) is bedrooms on both sides of the
+-- house. 'Sold as-is' is a condition of the sale and says nothing of the work a home needs: 55 of 851 say it (2026-12-30), renovated ones among them.
+-- the patterns stay constants: out of a list they are built for every sentence, 60 times slower
+CREATE OR REPLACE MACRO xome_told(words) AS list_transform([string_split_regex(words, '[.!?;•\n]+')], lambda sentences: [line FOR line IN [
+  CASE WHEN len([s FOR s IN sentences IF regexp_matches(s, '(?i)\bin[- ]?law (suite|apartment|quarters|unit|home|accommodation|cottage)|'
+      '\bguest ?(house|cottage)s?\b|\bcasitas?\b|\bgranny (flat|unit)|\baccessory dwelling|\badu\b')
+    AND NOT regexp_matches(s,
+      '(?i)\b(potential|possib\w*|could|can|may|might|would|(ideal|perfect|great) (for|as)|serve as|add|adding|build|allow\w*|convert\w*|'
+      '(room|space|permits?|approved|option\w*) (for|to))\b.*\b(in[- ]?law|guest ?(house|cottage)|casita|granny|accessory dwelling|adu)|'
+      '\bor (an? )?(in[- ]?law|adu)\b|/adu\b|\b(suite|house|dwelling|adu)s?\b.{0,40}\b(possib\w*|potential|conversion|fit|verify|upside|allowed|permitted)\b|'
+      '\b(no|without|future|zon\w+|plumbed|enough|setup|opportunity|community|hoa|amenit\w+|restaurant|verify)\b|\b(near|close to|\w*plans? for) (the |an? '
+      ')?(\w+ )?(in[- ]?law|guest|casita|adu)|'
+      '\b(adu|suite|house|casita)s?[- ](ready|eligible|friendly|plans)\b')]) > 0
+    THEN 'In-law suite' END,
+  CASE WHEN len([s FOR s IN sentences IF regexp_matches(s,
+    '(?i)\b(main|first|ground|1st)[ -](floor|level|flr) (primary|master|owner.?s)( (and|bed|suite|retreat|fea\w+)|\W*$)|'
+      '\b(main|first|ground|1st)[ -](floor|level|flr),? ((also )?(has|offers|includes|features) )?((the|a|an|your) )?(\w+ )?(primary|master|owner.?s) '
+      '(bed|suite|retreat)|'
+      '\b(primary|master|owner.?s) ((bed(room)?|suite|retreat|br)s?( (is|are|and guest suites?|\w+ly|located|situated|sits)){0,4} )?on (the )?main\b|'
+      '\b(primary|master|owner.?s)( and guest)? (bed(room)?|suite|retreat|br)s?( and [\w ]{1,30}| (is|are|\w+ly|located|situated|sits)){0,4} (on the |on '
+      '|\()(main|first|ground|1st)[ -](floor|level|flr)')
+    AND NOT regexp_matches(s,
+      '(?i)potential|possib|\b(could|can be)\b|\b(no|without an?) (primary|master)|\bprimary living|\b(upstairs|second|upper|2nd)([- ](floor|level|story))? '
+      '(primary|master)|'
+      '\b(primary|master|owner.?s) (bed(room)?|suite|retreat|br)s?( \w+){0,3} (upstairs|on the (second|upper|2nd|third))')]) > 0
+    THEN 'Primary bedroom on the main floor' END,
+  CASE WHEN len([s FOR s IN sentences IF regexp_matches(s, '(?i)\bfixer|\bhandyman.?s? (special|dream)|\binvestor.?s? special|\bneeds (some )?work\b|'
+      '\btlc (is )?needed|\bwith (some|a little|a bit of) tlc|'
+      '\b(needs|needing|in need of|ready for) (\w+ ){0,3}(tlc|rehab|renovations?|repairs?|updating)\b')
+    AND NOT regexp_matches(s,
+      '(?i)\b(no|not an?|never an?|was an?|(former|once)(ly)?( an?)?) fixer|\bno (more )?tlc|\b(not|never) (needing|in need)|\bneeds (\w+ '
+      ')?(no|nothing)\b|\b(garage|shed) (needs|needing|in need|ready)')]) > 0
+    THEN 'Fixer-upper' END] IF line IS NOT NULL])[1];
+
 CREATE OR REPLACE MACRO xome_homes(p_file) AS TABLE
 WITH pages AS (
   SELECT fetched_at, next_stream(body) AS stream FROM read_parquet(p_file)
@@ -22,10 +57,10 @@ WITH pages AS (
          CASE WHEN regexp_full_match(remarks, '\$[0-9a-f]+') THEN list_filter(texts, lambda t: t.name = remarks[2:])[1].text ELSE remarks END AS words
   FROM listings
 ), landed AS (  -- step one: everything the site says of a listing
-  SELECT fetched_at, without_contacts(l) AS facts, is_share(concat_ws(' ', l->>'$.unstructuredAddress', words)) AS share
+  SELECT fetched_at, without_contacts(l) AS facts, is_share(concat_ws(' ', l->>'$.unstructuredAddress', words)) AS share, xome_told(words) AS told
   FROM told
 ), parsed AS (  -- step two: the columns read from it
-  SELECT fetched_at, share, facts, facts AS l, regexp_extract(l->>'$.bathroomsText', '(\d+) Full', 1) AS full_baths,
+  SELECT fetched_at, share, told, facts, facts AS l, regexp_extract(l->>'$.bathroomsText', '(\d+) Full', 1) AS full_baths,
          regexp_extract(l->>'$.bathroomsText', '(\d+) Half', 1) AS half_baths
   FROM landed WHERE l->>'$.mlsStatusName' = 'Active'
     -- The page gives a type only as a number. Compared with Coldwell Banker's words for the same addresses: 1 is any one home,
@@ -45,7 +80,9 @@ SELECT concat('xome:', l->>'$.listingID') AS home_id, 'xome' AS source,
        NULL::INTEGER AS lot_sqft, NULL::INTEGER AS year_built,
        CASE WHEN NOT share THEN nullif((l->>'$.listPriceHigh')::DOUBLE::INTEGER, 0) END AS price_usd, price_usd AS price_max_usd,
        'list' AS price_kind, NULL::BOOLEAN AS price_includes_fees,
-       l->>'$.listingImages[0].filePath' AS photo_url, CASE WHEN share THEN ['Price is for a share of the home'] END AS features, facts::VARIANT AS facts
+       l->>'$.listingImages[0].filePath' AS photo_url, nullif(list_concat(
+         CASE WHEN share THEN ['Price is for a share of the home'] END,
+         CASE WHEN l->>'$.changeIndicatorTimeframe' = '7' THEN [listed_lately((l->>'$.isNew')::BOOLEAN)] END, told), []) AS features, facts::VARIANT AS facts
 FROM parsed;
 
 CREATE OR REPLACE MACRO xome_total(p_file) AS (
