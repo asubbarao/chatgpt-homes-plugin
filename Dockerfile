@@ -21,8 +21,10 @@ RUN for again in 1 2 3; do npm run --silent extensions && exit 0; sleep 10; done
 COPY db /app/db
 COPY plugin ./
 RUN node build.mjs && npm prune --omit=dev --no-audit --no-fund
-# Sized for 1 GB: DuckDB spills what does not fit to disk. Two threads need more than 300 MB, and 32 files of home records read at once ran out of memory. A bigger machine can raise them all.
-ENV HOST=0.0.0.0 PORT=8000 HOMES_MEMORY=400MB SQL_MEMORY=180MB HOMES_THREADS=2 HOMES_RECORDS_AT_ONCE=4 HOMES_CLOSED_SOURCES=apartmentlist
+# Sized for 1 GB: DuckDB spills what does not fit to disk, and 32 files of home records read at once ran out of memory. A bigger machine can raise them all.
+# One thread for each question, because several are nearly always under way and each has a worker of its own: with two a search was no faster, cost a
+# tenth more processor time, and ran out of memory sooner (docs/evaluation/speed.md, "Every setting of DuckDB").
+ENV HOST=0.0.0.0 PORT=8000 HOMES_MEMORY=400MB SQL_MEMORY=180MB HOMES_THREADS=1 HOMES_RECORDS_AT_ONCE=4 HOMES_CLOSED_SOURCES=apartmentlist
 # Memory that was freed goes back to the system at once. Without this the homes process grew to 830 MB on three big searches at once and the
 # system ended it, though its DuckDB had a limit of 300 MB; with it, it stayed under 600 MB. The first is for DuckDB's allocator, the others for the C library's.
 ENV DUCKDB_JE_MALLOC_CONF=dirty_decay_ms:0,muzzy_decay_ms:0,narenas:4,retain:false MALLOC_TRIM_THRESHOLD_=131072 MALLOC_MMAP_THRESHOLD_=131072

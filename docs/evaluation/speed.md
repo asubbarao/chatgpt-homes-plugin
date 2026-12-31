@@ -137,3 +137,34 @@ On 2026-12-31 every query was gone through again, starting with those that took 
 Compared with `EXCEPT ALL` both ways, the old and the new give the same rows: 160 questions for pages (408 rows), and 686,473 home records of 61 real files and one of odd addresses. A real search in Austin, replayed from saved pages, gains less, as most of its time is elsewhere: done after 8.4 s in place of 8.8, with 5.0 s of processor time in place of 5.3.
 
 Tried and not kept: reading a list's coverage from its own pages' listings first. It saved one millisecond in nine.
+
+## Every setting of DuckDB
+
+On 2026-12-30 all 164 settings of DuckDB 2.0.1 (`duckdb_settings()`), its pragmas and Quack API's own options were gone through, and those that could matter were tried one at a time on two processors: the homes' process with searches of Austin and Raleigh replayed from saved pages, inside the live server's 400 MB; the process for ChatGPT's SQL with nine kinds of question over the map, inside its 180 MB. No site was asked for anything.
+
+**Changed**
+
+| Setting | From, to | Measured |
+|---|---|---|
+| `keep_alive_timeout_sec` of both processes | 10, 1 | A connection kept open holds a worker while nobody asks anything. With as many questions at once as workers, or more, some waited for those: five rounds of 16 questions to the map, seven of them over the whole country, took 33 s, and take 4. At 1, Node opens a connection for each request, which costs nothing to notice on the same machine |
+| `threads` of the homes' process | 2, 1 | Single searches as fast, about a tenth less processor time. With too little memory on purpose (170 MB) 6 of 36 searches failed, with two threads 16 of 48 |
+| `threads` of the process for ChatGPT's SQL | 2, 1 | Of 45 questions in five bursts, 0 ran out of memory in place of 2 to 5. A count over the whole country took 390 ms in place of 540 |
+
+A question has a worker of its own already, so more threads for each only add to what is held at once.
+
+**Tried, and left as they were**
+
+| Setting | Why |
+|---|---|
+| `preserve_insertion_order = false`, `async_threads = 2`, `read_ahead_depth = 0`, `scheduler_process_partial`, `allocator_flush_threshold = 16MB`, `allocator_background_threads`, `write_buffer_row_group_count = 1`, `checkpoint_threshold = 64MB`, `enable_external_file_cache` | Seven searches: 32 to 36 s and 278 to 313 MB, and 32 to 34 s and 262 to 301 MB with nothing changed |
+| The allocator of the homes' process giving freed memory back after 30 ms by a thread of its own, not at once (`dirty_decay_ms:30`, `background_thread:true`, `narenas:2`) | The largest gain in speed, and it costs memory, of which the live server has too little. 18 searches at once, one thread each: 34 s in place of 40 and 47, and 448 MB in place of 334 and 356. Real sites on GitHub's machine, together with one thread, against the old settings: eight searches took 50 and 52 s in place of 69 and 68, and held 469 and 472 MB in place of 433 and 398. Worth trying again on a server with more memory, or once the searches need less |
+| `parquet_metadata_cache` of the process for ChatGPT's SQL | Off, small questions took 26 ms in place of 19 to 22, and it held 3 MB more |
+| `cache_local_files` | 385 MB, and no faster |
+| A database file with blocks of 16 KB | 37 s in place of 32 to 34, and no less memory |
+| `memory_limit` of the homes under 400 MB | With 250 MB twelve searches still fit; below 200 MB searches fail, and at 190 MB some starts do. No reason to give less: what is not needed is not taken |
+| The allocator's cache for each thread, made smaller | 44 s in place of 32 |
+| `operator_memory_limit` | Can only be set for one connection, not for the process |
+
+**Not tried**: the other settings are about something the plugin does not do (Arrow, remote files, secrets, dialects, display), or are kept for finding faults (`disabled_optimizers`, `debug_…`). `PRAGMA enable_object_cache` and `enable_verification` do nothing any more in 2.0.
+
+**The process that runs ChatGPT's SQL** refuses files outside the map, the network, secrets, keys, `getenv` and every change of a setting (`enable_external_access = false`, `allowed_directories`, `lock_configuration`), tried again that day.
