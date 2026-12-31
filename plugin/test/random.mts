@@ -9,8 +9,14 @@ import { connect, follow } from "./follow.mjs";
 const [seed = "1", ...picked] = process.argv.slice(2);
 const map = new Homes(await database(true)), client = await connect();
 const KINDS = ["school", "park", "grocery", "library", "hospital", "train_station", "college"];
-const states = (await map.query<{ state: string }>("SELECT state FROM static_us WHERE kind = 'state' ORDER BY state")).map((s) => s.state)
+const states = (await map.query<{ state: string }>("SELECT DISTINCT state FROM static_zips ORDER BY state")).map((s) => s.state)
   .filter((state) => !picked.length || picked.includes(state));
+// The nearest of each kind, by tile: a tile is over four miles wide and high up to 64 degrees north, so those beside the spot's hold two miles around it.
+const NEAREST = `WITH spot AS (SELECT ?::DOUBLE AS lat, ?::DOUBLE AS lon, ?::JSON::VARCHAR[] AS kinds)
+  SELECT kind, arg_min(name, miles) AS name, round(min(miles), 2) AS miles
+  FROM (SELECT kind, name, static_miles(lat, lon, latitude, longitude) AS miles FROM static_points JOIN spot
+          ON x BETWEEN tile_x(lon) - 1 AND tile_x(lon) + 1 AND y BETWEEN tile_y(lat) - 1 AND tile_y(lat) + 1 WHERE list_contains(kinds, kind))
+  WHERE miles <= 2 AND name IS NOT NULL GROUP BY kind ORDER BY miles LIMIT 2`;
 let found = 0, zipFound = 0, tried = 0;
 
 for (const state of states) {
@@ -25,8 +31,7 @@ for (const state of states) {
     const target: Home = there[n]!;
 
     // What the map says is near it: the two nearest named places within two miles.
-    const near = (await map.query<{ kind: string; name: string; miles: number }>("FROM nearest_places(?::DOUBLE, ?::DOUBLE, ?::JSON::VARCHAR[], 2) WHERE name IS NOT NULL LIMIT 2",
-      [target.latitude, target.longitude, JSON.stringify(KINDS)]));
+    const near = (await map.query<{ kind: string; name: string; miles: number }>(NEAREST, [target.latitude, target.longitude, JSON.stringify(KINDS)]));
     if (!near.length) { console.log(`SKIP ${state} ${zip.zip_code} | nothing with a name within 2 mi of ${target.address}`); continue; }
     tried += 1;
     const places = near.map((p) => ({ kind: p.kind, name: p.name, max_miles: 3 }));

@@ -3,6 +3,7 @@
 !deploy/install_duckdb.sh
 !plugin
 **/node_modules
+db/static/data/build
 **/__pycache__
 plugin/dist
 plugin/test

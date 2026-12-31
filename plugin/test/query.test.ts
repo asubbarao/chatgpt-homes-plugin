@@ -91,12 +91,12 @@ test("the real map opens, its dictionary names every table, and the data it was 
   for (const table of tables) expect((await real.ask(`SELECT count(*)::INTEGER AS n FROM ${table}`)).rows[0]!.n, table).toBeGreaterThan(0);
   expect(real.dictionary.filter((c) => c.column_name === "*").map((c) => c.table_name).sort()).toEqual([...tables].sort());
   expect(real.dictionary.filter((c) => /^(household_income|college_share)$/.test(c.column_name))).toEqual([]);
-  for (const sql of ["SELECT * FROM read_parquet('../db/static/data/us/state=TX/us0.parquet') LIMIT 1", "SELECT * FROM '../db/static/data/us/*/*.parquet' LIMIT 1", "SELECT * FROM glob('../db/static/data/us/*')"])
+  for (const sql of ["SELECT * FROM read_parquet('../db/static/data/us/areas.parquet') LIMIT 1", "SELECT * FROM '../db/static/data/us/*.parquet' LIMIT 1", "SELECT * FROM glob('../db/static/data/us/*')"])
     await expect(real.ask(sql), sql).rejects.toBeInstanceOf(BadQuery);
   // Refused by name above; and were a way found around the names, the process itself cannot open them.
   const locked = new Quack("plugin/perf/serve_sql.sql", { root: resolve("..") });
   await vi.waitFor(async () => {
-    const [ran] = await locked.rows<{ body: string }>("/test/run", { sql: "SELECT * FROM read_parquet('db/static/data/us/state=TX/us0.parquet') LIMIT 1" });
+    const [ran] = await locked.rows<{ body: string }>("/test/run", { sql: "SELECT * FROM read_parquet('db/static/data/us/areas.parquet') LIMIT 1" });
     expect(ran!.body).toContain("Permission Error");
   }, { timeout: 5000 });
   locked.close();

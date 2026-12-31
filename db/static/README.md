@@ -17,8 +17,10 @@ flowchart LR
   F["FEMA, EPA, NOAA, FBI: flood zones, hazards,<br/>walkability, Superfund, weather, crime"] --> B
   H["FHFA, Treasury, OpenEI, DOE, NPS, NHTSA: price trends,<br/>insurance, power, chargers, historic places, crashes"] --> B
   G["Overture Maps: parks, restaurants, shops,<br/>highways, railways, lakes, beaches, addresses"] --> B
-  B["4_build.sql<br/>same columns, UNION ALL BY NAME,<br/>drop duplicates, locate, measure"] --> U["static_us<br/>one table, split by state"]
-  U --> V["static_points, static_schools,<br/>static_zips, static_areas, ..."]
+  B["4_build.sql<br/>same columns, UNION ALL BY NAME,<br/>drop duplicates, locate, measure"] --> U["static_us<br/>one table"]
+  U --> P["ask/places<br/>every place with a pin"]
+  U --> O["us/outlines, us/areas<br/>what else a search asks"]
+  U --> W["build/areas<br/>all that is known of areas; not on the server"]
 ```
 
 What an area is like is measured on small dots, one for each Census block group, and averaged by how many people live at
@@ -74,7 +76,9 @@ network. Household income and college share are not in these tables: homes are n
 
 ## Read it
 
-`.read db/addresses.sql`, then `.read db/static/read.sql`. It needs no extension and no network. `static_us` is the
+`.read db/addresses.sql`, then `.read db/static/read.sql`, which is what the running plugin reads: `static_points`, `static_zips`, `static_city_zips`
+and `static_named_neighborhoods`. `.read db/static/whole.sql` after it opens the rest of the table below, shapes and distances too. Neither needs an
+extension or the network. How the files are laid out and why: [map-size.md](../../docs/evaluation/map-size.md). `static_us` is the
 dataset. Its `kind` says what a row is, and columns that don't apply to a kind are `NULL`. The rest are views on it:
 
 | View | One row per | Columns |
