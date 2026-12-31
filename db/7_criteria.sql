@@ -37,8 +37,8 @@ CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line,
   CASE WHEN regexp_matches(line, '^(sale|auction): .*(foreclos|short sale)|^auction:', 'i') THEN 'distressed_sale' END,
   CASE WHEN regexp_matches(line, '\bfenc(e|ed|ing)\b', 'i') THEN 'fenced_yard' END,
   -- a line can also say that a home is not so: not_<name> (home_meets)
-  CASE line WHEN 'Listed: in the last seven days' THEN 'new_this_week' WHEN 'Listed: over a week ago' THEN 'not_new_this_week' WHEN 'In-law suite' THEN 'in_law_suite'
-    WHEN 'Primary bedroom on the main floor' THEN 'primary_on_main_floor' WHEN 'Fixer-upper' THEN 'fixer_upper' END,
+  CASE line WHEN 'Listed: in the last seven days' THEN 'new_this_week' WHEN 'Listed: over a week ago' THEN 'not_new_this_week'
+    WHEN 'In-law suite' THEN 'in_law_suite' WHEN 'Primary bedroom on the main floor' THEN 'primary_on_main_floor' WHEN 'Fixer-upper' THEN 'fixer_upper' END,
   -- "pet friendly" does not say which animal: only a line that names it does
   CASE WHEN regexp_matches(line, 'dogs?[- ]?friendly|dogs? (allowed|welcome|ok)|(dog|bark) parks?|dog (run|wash|spa|fee|rent|deposit)', 'i') THEN 'dogs_allowed'
     END,

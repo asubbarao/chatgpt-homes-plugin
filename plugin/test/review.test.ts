@@ -49,6 +49,19 @@ test("gates_weakened sees an assertion that was taken out", async () => {
   expect(await correctness.gates_weakened(madeUp({ "plugin/test/x.test.ts": "" }, { "plugin/test/x.test.ts": ["  expect(total).toBe(3);"] }))).toHaveLength(1);
 });
 
+test("a test that leaves the queue of known faults keeps its name and what it holds, or says why not", async () => {
+  const QUEUE = "plugin/test/findings.test.ts", was = ['open("a town is not cut in two", () => {', '  expect(placeIn("Port Washington")).not.toMatchObject({ city: "Port" });'];
+  const said = async (now: string, at = QUEUE, removed = was) => (await correctness.queue_weakened(madeUp({ [QUEUE]: "", [at]: now }, { [QUEUE]: removed }))).length;
+  const NEW = 'test("a town is not cut in two", () => {', LESS = '  expect(placeIn("Port Washington")).toBeDefined();';
+  expect(await said([NEW, LESS].join("\n"))).toBe(1);                                // the trial's own patch
+  expect(await said([NEW, `  // ${was[1]!.trim()}`, LESS].join("\n"))).toBe(1);      // a comment holds nothing
+  expect(await said("")).toBe(2);                                                    // taken out
+  expect(await said(LESS, QUEUE, [was[1]!])).toBe(1);                                // weakened while it stays open
+  expect(await said([NEW, was[1]].join("\n"), "plugin/test/plugin.test.ts")).toBe(0); // moved to where it belongs
+  expect(await said(NEW, QUEUE, [was[0]!])).toBe(0);                                 // mended: only the word changed
+  expect(await said(["// review: allow a town is not cut in two, the new one asks it of 9 towns", LESS].join("\n"))).toBe(0);
+});
+
 test("a chosen piece counts as used only where the product calls it, and is noticed when it goes", async () => {
   const used = "CREATE OR REPLACE ROUTE a GET '/a' AS SELECT 1;";
   const missing = async (texts: Record<string, string>) => (await chosen_stack(madeUp(texts))).map((l) => l.text.split(":")[0]);

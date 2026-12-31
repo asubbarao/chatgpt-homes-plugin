@@ -1,4 +1,4 @@
-import { all, lead, linesLike, type Check } from "../lib.js";
+import { all, bare, lead, linesLike, type Check } from "../lib.js";
 
 const TESTS = /(^|\/)test\/|\.test\.|^\.github\//;
 
@@ -20,4 +20,20 @@ export const untested_change: Check = ({ files }) => {
   const code = files.filter((f) => /^(plugin\/(src|web)\/.*\.(ts|html|css)|(db|loop)\/.*\.sql)$/.test(f.path) && !PROVES.test(f.path)
     && (f.removed.some((text) => !NOTE.test(text)) || f.text.split("\n").some((text, i) => f.added.has(i + 1) && !NOTE.test(text))));
   return code.length && !files.some((f) => PROVES.test(f.path)) ? [lead(code[0]!.path, 0, code.map((f) => f.path).join(", "), "Code changed and no test, golden row or limit did. Which test fails without this change? Write it first.")] : [];
+};
+
+// A test that leaves the queue of known faults (plugin/test/findings.test.ts) stands among the others under its name and holds what it held. Turned
+// into `test` with a weaker assertion it passes, and the fault is still there: a trial did just that on 2026-12-31 and nothing stopped it.
+export const queue_weakened: Check = ({ files }) => {
+  const QUEUE = "plugin/test/findings.test.ts", written = files.filter((f) => /^plugin\/test\//.test(f.path)).flatMap((f) => f.text.split("\n").filter((_, i) => f.added.has(i + 1)));
+  const now = bare(written.filter((text) => !/^\s*\/\//.test(text)).join("\n")), allowed = written.filter((text) => /review: allow \S/.test(text));
+  let name = "";
+  return (files.find((f) => f.path === QUEUE)?.removed ?? []).flatMap((text) => {
+    const left = /^open\("((?:[^"\\]|\\.)*)"/.exec(text);
+    if (left) name = left[1]!;
+    if (/^\s*\/\//.test(text) || allowed.some((line) => line.includes(name || "queue"))) return [];
+    const gone = left ? !["test", "open"].some((as) => now.includes(bare(`${as}("${name}"`))) : /\bexpect\(|\.to[A-Z]\w*\(/.test(text) && !now.includes(bare(text));
+    return gone ? [lead(QUEUE, 0, left ? name : `${name}: ${text.trim()}`, "A test of the queue is gone or holds less than it did, so the fault may still be there. Keep its name and its assertions, "
+      + "or write why the new ones hold as much in a comment beside the new test: review: allow <the test's old name>, <why>.")] : [];
+  });
 };
