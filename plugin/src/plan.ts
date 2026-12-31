@@ -26,15 +26,19 @@ const pageTask = ({ source, name, reading, ...at }: Address, p: Pick<Page, "city
     leaves_out: at.leaves_out } satisfies Page,
 });
 
-// The pages of some readings up to `upto` that nobody has asked for yet: the same thing asked of the same site.
+// Pages to ask for, as the routes take them (site_pages in db/sources/pages.sql): of one site, or of every site if none is named.
+type Ask = Pick<Page, "city" | "state" | "kind" | "page" | "filters"> & { source: string | null };
+
+// The pages of some readings up to `upto` that nobody has asked for yet: the same thing asked of the same site. All lists in one question.
 export async function unread(quack: Quack, readings: string[], upto: number): Promise<Task[]> {
   const lists = await quack.rows<{ source: string; first: string; pages: number[] }>("/fetch/unread", { readings, upto });
-  return (await Promise.all(lists.map(({ source, first, pages }) => laterPages(quack, source, JSON.parse(first), pages)))).flat();
-}
-async function laterPages(quack: Quack, source: string, p: Page, pages: number[]): Promise<Task[]> {
-  const found = await quack.rows<Address & { page: number }>("/fetch/later_pages",
-    { city: p.city, state: p.state, kind: p.kind, filters: p.filters, source, pages });
-  return found.map((address) => pageTask(address, p, address.page));
+  const asks = lists.flatMap(({ source, first, pages }): Ask[] => {
+    const { city, state, kind, filters } = JSON.parse(first) as Page;
+    return pages.map((page) => ({ city, state, kind, filters, page, source }));
+  });
+  if (!asks.length) return [];
+  return (await quack.rows<Address & { n: number; page: number }>("/fetch/later_pages", { asks }))
+    .map(({ n, page, ...address }) => pageTask(address, asks[n - 1]!, page));
 }
 
 export const zipTasks = (zips: string[]): Task[] =>
@@ -42,26 +46,19 @@ export const zipTasks = (zips: string[]): Task[] =>
 
 // Every listing site's first page, which then says how many more there are; and to see every home there is, the
 // home records of its ZIP code. For homes to rent or buy, records only add facts, so they are asked for once a listing is there to add to.
-export async function plan(quack: Quack, q: Area, filters: Filters): Promise<Plan> {
-  filters = { ...filters, zip_code: q.zip_code };
-  const kinds = onRecord(q.looking_to) ? ["rent", "sale"] : [q.looking_to === "buy" ? "sale" : "rent"];
-  const zips = onRecord(q.looking_to) && q.zip_code ? [q.zip_code] : []; // a city's ZIP codes are areas of their own (byParts in homes.ts)
-  const first = (await Promise.all(kinds.map(async (kind) =>
-    (await quack.rows<Address & { covered_by: string | null }>("/fetch/first_pages", { city: q.city, state: q.state, kind, filters: JSON.stringify(filters) }))
-      .map((address) => ({ ...address, kind }))))).flat();
+// Several areas asked at once are one question: the same page is asked for once, and a landing for any of them is heard.
+export async function planAll(quack: Quack, areas: Area[], filters: Filters): Promise<Plan> {
+  const asks = areas.flatMap(({ city, state, zip_code, looking_to }): Ask[] =>
+    (onRecord(looking_to) ? ["rent", "sale"] : [looking_to === "buy" ? "sale" : "rent"])
+      .map((kind) => ({ city, state, kind, page: 1, source: null, filters: JSON.stringify({ ...filters, zip_code }) })));
+  // a city's ZIP codes are areas of their own (byParts in homes.ts)
+  const zips = [...new Set(areas.flatMap((q) => (onRecord(q.looking_to) && q.zip_code ? [q.zip_code] : [])))];
+  const first = await quack.rows<Address & { n: number; covered_by: string | null }>("/fetch/first_pages", { asks });
   const readings = [...new Set(first.map((a) => a.covered_by ?? a.reading))];
   // Lookups of where homes are that failed, a first page's too: the first page alone would not bring them back.
   const again = await quack.rows<Omit<Task, "detail"> & { detail: string }>("/fetch/again", { readings });
-  const tasks = [...first.filter((a) => !a.covered_by).map(({ covered_by: _, kind, ...a }) => pageTask(a, { ...q, kind }, 1)),
+  const wanted = [...first.filter((a) => !a.covered_by).map(({ covered_by: _, n, ...a }) => pageTask(a, asks[n - 1]!, 1)),
     ...again.map((t) => ({ ...t, detail: JSON.parse(t.detail) })), ...zipTasks(zips)];
-  const named = new Set(tasks.map((t) => t.task));
-  return { tasks, readings, zips, named, mine: ({ task, area }) => named.has(task) || (area !== null && readings.includes(area)) };
-}
-
-// Several areas asked at once are one question: the same page is asked for once, and a landing for any of them is heard.
-export async function planAll(quack: Quack, areas: Area[], filters: Filters): Promise<Plan> {
-  const plans = await Promise.all(areas.map((area) => plan(quack, area, filters)));
-  const tasks = [...new Map(plans.flatMap((p) => p.tasks).map((t) => [t.task, t])).values()];
-  const readings = [...new Set(plans.flatMap((p) => p.readings))], zips = [...new Set(plans.flatMap((p) => p.zips))], named = new Set(tasks.map((t) => t.task));
+  const tasks = [...new Map(wanted.map((t) => [t.task, t])).values()], named = new Set(tasks.map((t) => t.task));
   return { tasks, readings, zips, named, mine: ({ task, area }) => named.has(task) || (area !== null && readings.includes(area)) };
 }

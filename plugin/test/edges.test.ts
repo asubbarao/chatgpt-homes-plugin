@@ -1,6 +1,6 @@
 // Values at the edge of what the code was written for, each found by reading all of it on 2026-12-23. None needs a database.
 import { expect, test } from "vitest";
-import { Homes, KEPT_ADDRESSES, needsOf, type Home } from "../src/homes.js";
+import { Homes, KEPT_ADDRESSES, KEPT_FACTS, needsOf, type Home } from "../src/homes.js";
 import type { Places } from "../src/query.js";
 import type { Quack } from "../src/quack.js";
 import { KEPT_DOORS, walks } from "../src/walk.js";
@@ -63,4 +63,27 @@ test("addresses looked up are kept up to a number, so that a server left running
   expect(asked).toHaveLength(KEPT_ADDRESSES + 1);
   await settle(0); // the oldest has gone, and is looked up again
   expect(asked).toHaveLength(KEPT_ADDRESSES + 2);
+});
+
+test("what the map says of a place is asked once, a failure is asked again, and only so many answers are kept", async () => {
+  let asked: string[] = [], fails = true;
+  const quack = { answering: {}, rows: async (route: string, { name }: { name: string }) => {
+    asked.push(`${route} ${name}`);
+    if (fails) throw new Error("the database is starting");
+    return [{ city: name !== "Hill", county: name === "Hill", neighborhoods: [], most_like: null }];
+  } };
+  const homes = new Homes(quack as unknown as Quack);
+  await expect(homes.placeNamed("Austin", "TX")).rejects.toThrow("starting");
+  fails = false;
+  expect(await Promise.all([homes.placeNamed("Austin", "TX"), homes.placeNamed("Austin", "TX"), homes.placeNamed("Hill", "TX")]))
+    .toEqual([{ kind: "city" }, { kind: "city" }, { kind: "county" }]);
+  expect(asked).toEqual(["/places/named Austin", "/places/named Austin", "/places/named Hill"]);
+  for (let i = 0; i < KEPT_FACTS; i++) await homes.placeNamed(`Town ${i}`, "TX");
+  asked = [];
+  await homes.placeNamed("Town 0", "TX");
+  await homes.placeNamed("Austin", "TX");
+  expect(asked).toEqual(["/places/named Austin"]);
+  quack.answering = {}; // a new process may have a new map
+  await homes.placeNamed("Austin", "TX");
+  expect(asked).toHaveLength(2);
 });

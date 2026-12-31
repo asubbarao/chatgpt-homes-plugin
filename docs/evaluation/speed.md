@@ -127,7 +127,20 @@ On 2026-12-23 the same 413 requests, from the scenario above, were asked of `mai
 
 One order was not always the same: ZIP codes equally close to what was asked for came in the order their distances happened to be added up. The distance is now rounded first, and the ZIP code settles a tie.
 
-Left as it is: making a big city's list (about 450 ms for 6,000 listings and 160,000 home records) and putting it in order (about 170 ms). Their time is spread over some forty steps, none of which reads more than it needs. Landing 20,000 home records (about 220 ms) is mostly writing each address as a key. What is near a door was one pass over the places of the country (about 75 ms); since 2026-12-30 the file is laid out by place and it takes half that ([map-size.md](map-size.md)).
+Left as it is: making a big city's list (about 450 ms for 6,000 listings and 160,000 home records) and putting it in order (about 170 ms). Their time is spread over some forty steps, none of which reads more than it needs. What is near a door was one pass over the places of the country (about 75 ms); since 2026-12-30 the file is laid out by place and it takes half that ([map-size.md](map-size.md)).
+
+On 2026-12-31 every query was gone through again, starting with those that took longest to plan. DuckDB plans a statement at every call, so the same work in one statement for all cities, sites and kinds costs less than one statement each. The scenario's requests now wait 10.7 s in all in place of 15.7 on the same computer; a part of that is the walks, which [another change](../caches.md) asks once.
+
+| Request | Before | After | What was wrong |
+|---|---|---|---|
+| The first pages a search needs | 26 calls, 4.9 s | 9 calls, 0.7 s | Asked once for each area and each of renting and buying, and each site's name for a town was a subquery of its own. One question now carries every area, and the towns are joined |
+| Which pages are due again | 25 calls, 169 ms | 10 calls, 51 ms | The same |
+| What the map says of a name, a box, a ZIP code | 40 calls, 0.9 s | 12 calls, 0.2 s | The map does not change while its process runs, and it was asked again in one search. Node keeps up to 500 answers |
+| 44,000 home records of one ZIP code land | 294 ms of processor time, 83 MB | 131 ms, 64 MB | Every address was spelled out. They stand on 7,200 streets: each street is now spelled once, and the house number put in front |
+
+Compared with `EXCEPT ALL` both ways, the old and the new give the same rows: 160 questions for pages (408 rows), and 686,473 home records of 61 real files and one of odd addresses. A real search in Austin, replayed from saved pages, gains less, as most of its time is elsewhere: done after 8.4 s in place of 8.8, with 5.0 s of processor time in place of 5.3.
+
+Tried and not kept: reading a list's coverage from its own pages' listings first. It saved one millisecond in nine.
 
 ## Every setting of DuckDB
 

@@ -568,7 +568,7 @@ test("a list that is closed stops waiting", async () => {
 // A reading as it stands in the tables once it has landed: what the site said, and what came of each page.
 async function landed(db: Homes, source: string, filters: Record<string, unknown>, { reported, pages, read = reported ?? 0, failed = 0, kind = "sale" }: { reported: number | null; pages: number; read?: number; failed?: number; kind?: string }) {
   const name = reading(source, filters, kind);
-  const [first] = await db.query("SELECT url FROM site_pages('Testville', 'TX', ?::VARCHAR, 1, filters_from(?::JSON)) WHERE source = ?", [kind, JSON.stringify(filters), source]);
+  const [first] = await db.query("SELECT url FROM site_pages([{'city': 'Testville', 'state': 'TX', 'kind': ?::VARCHAR, 'page': 1, 'filters': ?::VARCHAR, 'source': ?::VARCHAR}])", [kind, JSON.stringify(filters), source]);
   const address = (n: string) => `CASE WHEN ${n} = 1 THEN '${first!.url}' ELSE concat('${first!.url}#', ${n}) END`;
   await db.query("INSERT INTO site_totals BY NAME SELECT ? AS reading, ? AS area, ? AS source, ? AS filters, ?::INTEGER AS reported, ?::INTEGER AS pages, now() AS read_at", [name, `testville|TX|${kind}`, source, name.split("|")[4]!, reported, pages]);
   await db.query(`INSERT INTO fetch_tasks BY NAME SELECT concat('page|', ${address("n")}) AS task, ? AS source, ? AS area, ? AS label, {'kind': '${kind}', 'leaves_out': NULL}::JSON AS detail, n AS place,
@@ -786,10 +786,18 @@ test("a landing that brought nothing to a list does not have it worked out again
 test("a reading of a whole city stands in for one ZIP code only when its homes say their ZIP codes", async () => {
   const { homes } = await city();
   await landed(homes, "rentable", {}, { reported: 5, pages: 1, kind: "rent" });
-  const covered = async () => (await homes.query("SELECT covered_by FROM first_pages('Testville', 'TX', 'rent', site_filters('00001', NULL, NULL, NULL, NULL, NULL)) WHERE source = 'rentable'"))[0]!.covered_by;
+  const covered = async () => (await homes.query("SELECT covered_by FROM first_pages([{'city': 'Testville', 'state': 'TX', 'kind': 'rent', 'page': 1, 'filters': '{\"zip_code\": \"00001\"}', 'source': NULL}]) WHERE source = 'rentable'"))[0]!.covered_by;
   expect(await covered()).toBe(reading("rentable"));
   await homes.query("UPDATE listings SET zip_code = NULL WHERE source = 'rentable'"); // as the site's cards really are
   expect(await covered()).toBeNull(); // so its page for the ZIP code is asked for
+});
+
+test("a city read whole stands in for its own narrower question, never for another city asked about in the same breath", async () => {
+  const { homes } = await city();
+  await landed(homes, "rentable", {}, { reported: 5, pages: 1, kind: "rent" });
+  const ask = (named: string) => `{'city': '${named}', 'state': 'TX', 'kind': 'rent', 'page': 1, 'filters': '{"min_bedrooms": 4}', 'source': NULL}`;
+  expect(await homes.query(`SELECT n, covered_by FROM first_pages([${ask("Testville")}, ${ask("Otherville")}]) WHERE source = 'rentable'`))
+    .toEqual([{ n: 1, covered_by: reading("rentable") }, { n: 2, covered_by: null }]);
 });
 
 test("Rentable's homes keep their city however it was typed", async () => {
@@ -807,7 +815,7 @@ test("Rentable's homes keep their city however it was typed", async () => {
 
 test("a page for a ZIP code that does not name its city is one reading, whichever city the person put beside it", async () => {
   const { homes } = await city();
-  const readings = async (named: string) => Object.fromEntries((await homes.query("SELECT source, url, reading FROM site_pages(?, 'TX', 'sale', 1, site_filters('78746', NULL, NULL, NULL, NULL, NULL))", [named])).map((p) => [p.source, [p.url, p.reading]]));
+  const readings = async (named: string) => Object.fromEntries((await homes.query("SELECT source, url, reading FROM site_pages([{'city': ?::VARCHAR, 'state': 'TX', 'kind': 'sale', 'page': 1, 'filters': '{\"zip_code\": \"78746\"}', 'source': NULL}])", [named])).map((p) => [p.source, [p.url, p.reading]]));
   const austin = await readings("Austin"), hills = await readings("West Lake Hills");
   for (const source of Object.keys(austin)) expect(austin[source]![0] === hills[source]![0], source).toBe(austin[source]![1] === hills[source]![1]); // the same address, the same reading; another address, another
   expect(austin.coldwellbanker).toEqual(hills.coldwellbanker);
@@ -829,7 +837,7 @@ test("a task whose ending cannot be written is put down as failed, and nobody wa
 test("a ZIP code is asked for under the town the site files it under", async () => {
   const db = new Homes(await database());
   const asked = async (source: string, city: string, state: string, zip_code: string, kind: string) =>
-    (await db.query<{ url: string }>("SELECT url FROM site_pages(?, ?, ?, 1, site_filters(?, NULL, NULL, NULL, NULL, NULL)) WHERE source = ?", [city, state, kind, zip_code, source]))[0]!.url.split("?")[0];
+    (await db.query<{ url: string }>("SELECT url FROM site_pages([{'city': ?::VARCHAR, 'state': ?::VARCHAR, 'kind': ?::VARCHAR, 'page': 1, 'filters': ?::VARCHAR, 'source': ?::VARCHAR}])", [city, state, kind, JSON.stringify({ zip_code }), source]))[0]!.url.split("?")[0];
   expect(await asked("rentable", "Bethel Park", "PA", "15228", "rent")).toBe("https://www.rentable.co/bethel-park-pa/zip-codes/15228"); // until its sitemap has been read
   await db.query(`INSERT INTO site_towns (source, zip_code, state, town) VALUES ('rentable', '15228', 'pa', 'pittsburgh'), ('rentable', '07102', 'on', 'windsor'),
     ('xome', '30725', 'ga', 'flintstone'), ('xome', '02119', 'ma', 'boston'), ('xome', '02119', 'ma', 'roxbury'), ('xome', '83814', 'id', 'coeur-d''alene')`);
