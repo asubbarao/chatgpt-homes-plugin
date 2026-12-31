@@ -51,3 +51,13 @@ ALTER TABLE geocodes ADD COLUMN IF NOT EXISTS placed_by VARCHAR;
 CREATE TABLE IF NOT EXISTS site_totals (
   reading VARCHAR PRIMARY KEY, area VARCHAR NOT NULL, source VARCHAR NOT NULL, filters JSON NOT NULL, reported INTEGER, pages INTEGER NOT NULL,
   read_at TIMESTAMPTZ NOT NULL);
+
+-- What is too old to be shown again leaves at each start, so that the file does not keep every city ever asked for. A listing counts for two days
+-- (db/3_homes.sql), a home's own page for as long as a listing can lead to it, and a record until its ZIP code is due again, which is after
+-- 30 days (db/0_control.sql); the day more is so that none leaves while its task still says it is here.
+DELETE FROM listings WHERE fetched_at < now() - INTERVAL 3 DAYS;
+DELETE FROM details WHERE read_at < now() - INTERVAL 3 DAYS;
+DELETE FROM records WHERE fetched_at < now() - INTERVAL 31 DAYS;
+DELETE FROM geocodes WHERE looked_up_at < now() - INTERVAL 31 DAYS;
+DELETE FROM site_totals WHERE read_at < now() - INTERVAL 3 DAYS;
+DELETE FROM fetch_tasks WHERE state IN ('done', 'failed') AND due_again < now() - INTERVAL 3 DAYS;  -- which cities were asked for is not kept either
