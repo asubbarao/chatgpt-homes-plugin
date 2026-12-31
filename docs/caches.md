@@ -33,11 +33,12 @@ ZSTD at its usual level takes as long to write as Snappy (0.13 s against 0.16 fo
 | What is outside a door (`KEPT` in `plugin/src/walk.ts`) | up to 2,000 doors | the oldest first, and at a restart | **new**: a conversation asked the map 10 times, 8 of them for the same doors |
 | Plans of a search, addresses looked up | 50 and 1,000 | after ten minutes, and the oldest first | keep: small |
 | DuckDB's own copy of the pages of its file | up to the memory limit | after 3 quiet seconds (`/homes/give_back`) | keep |
-| Headers of Parquet files | 2 to 7 MB for the states asked | at a restart | keep: every question to the map would read them again |
+| Headers of Parquet files | 0.5 MB for the whole map | at a restart | keep: every question to the map would read them again |
 | Copies of Parquet files | nothing | | off in the homes' process: a page is read as it lands and never again. Left on in the process for ChatGPT's SQL, where switching it off changed neither memory nor time: DuckDB 2.0.1 copies local files only when `cache_local_files` is on, and with that on a process holds more and is no faster |
 
 ## Work that is still done again
 
 - **The nearest places of a home on the screen**: `/homes/by_id` works them out at every showing, 8 times in one conversation, 175 ms each.
 - **"Has anything landed since?"**: `/homes/stamps` reads the listings each time, 14 times in one conversation, 58 ms each.
-- **The four small tables from the map** are made at every start: 1.4 s, and memory goes from 74 to 256 MB while it does. The cause is the map's 52 files, each opened for them. With the map in two files, which is being built, the same tables took 0.17 s in place of 0.6 on another machine and the peak was 88 MB in place of 223, so they need not be shipped or kept from one start to the next.
+
+Mended by [the smaller map](evaluation/map-size.md): the four small tables made from it at every start took 1.4 s and lifted memory from 74 to 256 MB, because 52 files were opened for them. With two files they took 0.17 s in place of 0.6 on another machine, at a peak of 88 MB in place of 223, so they need not be shipped or kept from one start to the next.
