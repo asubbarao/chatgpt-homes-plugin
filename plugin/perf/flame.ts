@@ -40,7 +40,7 @@ async function measure(folder: string): Promise<Folded> {
 
 async function main() {
   const { values: { against, rounds } } = parseArgs({ options: { against: { type: "string" }, rounds: { type: "string" } } });
-  const times = Number(rounds ?? (against ? 3 : 1)), other = against && git("rev-parse", "--short", `${against}^{commit}`), after: Folded[] = [], before: Folded[] = [];
+  const times = Number(rounds ?? (against ? 4 : 1)), other = against && git("rev-parse", "--short", `${against}^{commit}`), after: Folded[] = [], before: Folded[] = [];
   if (!(times >= 1)) throw new Error("--rounds takes a number");
   const folder = other && mkdtempSync(join(tmpdir(), "flame-other-"));
   // Stopped halfway, as by a time limit, the round fails and the other commit's folder still goes.

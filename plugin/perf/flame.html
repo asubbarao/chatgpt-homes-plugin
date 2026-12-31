@@ -72,7 +72,7 @@ const D = /*DATA*/null;
 const $ = (id) => document.getElementById(id), make = (tag, text = "", kind = "") => { const e = document.createElement(tag); e.textContent = text; e.className = kind; return e; };
 const mean = (all) => all.reduce((a, b) => a + b, 0) / Math.max(all.length, 1);
 const time = (n) => (n >= 1000 ? `${(n / 1000).toFixed(2)} s` : `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`), share = (part) => (part < 0.01 ? "under 1%" : `${Math.round(part * 100)}%`);
-const PLANNING = "Planning", RUNNING = "Running", REST = "Reading the text, saving, waiting", ROW = 38;
+const PLANNING = "Planning", RUNNING = "Running", REST = "Not broken down", ROW = 38;
 const compared = D.against !== null;
 let group = "route", paint = compared ? "change" : "kind", chosen;
 
@@ -82,7 +82,8 @@ const MEANS = [
   [/^Looking for a better plan$/, "The database rewriting the question into a cheaper one: moving filters closer to the tables, choosing the order of joins. Each bar below is one kind of rewriting."],
   [/^Choosing how to run it$/, "Picking the way each step is carried out."],
   [/^Running$/, "The work on the rows. Each bar below that begins with “step” is a named part of the SQL (WITH name AS …)."],
-  [/^Reading the text, saving, waiting$/, "What the database's own report does not break down: reading the SQL's text, writing to disk, and waiting."],
+  [/^Not broken down$/, "Time the database's own report counts and does not explain: most of the work of a sort (ORDER BY), writing to disk, and waiting."],
+  [/^Reading the text$/, "Taking the SQL's text apart into words."],
   [/^step /, "A named part of the SQL (WITH … AS). The time is that part's own work."],
   [/^outside the named steps$/, "The last SELECT, and every step (WITH … AS) that the database did not keep apart. A step that is used only once is usually merged into what uses it, so its work is counted here."],
   [/^Read step/, "Taking the rows an earlier step has made."],
@@ -90,7 +91,7 @@ const MEANS = [
   [/^Join on/, "Matching the rows of two sides by a key. If it is wide, one side is often bigger than it needs to be: filter it before the join."],
   [/^Join by comparing|^Pair every/, "Rows of one side held against rows of the other, one by one. Fine for a few rows, slow for many."],
   [/^Group$/, "Putting rows with the same key together."],
-  [/^Sort$/, "Putting rows in order."],
+  [/^Sort$/, "Putting rows in order. The report tells only a part of what a sort takes; the rest is in the gray bar “Not broken down”."],
   [/^Rank or number/, "Numbering or comparing rows within a group (a window function)."],
   [/^Work out columns$/, "Calculating values: text, distances, regular expressions."],
   [/^\//, "One request to the database, by its address. All the times it was asked are added up."],
@@ -210,7 +211,7 @@ function start() {
   switches("group", [["route", "By request"], ["question", "By question"]], () => group, (v) => { if (group !== v) { group = v; chosen = undefined; } });
   $("paint").hidden = !compared;
   if (compared) switches("paint", [["change", "What changed"], ["kind", "Kind of work"]], () => paint, (v) => { paint = v; });
-  $("key").replaceChildren(...(paint === "kind" ? [["plan", "Planning the SQL"], ["run", "Running it"], ["rest", "The rest"]] : [["better", "Faster"], ["worse", "Slower"], ["same", "No real change"]]).map(([color, text]) => { const s = make("span"), i = make("i"); i.style.background = `var(--${color})`; s.append(i, text); return s; }));
+  $("key").replaceChildren(...(paint === "kind" ? [["plan", "Planning the SQL"], ["run", "Running it"], ["rest", "Not broken down"]] : [["better", "Faster"], ["worse", "Slower"], ["same", "No real change"]]).map(([color, text]) => { const s = make("span"), i = make("i"); i.style.background = `var(--${color})`; s.append(i, text); return s; }));
   build();
   let at = root;
   for (const name of names) at = at?.below.get(name);

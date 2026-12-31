@@ -1,5 +1,5 @@
 // The flame graph (npm run flame): the time DuckDB tells is all in it, under names a person can follow, and a change is told from chance.
-import { mkdtempSync, readFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -23,6 +23,18 @@ test("every step of the SQL has its own bar, and what comes after a step is not 
   has("Running", "step near", "Read homes"); has("Running", "step best", "Join on id"); has("Running", "step best", "Read step near"); has("Running", "outside the named steps", "Sort");
   expect(keys.filter((key) => key.includes(place("step near", "step best")))).toEqual([]);
   expect(sum(folded)).toBeCloseTo(asked.plan.query.total_time * 1000, 0); // one processor: the parts make the whole
+});
+
+test("both halves of a recursive step are inside it", () => {
+  const keys = [...fold([profile("WITH RECURSIVE walk AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM walk JOIN homes ON homes.id = walk.n WHERE n < 30) SELECT sum(n) FROM walk")]).keys()];
+  expect(keys).toContain(place("a question", "/q", "Running", "step walk", "Read homes"));
+  expect(keys.filter((key) => key.includes(place("outside the named steps", "Read homes")))).toEqual([]);
+});
+
+test("nothing the live server reads comes from the speed tests, whose routes run any SQL and tell its plan", () => {
+  const files = globSync("../db/**/*.sql");
+  expect(files.length).toBeGreaterThan(20);
+  expect(files.filter((file) => /^\.read plugin\//m.test(readFileSync(file, "utf8")) || readFileSync(file, "utf8").includes("'/test"))).toEqual([]);
 });
 
 test("names do not differ from one list of homes to the next, or two graphs could not be compared", () => {

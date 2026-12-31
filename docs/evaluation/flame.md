@@ -3,7 +3,7 @@
 ```sh
 cd plugin
 npm run flame                             # one round, under a minute; --rounds 3 for more
-npm run flame -- --against <commit>       # this code against another commit, three rounds of each in turns: about five minutes
+npm run flame -- --against <commit>       # this code against another commit, four rounds of each in turns: about seven minutes
 ```
 
 It asks every question of the [speed tests](speed.md) and folds DuckDB's own profile of each statement into one picture. Nothing is downloaded, and it runs wherever `npm run perf -- plans` does. That one leaves a graph too, without a comparison, so there is one after every `npm run verify`.
@@ -21,11 +21,11 @@ A bar's width is how long that work took. What is below it happened inside it. L
 |---|---|---|
 | Orange | Planning: DuckDB looks up names, writes macros out and rewrites the question, at every request and before it reads a row | Shorter SQL, macros not nested in macros, fewer requests |
 | Blue | Running: reading, joining, grouping. A bar "step x" is `WITH x AS`; a step DuckDB merged into what uses it is counted under "outside the named steps" | Filters that reach the scan, joining what is already small, tables made ahead of time |
-| Gray | What DuckDB does not break down: reading the SQL's text, saving, waiting | |
+| Gray | What DuckDB counts and does not break down: most of the work of a sort (of 200,000 rows, two thirds of the time), saving, waiting | Look for an ORDER BY in that statement |
 
 ## Comparing
 
-A bar counts as changed only when every round of one side was slower than every round of the other, and by more than 5 ms and a tenth. Held against itself (`2768bfa`, 2026-12-31, four processors) the code showed no change at all: 9.37 and 9.29 s. Nothing else should run on the machine meanwhile.
+A bar counts as changed only when every round of one side was slower than every round of the other, and by more than 5 ms and a tenth. By chance alone four rounds a side come out that way for one bar in 35 (three rounds: one in 10), and the two floors stop most of those. Held against itself, three rounds a side, (`2768bfa`, 2026-12-31, four processors) the code showed no change at all: 9.37 and 9.29 s. Nothing else should run on the machine meanwhile.
 
 The other commit is measured in a folder of its own with its own questions, so a question that was added or changed since shows as a change.
 

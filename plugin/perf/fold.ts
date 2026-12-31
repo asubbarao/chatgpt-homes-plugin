@@ -6,8 +6,8 @@ import { statements } from "./texts.js";
 export type Folded = Map<string, number>; // the names, outermost first, with SEP between them: milliseconds
 export type Source = { file: string; line: number; sql: string; said: string };
 type Operator = { type?: string; timing?: number; extra_info?: Record<string, string | string[]>; children?: Operator[] };
-type Plan = { query?: { total_time: number }; planner?: { total_time: number }; optimizer?: Record<string, number>; physical_planner?: { total_time: number }; operator?: Operator[] };
-export const SEP = "\t", PLANNING = "Planning", RUNNING = "Running", REST = "Reading the text, saving, waiting";
+type Plan = { query?: { total_time: number }; parser?: { total_time: number }; planner?: { total_time: number }; optimizer?: Record<string, number>; physical_planner?: { total_time: number }; operator?: Operator[] };
+export const SEP = "\t", PLANNING = "Planning", RUNNING = "Running", REST = "Not broken down";
 export const STEP = "step ", MAIN = "outside the named steps";
 
 const WORDS: Record<string, string> = { PROJECTION: "Work out columns", FILTER: "Filter", WINDOW: "Rank or number rows", STREAMING_WINDOW: "Rank or number rows", HASH_GROUP_BY: "Group",
@@ -34,14 +34,15 @@ function operators(roots: Operator[], put: (inside: string[], seconds: number) =
   const cte = (op: Operator) => { const name = op.extra_info?.["CTE Name"]; return typeof name === "string" ? name : undefined; };
   const learn = (op: Operator): void => { const name = cte(op); if (name && !own(name)) ctes.set(String(op.extra_info?.["Table Index"]), name); op.children?.forEach(learn); };
   roots.forEach(learn);
-  // A CTE's first child is the step itself, and its second is all that comes after it, which is not inside it.
+  // A CTE's first child is the step itself, and its second is all that comes after it, which is not inside it. A recursive
+  // one has its start and what is repeated, both its own.
   const walk = (op: Operator, inside: string[]): void => {
     const name = cte(op), [first, ...after] = op.children ?? [];
     if (name === undefined || own(name)) { put([...inside.length ? inside : [MAIN], named(op, ctes)], op.timing ?? 0); op.children?.forEach((child) => walk(child, inside)); return; }
     const step = [...inside, `${STEP}${name}`];
     put([...step, named(op, ctes)], op.timing ?? 0);
     if (first) walk(first, step);
-    after.forEach((child) => walk(child, inside));
+    after.forEach((child) => walk(child, op.type === "RECURSIVE_CTE" ? step : inside));
   };
   roots.forEach((op) => walk(op, []));
 }
@@ -49,7 +50,7 @@ function operators(roots: Operator[], put: (inside: string[], seconds: number) =
 export function fold(profiles: Pick<Profile, "step" | "path" | "statement" | "sql" | "plan">[]): Folded {
   const folded: Folded = new Map(), several = new Set(profiles.filter((p) => p.statement > 0).map((p) => p.path));
   for (const { step, path, statement, sql, plan } of profiles) {
-    const { query, planner, optimizer, physical_planner, operator = [] } = plan as Plan;
+    const { query, parser, planner, optimizer, physical_planner, operator = [] } = plan as Plan;
     if (!query) continue; // a DROP or a SET has no profile
     const doing = sql.replaceAll(/_\d+\b/g, "").replaceAll(/\s+/g, " ").replace(/[^\w.' ].*$/, "").split(" ").slice(0, 6).join(" ");
     const at = [step, path, ...several.has(path) && !sql.startsWith("EXECUTE ") ? [`${statement + 1}. ${doing}`] : []];
@@ -58,6 +59,7 @@ export function fold(profiles: Pick<Profile, "step" | "path" | "statement" | "sq
       told += seconds;
       if (seconds > 0) { const key = [...at, ...inside].join(SEP); folded.set(key, (folded.get(key) ?? 0) + seconds * 1000); }
     };
+    put([PLANNING, "Reading the text"], parser?.total_time ?? 0);
     put([PLANNING, "Names, types and macros"], planner?.total_time ?? 0);
     const { total_time: optimizing = 0, ...passes } = optimizer ?? {};
     for (const [pass, seconds] of Object.entries(passes)) put([PLANNING, "Looking for a better plan", pass.replaceAll("_", " ")], seconds);
