@@ -1,5 +1,5 @@
 -- Which areas a spot is in: its neighborhood, ZIP code, city, school district and county, each with everything known about it.
--- Apart from read.sql because it needs the spatial extension (a core one, 'INSTALL spatial' once). Run after read.sql.
+-- Apart from read.sql because it needs the spatial extension (a core one, 'INSTALL spatial' once). Run after read.sql and whole.sql.
 LOAD spatial;
 CREATE OR REPLACE MACRO area_at(p_lat, p_lon) AS TABLE
 SELECT a.* FROM static_areas a JOIN (

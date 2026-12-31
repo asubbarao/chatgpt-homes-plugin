@@ -11,10 +11,10 @@ export type Step = { step: string; path: string; file: string };
 export function profileMap(root: string, step: string): Step[] {
   const folder = resolve(root, "plugin/dist/perf/map"), sql = readFileSync(`${root}/db/static/${step}.sql`, "utf8");
   rmSync(folder, { recursive: true, force: true });
-  for (const made of ["plans", "db/static/data/ask", "data/static/landed"]) mkdirSync(`${folder}/${made}`, { recursive: true });
+  for (const made of ["plans", "db/static/data/ask", "data/static/landed", ...step === "5_derive" ? [] : ["db/static/data/us", "db/static/data/build"]]) mkdirSync(`${folder}/${made}`, { recursive: true });
   for (const name of ["db/addresses.sql", ...readdirSync(`${root}/db/static`).filter((f) => f.endsWith(".sql")).map((f) => `db/static/${f}`)]) cpSync(`${root}/${name}`, `${folder}/${name}`);
   const whole = step === "5_derive"; // the last step reads the map itself; the one before it makes a map, here of one small state
-  if (whole) symlinkSync(resolve(root, "db/static/data/us"), `${folder}/db/static/data/us`);
+  if (whole) for (const made of ["us", "build", "ask/places.parquet"]) symlinkSync(resolve(root, `db/static/data/${made}`), `${folder}/db/static/data/${made}`);
   else cpSync(`${root}/plugin/perf/landed`, `${folder}/data/static/landed`, { recursive: true });
   const taken = new Map<string, number>(), steps: Step[] = [];
   // DuckDB's shell runs dot commands and statements in order. Only what makes a table or a file is worth a profile.
