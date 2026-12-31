@@ -155,6 +155,23 @@ test("a question asked as the map's process ends is answered with words, and the
   map.close();
 });
 
+// A fixed limit was too tight on GitHub's machine, where the process stands at more addresses before anybody asks anything (2026-12-31).
+test.runIf(process.platform === "linux")("a process may ask for no more than 500 MB beyond what it stood at once it had started, and the next one too", async () => {
+  const told = vi.spyOn(console, "log").mockImplementation(() => {}), real = await Places.open(own, "..");
+  const sql = (real as unknown as { sql: Quack }).sql, most = () => Number(/Max address space\s+(\d+)/.exec(readFileSync(`/proc/${(sql.answering as ChildProcess).pid}/limits`, "utf8"))![1]) / 1e6;
+  const stood = () => told.mock.calls.map(([line]) => /"addresses_mb":(\d+)/.exec(String(line))?.[1]).filter(Boolean).map(Number);
+  try {
+    await vi.waitFor(() => expect(stood()).toContain(most() - 500), 10_000); // the test before may still tell of its own process
+    const first = sql.answering as ChildProcess;
+    told.mockClear();
+    first.kill("SIGKILL");
+    await vi.waitFor(() => expect(sql.answering).toBeUndefined(), 10_000);
+    await real.ask("SELECT 1 AS answer");
+    expect(sql.answering).not.toBe(first);
+    await vi.waitFor(() => expect(stood()).toEqual([most() - 500]), 10_000);
+  } finally { told.mockRestore(); real.close(); }
+}, 60_000);
+
 // What a fresh process can answer it can still answer after many heavy questions at once: the memory they used is given back.
 // (Only Linux has the limit.)
 test("after bursts of heavy questions the map has its room back, and answers as a new one does", async () => {
@@ -163,12 +180,6 @@ test("after bursts of heavy questions the map has its room back, and answers as 
     "SELECT * FROM areas ORDER BY zip_code DESC LIMIT 5", "SELECT len(range(60000000))", "SELECT len(string_agg(name, ',')) FROM places", "SELECT len(list(a)) FROM areas a"];
   expect((await real.ask(large)).rows).toEqual([{ n: 20000000 }]);
   const of = (file: string) => readFileSync(`/proc/${((real as unknown as { sql: Quack }).sql.answering as ChildProcess).pid}/${file}`, "utf8");
-  // no more than 500 MB beyond what it stood at when it had started, whatever that is on this machine
-  if (process.platform === "linux") {
-    const most = Number(/Max address space\s+(\d+)/.exec(of("limits"))![1]) / 1e6;
-    expect(most).toBeGreaterThan(900);
-    expect(most).toBeLessThan(2000);
-  }
   const room = () => Number(/VmSize:\s+(\d+)/.exec(of("status"))![1]) / 1000; // MB of addresses
   const before = process.platform === "linux" ? room() : 0;
   // Without these the C library now and then keeps what a burst used, too seldom for the bursts below to show it every time.

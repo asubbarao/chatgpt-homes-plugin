@@ -155,6 +155,7 @@ export class Quack {
         answered = true;
         running = begun;
         const addresses_mb = await this.leaveRoom(child);
+        if (ended) throw new QuackEnded(`${this.serve} ended as soon as it had started`);
         atHeight.add(tellHeight);
         void this.tellStart(begun, { duration_ms: Math.round(performance.now() - began), allocator: DUCKDB_JE_MALLOC_CONF, addresses_mb });
         return begun;
@@ -168,13 +169,12 @@ export class Quack {
   // A process may lower the limit of one it started, but the shell's ulimit is set before anybody knows what a start takes. Where that cannot be done (a Mac),
   // the first limit stays, if there is one. Answers the addresses it stands at.
   private async leaveRoom(child: ChildProcess): Promise<number | undefined> {
-    const { room } = this.set, at = room ? addressesOf(child.pid) : undefined;
-    if (!room || !at) return undefined;
-    const most = (at + room) * 1e6;
-    await new Promise<void>((done) => execFile("prlimit", ["--pid", String(child.pid), `--as=${most}:${most}`], (error) => {
-      if (error) log("data.no_ceiling", { serve: basename(this.serve), "error.type": reason(error) }, "WARN");
-      done();
-    }));
+    const { room } = this.set;
+    if (!room) return undefined;
+    const at = addressesOf(child.pid), most = ((at ?? 0) + room) * 1e6;
+    const error = at ? await new Promise((done) => execFile("prlimit", ["--pid", String(child.pid), `--as=${most}:${most}`], done))
+      : new Error("how much it stands at cannot be read");
+    if (error) log("data.no_ceiling", { serve: basename(this.serve), "error.type": reason(error) }, "WARN");
     return at;
   }
 
