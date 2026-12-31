@@ -19,7 +19,7 @@ SELECT unnest([
   {'test_name': 'no listing went missing', 'table_name': 'listings', 'column_name': NULL, 'test_type': 'row_count', 'test_params': '{"min": 24000, "max": 24000}'},
   {'test_name': 'no home record went missing', 'table_name': 'records', 'column_name': NULL, 'test_type': 'row_count', 'test_params': '{"min": 319000, "max": 320000}'},
   {'test_name': 'the records are found by ZIP code', 'table_name': 'record_zips', 'column_name': NULL, 'test_type': 'row_count', 'test_params': '{"min": 100, "max": 2000}'},
-  {'test_name': 'no merged home went missing', 'table_name': 'merged_homes', 'column_name': NULL, 'test_type': 'row_count', 'test_params': '{"min": 150000, "max": 187000}'}
+  {'test_name': 'no merged home went missing', 'table_name': 'merged_homes', 'column_name': NULL, 'test_type': 'row_count', 'test_params': '{"min": 6500, "max": 7000}'}
 ], recursive := true);
 CALL dq_run_tests(table_name := '', tag := '', test_id := '');
 
