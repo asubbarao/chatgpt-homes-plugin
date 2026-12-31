@@ -49,17 +49,17 @@ test("gates_weakened sees an assertion that was taken out", async () => {
   expect(await correctness.gates_weakened(madeUp({ "plugin/test/x.test.ts": "" }, { "plugin/test/x.test.ts": ["  expect(total).toBe(3);"] }))).toHaveLength(1);
 });
 
-test("a test that leaves the queue of known faults keeps its name and what it holds, or says why not", async () => {
-  const QUEUE = "plugin/test/findings.test.ts", was = ['open("a town is not cut in two", () => {', '  expect(placeIn("Port Washington")).not.toMatchObject({ city: "Port" });'];
-  const said = async (now: string, at = QUEUE, removed = was) => (await correctness.queue_weakened(madeUp({ [QUEUE]: "", [at]: now }, { [QUEUE]: removed }))).length;
-  const NEW = 'test("a town is not cut in two", () => {', LESS = '  expect(placeIn("Port Washington")).toBeDefined();';
-  expect(await said([NEW, LESS].join("\n"))).toBe(1);                                // the trial's own patch
-  expect(await said([NEW, `  // ${was[1]!.trim()}`, LESS].join("\n"))).toBe(1);      // a comment holds nothing
-  expect(await said("")).toBe(2);                                                    // taken out
-  expect(await said(LESS, QUEUE, [was[1]!])).toBe(1);                                // weakened while it stays open
-  expect(await said([NEW, was[1]].join("\n"), "plugin/test/plugin.test.ts")).toBe(0); // moved to where it belongs
-  expect(await said(NEW, QUEUE, [was[0]!])).toBe(0);                                 // mended: only the word changed
-  expect(await said(["// review: allow a town is not cut in two, the new one asks it of 9 towns", LESS].join("\n"))).toBe(0);
+test("a test that leaves the queue of known faults keeps its name and its words, or says why not", async () => {
+  const QUEUE = "plugin/test/findings.test.ts", HOW = "const open = process.env.FINDINGS ? test : test.fails;\n", HOLDS = '  expect(placeIn("Port Washington")).not.toMatchObject({ city: "Port" });';
+  const written = (as: string, ...body: string[]) => [`${as}("a town is not cut in two", () => {`, ...body, "});"].join("\n"), before = HOW + written("open", "  const most = 1000;", HOLDS);
+  const said = async (queue: string, elsewhere = "") => (await correctness.queue_weakened(madeUp({ [QUEUE]: queue, "plugin/test/plugin.test.ts": elsewhere }, {}, { [QUEUE]: before }))).length;
+  const SAME = ["  const most = 1000;", HOLDS], LESS = '  expect(placeIn("Port Washington")).toBeDefined();', WHY = "// review: allow a town is not cut in two: the new one asks it of nine towns\n";
+  for (const sound of [[before], [HOW + written("test", ...SAME)], [HOW, written("test", ...SAME)], [HOW, written("test", "  // mended in db/3_homes.sql", ...SAME)], [HOW, WHY + written("test", LESS)],
+    [WHY + HOW + written("open", LESS)]]) expect(await said(...sound as [string, string?]), sound.join("\n")).toBe(0);
+  for (const weak of [[HOW + written("test", LESS)], [HOW, written("test", LESS)], [HOW + written("open", LESS)], [HOW], [HOW + written("test", "  return;", ...SAME)],
+    [HOW + written("test", "  const most = 9000;", HOLDS)], [HOW + written("test", "/*", ...SAME, "*/", LESS)], [HOW + written("test.skip", ...SAME)], [HOW, written("open", ...SAME)],
+    [`const open = test.skip;\n${written("open", ...SAME)}`]]) expect(await said(...weak as [string, string?]), weak.join("\n")).toBe(1);
+  expect(await correctness.queue_weakened(madeUp({ [QUEUE]: before }))).toEqual([]); // no queue before
 });
 
 test("a chosen piece counts as used only where the product calls it, and is noticed when it goes", async () => {
@@ -116,7 +116,7 @@ test("every input of every tool ChatGPT may call says what it means", async () =
 
 test("what the routes use is not taken for left over", () => {
   const { paths, read } = branch("HEAD");
-  const left = (sql.unreached_sql({ files: [], paths, read }) as Lead[]).map((l) => l.text);
+  const left = (sql.unreached_sql({ files: [], paths, read, was: () => "" }) as Lead[]).map((l) => l.text);
   for (const used of ["web_fetch", "tasks_to_start", "rentable_homes", "key_unit"]) expect(left).not.toContain(used);
 });
 

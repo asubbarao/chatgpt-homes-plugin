@@ -530,6 +530,10 @@ test("a seller's words name an in-law suite, a main bedroom downstairs or a fixe
     ["Zoning permits ADU", []], ["Lower level is plumbed for an in-law suite", []], ["Has a mother in law suite and 2 casitas", [LAW]], ["Currently used as an in-law suite", [LAW]],
     ["Beautiful 3 bed home with recent renovations", []], ["Fully renovated with new repairs", []], ["Seller will help with repairs", []], ["Built in 1920 and needs TLC", [FIXER]],
     ["Fixer-upper with detached garage", [FIXER]],
+    ["No TLC needed", []], ["Not in need of any repairs", []], ["Was a fixer-upper, now fully remodeled", []], ["Main floor master bath", []], ["Buyer to verify ADU", []],
+    ["Upstairs primary suite and additional bedroom on the main level", []], ["Primary suite with laundry on the main floor", []], ["Master on main", [MAIN]],
+    ["Two primary suites on the main level", [MAIN]], ["The primary and guest suites on the main level", [MAIN]], ["Move-in ready with in-law suite", [LAW]],
+    ["Beautiful guest house near the pool", [LAW]], ["In-law suite with open floor plan", [LAW]],
     ["Sold as-is", []], ["Needs no work", []], ["All I want for Christmas is 4408 W Leona", []],
     ["Needs TLC. First-floor primary suite. Detached casita.", [LAW, MAIN, FIXER]],
   ] as const) expect(await told(words), words).toEqual(says);

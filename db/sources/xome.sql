@@ -11,20 +11,28 @@ CREATE OR REPLACE MACRO xome_told(words) AS list_transform([string_split_regex(w
     AND NOT regexp_matches(s, '(?i)\b(potential|possib\w*|could|can|may|might|would|(ideal|perfect) (for|as)|serve as|add|adding|build|allow\w*|convert\w*|'
       '(room|space|permits?|approved|option\w*) (for|to))\b.*\b(in[- ]?law|guest ?(house|cottage)|casita|granny|accessory dwelling|adu)|'
       '\bor (an? )?(in[- ]?law|adu)\b|/adu\b|\b(suite|house|dwelling|adu)s?\b.{0,40}\b(possib\w*|potential|conversion|fit|verify|upside)\b|'
-      '\b(no|without|future|ready|eligible|friendly|zon\w+|plumbed|enough|setup|opportunity|plans?|community|hoa|amenit\w+|restaurant|near|close to)\b')]) > 0
+      '\b(no|without|future|zon\w+|plumbed|enough|setup|opportunity|community|hoa|amenit\w+|restaurant|verify)\b|\b(near|close to|\w*plans? for) (the |an? '
+      ')?(\w+ )?(in[- ]?law|guest|casita|adu)|'
+      '\b(adu|suite|house|casita)s?[- ](ready|eligible|friendly|plans)\b')]) > 0
     THEN 'In-law suite' END,
-  CASE WHEN len([s FOR s IN sentences IF regexp_matches(s, '(?i)\b(main|first|ground|1st)[ -](floor|level|flr) (primary|master|owner.?s)\b|'
+  CASE WHEN len([s FOR s IN sentences IF regexp_matches(s,
+    '(?i)\b(main|first|ground|1st)[ -](floor|level|flr) (primary|master|owner.?s)( (and|bed|suite|retreat|features)|\W*$)|'
       '\b(main|first|ground|1st)[ -](floor|level|flr),? ((also )?(has|offers|includes|features) )?((the|a|an|your) )?(\w+ )?(primary|master|owner.?s) '
       '(bed|suite|retreat)|'
-      '\b(primary|master|owner.?s) (bed(room)?|suite|retreat|br)s?( \w+){0,6} on (the )?main\b|'
-      '\b(primary|master|owner.?s) (bed(room)?|suite|retreat|br)s?( \w+){0,6} (on the |on |\()(main|first|ground|1st)[ -](floor|level|flr)')
-    AND NOT regexp_matches(s, '(?i)potential|possib|\b(could|can be)\b|\b(no|without an?) (primary|master)|\bprimary living|'
+      '\b(primary|master|owner.?s) ((bed(room)?|suite|retreat|br)s?( (is|are|and guest suites?|\w+ly|located|situated|sits)){0,4} )?on (the )?main\b|'
+      '\b(primary|master|owner.?s)( and guest)? (bed(room)?|suite|retreat|br)s?( and [\w ]{1,30}| (is|are|\w+ly|located|situated|sits)){0,4} (on the |on '
+      '|\()(main|first|ground|1st)[ -](floor|level|flr)')
+    AND NOT regexp_matches(s,
+      '(?i)potential|possib|\b(could|can be)\b|\b(no|without an?) (primary|master)|\bprimary living|\b(upstairs|second|upper|2nd)([- ](floor|level|story))? '
+      '(primary|master)|'
       '\b(primary|master|owner.?s) (bed(room)?|suite|retreat|br)s?( is| are)?( located)? (upstairs|on the (second|upper|2nd|third))')]) > 0
     THEN 'Primary bedroom on the main floor' END,
   CASE WHEN len([s FOR s IN sentences IF regexp_matches(s, '(?i)\bfixer|\bhandyman.?s? (special|dream)|\binvestor.?s? special|\bneeds (some )?work\b|'
       '\btlc (is )?needed|\bwith (some|a little|a bit of) tlc|'
       '\b(needs|needing|in need of|ready for) (\w+ ){0,3}(tlc|rehab|renovations?|repairs?|updating)\b')
-    AND NOT regexp_matches(s, '(?i)\b(no|not an?|never an?) fixer|\bneeds (\w+ )?(no|nothing)\b|\b(garage|shed) (needs|needing|in need|ready)')]) > 0
+    AND NOT regexp_matches(s,
+      '(?i)\b(no|not an?|never an?|was an?|(former|once)(ly)?( an?)?) fixer|\bno (more )?tlc|\b(not|never) (needing|in need)|\bneeds (\w+ '
+      ')?(no|nothing)\b|\b(garage|shed) (needs|needing|in need|ready)')]) > 0
     THEN 'Fixer-upper' END] IF line IS NOT NULL])[1];
 
 CREATE OR REPLACE MACRO xome_homes(p_file) AS TABLE

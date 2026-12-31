@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 export type Lead = { file: string; line: number; text: string; ask: string };
 // `text` is the file as it is now; `added` the numbers of the lines this branch wrote; `removed` the lines it took out.
 export type File = { path: string; text: string; added: Set<number>; removed: string[] };
-// `files` is what the branch changed, `paths` every file there is.
-export type Scope = { files: File[]; paths: string[]; read: (path: string) => string };
+// `files` is what the branch changed, `paths` every file there is, `was` a file as it stood where the branch began ('' if it did not).
+export type Scope = { files: File[]; paths: string[]; read: (path: string) => string; was: (path: string) => string };
 export type Check = (scope: Scope) => Lead[] | Promise<Lead[]>;
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -39,15 +39,17 @@ export function branch(base: string): Scope {
     const one = file(path);
     one.text.split("\n").forEach((_, i) => one.added.add(i + 1));
   }
-  return { files: [...files.values()], paths: listed("--cached", "--others").filter((p) => existsSync(`${ROOT}/${p}`)), read: (path) => readFileSync(`${ROOT}/${path}`, "utf8") };
+  return { files: [...files.values()], paths: listed("--cached", "--others").filter((p) => existsSync(`${ROOT}/${p}`)), read: (path) => readFileSync(`${ROOT}/${path}`, "utf8"),
+    was: (path) => (git("ls-tree", "--name-only", "--full-tree", from, "--", path) ? git("show", `${from}:${path}`) : "") };
 }
 
 // Files made up on the spot, all of it new: how the checks are tested.
-export function madeUp(texts: Record<string, string>, removed: Record<string, string[]> = {}): Scope {
+export function madeUp(texts: Record<string, string>, removed: Record<string, string[]> = {}, was: Record<string, string> = {}): Scope {
   return {
     files: Object.entries(texts).map(([path, text]) => ({ path, text, added: new Set(text.split("\n").map((_, i) => i + 1)), removed: removed[path] ?? [] })),
     paths: Object.keys(texts),
     read: (path) => { if (!(path in texts)) throw new Error(`no ${path}`); return texts[path]!; },
+    was: (path) => was[path] ?? "",
   };
 }
 

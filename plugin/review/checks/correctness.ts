@@ -22,18 +22,18 @@ export const untested_change: Check = ({ files }) => {
   return code.length && !files.some((f) => PROVES.test(f.path)) ? [lead(code[0]!.path, 0, code.map((f) => f.path).join(", "), "Code changed and no test, golden row or limit did. Which test fails without this change? Write it first.")] : [];
 };
 
-// A test that leaves the queue of known faults (plugin/test/findings.test.ts) stands among the others under its name and holds what it held. Turned
-// into `test` with a weaker assertion it passes, and the fault is still there: a trial did just that on 2026-12-31 and nothing stopped it.
-export const queue_weakened: Check = ({ files }) => {
-  const QUEUE = "plugin/test/findings.test.ts", written = files.filter((f) => /^plugin\/test\//.test(f.path)).flatMap((f) => f.text.split("\n").filter((_, i) => f.added.has(i + 1)));
-  const now = bare(written.filter((text) => !/^\s*\/\//.test(text)).join("\n")), allowed = written.filter((text) => /review: allow \S/.test(text));
-  let name = "";
-  return (files.find((f) => f.path === QUEUE)?.removed ?? []).flatMap((text) => {
-    const left = /^open\("((?:[^"\\]|\\.)*)"/.exec(text);
-    if (left) name = left[1]!;
-    if (/^\s*\/\//.test(text) || allowed.some((line) => line.includes(name || "queue"))) return [];
-    const gone = left ? !["test", "open"].some((as) => now.includes(bare(`${as}("${name}"`))) : /\bexpect\(|\.to[A-Z]\w*\(/.test(text) && !now.includes(bare(text));
-    return gone ? [lead(QUEUE, 0, left ? name : `${name}: ${text.trim()}`, "A test of the queue is gone or holds less than it did, so the fault may still be there. Keep its name and its assertions, "
-      + "or write why the new ones hold as much in a comment beside the new test: review: allow <the test's old name>, <why>.")] : [];
-  });
+// A test that leaves the queue of known faults (plugin/test/findings.test.ts) stands among the others under its name, word for word. Turned into
+// `test` with a weaker assertion it passes, and the fault is still there: a trial did just that on 2026-12-31 and nothing stopped it.
+const QUEUE = "plugin/test/findings.test.ts";
+const testsOf = (text: string) => [...text.matchAll(/^(test|open)\(("(?:[^"\\]|\\.)*")([\s\S]*?)^\}.*$/gm)].map(([whole, as, name]) =>
+  ({ as: as!, name: JSON.parse(name!) as string, body: bare(whole.slice(as!.length).replace(/^\s*\/\/.*$/gm, "")) }));
+export const queue_weakened: Check = ({ files, paths, read, was }) => {
+  const before = was(QUEUE), texts = paths.filter((path) => /^plugin\/test\/.*\.test\.ts$/.test(path)).map((path) => ({ path, text: read(path) }));
+  const now = texts.flatMap(({ path, text }) => testsOf(text).filter((t) => t.as === "test" || path === QUEUE));
+  const allowed = files.filter((f) => /^plugin\/test\//.test(f.path)).flatMap((f) => f.text.split("\n").filter((line, i) => f.added.has(i + 1) && /review: allow \S/.test(line)));
+  const how = (text: string) => /^const open = .*$/m.exec(text)?.[0].split(",")[0], after = texts.find((t) => t.path === QUEUE)?.text ?? "";
+  return [...testsOf(before).filter((t) => t.as === "open" && !now.some((n) => n.name === t.name && n.body === t.body) && !allowed.some((line) => line.includes(t.name))).map((t) =>
+    lead(QUEUE, 0, t.name, "This test of the queue is gone or no longer says what it did, so the fault may still be there. Keep its name and its words, or write why the new "
+      + "ones hold as much, on a line of its own beside the new test: // review: allow <the test's old name>: <why>.")),
+  ...(before && after && how(before)?.replace(/;$/, "") !== how(after)?.replace(/;$/, "") ? [lead(QUEUE, 0, how(after) ?? "", "What `open` does was changed, so a test of the queue may no longer run.")] : [])];
 };
