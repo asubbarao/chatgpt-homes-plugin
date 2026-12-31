@@ -228,7 +228,9 @@ start();
   $("lead").textContent = `${time(now(root))} of work in the database for every question the speed tests ask. The wider a bar, the longer it took. Tap one to look inside.`;
   $("about").textContent = `Commit ${D.commit}${compared ? `, against ${D.against}` : ""}. ${D.when}, ${D.rounds}${compared ? " of each. A change is colored only when it showed in every round, and was over 5 ms and a tenth" : ""}. Measured by DuckDB itself, with made-up homes and the real map. Not in it: Node, HTTP, and the listing sites' own time.`;
 }
-new ResizeObserver(() => draw()).observe($("graph").parentElement);
+// A bar's text below the graph changes the page's height: only another width needs new bars, and drawing them takes the keyboard's place away.
+let drawnAt = $("graph").clientWidth;
+new ResizeObserver(() => { const wide = $("graph").clientWidth; if (wide !== drawnAt) { drawnAt = wide; draw(); } }).observe($("graph").parentElement);
 </script>
 </body>
 </html>
