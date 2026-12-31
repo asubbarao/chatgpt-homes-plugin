@@ -1309,7 +1309,7 @@ test("one more place is kept for small searches, and in the line for the others 
   vi.spyOn(data, "start").mockResolvedValue(undefined);
   Object.assign(data, { running: Promise.resolve({ url: "http://quack.test", key: "", ended: new Promise(() => {}), process: {} }) });
   vi.stubGlobal("fetch", (url: string, how: RequestInit) => !url.startsWith("http://quack.test/") ? real(url, how) : new Promise<Response>((answer) => {
-    const { name } = JSON.parse(String(how.body)) as { name: string };
+    const { name } = JSON.parse(how.body as string) as { name: string };
     held.set(name, () => { held.delete(name); answer(new Response("[]")); }); }));
   onTestFinished(() => { vi.unstubAllGlobals(); });
   const ask = (name: string, small = false) => data.rows("/homes/rank", { name }, { small }), under = (...names: string[]) =>
