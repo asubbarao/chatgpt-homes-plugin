@@ -32,6 +32,7 @@ ZSTD at its usual level takes as long to write as Snappy (0.13 s against 0.16 fo
 | Ranked answers | up to 24 | the oldest first | keep |
 | What is outside a door (`KEPT` in `plugin/src/walk.ts`) | up to 2,000 doors | the oldest first, and at a restart | **new**: a conversation asked the map 10 times, 8 of them for the same doors |
 | Plans of a search, addresses looked up | 50 and 1,000 | after ten minutes, and the oldest first | keep: small |
+| What the map says of a name, a box, a ZIP code (`fact` in `plugin/src/homes.ts`, with `once.ts`) | up to 500 answers | the oldest first, and when the homes' process, which reads the map, is replaced | **new**: one search asked the same name twice. It can go when a released Quack API has CACHE |
 | DuckDB's own copy of the pages of its file | up to the memory limit | after 3 quiet seconds (`/homes/give_back`) | keep |
 | Headers of Parquet files | 0.5 MB for the whole map | at a restart | keep: every question to the map would read them again |
 | Copies of Parquet files | nothing | | off in the homes' process: a page is read as it lands and never again. Left on in the process for ChatGPT's SQL, where switching it off changed neither memory nor time: DuckDB 2.0.1 copies local files only when `cache_local_files` is on, and with that on a process holds more and is no faster |
