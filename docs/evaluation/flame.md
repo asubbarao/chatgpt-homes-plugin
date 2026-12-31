@@ -27,7 +27,7 @@ A bar's width is how long that work took. What is below it happened inside it. L
 
 A bar counts as changed only when every round of one side was slower than every round of the other, and by more than 5 ms and a tenth. By chance alone four rounds a side come out that way for one bar in 35 (three rounds: one in 10), and the two floors stop most of those. Held against itself, three rounds a side, (`2768bfa`, 2026-12-31, four processors) the code showed no change at all: 9.37 and 9.29 s. Nothing else should run on the machine meanwhile.
 
-The other commit is measured in a folder of its own with its own questions, so a question that was added or changed since shows as a change.
+The other commit is measured in a folder of its own with its own questions. Questions that only one of the two asks are left out, and the graph says how many. A question whose words stayed and whose arguments changed shows as a change.
 
 ## What it leaves out
 

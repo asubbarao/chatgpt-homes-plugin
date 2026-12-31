@@ -8,12 +8,14 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, wr
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { drawn, report, sources, type Folded } from "./fold.js";
+import { askedOfBoth, drawn, report, sources, type Folded } from "./fold.js";
 
 export const FLAME = "dist/flame";
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-export function writeFlame(after: Folded[], before: Folded[] = [], against?: string): void {
+export function writeFlame(measured: Folded[], other: Folded[] = [], against?: string): void {
+  const { after, before, left } = against ? askedOfBoth(measured, other) : { after: measured, before: other, left: [] };
+  const without = left.length ? ` ${left.length} questions that only one of the two asks are left out.` : "";
   let commit = "unknown", mended = "";
   // a copy sent to another computer has no history
   try { commit = git("rev-parse", "--short", "HEAD"); mended = git("status", "--porcelain", "--", "../db", "src") ? ", with changes not committed" : ""; } catch { /* unknown, then */ }
@@ -22,9 +24,9 @@ export function writeFlame(after: Folded[], before: Folded[] = [], against?: str
   const rounds = `${after.length} ${after.length > 1 ? "rounds" : "round"}`;
   mkdirSync(FLAME, { recursive: true });
   // </script> inside a name or an SQL text would end the page's data
-  const data = JSON.stringify({ ...drawn(after, before), ...sources(files, after[0]!), commit: `${commit}${mended}`, against: against ?? null, when: `${when} UTC`, rounds }).replaceAll("<", "\\u003c");
+  const data = JSON.stringify({ ...drawn(after, before), ...sources(files, after[0]!), commit: `${commit}${mended}`, against: against ?? null, when: `${when} UTC`, rounds, without }).replaceAll("<", "\\u003c");
   writeFileSync(`${FLAME}/flame.html`, readFileSync("perf/flame.html", "utf8").replace("/*DATA*/null", () => data));
-  writeFileSync(`${FLAME}/flame.md`, report(after, before, `DuckDB's own profiles of every question in plugin/perf/scenario.ts, on made-up homes and the real map. Commit ${commit}${mended}${against ? `, against ${against}` : ""}, ${when} UTC, ${rounds}.`));
+  writeFileSync(`${FLAME}/flame.md`, report(after, before, `DuckDB's own profiles of every question in plugin/perf/scenario.ts, on made-up homes and the real map. Commit ${commit}${mended}${against ? `, against ${against}` : ""}, ${when} UTC, ${rounds}.${without}`));
 }
 
 let measuring: ChildProcess | undefined;

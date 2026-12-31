@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { answer, quoted } from "../evals/duckdb.js";
-import { bars, changed, drawn, fold, report, SEP, sources, type Folded } from "../perf/fold.js";
+import { askedOfBoth, bars, changed, drawn, fold, report, SEP, sources, type Folded } from "../perf/fold.js";
 
 const sum = (folded: Folded) => [...folded.values()].reduce((a, b) => a + b, 0);
 const place = (...names: string[]) => names.join(SEP);
@@ -53,6 +53,11 @@ test("a change counts only when every round shows it and it is large enough to m
   expect(by([106, 107, 108], [100, 101, 102]), "less than a tenth").toBe(0);
   expect(by([4, 4, 4], [1, 1, 1]), "3 ms").toBe(0);
   expect(by([200], []), "nothing to compare with").toBe(0);
+});
+test("a question only one of the two commits asks is left out, and told", () => {
+  const added = new Map([...round(200), [place("a new question", "/rank", "Planning"), 999]]), { after, before, left } = askedOfBoth([added], [round(100)]);
+  expect(left).toEqual(["a new question"]);
+  expect([sum(after[0]!), sum(before[0]!)]).toEqual([300.01, 200.01]);
 });
 test("the report names the route and the part that changed, and stays short enough to be read with other notes", () => {
   const said = report([round(200), round(205)], [round(100), round(104)], "About.");

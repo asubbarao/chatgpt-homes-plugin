@@ -115,6 +115,13 @@ export function bars(after: Rounds, before: Rounds, group: (names: string[]) => 
   });
   return [...found.values()];
 }
+// Two commits may ask different questions. Only what both asked can be compared: a new question is not a slower one.
+export function askedOfBoth(after: Rounds, before: Rounds): { after: Rounds; before: Rounds; left: string[] } {
+  const asked = (rounds: Rounds) => new Set(rounds.flatMap((round) => [...round.keys()].map((key) => key.split(SEP)[0]!)));
+  const [now, then] = [asked(after), asked(before)], both = new Set([...now].filter((question) => then.has(question)));
+  const only = (rounds: Rounds) => rounds.map((round) => new Map([...round].filter(([key]) => both.has(key.split(SEP)[0]!))));
+  return { after: only(after), before: only(before), left: [...new Set([...now, ...then])].filter((question) => !both.has(question)) };
+}
 // A change counts when every round of one side is above every round of the other, and by more than two rounds of the same code differ by chance.
 export const changed = ({ after, before }: Bar) => {
   const by = mean(after) - mean(before), apart = Math.min(...after) > Math.max(...before) || Math.max(...after) < Math.min(...before);
