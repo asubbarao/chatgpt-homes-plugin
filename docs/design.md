@@ -188,7 +188,7 @@ Every fetch is one row in a control table (`fetch_tasks`), and nothing is fetche
 - **Searching and showing are apart**, so ChatGPT can choose before anything is drawn. OpenAI's [UI guide](https://developers.openai.com/plugins/build/chatgpt-ui) makes the same split, with homes as its example.
 - **All tools only read**, and say so. The ones that reach the listing sites say that too.
 - **The server remembers no conversation.** "Cheaper" sends the whole search again, so there are no accounts and nothing about the person is stored.
-- **ChatGPT gets one short line per home**; the full facts go only to the view. That keeps the chat quick and its answers short.
+- **ChatGPT gets one short line per home**; the full facts go only to the view. That keeps the chat quick and its answers short. Only of the two to four homes it is to choose between does it also get the fee, the tax, the days on the market and the status.
 - **The skill** ([find-homes](../plugins/homes/skills/find-homes/SKILL.md)) tells ChatGPT the order of section 3 and what never to claim.
 
 ## 8. What people see

@@ -280,6 +280,8 @@ test("saved homes are compared inside the view, and ChatGPT can be asked to pick
   await expect(chat.view.getByRole("row", { name: /^Price/ })).toContainText("$2,195 a month");
   await chat.button("Ask ChatGPT to pick").click();
   await expect.poll(async () => (await chat.seen()).messages[0]?.content[0]?.text).toBe("Which would you pick for me, and why: Larkspur Flats and 1912 Holly St?");
+  // The view closed with that, and what it says now must still hold what there is to weigh: before, ChatGPT was asked to pick and had only the list.
+  await expect.poll(() => chat.onScreen()).toMatch(/what is not said is not known:\n1: .+\n2: .+/);
 });
 
 test("a home can be saved in the chat, ChatGPT is told, and the saved ones come first when asked for", async ({ chat }) => {
@@ -648,6 +650,8 @@ test("two homes for sale side by side also show what a buyer weighs, and a bill 
   await expect(chat.view.getByRole("row", { name: /^Price per sq ft/ })).toHaveText(/\$465Lowest\$479/);
   await expect(chat.view.getByRole("row", { name: /^Land/ })).toHaveText(/9,583 sq ft0\.7 acresLargest/);
   await expect(chat.view.getByRole("row", { name: /^Tax, insurance, power/ })).toHaveText(/About \$790 a monthNot known/);
+  await expect(chat.view.getByRole("row", { name: /^Status/ })).toHaveText(/Active\s*Pending/);
+  await expect(chat.view.getByRole("row", { name: /^On the market/ })).toHaveText(/12 days\s*97 days/);
   await expect(chat.view.getByRole("row", { name: /^If you let it/ })).toHaveText(/5\.5% of the price a year, before costsHighest4\.5%/);
 });
 

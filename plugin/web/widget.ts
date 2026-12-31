@@ -281,7 +281,7 @@ function tell() {
   if (shown === "areas") return app.updateModelContext({ content: [{ type: "text", text: areasSay(areas, area) }] }).catch(() => undefined);
   const line = (h: Home) => `${tag(h.home_id) ? `${tag(h.home_id)}.` : "-"} ${words.name(h)} (${h.home_id}), ${[words.price(h), h.price_note].filter(Boolean)
     .join(", ")}, ${words.facts(h)}`;
-  const list = current(), text = [
+  const list = current(), weighed = get(comparison?.ids ?? [...picked].slice(-4)), text = [
     area ? `In the view the person asked for the homes in ${words.areaName(area)}, out of the areas you showed.` : "",
     shown === "list" && list.ids.length > 1 ? "To compare some of these, call compare_homes with their ids; do not search the web." : "",
     input !== own && input.search
@@ -301,6 +301,9 @@ function tell() {
     open && chosen ? `They are looking at home ${called(chosen)}.` : "",
     comparison ? `They are looking at these side by side: ${words.list(get(comparison.ids).map((h) => called(h.home_id)))}.` : picked.size
       ? `They saved these homes with the heart: ${get([...picked]).map((h) => `${called(h.home_id)} (${h.home_id})`).join(", ")}.` : "",
+    // Asked to pick one, the view closes and the saved homes are what is left of the comparison: said here for both, or it picks without the fee.
+    weighed.length > 1 ? "What is on file about these, to weigh them; what is not said is not known:" : "",
+    ...(weighed.length > 1 ? weighed.map((h) => `${called(h.home_id)}: ${words.onFile(h).join(", ") || "nothing more"}`) : []),
   ].filter(Boolean).join("\n");
   return app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => undefined);
 }
@@ -1272,6 +1275,12 @@ function compare(list: Home[]): Child[] {
   };
   const sale = list.every((h) => h.status === "for_sale") ? [
     ...figure("Price per sq ft", (h) => (plain && h.price_usd && h.sqft ? Math.round(h.price_usd / h.sqft) : null), words.usd, "Lowest"),
+    // Said only where it matters: that homes on a list can still be bought goes without saying.
+    ...(list.some((h) => h.sale?.sale_status && h.sale.sale_status !== "active")
+      ? [{ label: "Status", cells: list.map((h) => ({ text: h.sale?.sale_status ? words.capital(h.sale.sale_status) : "Not known" })) }] : []),
+    ...figure("On the market", (h) => h.sale?.days_on_market ?? null, (n) => (n === 0 ? "New today" : words.count(n, "day"))),
+    ...figure("Garage", (h) => h.sale?.garage_spaces ?? null, (n) => (n === 0 ? "None" : words.count(n, "car"))),
+    ...figure("Stories", (h) => h.sale?.stories ?? null, String),
     ...figure("Land", (h) => h.lot_sqft, words.land, "Largest", -1),
     ...figure("Tax, insurance, power", words.monthly, (n) => `About ${words.usd(n)} a month`, "Lowest"),
     ...figure("HOA fee", (h) => h.sale?.hoa_usd_month ?? null, (n) => `${words.usd(n)} a month`, "Lowest"),
