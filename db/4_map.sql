@@ -7,7 +7,7 @@ CREATE OR REPLACE MACRO tile_x(lon) AS floor(lon / 0.15)::INTEGER;
 CREATE OR REPLACE MACRO tile_y(lat) AS floor(lat / 0.075)::INTEGER;
 CREATE OR REPLACE MACRO map_square(lat, lon) AS (round(lat * 1000)::BIGINT * 1000000 + round(lon * 1000)::BIGINT);
 -- Which states' files hold a tile's places: one, or more on a state line. A question about a few tiles joins this first, by which the scan
--- opens those files and not all 52. A small table made when the database is set up, in a fifth of a second.
+-- opens only their part of the map. A small table made when the database is set up, in a fifth of a second.
 CREATE OR REPLACE VIEW tile_states_of_map AS SELECT DISTINCT state, x, y FROM static_points;
 CREATE OR REPLACE TABLE tile_states AS FROM tile_states_of_map;
 CREATE OR REPLACE VIEW around AS SELECT dx, dy FROM (SELECT unnest([-1, 0, 1]) AS dx) CROSS JOIN (SELECT unnest([-1, 0, 1]) AS dy);

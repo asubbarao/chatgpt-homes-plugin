@@ -65,7 +65,8 @@ def refresh() -> str | None:
     if not sql("2_land"):
         return "2_land"
     shutil.rmtree(RAW)  # 13 GB that no later step reads
-    (REPO / "db/static/data/ask").mkdir(parents=True, exist_ok=True)
+    for folder in ("ask", "us", "build"):
+        (REPO / "db/static/data" / folder).mkdir(parents=True, exist_ok=True)
     return next((step for step in ("3_overture", "4_build", "5_derive", "check") if not sql(step)), None) or (None if sql("questions", WRONG) else "questions")
 
 

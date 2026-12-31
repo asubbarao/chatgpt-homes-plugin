@@ -1,6 +1,6 @@
 # Speed tests
 
-A slow query fails `npm run verify`, which runs before every merge. Nobody has to go and look for one.
+A slow query fails `npm run verify`, which runs before every merge. Nobody has to go and look for one. What is kept so as not to be asked twice is in [caches.md](../caches.md).
 
 ```sh
 cd plugin
@@ -108,4 +108,4 @@ On 2026-12-23 the same 413 requests, from the scenario above, were asked of `mai
 
 One order was not always the same: ZIP codes equally close to what was asked for came in the order their distances happened to be added up. The distance is now rounded first, and the ZIP code settles a tie.
 
-Left as it is: making a big city's list (about 450 ms for 6,000 listings and 160,000 home records) and putting it in order (about 170 ms). Their time is spread over some forty steps, none of which reads more than it needs. Landing 20,000 home records (about 220 ms) is mostly writing each address as a key. What is near a door (about 75 ms) is one pass over the places of the country, and would need the file laid out by place first, not by kind.
+Left as it is: making a big city's list (about 450 ms for 6,000 listings and 160,000 home records) and putting it in order (about 170 ms). Their time is spread over some forty steps, none of which reads more than it needs. Landing 20,000 home records (about 220 ms) is mostly writing each address as a key. What is near a door was one pass over the places of the country (about 75 ms); since 2026-12-30 the file is laid out by place and it takes half that ([map-size.md](map-size.md)).

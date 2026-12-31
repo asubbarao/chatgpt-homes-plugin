@@ -3,7 +3,7 @@
 -- SQL against these (see ask.sql). Run from the repo folder, after 4_build.sql. Needs the spatial extension, no network.
 .read db/addresses.sql
 .read db/static/read.sql
-SET GLOBAL parquet_metadata_cache = true;  -- the whole country is read many times here
+.read db/static/whole.sql
 LOAD spatial;
 SET preserve_insertion_order = false;
 SET geometry_always_xy = true;
@@ -254,43 +254,29 @@ SET VARIABLE plain = (SELECT 'SELECT ' || string_agg(CASE WHEN data_type LIKE 'D
   ORDER BY column_index) || ', tags, within_half_mile, within_1_mile, within_3_miles, within_5_miles, chains_within_5_miles, kitchens_within_3_miles FROM '
   'placed LEFT JOIN labels USING (id) LEFT JOIN around USING (id) LEFT JOIN shops USING (id)' FROM duckdb_columns() WHERE table_name = 'placed');
 COPY (FROM query(getvariable('plain')) ORDER BY kind, state, id)
-TO 'db/static/data/ask/areas.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2, ROW_GROUP_SIZE 20480);
+TO 'db/static/data/ask/areas.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19, PARQUET_VERSION v2, ROW_GROUP_SIZE 40960);
 -- One row for each area and number, with its place among areas of its kind: 0 the lowest, 100 the highest. Not for neighborhoods, which are most of the areas.
 COPY (SELECT id, kind, CASE WHEN kind = 'zip' THEN id[10:] END AS zip_code, state, fact, round(value, 4) AS value,
              round(100 * percent_rank() OVER (PARTITION BY kind, state, fact ORDER BY value))::UTINYINT AS percent_in_state,
              round(100 * percent_rank() OVER (PARTITION BY kind, fact ORDER BY value))::UTINYINT AS percent_in_country
       FROM (UNPIVOT (FROM numbers WHERE kind NOT IN ('neighborhood', 'named_neighborhood')) ON COLUMNS(* EXCLUDE (id, kind, state)) INTO NAME fact VALUE value)
         ORDER BY kind, fact, state, id)
-TO 'db/static/data/ask/ranks.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2);
+TO 'db/static/data/ask/ranks.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19, PARQUET_VERSION v2);
 COPY (SELECT n.name, also_called, n.city, parts, n.county, n.metro, n.state, zip_codes, outline, round(n.latitude, 5) AS latitude,
   round(n.longitude, 5) AS longitude, f.id AS area_id, people, homes FROM static_named_neighborhoods n LEFT JOIN flat f USING (id) ORDER BY n.state, n.city,
   n.name)
-TO 'db/static/data/ask/neighborhoods.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2, ROW_GROUP_SIZE 20480);
-COPY (FROM ranges ORDER BY kind, fact, state) TO 'db/static/data/ask/ranges.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2);
+TO 'db/static/data/ask/neighborhoods.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19, PARQUET_VERSION v2, ROW_GROUP_SIZE 20480);
+COPY (FROM ranges ORDER BY kind, fact, state) TO 'db/static/data/ask/ranges.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19,
+  PARQUET_VERSION v2);
 COPY (SELECT tag, meaning, rule, count(l.id) FILTER (id LIKE '860%')::INTEGER AS zip_codes FROM tags
   LEFT JOIN (SELECT id, unnest(tags) AS tag FROM labels) l USING (tag) GROUP BY ALL ORDER BY tag) TO 'db/static/data/ask/tags.parquet' (FORMAT parquet);
-COPY (FROM alike ORDER BY zip_code, difference) TO 'db/static/data/ask/alike.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2);
+COPY (FROM alike ORDER BY zip_code, difference) TO 'db/static/data/ask/alike.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19,
+  PARQUET_VERSION v2);
 -- Minutes by car between ZIP codes, without traffic (OpenTimes, from OpenStreetMap's roads).
 COPY (SELECT origin AS from_zip_code, destination AS to_zip_code, minutes FROM 'data/static/landed/drive_times.parquet' WHERE origin <> destination
-  ORDER BY ALL) TO 'db/static/data/ask/drive_times.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2, ROW_GROUP_SIZE 122880);
-COPY (FROM nearby ORDER BY kind, zip_code) TO 'db/static/data/ask/nearby.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2, ROW_GROUP_SIZE 40960);
--- Places as pins, in the order they are asked for. zip_code is the one they stand in.
-COPY (SELECT kind, name, detail,
-             -- the words of detail, one by one, and what can be said of a school
-             list_filter(list_distinct(list_transform(string_split(coalesce(detail, ''), ', '),
-             lambda t: replace(lower(regexp_replace(t, '^\d+ ', '')), ' ', '_'))
-                 || CASE WHEN kind = 'school' THEN [CASE WHEN detail LIKE 'public charter%' THEN 'public' END, CASE WHEN detail LIKE 'public charter%'
-                 THEN 'charter' END, CASE WHEN high_grade = '12' THEN 'has_grade_12' END, CASE WHEN low_grade IN ('PK', 'KG') THEN 'has_kindergarten' END,
-                 CASE WHEN students >= 1000 THEN 'large' WHEN students BETWEEN 1 AND 299 THEN 'small' END, CASE WHEN test_rank >= 90 THEN 'top_results' END,
-                 CASE WHEN test_rank >= 67 THEN 'good_results' END, CASE WHEN graduation_percent >= 95 THEN 'nearly_all_graduate' END,
-                 CASE WHEN students_per_teacher < 14 THEN 'small_classes' END] ELSE [] END), lambda t: t IS NOT NULL AND t <> ''
-                 AND NOT regexp_matches(t, '^(grades|\d|public_charter)')) AS tags,
-             state, zip_code, latitude, longitude, level AS school_level, low_grade, high_grade, students, students_per_teacher, run_by AS district, test_rank,
-             reading_percent, math_percent, graduation_percent FROM static_points WHERE NOT outline
-             AND (name IS NOT NULL OR kind IN ('park', 'playground', 'dog_park', 'ferry_terminal', 'fatal_crash', 'railway_crossing')) ORDER BY kind, state,
-             zip_code, name)
-TO 'db/static/data/ask/places.parquet' (FORMAT parquet, COMPRESSION zstd, PARQUET_VERSION v2, ROW_GROUP_SIZE 40960);
-
+  ORDER BY ALL) TO 'db/static/data/ask/drive_times.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19, PARQUET_VERSION v2, ROW_GROUP_SIZE 122880);
+COPY (FROM nearby ORDER BY kind, zip_code) TO 'db/static/data/ask/nearby.parquet' (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 19, PARQUET_VERSION v2,
+  ROW_GROUP_SIZE 40960);
 -- 7. THE DICTIONARY: what every table and column means. A column without a line here stops the script.
 CREATE OR REPLACE TEMP TABLE said (table_name VARCHAR, column_name VARCHAR, meaning VARCHAR, unit VARCHAR);
 INSERT INTO said SELECT unnest([
@@ -436,7 +422,8 @@ FROM (DESCRIBE placed) WHERE (column_name LIKE 'miles_to_%' OR column_name LIKE 
 SELECT CASE WHEN count(column_name) > 0 THEN error('no line in the dictionary for ' || string_agg(table_name || '.' || column_name, ', ')) END
 FROM (SELECT 'areas' AS table_name, column_name FROM (DESCRIBE FROM 'db/static/data/ask/areas.parquet') UNION ALL SELECT 'nearby', column_name
   FROM (DESCRIBE FROM 'db/static/data/ask/nearby.parquet')
-      UNION ALL SELECT 'places', column_name FROM (DESCRIBE FROM 'db/static/data/ask/places.parquet') UNION ALL SELECT 'ranks', column_name
+      UNION ALL SELECT 'places', column_name FROM (DESCRIBE FROM 'db/static/data/ask/places.parquet') WHERE column_name NOT IN ('x', 'y', 'source') UNION ALL
+        SELECT 'ranks', column_name
         FROM (DESCRIBE FROM 'db/static/data/ask/ranks.parquet')
       UNION ALL SELECT 'neighborhoods', column_name FROM (DESCRIBE FROM 'db/static/data/ask/neighborhoods.parquet') UNION ALL SELECT 'ranges', column_name
         FROM (DESCRIBE FROM 'db/static/data/ask/ranges.parquet') UNION ALL SELECT 'alike', column_name FROM (DESCRIBE FROM 'db/static/data/ask/alike.parquet')

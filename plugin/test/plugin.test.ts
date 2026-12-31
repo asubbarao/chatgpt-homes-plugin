@@ -345,6 +345,7 @@ test("records land whole, whatever fields a file has, and merge with the listing
     { zip_code: "00001", city_key: "testville", homes: 1 }, { zip_code: "00003", city_key: "elsewhere", homes: 1 }, { zip_code: "00003", city_key: "testville", homes: 1 },
   ]);
   expect(await load.query(`SELECT brand_new_field AS kept FROM '${folder}/saved/zip=00001.parquet'`)).toEqual([{ kept: "gas" }]);
+  expect(await load.query(`SELECT DISTINCT compression FROM parquet_metadata('${folder}/saved/*.parquet')`)).toEqual([{ compression: "ZSTD" }]);
 
   // One listing site shows r1's address for sale with no year or size; the record fills them in.
   await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 's:1' AS home_id, 's' AS source, 'https://s/1' AS source_url, now() AS fetched_at, 'for_sale' AS status,
@@ -360,6 +361,14 @@ test("records land whole, whatever fields a file has, and merge with the listing
   const offMarket = await load.search({ city: "Testville", state: "TX", looking_to: "off_market" }, {}, 10);
   expect(offMarket.homes.map((h) => [h.home_id, h.status])).toEqual([["record:r2", "not_listed"]]);
   expect((await load.byIds(["record:r2", "s:1"])).map((h) => h.home_id)).toEqual(["record:r2", "s:1"]);
+});
+
+test("a page is kept word for word, in ZSTD: Snappy took three times the room for it", async () => {
+  const instance = await database(), url = "https://www.rentable.co/kept-tx/one", body = "<html>".concat("a word of the page ".repeat(500));
+  await instance.query("INSERT INTO made_up_pages VALUES (?, 200, '{}', ?)", [url, body]);
+  const [saved] = await instance.rows<{ file: string }>("/fetch/page", { source: "rentable", url, city: "", state: "", kind: "detail" });
+  expect(await instance.query(`SELECT body, source FROM read_parquet('${saved!.file}')`)).toEqual([{ body, source: "rentable" }]);
+  expect(await instance.query(`SELECT DISTINCT compression FROM parquet_metadata('${saved!.file}')`)).toEqual([{ compression: "ZSTD" }]);
 });
 
 test("a listing without a ZIP code or location gets both from its address, and then meets its twin", async () => {
@@ -485,6 +494,25 @@ test("a field nobody has seen before lands in facts and reads back; who sells th
   const answer = JSON.stringify([await load.search({ city: "Testville", state: "TX", looking_to: "buy" }, {}, 10), await load.byIds(["coldwellbanker:M1"])]);
   expect(answer).toContain("8 Test St");
   expect(answer).not.toMatch(/facts"|solarPanels|Test Sun/);
+});
+
+// Xome sends a longer text apart from its listing, which then says only "$1a2". Until 2026-12-30 that was taken for the text itself: of 853 homes
+// in six cities 400 were read so, and a price for a share of one of them would have stood as the price of the home.
+test("what a seller writes is read on Xome where the page sends it apart from the listing, each home its own", async ({ skip }) => {
+  if (!webbed) skip("the page's data is found with the webbed extension, which cannot be downloaded here");
+  const load = new Homes(await database()), file = `${mkdtempSync(`${tmpdir()}/pages-`)}/one.parquet`;
+  const home = (id: number, remarks: string) => ({ listingID: id, listingURL: `/realestate/${id}`, mlsStatusName: "Active", listingTypeID: 1, unstructuredAddress: `${id} Test St`,
+    city: "Testville", stateOrProvinceCode: "TX", zipCode: "00001", numberBedrooms: 3, listPriceHigh: 90000, publicRemarks: remarks });
+  const apart = (name: string, text: string) => `${name}:T${Buffer.byteLength(text).toString(16)},${text}`;
+  const plain = `Café with a view — ${"big rooms and light, ".repeat(20)}room to add`; // letters of two and three bytes, and an end that could belong to the next name
+  const stream = `0:["x"]\n${apart("1a1", plain)}${apart("1a2", `${"Sunny. ".repeat(40)}The price is for a 1/8th share`)}${apart("1a3", plain)}${apart("e1a6", "Fractional ownership")}`
+    + `1a7:T3,é—\\n3:{"prefetchedTraditionalListings":{"data":{"totalItems":7,"items":${JSON.stringify([home(1, "$1a1"), home(2, "$1a2"), home(3, "$1a3"), home(4, "Fractional ownership."), home(5, "$fff"), home(6, "$1a6"), home(7, "$1a7")])},"hasPreviousPage":false}}}\n`;
+  const cut = [stream.slice(0, 300), stream.slice(300)].map((part) => `<script>self.__next_f.push(${JSON.stringify([1, part])})</script>`).join("");
+  await load.query(`COPY (SELECT 'https://www.xome.com/realestate/tx/testville' AS url, 'Testville' AS city, 'TX' AS state, 200 AS status, now() AS fetched_at, ?::VARCHAR AS body) TO '${file}'`, [cut]);
+  expect(await load.query(`SELECT home_id, price_usd, features FROM xome_homes('${file}') ORDER BY home_id`)).toEqual([
+    { home_id: "xome:1", price_usd: 90000, features: null }, { home_id: "xome:2", price_usd: null, features: ["Price is for a share of the home"] },
+    { home_id: "xome:3", price_usd: 90000, features: null }, { home_id: "xome:4", price_usd: null, features: ["Price is for a share of the home"] },
+    { home_id: "xome:5", price_usd: 90000, features: null }, { home_id: "xome:6", price_usd: 90000, features: null }, { home_id: "xome:7", price_usd: 90000, features: null }]);
 });
 
 test("the unions give a page's own site's homes and numbers, and read the page for no other", async () => {
