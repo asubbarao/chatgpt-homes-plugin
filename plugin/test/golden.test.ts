@@ -133,6 +133,17 @@ test("two listings of one home are one result, and two homes are two", async () 
   judge(results);
 }, 240_000);
 
+test("a home record's key is the key a listing at that address gets, however its house number is written", async () => {
+  const homes = new Homes(await database()), file = join(mkdtempSync(join(tmpdir(), "keys-")), "odd.parquet");
+  const streets = ["12 Main St", "1 Main St", "41-08 Main St", "4108 Main St", "007 Main St", "1 1/2 Main St", "12B Main St", "12  Main St", "Main St", "1 41st Ave", "12 #4", "0 Main St"];
+  await homes.query(`COPY (SELECT concat('r', n) AS id, street, unit, 'Testville' AS city, 'TX' AS state, '78701' AS zip, 'condo' AS property_type
+    FROM (SELECT unnest([${streets.map((s) => `'${s}'`).join(", ")}]) AS street) CROSS JOIN (SELECT unnest([NULL, '6R', 'Apt 04']) AS unit) CROSS JOIN (SELECT 1 AS n)) TO '${file}' (FORMAT parquet)`);
+  const found = await homes.query(`SELECT street, unit, address_key, building, concat(street_key(concat_ws(' # ', street, unit)), '|78701') AS wanted,
+    concat(regexp_replace(street_key(concat_ws(' # ', street, unit)), ' [^ ]+$', ' -'), '|78701') AS building_wanted FROM record_rows('${file}')`);
+  expect(found.length).toBeGreaterThan(24);
+  for (const row of found) expect([row.address_key, row.building], `${row.street} ${row.unit}`).toEqual([row.wanted, row.building_wanted]);
+});
+
 test("the random draws are two for each state and DC, in ZIP codes of that state that have homes", async () => {
   const draws = rows("random_homes.jsonl", draw);
   const known = new Map((await homes.query<{ zip_code: string; state: string }>("SELECT zip_code, state FROM static_zips WHERE homes.total > 0")).map((r) => [r.zip_code, r.state]));

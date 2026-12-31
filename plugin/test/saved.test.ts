@@ -1,6 +1,6 @@
 // What was read is still there after the server has slept, and does not pile up.
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -9,13 +9,27 @@ import { Quack } from "../src/quack.js";
 import { savedIn } from "../src/saved.js";
 
 test("on Railway the homes are saved on the volume; a file grown too large and one put aside go at the next start", () => {
-  const volume = mkdtempSync(join(tmpdir(), "volume-")), on = { RAILWAY_VOLUME_MOUNT_PATH: volume }, path = join(volume, "homes.duckdb");
-  expect([savedIn({}), savedIn({ HOMES_DB: "mine", ...on }), savedIn(on)]).toEqual(["data/landed.duckdb", "mine", path]);
+  const volume = mkdtempSync(join(tmpdir(), "volume-")), on = { RAILWAY_VOLUME_MOUNT_PATH: volume }, path = savedIn(on, { root: ".." });
+  expect([savedIn({}), savedIn({ HOMES_DB: "mine", ...on })]).toEqual(["data/landed.duckdb", "mine"]);
+  expect(path.startsWith(join(volume, "homes-"))).toBe(true);
   writeFileSync(path, "x".repeat(60)); writeFileSync(`${path}.wal`, "x".repeat(40)); writeFileSync(`${path}.broken`, "x");
-  expect(savedIn(on, 100)).toBe(path);
+  expect(savedIn(on, { root: "..", most: 100 })).toBe(path);
   expect(["", ".wal", ".broken"].map((end) => existsSync(path + end))).toEqual([true, true, false]);
-  savedIn(on, 99); // the two together count
+  savedIn(on, { root: "..", most: 99 }); // the two together count
   expect(["", ".wal"].map((end) => existsSync(path + end))).toEqual([false, false]);
+});
+
+// A deploy may bring a new column or a better reader of a page, and a table that is there already has neither.
+test("homes read by other SQL are not used, and leave the volume; the map beside them stays", () => {
+  const volume = mkdtempSync(join(tmpdir(), "volume-")), root = mkdtempSync(join(tmpdir(), "repo-")), on = { RAILWAY_VOLUME_MOUNT_PATH: volume };
+  for (const folder of ["db/sources", "db/routes"]) mkdirSync(join(root, folder), { recursive: true });
+  writeFileSync(join(root, "db/sources/xome.sql"), "SELECT 1"); mkdirSync(join(volume, "ask"));
+  const before = savedIn(on, { root });
+  writeFileSync(before, "x"); writeFileSync(`${before}.wal`, "x");
+  expect(savedIn(on, { root })).toBe(before);
+  writeFileSync(join(root, "db/sources/xome.sql"), "SELECT 2");
+  expect(savedIn(on, { root })).not.toBe(before);
+  expect(readdirSync(volume)).toEqual(["ask"]);
 });
 
 test("what is too old to be shown leaves at the next start, and what is not stays", async () => {
