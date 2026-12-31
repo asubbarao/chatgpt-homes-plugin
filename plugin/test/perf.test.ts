@@ -21,6 +21,7 @@ test.each([
   ["a condition that comes after the scan", "SELECT count(m.id) FROM many m JOIN (FROM short WHERE few = 3) s ON m.id % 100000 = s.id", ["q: filters too late"]],
   ["a table read twice", "SELECT count(id) FROM many WHERE few = 1 UNION ALL SELECT max(id) FROM many WHERE spread < 900", ["q: reads a table again"]],
   ["a sound join", "SELECT count(m.id) FROM many m JOIN short s ON m.id = s.id WHERE m.id < 2000", []],
+  ["a join of two tables put under each other, of which DuckDB counts no rows", "SELECT count(id) FROM (SELECT range AS id FROM range(200000) UNION ALL SELECT range FROM range(100000, 300000)) WHERE id % 40 IN (SELECT few FROM short)", []],
   ["one row handed to all", "SELECT count(m.id) FROM many m, (SELECT max(id) AS top FROM short) s WHERE m.id >= s.top", []],
 ])("a plan with %s", (_, sql, found) => { expect(faults(sql)).toEqual(found); });
 
