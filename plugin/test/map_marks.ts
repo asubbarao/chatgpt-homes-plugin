@@ -29,11 +29,24 @@ window.go = (reach, open, arrow) => {
   const a = homes.map((h) => h.latitude), o = homes.map((h) => h.longitude);
   map.fit({ south: Math.min(...a), north: Math.max(...a), west: Math.min(...o), east: Math.max(...o) }, true);
   map.start("light");
+};
+const said = () => [...document.querySelectorAll(".bunch")].map((e) => e.title).sort().join();
+// Under a finger 300 pixels each way and back, as the streets' own "move" and "moveend" do it; then a smaller map, and its old size again.
+window.changes = () => {
+  const { south, north, west, east } = map.view, first = said(), found = { drags: 0, while_dragged: 0, after: 0, after_a_smaller_map: 0 };
+  for (const [up, along] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    for (let i = 0; i <= 60; i++) { const far = Math.min(i, 60 - i) / 30, a = up * far * (north - south), o = along * far * (east - west);
+      map.view = { south: south + a, north: north + a, west: west + o, east: east + o }; map.place(false); if (said() !== first) found.while_dragged++; }
+    map.place(); found.drags++; if (said() !== first) found.after++;
+  }
+  const box = map.element.parentElement; box.style.width = "55%"; map.place(); box.style.width = ""; map.place();
+  if (said() !== first) found.after_a_smaller_map++;
+  return found;
 };`;
 
 // With `panel`, "Near a place" is open over the map, as large as its choices make it: the counts are then to stand where they stood.
-// With `arrow` its button has the arrow the page gives it.
-export async function counts_on_the_map(panel = false, arrow = false) {
+// With `arrow` its button has the arrow the page gives it. With `font` the page is set in it, where the machine has it: each is wider or narrower.
+export async function counts_on_the_map(panel = false, arrow = false, font?: string) {
   const { outputFiles } = await build({ stdin: { contents: SCENE, resolveDir: web }, bundle: true, format: "iife", write: false, target: "es2022" });
   const html = readFileSync(`${web}widget.html`, "utf8"), at = html.lastIndexOf("<style>"), css = html.slice(at, html.indexOf("</style>", at) + 8);
   const browser = await chromium.launch({ executablePath: CHROMIUM });
@@ -41,7 +54,7 @@ export async function counts_on_the_map(panel = false, arrow = false) {
   try {
     await Promise.all(([[320, 640], [390, 844], [648, 640], [1200, 900]] as const).map(async ([width, height]) => { for (const reach of [null, 1, 2]) {
       const page = await browser.newPage({ viewport: { width, height } });
-      await page.setContent(`<!doctype html>${css}<body></body>`);
+      await page.setContent(`<!doctype html>${css}<style>:root { ${font ? `--font-sans: "${font}"` : ""} }</style><body></body>`);
       await page.addScriptTag({ content: outputFiles[0]!.text });
       await page.evaluate(`window.go(${reach}, ${panel}, ${arrow})`);
       for (const step of [0, 1, 1, -1, -1, -1]) {
@@ -64,6 +77,24 @@ export async function counts_on_the_map(panel = false, arrow = false) {
       }
       await page.close();
     } }));
+  } finally { await browser.close(); }
+  return found;
+}
+
+// How often what the counts say changes while the map is dragged there and back, after that, and after the map was smaller for a while.
+export async function changes_of_the_counts() {
+  const { outputFiles } = await build({ stdin: { contents: SCENE, resolveDir: web }, bundle: true, format: "iife", write: false, target: "es2022" });
+  const html = readFileSync(`${web}widget.html`, "utf8"), at = html.lastIndexOf("<style>"), css = html.slice(at, html.indexOf("</style>", at) + 8);
+  const browser = await chromium.launch({ executablePath: CHROMIUM }), found: Record<string, number> = {};
+  try {
+    for (const [width, height] of [[320, 640], [390, 844]] as const) for (const reach of [null, 1, 2]) {
+      const page = await browser.newPage({ viewport: { width, height } });
+      await page.setContent(`<!doctype html>${css}<style>:root { --font-sans: "DejaVu Sans" }</style><body></body>`);
+      await page.addScriptTag({ content: outputFiles[0]!.text });
+      await page.evaluate(`window.go(${reach}, false, true)`);
+      for (const [key, times] of Object.entries(await page.evaluate("window.changes()") as Record<string, number>)) found[key] = (found[key] ?? 0) + times;
+      await page.close();
+    }
   } finally { await browser.close(); }
   return found;
 }
