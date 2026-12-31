@@ -5,7 +5,8 @@
 CREATE OR REPLACE ROUTE sql_dictionary GET '/dictionary' REQUIRE plugin AS
 SELECT table_name, column_name, meaning, unit FROM dictionary ORDER BY table_name, column_name;
 
--- Why a text may not be run, or no reason. DuckDB's own parser reads it: it must be one SELECT. A SELECT can still call a
+-- Why a text may not be run, or no reason. DuckDB's own parser reads it: it must be one SELECT, and so must each of its WITH steps, as DuckDB
+-- lets a step insert, update, delete or copy to a file and still calls the whole a SELECT. A SELECT can still call a
 -- function that acts (quackapi_selfdispatch runs any SQL, quackapi_stop ends the server), so those are refused by name wherever they
 -- stand in the parsed question. What reads a file or runs a text is a table function, and DuckDB has many, some hidden in another (histogram
 -- opens whatever it is given): so only those that make rows out of nothing are let through. A table named as a file is one too,
@@ -16,6 +17,8 @@ CREATE OR REPLACE MACRO question_problem(p_sql) AS (
     WHEN starts_with(q->>'error_message', 'Only SELECT') THEN 'Only a SELECT is allowed here.'
     WHEN q->>'error_message' IS NOT NULL THEN concat('That is not SQL DuckDB can read: ', q->>'error_message')
     WHEN json_array_length(q->'statements') <> 1 THEN 'Ask one SELECT at a time.'
+    WHEN len(list_filter(q->>'$..query_node.type', lambda t: t NOT IN ('SELECT_NODE', 'SET_OPERATION_NODE', 'RECURSIVE_CTE_NODE', 'CTE_NODE'))) > 0
+      THEN 'Only a SELECT is allowed here.'
     WHEN len(list_filter(q->>'$..function_name', lambda f: regexp_full_match(lower(f), 'quack.*|write_log'))) > 0 THEN 'That function is not available here.'
     WHEN len(list_filter(q->>'$..function.function_name', lambda f: lower(f) NOT IN ('range', 'generate_series', 'unnest', 'repeat', 'repeat_row'))) > 0
       THEN 'That function is not available here.'
