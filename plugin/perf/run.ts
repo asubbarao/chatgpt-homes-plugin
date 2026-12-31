@@ -6,6 +6,8 @@
 // raises them to what was measured, which is a decision to live with it: say why in the pull request.
 import { appendFileSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { answer } from "../evals/duckdb.js";
+import { writeFlame } from "./flame.js";
+import { fold, ranBy } from "./fold.js";
 import { judgePlans, judgeSql, type Measure } from "./judge.js";
 import { profileMap } from "./map.js";
 import { scenario } from "./scenario.js";
@@ -26,6 +28,7 @@ const lint = () => judgeSql(globSync("{db/**/*.sql,plugin/perf/*.sql}", { cwd: R
 async function plans(): Promise<Measure[]> {
   const { profiles, unprofiled, missed } = await scenario(true, ROOT);
   if (unprofiled.length || missed.length) throw new Error(`no plan of: ${[...missed, ...unprofiled].join("\n")}`);
+  writeFlame([fold(profiles)], ranBy(profiles)); // the profiles are there already, so every run leaves its flame graph
   return judgePlans(profiles);
 }
 

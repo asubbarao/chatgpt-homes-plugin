@@ -18,6 +18,10 @@ npm run perf -- sql --write  # after a fix: lowers the limits that can come down
 
 The homes are made up by `plugin/perf/homes.sql`, always the same ones: 24,000 listings and 320,000 home records in five cities, on the real map of the country. Tools are called the way ChatGPT calls them (`plugin/perf/scenario.ts`), starting with the README's prompts. A route that nothing there reaches fails the run, and so does a README prompt that is not measured. The listing sites are not asked: how long they take is theirs, and is measured on the live server.
 
+## Where the time goes
+
+`npm run flame` draws it: [flame graphs](flame.md). The part `plans` leaves one as well each time it runs, in `plugin/dist/flame/`.
+
 ## Limits
 
 `plugin/perf/budgets.json`. `all` is what every query has to keep to: 100 ms and 50 MB for a route, 500,000 rows moved, 1 second for a tool, no fault in a plan, no broken rule. For a statement that makes the map of the whole country: 10 seconds, 3 GB, 50 million rows. `known` names what was worse when it was measured, with the figure it had; that list is the work still to do, and it only gets shorter. Rows, faults and rules do not depend on the machine, so their limits are close. Times have room for a slow one: twice what was measured, and never less than 200 ms for a route, because closer than that it fails by the machine and not by the query.

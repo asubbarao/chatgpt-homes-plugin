@@ -17,7 +17,7 @@ Write these five lines at the top of the pull request's description. If one cann
 5. **Off limits**: the measurement, the guards, `evals/golden/`, budgets (they only go down).
 
 ## Each try
-1. Say the cause you expect, from a plan, profile or log. Not a guess at what might help.
+1. Say the cause you expect, from a plan, profile or log. Not a guess at what might help. For time in the database, `npm run flame` in `plugin/` says which part of which SQL it goes to ([how](../../../docs/evaluation/flame.md)); with `-- --against <commit>` it says whether a try moved that part.
 2. Change one thing.
 3. Run the measurement, then the guards.
 4. Better by more than the noise and every guard holds: commit it, with before and after in the message. Otherwise `git checkout` the files.
