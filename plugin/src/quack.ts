@@ -4,7 +4,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
+import { createServer, type AddressInfo, type Server } from "node:net";
 import { basename, dirname, resolve } from "node:path";
 import { log, memoryByPart, PARTS, reason } from "./log.js";
 import { asking, atHeight, endedForMemory, lastSeen, lastWords, memoryOf, routesUnderWay, Statements } from "./recorder.js";
@@ -17,10 +17,27 @@ export class RouteError extends Error {
 // The server ended while it was being asked. The next call starts it again.
 export class QuackEnded extends Error {}
 
-const free = () => new Promise<number>((found, failed) => {
-  const probe = createServer().once("error", failed)
-    .listen(0, "127.0.0.1", () => { const { port } = probe.address() as AddressInfo; probe.close(() => found(port)); });
+const listening = (port: number, host: string) => new Promise<Server>((found, failed) => {
+  const server = createServer((caller) => caller.destroy()).once("error", failed);
+  server.listen(port, host, () => { server.unref(); found(server); });
 });
+// A port that is ours for as long as it is held. The Quack API we install lets several processes listen on one port and says nothing,
+// so a port that is only looked for and let go can be given to two databases that start together, and a question then reaches the wrong
+// one. So the port stays taken on an address beside the database's own, where every other start looks too.
+const BESIDE = process.platform === "linux" ? "127.0.0.2" : "::1";
+export async function heldPort(wanted = 0): Promise<{ port: number; release: () => void }> {
+  for (let tries = 1; ; tries++) {
+    const held = await listening(wanted, BESIDE), { port } = held.address() as AddressInfo;
+    try {
+      const probe = await listening(port, "127.0.0.1"); // nobody listens where the database will
+      await new Promise((closed) => probe.close(closed));
+      return { port, release: () => { held.close(); } };
+    } catch (error) {
+      held.close();
+      if (wanted || tries === 20) throw error;
+    }
+  }
+}
 // A row of /server/monitor (db/routes/server.sql).
 type Taken = { what: "use" | "statement" | "kept table"; name: string; mb: number | null; on_disk_mb: number | null; table_rows: number | null };
 type Running = { process: ChildProcess; ended: Promise<unknown>; url: string; key: string };
@@ -82,9 +99,9 @@ export class Quack {
 
   private async begin(): Promise<Running> {
     const { env = {}, database = ":memory:", megabytes } = this.set;
-    const port = await free(), key = randomUUID(), folder = this.root, began = performance.now(), endedBefore = endedForMemory() ?? 0;
+    if (database !== ":memory:") mkdirSync(dirname(resolve(this.root, database)), { recursive: true });
+    const { port, release } = await heldPort(), key = randomUUID(), folder = this.root, began = performance.now(), endedBefore = endedForMemory() ?? 0;
     const limits = megabytes ? `ulimit -v ${megabytes * 1000} 2>/dev/null; echo 1000 2>/dev/null >/proc/$$/oom_score_adj; ` : "";
-    if (database !== ":memory:") mkdirSync(dirname(resolve(folder, database)), { recursive: true });
     // DuckDB's allocator keeps memory it was given back, and the limit counts addresses, used or not: after heavy questions at once the
     // process stood at 2,800 of 3,000 MB with 250 MB in use, and refused what a new one answers. Zero decay gives memory back the moment
     // it is free, and retain:false its addresses too: it then stays under 650 MB.
@@ -105,9 +122,10 @@ export class Quack {
     child.stdout!.setEncoding("utf8").on("data", (text: string) => { statements.read(text); });
     child.stdin!.on("error", () => {}); // it ended first
     if (child.pid) PARTS.set(child.pid, this.part);
-    child.once("error", (error) => { said = error.message; ended = true; });
+    child.once("error", (error) => { said = error.message; ended = true; release(); });
     const gone = new Promise((end) => child.once("exit", (code, signal) => {
       ended = true;
+      release();
       PARTS.delete(child.pid!);
       atHeight.delete(tellHeight);
       // One that ends by itself while in use is started again at the next question, so nobody would ever hear of it. SIGKILL means the system took its memory,

@@ -194,6 +194,21 @@ test("a database that refuses every question after a fatal fault is started agai
 });
 
 // Review of 2026-12-22, item 12: a site closed with HOMES_CLOSED_SOURCES went through the words of a site that failed, so every answer apologised.
+// Found on 2026-12-30: two databases started at once were given the same port, Quack API let both listen on it, and a question
+// reached the one that has another key: "Invalid authentication credentials".
+test("the port of a database is given to no other one for as long as it runs", async () => {
+  const { heldPort } = await import("../src/quack.js");
+  const data = await database();
+  await data.query("SELECT 1");
+  const port = Number(new URL((await (data as unknown as { running: Promise<{ url: string }> }).running).url).port);
+  // where it is taken: "" if it is not
+  const taken = () => heldPort(port).then(({ release }) => { release(); return ""; }, (error: { address: string }) => error.address);
+  const held = await taken();
+  expect(["127.0.0.2", "::1"]).toContain(held);
+  data.close();
+  await vi.waitFor(async () => expect(await taken()).not.toBe(held)); // let go: only connections that have just ended may still be on the other one
+});
+
 test("a site this server is set not to ask has not failed, and a site that refuses has", async () => {
   const { homes, lists, started, end } = await city();
   await homes.query("UPDATE fetch_sources SET closed_until = now() + INTERVAL 10 YEARS, closed_because = 'not read from this host' WHERE source = 'apartmentlist'"); // as db/carry_on.sql does
@@ -469,9 +484,9 @@ test("a merge that a newer one has replaced goes at once, but never from under w
 });
 
 test("a merge that is replaced while homes are looked for in another is left alone", async () => {
-  const { homes, instance, lists } = await city(), load = new Homes(instance), rows = instance.rows.bind(instance), BUY = { ...RENT, looking_to: "any" } as const;
+  const { homes, instance, lists } = await city(), load = new Homes(instance), rows = instance.rows.bind(instance), ZIP = { ...RENT, zip_code: "00001" } as const;
   await lists("z:1", 1000);
-  await load.search(RENT, {}, 10); await load.search(BUY, {}, 10);
+  await load.search(RENT, {}, 10); await load.search(ZIP, {}, 10);
   let go!: () => void, asking!: () => void, first = true;
   const held = new Promise<void>((resolve) => { go = resolve; }), began = new Promise<void>((resolve) => { asking = resolve; });
   const spy = vi.spyOn(instance, "rows").mockImplementation((async (path: string, body: unknown) => { if (path === "/homes/holding" && first) { first = false; asking(); await held; } return rows(path, body); }) as typeof instance.rows);

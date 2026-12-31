@@ -1,6 +1,9 @@
 -- What a search can require of a home, and how it is checked. plugin/src/homes.ts turns the person's wishes into a list of criteria;
 -- the routes in db/routes/homes.sql ask home_meets for each. Needs db/3_homes.sql.
 
+-- A database file started again has this trigger (below) already, and DuckDB replaces no macro and no table that a trigger uses.
+DROP TRIGGER IF EXISTS record_features_land ON records;
+
 -- The features a line of a listing names, by the names the search tool uses for them. Sites use hundreds of phrasings for the
 -- same thing. A line can name a feature and not mean the home has it: 'No pets', 'Garage: None', 'Dogs allowed: no', 'Pool table',
 -- 'Garage not included', 'Washer/dryer hookups', 'Unfurnished'. The names are the ones listed in plugin/src/homes.ts.
@@ -42,14 +45,97 @@ CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line,
   CASE WHEN regexp_matches(line, 'cats?[- ]?friendly|cats? (allowed|welcome|ok)|cat (fee|rent|deposit)', 'i') THEN 'cats_allowed' END,
   CASE WHEN regexp_matches(line, '(water|lake|ocean|beach|river|bay)[- ]?front', 'i') THEN 'waterfront' END], lambda name: name IS NOT NULL) END;
 
--- The homes of some areas as a search keeps them: with `has`, the features above. A line many homes share is read once: names is
+-- The homes on the market in some areas as a search keeps them: with `has`, the features above. A line many homes share is read once: names is
 -- not filtered on, because DuckDB would move that filter, and the reading with it, below the DISTINCT.
-CREATE OR REPLACE MACRO homes_merged(p_areas, p_listed, p_zips := NULL::VARCHAR[]) AS TABLE
-WITH homes AS (FROM homes_among(p_areas, p_listed, p_zips := p_zips)),
+CREATE OR REPLACE MACRO homes_merged(p_areas, p_zips := NULL::VARCHAR[]) AS TABLE
+WITH homes AS (FROM listed_among(p_areas, p_zips := p_zips)),
 own_lines AS (SELECT home_id, unnest(features) AS line FROM homes),
 lines AS (SELECT line, features_named(line) AS names FROM (SELECT DISTINCT line FROM own_lines)),
 named AS (SELECT home_id, list_distinct(flatten(list(names))) AS has FROM own_lines JOIN lines USING (line) GROUP BY home_id)
 SELECT homes.*, coalesce(named.has, []) AS has FROM homes LEFT JOIN named USING (home_id);
+
+-- What the home records' lists of features name: 683,380 homes have 64 lists between them, so each is read once, when it lands, and never by a search.
+-- A trigger keeps it in step with the records. Two
+-- landings at once can both bring a list, so it is read with DISTINCT.
+CREATE OR REPLACE TABLE record_features AS SELECT features, list_distinct(flatten([features_named(line) FOR line IN features])) AS has
+FROM (SELECT DISTINCT features FROM records);
+CREATE OR REPLACE TRIGGER record_features_land AFTER INSERT ON records REFERENCING NEW TABLE AS landed FOR EACH STATEMENT
+INSERT INTO record_features SELECT features, list_distinct(flatten([features_named(line) FOR line IN features])) AS has
+FROM (SELECT DISTINCT features FROM landed) ANTI JOIN record_features USING (features);
+
+-- The homes on record there that no site lists, as 'not_listed' and with no price: each its own place, read from the records where they lie and
+-- never copied. p_table is a merge of the same areas (homes_merged): it says which are listed. No areas, no homes.
+-- A ZIP code has up to 45,000 of them. Copied into every merge, as they were, five searches at once filled the memory of the live server.
+CREATE OR REPLACE MACRO unlisted_among(p_table, p_areas) AS TABLE
+SELECT concat('record:', record_id) AS home_id, 'realestatedataset' AS source, fetched_at, 'not_listed' AS status, 'unit' AS listing_level,
+       street AS address, unit, city, state, zip_code, latitude, longitude, property_type, bedrooms, nullif(bathrooms, 0) AS bathrooms, sqft, lot_sqft,
+       year_built, features, last_sold_usd, last_sold_date, address_key AS place_id, [] AS listed_on, coalesce(has, []) AS has
+FROM records_among(p_areas) LEFT JOIN (SELECT DISTINCT features, has FROM record_features) USING (features)
+  ANTI JOIN (SELECT unnest([address_key, record_key, place_id]) AS address_key FROM query_table(p_table)) USING (address_key);
+-- Every home of a search: those of a merge and the ones on record in p_areas that no site lists.
+CREATE OR REPLACE MACRO homes_of(p_table, p_areas) AS TABLE FROM query_table(p_table) UNION ALL BY NAME FROM unlisted_among(p_table, p_areas);
+-- The nearest place for each of p_asks around the homes of a table, within five miles, measured against the static layer. An ask is
+-- a kind and, or NULL, words the place's detail and name must contain and a school's fewest and most students, as in db/6_areas.sql;
+-- `ask` in the answer is its number. One row for each square of about 100 metres that p_done does not hold yet: the squares are worked
+-- out once and kept, and a landing only adds those it brings. p_homes: a table, or a step of the statement that asks.
+CREATE OR REPLACE MACRO squares_nearest(p_homes, p_asks, p_done) AS TABLE
+WITH asks AS (SELECT a.kind, ask_words(a.kind, a.detail) AS detail, lower(a.name) AS name, a.min_students, a.max_students, ask::INTEGER AS ask
+  FROM unnest(p_asks) WITH ORDINALITY AS asked(a, ask)
+), squares AS (
+  SELECT square, lat, lon, tile_x(lon) AS x, tile_y(lat) AS y, floor(lon / 0.0125)::INTEGER AS cell_x, floor(lat / 0.0125)::INTEGER AS cell_y
+  FROM (SELECT map_square(latitude, longitude) AS square, avg(latitude) AS lat, avg(longitude) AS lon FROM query_table(p_homes)
+        WHERE latitude IS NOT NULL GROUP BY 1) ANTI JOIN query_table(p_done) USING (square)
+-- squares within a mile or two of each other look at the same places. By tile and never by state: the nearest school may be across the state line
+), cells AS (
+  SELECT x, y, cell_x, cell_y, avg(lat) AS cell_lat, avg(lon) AS cell_lon FROM squares GROUP BY ALL
+), spread AS (  -- how far a cell's squares lie from its middle
+  SELECT x, y, cell_x, cell_y, cell_lat, cell_lon, max(miles_between(cell_lat, cell_lon, lat, lon)) AS spread
+  FROM squares JOIN cells USING (x, y, cell_x, cell_y) GROUP BY ALL
+), tiles AS (
+  SELECT state, x, y FROM tile_states SEMI JOIN (SELECT cells.x + dx AS x, cells.y + dy AS y FROM cells CROSS JOIN around) USING (x, y)
+-- by tile first and alone: the scan then skips the rest of the country, which it does not when the asks are joined in the same step
+), points AS (
+  SELECT kind, name, detail, students, latitude, longitude, x, y FROM static_points JOIN tiles USING (state, x, y) WHERE kind IN (SELECT kind FROM asks)
+), places AS (  -- the places that answer an ask
+  SELECT a.ask, t.kind, t.name, t.latitude, t.longitude, t.x, t.y FROM points t JOIN asks a ON answers_ask(t, a)
+), seen AS (  -- within five miles of one of its squares, at best
+  FROM (SELECT c.x, c.y, cell_x, cell_y, spread, p.* EXCLUDE (x, y), miles_between(cell_lat, cell_lon, latitude, longitude) AS miles
+    FROM (SELECT spread.*, x + dx AS near_x, y + dy AS near_y FROM spread CROSS JOIN around) c JOIN places p ON p.x = near_x AND p.y = near_y)
+  WHERE miles <= 5.001 + spread
+), reach AS (  -- a place farther from a cell's middle than the nearest one by twice the spread is nearest to none of its squares
+  SELECT x, y, cell_x, cell_y, ask, min(miles) + 2 * max(spread) + 0.001 AS reach FROM seen GROUP BY x, y, cell_x, cell_y, ask
+), worth_measuring AS (SELECT seen.* EXCLUDE (miles, spread) FROM seen JOIN reach USING (x, y, cell_x, cell_y, ask) WHERE miles <= reach
+), nearest AS (  -- of two at one distance, the same one every time
+  SELECT square, ask, kind,
+    arg_min({'name': name, 'lat': latitude, 'lon': longitude}, {'miles': miles, 'lat': latitude, 'lon': longitude, 'name': name}) AS spot
+  FROM (SELECT square, p.*, miles_between(lat, lon, latitude, longitude) AS miles FROM squares JOIN worth_measuring p USING (x, y, cell_x, cell_y))
+    WHERE miles <= 5 GROUP BY square, ask, kind
+), nearby AS (SELECT square, list({'ask': ask, 'kind': kind, 'name': spot.name, 'lat': spot.lat, 'lon': spot.lon} ORDER BY kind, ask) AS spots FROM nearest
+  GROUP BY square)
+SELECT square, coalesce(spots, []) AS spots FROM squares LEFT JOIN nearby USING (square);
+-- The same around the homes of a merge and those on record in p_areas that no site lists.
+CREATE OR REPLACE MACRO squares_nearest_all(p_table, p_areas, p_asks, p_done) AS TABLE
+WITH every AS (SELECT latitude, longitude FROM homes_of(p_table, p_areas)) FROM squares_nearest('every', p_asks, p_done);
+-- Homes with the nearest places of their squares. The distance is each home's own, not its square's: "within half a mile" is held to.
+-- map_known false: the home has no location, so nothing is claimed about what is near it.
+CREATE OR REPLACE MACRO miles_to_spots(spots, lat, lon) AS
+  coalesce([{'ask': s.ask, 'kind': s.kind, 'name': s.name, 'miles': round(miles_between(lat, lon, s.lat, s.lon), 2)} FOR s IN spots], []);
+CREATE OR REPLACE MACRO homes_with_nearest(p_table, p_squares) AS TABLE
+SELECT area.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known
+FROM query_table(p_table) area LEFT JOIN query_table(p_squares) s ON s.square = map_square(area.latitude, area.longitude);
+
+-- The unlisted homes with what they are judged and ordered by: how far each is from a spot, its street (first in its key, which is its
+-- place: records come one file a ZIP code, so an address has one),
+-- how much of it is known (its size, a spot on the map), and the columns that home_meets asks of a listing.
+CREATE OR REPLACE MACRO unlisted_judged(p_table, p_areas, p_squares, p_lat, p_lon) AS TABLE
+SELECT h.*, miles_to_spots(s.spots, latitude, longitude) AS nearby, s.square IS NOT NULL AS map_known,
+  miles_between(latitude, longitude, p_lat, p_lon) AS miles, CASE WHEN address IS NOT NULL THEN split_part(place_id, '|', 1) END AS own_street,
+  (bedrooms IS NOT NULL)::INTEGER + (latitude IS NOT NULL)::INTEGER AS known_of_it,
+  NULL::DOUBLE AS bedrooms_max, NULL::DOUBLE AS bathrooms_max, NULL::INTEGER AS sqft_max, NULL::INTEGER AS price_usd, NULL::INTEGER AS price_max_usd,
+  NULL::VARCHAR AS price_kind, NULL::VARCHAR AS price_note, NULL::STRUCT(bedrooms DOUBLE, price_usd INTEGER)[] AS unit_prices, NULL::DOUBLE[] AS fair,
+  NULL::STRUCT(hoa_usd_month INTEGER, garage_spaces INTEGER, stories INTEGER) AS sale,
+  NULL::VARCHAR AS source_url, NULL::VARCHAR AS photo_url, NULL::VARCHAR AS building_name, NULL::BOOLEAN AS price_includes_fees
+FROM unlisted_among(p_table, p_areas) h LEFT JOIN query_table(p_squares) s ON s.square = map_square(latitude, longitude);
 
 -- The criteria of a search, a row for each, with the street, if one was named, as a key to compare addresses with. They are rows so that
 -- homes are joined to them: a lambda over a list of them copies a home once for each, which took 14 seconds for a big city.

@@ -5,13 +5,13 @@
     "unit": "",
     "known": {
       "db/1_raw.sql: regex": 1,
-      "db/3_homes.sql: join of everything": 2,
       "db/3_homes.sql: recursive": 3,
       "db/3_homes.sql: regex": 5,
       "db/4_map.sql: join of everything": 1,
       "db/4_map.sql: regex": 1,
       "db/6_areas.sql: join of everything": 1,
       "db/6_areas.sql: regex": 1,
+      "db/7_criteria.sql: join of everything": 2,
       "db/7_criteria.sql: regex": 28,
       "db/addresses.sql: regex": 31,
       "db/crawl/plugin_docs.sql: any_value": 1,
@@ -19,10 +19,12 @@
       "db/crawl/plugin_docs.sql: unread": 1,
       "db/crawl/web.sql: regex": 1,
       "db/routes/fetch.sql: join of everything": 1,
-      "db/routes/homes.sql: join of everything": 1,
+      "db/routes/homes.sql: join of everything": 4,
       "db/routes/homes.sql: regex": 4,
-      "db/routes/homes.sql: subquery in SELECT": 3,
+      "db/routes/homes.sql: subquery in SELECT": 5,
       "db/routes/map.sql: regex": 2,
+      "db/routes/on_map.sql: join of everything": 1,
+      "db/routes/on_map.sql: subquery in SELECT": 1,
       "db/routes/places.sql: subquery in SELECT": 4,
       "db/routes/sql.sql: regex": 2,
       "db/sitemap.sql: regex": 7,
@@ -69,10 +71,13 @@
     "room": 1,
     "unit": "",
     "known": {
+      "/homes/by_id: filters too late": 1,
+      "/homes/by_id_unlisted: filters too late": 1,
       "/homes/merge: filters too late": 3,
-      "/homes/merge: reads a table again": 1,
       "/homes/nearest: filters too late": 1,
-      "/homes/nearest: join explodes": 1
+      "/homes/nearest: join explodes": 1,
+      "/homes/rank_unlisted: filters too late": 2,
+      "/homes/rank_unlisted: reads a table again": 1
     }
   },
   "rows": {
@@ -80,10 +85,12 @@
     "room": 1.1,
     "unit": "rows",
     "known": {
-      "/fetch/land_records": 703861,
+      "/fetch/land_records": 813867,
       "/homes/by_id": 606593,
+      "/homes/by_id_unlisted": 564453,
       "/homes/merge": 2803796,
       "/homes/nearest": 3724124,
+      "/homes/rank_unlisted": 663980,
       "/places/areas": 2269408
     }
   },
@@ -94,6 +101,7 @@
     "known": {
       "/homes/merge": 224,
       "/homes/nearest": 69,
+      "/homes/on_map": 67,
       "/homes/rank": 71,
       "/places/areas": 68
     }
@@ -110,10 +118,12 @@
       "/fetch/place_by_records": 200,
       "/fetch/take": 200,
       "/homes/by_id": 356,
+      "/homes/by_id_unlisted": 408,
       "/homes/merge": 1308,
       "/homes/nearest": 441,
       "/homes/on_map": 558,
       "/homes/rank": 365,
+      "/homes/rank_unlisted": 735,
       "/homes/stamps": 200,
       "/map/areas": 239,
       "/sql": 200,
@@ -129,13 +139,14 @@
     "unit": "ms",
     "known": {
       "homes_updates: after a landing": 2379,
+      "search_homes: README, first time: Find a 2 bedroom rental in Austin under $2,500 that allows pets": 2000,
+      "search_homes: README, first time: Find a 3 bedroom house in Austin under $450,000 near a public elementary school and a park": 2613,
       "search_homes: a city to buy": 2000,
       "search_homes: a city to rent, first time": 1777,
       "search_homes: any home on record in a city": 2118,
       "search_homes: four ZIP codes by a station": 2000,
+      "search_homes: homes no site lists, in two ZIP codes": 3508,
       "search_homes: near an address": 3228,
-      "search_homes: README, first time: Find a 2 bedroom rental in Austin under $2,500 that allows pets": 2000,
-      "search_homes: README, first time: Find a 3 bedroom house in Austin under $450,000 near a public elementary school and a park": 2613,
       "search_homes: the same with 3 wishes and 2 places": 2000,
       "search_homes: within reach of two places": 2000
     }
