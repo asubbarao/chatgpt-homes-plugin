@@ -7,7 +7,7 @@ const safari = existsSync(webkit.executablePath());
 if (!safari && !process.env.TEST_WORKER_INDEX) console.warn("NOT RUN: the iPhone tests, as WebKit is not here (npx playwright install webkit).");
 
 export default defineConfig({
-  testDir: "test", testMatch: ["view.check.ts", "chat.check.ts"], outputDir: "dist/view-results",
+  testDir: "test", testMatch: ["view.check.ts", "chat.check.ts", "flame.check.ts"], outputDir: "dist/view-results",
   fullyParallel: true, forbidOnly: !!process.env.CI, retries: 0, timeout: 45_000, expect: { timeout: 12_000 },
   reporter: process.env.CI ? [["list"], ["github"]] : "list",
   use: { baseURL: "http://127.0.0.1:3200", screenshot: "only-on-failure", launchOptions: { executablePath: process.env.CHROMIUM } }, // CHROMIUM: a browser that is there already
