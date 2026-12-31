@@ -1,7 +1,7 @@
 // npm run review -- [architecture] [correctness] [security] [plugin] [sql] [typescript] [limits] [--base origin/main]
 // Prints the leads of each group of checks on this branch. A lead is a question, not a verdict, so most never fail a build.
 // With --strict (as `npm run verify` runs it) the ones in STRICT do: each is a rule alok set, or a mistake that was made twice.
-import { branch, onlyMoved, type Check } from "./lib.js";
+import { branch, fresh, type Check } from "./lib.js";
 import * as architecture from "./checks/architecture.js";
 import * as correctness from "./checks/correctness.js";
 import * as limits from "./checks/limits.js";
@@ -37,13 +37,10 @@ console.log(`${scope.files.length} files changed since ${base}.`);
 for (const group of args.length ? args : Object.keys(GROUPS)) for (const [name, check] of Object.entries(GROUPS[group]!)) {
   const leads = await check(scope), asks = Map.groupBy(leads, (l) => l.ask);
   console.log(`\n## ${group}: ${name}, ${leads.length} to look at`);
-  const moved = (l: { file: string; line: number; text: string }) => { const f = scope.files.find((f) => f.path === l.file); return onlyMoved(l.text, f?.removed ?? [], f?.text.split("\n") ?? [], l.line); };
-  // A line that was only moved, indented again or broken in two was not written by this branch, and one that says `review: allow` with its reason was looked at.
-  const fresh = leads.filter((l) => !/review: allow \S/.test(l.text) && !moved(l));
-  if (strict && fresh.length && STRICT.includes(name)) broken.push(name);
+  if (strict && STRICT.includes(name) && fresh(name, leads, scope).length) broken.push(name);
   for (const [ask, found] of asks) console.log(`${ask}\n${found.map((l) => `  ${l.file}${l.line ? `:${l.line}` : ""}  ${l.text}`).join("\n")}`);
 }
 if (broken.length) {
-  console.error(`\nNot to be merged as it is: ${broken.join(", ")}. Put it right. Where the rule truly does not hold, end the line with a comment that says "review: allow" and why.`);
+  console.error(`\nNot to be merged as it is: ${broken.join(", ")}. Put it right. Where the rule truly does not hold, end the line with a comment that says "review: allow" and why (a width or a limit of SQL takes no such comment).`);
   process.exit(1);
 }

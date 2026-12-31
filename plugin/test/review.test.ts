@@ -1,6 +1,6 @@
 // Each review check is given a planted fault it must point at, and the sound version of the same thing it must leave alone.
 import { expect, test } from "vitest";
-import { branch, madeUp, onlyMoved, type Check, type Lead } from "../review/lib.js";
+import { branch, fresh, madeUp, onlyMoved, type Check, type Lead } from "../review/lib.js";
 import { STACK, chosen_stack, direct_duckdb, stack_taken_out } from "../review/checks/architecture.js";
 import * as correctness from "../review/checks/correctness.js";
 import { offer, offerLeads } from "../review/checks/plugin.js";
@@ -61,6 +61,24 @@ test("a file of SQL at its limit may be changed, one more pattern is pointed at,
   expect(await limits.sql_over_limit(madeUp({ "plugin/src/x.ts": "regexp_matches(a, 'b')", "docs/x.sql": patterns(1) }))).toEqual([]);
   const old = { path: SRC, text: `const a = "${"x".repeat(WIDTH)}";\nconst b = 1;`, added: new Set([2]), removed: [] };
   expect(await limits.wide_lines({ ...madeUp({}), files: [old] })).toEqual([]);
+});
+
+// Found by the reader of the two checks above. A wide line is wide whoever wrote it first and whatever it says of itself; a file from which
+// lines were only taken can be worse for it; and a path may hold a colon.
+test("a wide line stops a merge though it was only indented or says review: allow, and SQL that only lost lines is counted too", async () => {
+  const wide = `    const a = "${"x".repeat(WIDTH)}"; // review: allow it is a long word`, scope = madeUp({ [SRC]: wide }, { [SRC]: [wide.trim()] });
+  const leads = await limits.wide_lines(scope);
+  expect(leads).toHaveLength(1);
+  expect(fresh("wide_lines", leads, scope)).toHaveLength(1);
+  expect(fresh("casts", leads, scope)).toEqual([]); // any other check leaves a moved line and an allowed one alone
+  const lost = { path: DB, text: "SELECT a FROM t LIMIT 1;", added: new Set<number>(), removed: ["ORDER BY a"] };
+  expect((await limits.sql_over_limit({ ...madeUp({}), files: [lost] })).map((l) => l.text)).toEqual(["LIMIT 1 unordered: 1, and 0 is the limit"]);
+  expect(await limits.sql_over_limit({ ...madeUp({}), files: [{ ...lost, text: "" }] })).toEqual([]); // the file is gone
+  expect((await limits.sql_over_limit(madeUp({ "db/a: b.sql": "CREATE MACRO g(a) AS regexp_matches(a, 'b');" }))).map((l) => `${l.file} | ${l.text}`)).toEqual(["db/a: b.sql | regex: 1, and 0 is the limit"]);
+  const duckdb = process.env.DUCKDB;
+  process.env.DUCKDB = "/no/such/duckdb";
+  try { expect((await limits.sql_over_limit(madeUp({ [DB]: "SELECT a FROM t;" }))).map((l) => l.text)).toEqual(["NOT RUN: DuckDB is not here (DUCKDB names one)"]); }
+  finally { if (duckdb === undefined) delete process.env.DUCKDB; else process.env.DUCKDB = duckdb; }
 });
 
 test("gates_weakened sees an assertion that was taken out", async () => {

@@ -16,14 +16,18 @@ export const wide_lines: Check = ({ files }) => files.filter((f) => BROKEN.test(
 type Budgets = { sql: { all: number; known: Record<string, number> } };
 // perf/rules.sql counts, DuckDB being the one that reads SQL. Only the files the branch changed are counted, each against its own limit.
 export const sql_over_limit: Check = ({ files }) => {
-  const changed = files.filter((f) => JUDGED.test(f.path) && f.added.size > 0);
+  const changed = files.filter((f) => JUDGED.test(f.path) && f.text); // a file that only lost lines can be worse for it; one that is gone cannot
   if (!changed.length) return [];
   const { all, known } = (JSON.parse(readFileSync(`${PLUGIN}perf/budgets.json`, "utf8")) as Budgets).sql, home = process.cwd();
   process.chdir(PLUGIN); // the judge reads perf/rules.sql from the plugin's folder
   try {
     return judgeSql(changed.map((f) => ({ file: f.path, sql: f.text }))).filter((m) => m.amount > Math.max(all, known[m.subject] ?? 0)).map((m) => {
-      const [file, what] = m.subject.split(": ") as [string, string], limit = Math.max(all, known[m.subject] ?? 0);
-      return lead(file, 0, `${what}: ${m.amount}, and ${limit} is the limit`, "More of this than the file may hold (plugin/perf/budgets.json). `npm run perf -- sql` says where and what to write instead.");
+      const at = m.subject.lastIndexOf(": "), limit = Math.max(all, known[m.subject] ?? 0);
+      return lead(m.subject.slice(0, at), 0, `${m.subject.slice(at + 2)}: ${m.amount}, and ${limit} is the limit`,
+        "More of this than the file may hold (plugin/perf/budgets.json). `npm run perf -- sql` says where and what to write instead.");
     });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return [lead(changed[0]!.path, 0, "NOT RUN: DuckDB is not here (DUCKDB names one)", "The limits of the SQL could not be counted, so nothing says they hold.")];
   } finally { process.chdir(home); }
 };
