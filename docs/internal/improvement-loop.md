@@ -15,7 +15,7 @@ That half is fast and looks at what has just changed. Since 2026-12-30 there is 
 
 | What looks | At what | When | What comes out |
 |---|---|---|---|
-| CI | Types, lint, tests, golden sets, the view in a browser | Before a merge (`npm run verify`); on GitHub by hand or for a tag | A red check |
+| CI | Types, lint, tests, golden sets, the view in a browser | Before a merge (`npm run verify`), and then on GitHub, started by hand, on the very commit that is merged | A red check, and no merge |
 | [Speed](../evaluation/speed.md) | Every tool, route and query: time, memory, rows, plan, SQL rules | Before a merge (`npm run verify`) | A failed check that names the slow query |
 | Evals | Five live searches, and whether the live server is a correct MCP server | Mondays | A red run |
 | [Loop](../../.github/workflows/loop.yml), after those and Map | Did one fail on `main`? | At once | An issue "CI fails on main" |
