@@ -60,4 +60,6 @@ DELETE FROM details WHERE read_at < now() - INTERVAL 3 DAYS;
 DELETE FROM records WHERE fetched_at < now() - INTERVAL 31 DAYS;
 DELETE FROM geocodes WHERE looked_up_at < now() - INTERVAL 31 DAYS;
 DELETE FROM site_totals WHERE read_at < now() - INTERVAL 3 DAYS;
-DELETE FROM fetch_tasks WHERE state IN ('done', 'failed') AND due_again < now() - INTERVAL 3 DAYS;  -- which cities were asked for is not kept either
+-- Which cities were asked for is not kept either. A task of a site that is closed is due in ten years, so those go by when they ended.
+DELETE FROM fetch_tasks WHERE state IN ('done', 'failed')
+  AND least(due_again, coalesce(finished_at, asked_at) + INTERVAL 31 DAYS) < now() - INTERVAL 3 DAYS;

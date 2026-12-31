@@ -23,7 +23,7 @@ Every place where the server keeps something so as not to work it out or fetch i
 
 ZSTD at its usual level takes as long to write as Snappy (0.13 s against 0.16 for the 60 pages) and to read (44 ms against 41), and saving a page takes no more memory. Level 9 makes the pages 2.0 MB for twice the writing time: not worth it on 2 processors. The records stay a table all the same: ZSTD would save 1.8 MB of disk, and a search joins and replaces them by ZIP code.
 
-**What a sleep forgets.** Railway's own disk is new after each sleep and each deploy, so every city was read and its records cleaned up again. The volume stays, and the free plan's 500 MB has room beside the map, so the database file is there now (`plugin/src/saved.ts`). A city takes about 10 MB, nearly all of it home records. A file over 100 MB, about ten cities, is begun afresh at the next start, and so is one that does not open. Started again with a million records in the file, a search of Austin answers in 0.4 s and asks no site for a record. Holding them takes 35 MB more memory just after the start.
+**What a sleep forgets.** Railway's own disk is new after each sleep and each deploy, so every city was read and its records cleaned up again. The volume stays, and the free plan's 500 MB has room beside the map, so the database file is there now (`plugin/src/saved.ts`). A city takes about 10 MB, nearly all of it home records. A file over 100 MB (about ten cities, counting the room that deleted ones leave in it) is begun afresh at the next start, and so is one that does not open. Started again with a million records in the file, a search of Austin answers in 0.4 s and asks no site for a record. Holding them takes 35 MB more memory just after the start.
 
 ## In memory
 

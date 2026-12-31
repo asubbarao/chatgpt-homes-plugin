@@ -67,7 +67,7 @@ export class Quack {
   // aside and an empty one takes its place; or the server would never start again. Not one that another server is using.
   private async beginAnew(error: unknown): Promise<Running> {
     const { database = ":memory:" } = this.set, file = resolve(this.root, database), said = String(error);
-    if (database === ":memory:" || !existsSync(file) || !said.includes("did not start") || /lock/i.test(said)) throw error;
+    if (database === ":memory:" || !existsSync(file) || !said.includes("did not start") || /could not set lock|conflicting lock/i.test(said)) throw error;
     const move = (from: string, to: string) => {
       for (const end of ["", ".wal"]) {
         rmSync(file + to + end, { force: true });

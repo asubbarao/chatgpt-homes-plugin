@@ -122,7 +122,7 @@ These say that something broke outside a tool, and each is an `ERROR`:
 | `data.ended` | A DuckDB process ended by itself: which one (`serve`), its `exit_code` and `signal`. With `why` = `fatal fault` the server ended it, because DuckDB refuses every question after such a fault. With `why` = `out of memory: the system ended it` the container's own count of such ends went up. The next question starts it again |
 | `data.give_back` | A `WARN`: the homes' process could not hand back the memory it keeps in case, or ended meanwhile. Now and then it does no harm; every time, memory climbs with each city again |
 | `homes.saved` | At a start on Railway: whether the homes of before are still there, and how many MB. `too large, begun afresh` after about ten cities is meant to be; `none yet` at each start means that the volume is not where it was |
-| `data.set_aside` | The file of homes could not be opened and an empty one took its place. The old one is beside it, ending in `.broken` |
+| `data.set_aside` | The file of homes could not be opened and an empty one took its place. The old one is beside it, ending in `.broken`; on Railway's volume only until the next start, for want of room |
 | `server.crash` | Nobody caught an error and the server ended: its class, and the file and line of ours it came from (`at`). The host starts it again |
 | `health` | `/health` found a part that does not answer within 15 seconds: `homes`, `map`, or `questions` (ChatGPT's own SQL) |
 

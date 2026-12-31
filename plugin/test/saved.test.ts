@@ -1,9 +1,11 @@
 // What was read is still there after the server has slept, and does not pile up.
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { database } from "./database.js";
+import { database, webbed } from "./database.js";
+import { Quack } from "../src/quack.js";
 import { savedIn } from "../src/saved.js";
 
 test("on Railway the homes are saved on the volume; a file grown too large and one put aside go at the next start", () => {
@@ -25,7 +27,9 @@ test("what is too old to be shown leaves at the next start, and what is not stay
     await db.query(`INSERT INTO records BY NAME SELECT 'r${days}' AS record_id, now() - INTERVAL ${days} DAYS AS fetched_at, '0000${days % 10}' AS zip_code`);
     await db.query(`INSERT INTO geocodes BY NAME SELECT 'a${days}' AS asked, now() - INTERVAL ${days} DAYS AS looked_up_at`);
     await db.query(`INSERT INTO fetch_tasks BY NAME SELECT 't${days}' AS task, 'xome' AS source, 'x' AS label, '{}' AS detail, 1 AS place, 'done' AS state,
-      now() - INTERVAL ${days} DAYS AS asked_at, now() - INTERVAL ${days} DAYS AS due_again`);
+      now() - INTERVAL ${days} DAYS AS asked_at, now() - INTERVAL ${days} DAYS AS due_again
+      UNION ALL BY NAME SELECT 'closed${days}' AS task, 'apartmentlist' AS source, 'x' AS label, '{}' AS detail, 1 AS place, 'failed' AS state,
+      now() - INTERVAL ${days} DAYS AS asked_at, now() + INTERVAL 10 YEARS AS due_again`);
   }
   await db.query(readFileSync("../db/2_landed.sql", "utf8"));
   const left = async (what: string, from: string) => (await db.query<{ it: string }>(`SELECT ${what} AS it FROM ${from} ORDER BY 1`)).map(({ it }) => it);
@@ -33,5 +37,17 @@ test("what is too old to be shown leaves at the next start, and what is not stay
   expect(await left("source_url", "details")).toEqual(["https://s/1"]);
   expect(await left("record_id", "records")).toEqual(["r1", "r5"]);
   expect(await left("asked", "geocodes")).toEqual(["a1", "a5"]);
-  expect(await left("task", "fetch_tasks")).toEqual(["t1"]);
+  expect(await left("task", "fetch_tasks")).toEqual(["closed1", "closed5", "t1"]);
+});
+
+// DuckDB says "Corrupt database file: ... in block 3", and the word block was taken for a lock that another server holds.
+test("a file that is damaged inside is put aside too, or no start would ever succeed again on a disk that stays", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "damaged-")), path = join(folder, "homes.duckdb"), serve = `plugin/test/${webbed ? "with" : "without"}_webbed.sql`;
+  spawnSync(process.env.DUCKDB ?? "duckdb", ["-no-agent", path, "-c", "CREATE TABLE t AS SELECT i, hash(i) AS h FROM range(200000) r(i)"]);
+  const file = openSync(path, "r+");
+  for (let at = 12_288; at < readFileSync(path).length; at += 262_144) writeSync(file, Buffer.alloc(3000, 7), 0, 3000, at + 5000); // each block, not the head
+  closeSync(file);
+  const quack = new Quack(serve, { root: "..", database: path });
+  try { await quack.start(); } finally { quack.close(); }
+  expect(existsSync(`${path}.broken`)).toBe(true);
 });
