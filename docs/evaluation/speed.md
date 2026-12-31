@@ -64,6 +64,26 @@ Weighed and not built:
 - **One reading for each ZIP code**, as a map loads tiles: Austin would need 90 first pages to show 12 homes, more than reading the city.
 - **Reading popular cities ahead of time:** no visitor pays the wait, but the server does all day, and it runs on a fixed free credit. A page that was read is already kept for a day and shared by everybody.
 
+### The same search a week later
+
+On 2026-12-31, `d9aca5d`, the same Austin search on the same saved pages, on two processors. The homes' own pages had answered "not there" in the replay; now the test pages stand in for them, since a search in life reads some sixteen. A page takes 1.2 s to come and home records 0.3 s, as on the network.
+
+| | Before | After |
+|---|---|---|
+| The first homes | 1.8 s, of which 1.2 s is the first page of each list | the same |
+| All is in (middle of three runs) | 9.3 s | 7.9 s |
+| Waiting for a site | 8.3 s | 7.3 s |
+| Our own work with no site to wait for | 1.2 s | 0.7 s |
+| Processor time, one question at a time | 6.6 s | 5.3 s |
+| Raleigh, all is in (one run) | 9.7 s | 8.8 s |
+
+The largest part that was ours was reading the homes' own pages: 135 ms of processor time each, now 49, nearly all of it planning. What a home has (`what_it_has`) was written out nine times in the statement for Xome and seven in the one for Coldwell Banker, and what Xome says under a label was looked up by a function of its own for each of 29 labels. Both are now worked out for all things at once. The speed test had only a rental's page, so nothing told; now it reads a page of either site too. The same 804 pages, the test pages and odd ones made from them, give the same rows.
+
+What is left is the sites' own time: five answers one after another, the first page of a list, its later pages, and three rounds of own pages, as a site is asked for four at a time.
+
+- **Asking them earlier** was tried: own pages of the first 12 homes at once, beside the later pages of the lists. It is slower, 8.9 and 9.0 s against 8.7 and 8.6 in Austin and 10.9 against 8.9 in Raleigh, and asks for 23 and 39 own pages in place of 15 and 20: most of the first 12 leave the list when the later pages land.
+- **Asking them for less** would help the end, not the start: own pages of 8 homes in place of 12 would save a round, a little over a second, and leave four homes without their fees and garage. Not done.
+
 ## Every kind of question, one after another
 
 `MCP_URL=... npx tsx test/stress.mts` asks 40 questions of a running server and follows each as the list in the chat does: huge cities and tiny towns, one ZIP code and six, a neighborhood, near an address; to buy, to rent, off the market, any; investors, the cheapest, the newest; then showing, comparing, opening and costing the homes, and seven questions to the map. It reads the listing sites, so it is run by hand and not against the live server, whose credit is fixed.

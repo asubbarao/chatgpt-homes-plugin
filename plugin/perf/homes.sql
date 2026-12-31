@@ -84,6 +84,12 @@ SELECT 'https://www.rentable.co/austin-tx/b1', 200, '{}', concat('<html>', repea
     ' Bath</div> <div class="floor-plan-info-row"> $', 1500 + n, ' - $', 1900 + n, '</div> ', 700 + n, ' ft<sup>2</sup> 3 Available <</section>'), '' ORDER BY n),
   '</html>')
 FROM range(12) t(n);
+-- And the own pages of two homes for sale, the ones the tests read: each is one line.
+INSERT INTO made_up_pages
+SELECT CASE WHEN contains(filename, 'xome') THEN 'https://www.xome.com/realestate/12-Test-LN-Austin-TX-78700-L1'
+  ELSE 'https://www.coldwellbanker.com/tx/austin/12-test-ln/lid-P1' END, 200, '{}', line
+FROM read_csv(['plugin/test/pages/xome-home.html', 'plugin/test/pages/coldwellbanker-home.html'], columns = {line: 'VARCHAR'}, header = false, delim = '\t',
+  quote = '', escape = '', filename = true);
 COPY (SELECT concat('new', i) AS id, street, unit, city, state, zip_code AS zip, latitude AS lat, longitude AS lng, 'Single Family' AS property_type, bedrooms AS beds, 2 AS baths, 1500 AS sqft, 1990 AS year_built, true AS garage FROM perf_homes ORDER BY i LIMIT 20000)
   TO 'plugin/dist/perf/zip=78704.parquet' (FORMAT parquet);
 CHECKPOINT;
