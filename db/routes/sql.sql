@@ -14,6 +14,9 @@ SELECT table_name, column_name, meaning, unit FROM dictionary ORDER BY table_nam
 -- given, and must not find the homes saved for somebody else's.
 CREATE OR REPLACE MACRO question_problem(p_sql) AS (
   SELECT CASE
+    -- a PIVOT that does not list its values is several statements to the parser
+    WHEN starts_with(q->>'error_message', 'Only SELECT') AND contains(lower(p_sql), 'pivot')
+      THEN 'Only a SELECT is allowed here, and a PIVOT in it has to list its values: PIVOT ... ON column IN (''a'', ''b'').'
     WHEN starts_with(q->>'error_message', 'Only SELECT') THEN 'Only a SELECT is allowed here.'
     WHEN q->>'error_message' IS NOT NULL THEN concat('That is not SQL DuckDB can read: ', q->>'error_message')
     WHEN json_array_length(q->'statements') <> 1 THEN 'Ask one SELECT at a time.'

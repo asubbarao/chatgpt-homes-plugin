@@ -87,6 +87,9 @@ test("a WITH step that writes is refused by the check itself, wherever it stands
     "WITH RECURSIVE r(n) USING KEY (n) AS (SELECT 1 UNION SELECT n + 1 FROM r WHERE n < 3) FROM r", "WITH a AS (WITH b AS (SELECT 1 AS n) FROM b) FROM a", "WITH a AS (SUMMARIZE areas) FROM a",
     "WITH a AS (FROM areas WHERE state = 'INSERT') SELECT count(*) AS n FROM a"])
     expect((await places.ask(sql)).rows.length, sql).toBeGreaterThan(0);
+  // DuckDB makes several statements of a PIVOT that does not list its values, so it cannot be run: the answer says what to write
+  await expect(places.ask("WITH p AS (PIVOT areas ON state USING max(rent)) FROM p")).rejects.toThrow(/PIVOT.*IN \(/);
+  expect((await places.ask("WITH p AS (PIVOT (SELECT state, rent FROM areas) ON state IN ('OH', 'TX') USING max(rent)) FROM p")).rows).toEqual([{ OH: 1499, TX: 1299 }]);
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM quackapi_loaded WHERE extension_version <> 'x'")).rows).toEqual([{ n: 1 }]); // nothing was written
 });
 
