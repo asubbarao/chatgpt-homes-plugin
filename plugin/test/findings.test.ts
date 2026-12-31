@@ -18,19 +18,6 @@ const here = (context: TestContext, there: boolean, what: string) => {
   return there || context.skip(`NOT RUN: ${what} is not here`);
 };
 
-// 2026-12-30, a bet of the slow loop, due 2027-01-06 (loop/ledger.jsonl, 2026-12-30-repeats-1): counts lie on the name of the place asked for, on
-// the miles of a circle and under the buttons. Tried: handing placeRest() the `lids` and the "Near a place" button ends that, but then 17 counts lie
-// on each other in place of 2. Sixteen directions and up to 160 pixels in TURNS, kept on the map, end that too: no count is hidden or pushed off it.
-open("no count of homes lies on the place asked for, the miles on a circle or a button", async (context) => {
-  if (!here(context, browser_is_here, "Chromium (CHROMIUM names one)")) return;
-  const found = await counts_on_the_map();
-  expect(found.homes).toBeGreaterThanOrEqual(6276);
-  expect(found.marks).toBeGreaterThan(500);
-  expect(found).toMatchObject({ on_something: 0, on_a_home: 0 });
-  expect(found.on_each_other).toBeLessThanOrEqual(2);
-  expect(found.off_the_map).toBeLessThanOrEqual(11);
-}, 90_000);
-
 // 2026-12-30, a bet of the slow loop, due 2027-01-06 (loop/ledger.jsonl, 2026-12-30-seeker-1): "within 30 minutes of 78701" leaves out 78701.
 // The minutes come from the source, or the dictionary calls them an estimate. The step that builds the map has to give them too, or the next map
 // loses them again. People get it with the next map that goes live.
@@ -48,6 +35,19 @@ open("every ZIP code others can drive to has a drive time to itself", (context) 
   expect(build).not.toMatch(/(origin|destination)\s*(<>|!=)\s*(origin|destination)|A ZIP code is not listed with itself/);
   expect(build, "the dictionary says where the minutes to itself come from").toMatch(/\('drive_times', .*\bitself\b/);
 });
+
+// 2026-12-31, found by the reader of the change that took the counts off the place asked for (test/map_marks.test.ts): that test draws
+// "Near a place" without its arrow. With the arrow, as the page draws it, the button is 20 pixels wider and 8 counts lie on each other where
+// 2 did. A margin round each count made it worse (15, 28) and finer steps did nothing (7): on a phone there are more counts than room, so the
+// mend is most likely in bunch(), which should put together counts that stand closer than a count is wide.
+open("with the button as the page draws it, no more counts of homes lie on each other than before", async (context) => {
+  if (!here(context, browser_is_here, "Chromium (CHROMIUM names one)")) return;
+  const found = await counts_on_the_map(false, true);
+  expect(found.homes).toBeGreaterThanOrEqual(6276);
+  expect(found).toMatchObject({ on_something: 0, on_a_home: 0 });
+  expect(found.on_each_other).toBeLessThanOrEqual(2);
+  expect(found.off_the_map).toBeLessThanOrEqual(11);
+}, 90_000);
 
 // 2026-12-24: `npm run review` has said this on main since the check was written, and nobody acted on it.
 open("the sitemap extension is put to its job", async () => {

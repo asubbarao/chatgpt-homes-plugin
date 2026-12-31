@@ -22,7 +22,11 @@ const clear = (taken: Rect[], l: number, t: number, r: number, b: number) => tak
 const ASIDE = [0, 8, 16, 24, 32, 40, 48, 56].flatMap((r) => [0, -r, r].flatMap((a) => [0, -r, r].map((b) => [a, b] as const)))
   .toSorted((p, q) => Math.hypot(...p) - Math.hypot(...q));
 // Where a bunch may stand when a home's mark is on its spot: there, then ever further off, each time by the smallest turn first.
-const TURNS = [{ r: 0, turn: 0 }, ...[16, 24, 32, 40, 48, 56, 64, 72].flatMap((r) => [0, 1, -1, 2, -2, 3, -3, 4].map((n) => ({ r, turn: (n * Math.PI) / 4 })))];
+// Where the words of an element stand: the element itself may be as wide as the panel that opened under it.
+const wordsOf = (node: Element) => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
+const TURNS = [{ r: 0, turn: 0 }, ...[16, 24, 32, 40, 48, 56, 64, 72, 88, 104, 120, 140, 160]
+  .flatMap((r) => [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8]
+  .map((n) => ({ r, turn: (n * Math.PI) / 8 })))];
 export type Walk = { from: Spot; steps: (Spot & { kind: string; name: string })[] };
 const RINGS = [{ miles: 0.25, text: "¼ mi" }, { miles: 0.5, text: "½ mi" }, { miles: 1, text: "1 mi" }], DEGREE = 69; // miles in a degree of latitude
 const FAR = 110; // pixels to a mile, under which places are only dots
@@ -329,12 +333,18 @@ export class HomesMap {
     this.place();
   }
   private placeRest(at: (s: Spot) => { x: number; y: number }, w: number, h: number, pins: { x: number; y: number }[],
-    taken: Rect[]) {
+    taken: Rect[], lids: Rect[]) {
     if (!this.rest.length) { for (const { node } of this.bunches) node.remove(); this.bunches = []; return; }
     // Nor under the map's credits, which can be folded away and are as wide as their words.
     const ground = this.element.getBoundingClientRect(), credits = this.ground.querySelector(".maplibregl-ctrl-attrib")?.getBoundingClientRect();
-    const lid: Rect[] = credits?.width
-      ? [[credits.left - ground.left, credits.top - ground.top, credits.right - ground.left, credits.bottom - ground.top]] : [];
+    // Nor on what stands still: the place asked for and its words, the miles on a circle, and the buttons that lie over the map.
+    // Of "Near a place" only its button, as wide as its words and its rim: the open panel covers what it covers, and goes again.
+    const within = ({ left, top, right, bottom }: DOMRect): Rect => [left - ground.left, top - ground.top, right - ground.left, bottom - ground.top];
+    const said = this.element.parentElement?.querySelector(".layers .layerson"), edge = said?.closest("summary")?.getBoundingClientRect(),
+      words = said && wordsOf(said), zoom = this.element.parentElement?.querySelector(".zoom")?.getBoundingClientRect();
+    const buttons = [zoom, words?.width && edge ? new DOMRect(words.left - 15, edge.top - 1, words.width + 30, edge.height + 2) : undefined]
+      .filter((button) => button?.width).map((button) => within(button!));
+    const lid: Rect[] = [...lids, ...buttons, ...(credits?.width ? [within(credits)] : [])];
     const homes = [...taken, ...lid];
     taken.push(...lid);
     this.bunch(at);
@@ -351,7 +361,9 @@ export class HomesMap {
         const near = pins.toSorted((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0], spot = { x, y },
           away = near ? Math.atan2(y - near.y, x - near.x || 0.01) : 0,
           spots = TURNS.map(({ r, turn }) => ({ x: spot.x + r * Math.cos(away + turn), y: spot.y + r * Math.sin(away + turn) }));
-        ({ x, y } = spots.find(open(taken)) ?? spots.find(open(homes)) ?? spot); // where it is too full for that, on another bunch before on a home
+        // Never pushed off the map: a count nobody can see stands for homes nobody can find.
+        const inside = (p: { x: number; y: number }) => p.x >= half && p.y >= 14 && p.x <= w - half && p.y <= h - 14, kept = spots.filter(inside);
+        ({ x, y } = kept.find(open(taken)) ?? kept.find(open(homes)) ?? spot); // where it is too full for that, on another bunch before on a home
       }
       node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
       taken.push([x - half, y - 14, x + half, y + 14]);
@@ -413,7 +425,7 @@ export class HomesMap {
       this.drawn.get(`pin ${p.id}`)?.node.classList.toggle("wide", wide);
       if (wide) taken.push([p.x - p.half, p.y - 14, p.x + p.half, p.y + 14]);
     }
-    this.placeRest(at, w, h, whole, taken);
+    this.placeRest(at, w, h, whole, taken, lids);
     // Seen from far off, a place is a dot in its colour: whole neighborhoods of names say nothing about one home.
     const middle = { latitude: (this.bounds().south + this.bounds().north) / 2, longitude: (this.bounds().west + this.bounds().east) / 2 },
       far = Math.abs(at(middle).y - at({ ...middle, latitude: middle.latitude + 1 / DEGREE }).y) < FAR;
