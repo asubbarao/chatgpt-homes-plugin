@@ -1119,6 +1119,20 @@ test("what its own page says of a home for sale is on the home and can be asked 
   expect(dear.homes.map((h) => h.home_id)).toEqual(["xome:2"]);
 });
 
+// Written out nine times, it was most of the 135 ms that reading one such page took, and a search reads sixteen of them.
+test("the reader of a home's own page names the long macro for what a home has once, and once more for the lines it does not know", async () => {
+  const db = new Homes(await database());
+  const named = await db.query(`SELECT function_name, len(regexp_extract_all(macro_definition, '\\bwhat_(it|each)_has\\b'))::INTEGER AS times FROM duckdb_functions()
+    WHERE function_name IN ('xome_details', 'coldwellbanker_details') ORDER BY 1`);
+  expect(named).toEqual([{ function_name: "coldwellbanker_details", times: 2 }, { function_name: "xome_details", times: 2 }]);
+  // the basement is what is left without the crawl space, and a thing nobody said stays unsaid
+  expect(await db.query("SELECT basement_of(has['basement']) AS basement, has['heating'] AS heating FROM (SELECT what_each_has([{'what': 'basement', 'said': 'Finished, Crawl Space, No Bath'}, {'what': 'heating', 'said': 'None'}]) AS has)"))
+    .toEqual([{ basement: "Finished", heating: null }]);
+  // a map takes no key twice and none that is NULL, a page may say both: the first of two counts, and what has no name is passed over
+  expect(await db.query("SELECT said['Garage'] AS garage, said['Pool'] AS pool FROM (SELECT xome_said([{'label': 'Garage', 'value': '2'}, {'label': NULL, 'value': 'x'}, {'label': 'Garage', 'value': '9'}]) AS said)"))
+    .toEqual([{ garage: "2", pool: null }]);
+}, 60_000);
+
 // Live in Austin, 2026-12-23: of 89 homes read on two sites, only Xome gave the stories of 83 and only Coldwell Banker the monthly fee
 // of 56, and a home with a known $135 fee counted as "not known" when $100 at most was asked. In Columbus an auction's minimum bid led as the lowest price.
 test("what two sites' pages say of one home for sale is put together, and an auction's minimum bid is not an asking price", async () => {

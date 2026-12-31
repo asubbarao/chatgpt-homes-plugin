@@ -47,14 +47,17 @@ CREATE OR REPLACE MACRO zip5(zip) AS CASE WHEN length(left(zip, 5)) = 5 AND left
 -- 'Electric, No Fireplace.' is nothing when that is what is asked about. NULL if nothing is left.
 CREATE OR REPLACE MACRO what_it_has(said) AS nullif(array_to_string(list_filter(regexp_split_to_array(plain_text(said), '\s*(,|\.(\s|$))\s*'),
   lambda part: part <> '' AND NOT regexp_matches(part, '^(no|none|not|n/?a|false|unknown|0)\b', 'i')), ', '), '');
+-- The same of many things at once, [{what, said}] as a map from what to said. A macro is written out wherever it is named, and this one is long: nine times
+-- in one statement, it was most of what reading a home's page cost.
+CREATE OR REPLACE MACRO what_each_has(pairs) AS map_from_entries(list_transform(pairs, lambda t: {'k': t.what, 'v': what_it_has(t.said)}));
 -- [{what, said}] as plain lines, 'Heating: Central'; what is not said is left out.
 CREATE OR REPLACE MACRO fact_lines(pairs) AS list_transform(list_filter(pairs, lambda t: coalesce(t.said, '') <> ''), lambda t: concat(t.what, ': ', t.said));
 -- 'Garage: 2 spaces', and an amount as the page's own dollars
 CREATE OR REPLACE MACRO spaces(n) AS CASE WHEN TRY_CAST(n AS DOUBLE) > 0 THEN concat(n::DOUBLE::INTEGER, CASE WHEN n::DOUBLE::INTEGER = 1 THEN ' space'
   ELSE ' spaces' END) END;
 CREATE OR REPLACE MACRO dollars(n) AS CASE WHEN n > 0 THEN concat('$', format('{:,}', n::BIGINT)) END;
--- a basement, not the crawl space or slab some sites put under the same name
-CREATE OR REPLACE MACRO basement_of(said) AS nullif(array_to_string(list_filter(string_split(what_it_has(said), ', '),
+-- a basement, of what what_it_has gave, not the crawl space or slab some sites put under the same name
+CREATE OR REPLACE MACRO basement_of(has) AS nullif(array_to_string(list_filter(string_split(has, ', '),
   lambda part: NOT regexp_matches(part, 'crawl|slab|pier|other', 'i')), ', '), '');
 -- One line for each thing said: two sites' pages of one home both give 'Heating: ...' and a tax bill a dollar apart. The fullest stays.
 CREATE OR REPLACE MACRO once_each(lines) AS list_sort(list_transform(list_distinct(list_transform(lines, lambda line: lower(split_part(line, ': ', 1)))),

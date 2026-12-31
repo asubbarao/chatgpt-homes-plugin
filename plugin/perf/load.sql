@@ -5,7 +5,11 @@
 SET threads = 2;  -- as many as the smallest machine that runs these tests has, so that a plan is the same everywhere
 LOAD quackapi;
 CREATE MACRO html_unescape(s) AS replace(replace(replace(replace(replace(s, '&lt;', '<'), '&gt;', '>'), '&quot;', '"'), '&#39;', ''''), '&amp;', '&');
-CREATE MACRO html_extract_text(html, xpath) AS []::VARCHAR[];
+CREATE MACRO html_extract_text(html, xpath) AS CASE  -- the two scripts that the own pages of homes for sale are read from
+  WHEN contains(xpath, '__NEXT_DATA__') THEN list_transform([split_part(html, '<script id="__NEXT_DATA__"', 2)],
+    lambda s: split_part(s[strpos(s, '>') + 1:], '</script>', 1))
+  WHEN contains(xpath, '__next_f') THEN list_transform(list_filter(string_split(html, '<script>'), lambda s: starts_with(s, 'self.__next_f.push([1,')),
+    lambda s: split_part(s, '</script>', 1)) ELSE []::VARCHAR[] END;
 CREATE MACRO xml_extract_elements(html, xpath) AS []::VARCHAR[];
 CREATE MACRO parse_html(html) AS html;
 CREATE MACRO parse_uri(address) AS {'path': concat('/', array_to_string(string_split(string_split(address, '?')[1], '/')[4:], '/'))};
