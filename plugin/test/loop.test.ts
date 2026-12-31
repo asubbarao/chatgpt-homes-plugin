@@ -120,6 +120,12 @@ describe.skipIf(!extensions)("a whole round", () => {
     // Nor by taking its test away, or by only writing about it.
     put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\n// test("no run is empty" comes later\n');
     refused([good, kept], [{ ...lost, state: "won" }], "old-1 cannot be won: no test called so passes");
+    put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\ntest.skipIf(true)("no run is empty", () => {});\ntest.skip("no run is empty", () => {});\n');
+    refused([good, kept], [{ ...lost, state: "won" }], "old-1 cannot be won: no test called so passes");
+    // One that needs a browser and says so has left the queue like any other: only the choice that is missing is held against the round.
+    put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\ntest.skipIf(!browser_is_here)("no run is empty", () => {});\n');
+    refused([good], [{ ...lost, state: "won" }], `${other} has no answer`);
+    expect(run("close").says).not.toContain("cannot be won");
     put(".tmp/loop/results.jsonl", lines(lost));
     put("plugin/test/findings.test.ts", 'open("Houston is quick", () => {});\n');
     // Read in an earlier round, and on no page of this one: it stays read.

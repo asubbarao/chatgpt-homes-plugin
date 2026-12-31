@@ -4,12 +4,77 @@
 // The loop takes the topmost one first (docs/internal/improvement-loop.md): new ones go on top, and one with a day it is due stands above the rest.
 // To see why each one fails: FINDINGS=1 npx vitest run test/findings.test.ts
 import { expect, test } from "vitest";
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chosen_stack } from "../review/checks/architecture.js";
 import { branch } from "../review/lib.js";
+import { database } from "./database.js";
 
 const open = process.env.FINDINGS ? test : test.fails;
+
+// Due 2027-01-07. A bet of the slow loop (loop/ledger.jsonl, 2026-12-31-repeats-1): pull requests 111 and 139 reported a clean strict review
+// and left main over a limit that can be read off the text. The review itself runs here, on a copy of the code with one fault planted at a time.
+// The limits of the SQL are those of perf/budgets.json as they stand, and a file that is at its limit may still be changed.
+open("the strict review stops a line that is too wide and a file of SQL over its limits", () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url)), copy = mkdtempSync(join(tmpdir(), "strict-"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: copy, stdio: "pipe" });
+  try {
+    for (const path of execFileSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter((p) => /^(plugin|db|deploy)\/|^[^/]+$/.test(p) && !p.endsWith(".parquet"))) {
+      mkdirSync(dirname(join(copy, path)), { recursive: true });
+      copyFileSync(join(root, path), join(copy, path));
+    }
+    symlinkSync(join(root, "plugin/node_modules"), join(copy, "plugin/node_modules"));
+    git("init", "-q");
+    writeFileSync(join(copy, ".git/info/exclude"), "node_modules\n");
+    git("add", "-A");
+    git("commit", "-qm", "as it is");
+    const stops = (path: string, lines: string) => {
+      appendFileSync(join(copy, path), `\n${lines}\n`);
+      writeFileSync(join(copy, "plugin/test/planted.test.ts"), "// a test changed too\n");
+      const ran = spawnSync(process.execPath, ["--import", "tsx", "review/run.ts", "--strict", "--base", "HEAD"], { cwd: join(copy, "plugin"), encoding: "utf8", maxBuffer: 1 << 28 });
+      git("checkout", "-q", "--", ".");
+      expect([0, 1], ran.stderr).toContain(ran.status);
+      return ran.status === 1 && ran.stdout.includes(path);
+    };
+    const { known } = (JSON.parse(readFileSync(join(root, "plugin/perf/budgets.json"), "utf8")) as { sql: { known: Record<string, number> } }).sql;
+    const wide = "x".repeat(170), patterns = (n: number) => Array.from({ length: n }, (_, i) => `SELECT regexp_extract(page, 'a${i}') AS found FROM pages;`).join("\n");
+    expect(known["db/log.sql: regex"], "this file has no patterns of its own to spare").toBeUndefined();
+    expect({
+      "a line like any other": stops("plugin/web/map.ts", "export const planted = 1;"), "a file at its limit, changed": stops("db/sources/xome.sql", "SELECT home_id FROM homes;"),
+      "a wide line in web": stops("plugin/web/map.ts", `export const planted = "${wide}";`), "a wide line in src": stops("plugin/src/words.ts", `export const planted = "${wide}";`),
+      "a wide line of SQL": stops("db/routes/homes.sql", `SELECT home_id AS ${wide} FROM homes;`),
+      "over its own limit": stops("db/sources/xome.sql", patterns(known["db/sources/xome.sql: regex"]! + 1)), "over the limit of all": stops("db/log.sql", patterns(1)),
+    }).toEqual({ "a line like any other": false, "a file at its limit, changed": false, "a wide line in web": true, "a wide line in src": true, "a wide line of SQL": true,
+      "over its own limit": true, "over the limit of all": true });
+  } finally { rmSync(copy, { recursive: true }); }
+}, 120_000);
+
+// Due 2027-01-07. A bet of the slow loop (loop/ledger.jsonl, 2026-12-31-seeker-2): somebody who asks for good schools in Austin was led to
+// Pflugerville, Cedar Park, Round Rock and Buda first. Only the first few ZIP codes are searched for homes. The towns beside it still follow, and
+// around a spot the nearest stay first, whatever city was named with it.
+open("the ZIP codes of the city asked for come before those of the towns beside it", async () => {
+  type Found = { zip_code: string; own: boolean; homes: number; miles: number | null };
+  const data = await database(true);
+  const found = (city: string, state: string, facts: string, asks: string, spot = "NULL, NULL, NULL") => data.query<Found>(`
+    SELECT a.zip_code, coalesce(city_key(?) IN (city_key(z.post_city), city_key(z.place)), false) AS own, a.homes, a.miles_from_spot AS miles
+    FROM (SELECT *, row_number() OVER () AS nth FROM areas_for(?, ?, ${spot}, ${asks}::STRUCT(kind VARCHAR, detail VARCHAR, name VARCHAR, max_miles DOUBLE, min_count INTEGER, min_students INTEGER, max_students INTEGER)[],
+      ${facts}::STRUCT(fact VARCHAR, min DOUBLE, max DOUBLE)[], NULL, NULL)) AS a JOIN static_zips AS z USING (zip_code, state) ORDER BY a.nth`, [city, state, city]);
+  const schools = "[{'fact': 'school_rank', 'min': 50, 'max': NULL}]", park = "[{'kind': 'park', 'detail': NULL, 'name': NULL, 'max_miles': 1, 'min_count': 1, 'min_students': NULL, 'max_students': NULL}]";
+  const late: Record<string, number> = {};
+  for (const [city, state] of [["Austin", "TX"], ["Phoenix", "AZ"], ["Columbus", "OH"], ["Denver", "CO"], ["Seattle", "WA"]] as const) for (const [what, facts, asks] of [["schools", schools, "[]"], ["a park", "[]", park]] as const) {
+    const all = await found(city, state, facts, asks), own = all.filter((a) => a.own);
+    expect(own.length, `${city}, ${what}`).toBeGreaterThan(0);
+    expect(all.length, `${city}, ${what}: the towns beside it follow`).toBeGreaterThan(own.length);
+    if (what === "schools") expect(own.map((a) => a.homes), `${city}: the largest first among its own`).toEqual(own.map((a) => a.homes).sort((a, b) => b - a));
+    late[`${city}, ${what}`] = all.slice(0, own.length).filter((a) => !a.own).length;
+  }
+  const around = (await found("Austin", "TX", "[]", "[]", "30.4394, -97.62, 8")).map((a) => a.miles!);
+  expect(around).toEqual(around.toSorted((a, b) => a - b));
+  expect(late).toEqual(Object.fromEntries(Object.keys(late).map((what) => [what, 0])));
+}, 120_000);
 
 // 2026-12-24: `npm run review` has said this on main since the check was written, and nobody acted on it.
 open("the sitemap extension is put to its job", async () => {
