@@ -28,13 +28,14 @@ SELECT p.area AS reading, p.source, first(p.label) AS name, first(p.kind) AS kin
        pages_read >= first(p.page_count) AND NOT said_nothing AS complete, bool_and(p.due_again > now()) AS fresh
 FROM pages p LEFT JOIN held h ON h.reading = p.area GROUP BY p.area, p.source;
 
--- The first pages a question needs, for all its areas in one go (p_asks: see site_pages). A site read whole and lately for this or something broader is not asked again: `covered_by`
+-- The first pages a question needs, for all its areas in one go (p_asks: see site_pages). A site read whole and lately for this or something broader is not
+-- asked again: `covered_by`
 -- is that reading, and everything that fits the question is already among its homes.
 CREATE OR REPLACE MACRO first_pages(p_asks) AS TABLE
 WITH asked AS (FROM site_pages(p_asks)),
 whole AS (
   SELECT s.area, r.source, reading, zip_codes_known, filters_from(r.filters) AS broad
-  FROM readings_as((SELECT list(s.reading) FROM site_totals s WHERE s.area IN (SELECT area FROM asked))) r JOIN site_totals s USING (reading)
+  FROM readings_as((SELECT list(s.reading ORDER BY s.reading) FROM site_totals s WHERE s.area IN (SELECT area FROM asked))) r JOIN site_totals s USING (reading)
   WHERE complete AND fresh AND coalesce(read >= r.reported / 2, true)
 )
 SELECT a.n, a.source, a.name, a.url, a.leaves_out, a.filters::JSON::VARCHAR AS filters, a.area, a.reading,

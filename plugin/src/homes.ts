@@ -26,6 +26,17 @@ export class NoPlace extends Error {
 // a city read in the last hour is not new. By caller it cannot be counted: everybody who comes through ChatGPT has the same address.
 export const NEW_CITIES = 60;
 export const KEPT_ADDRESSES = 1000; // that were looked up; the oldest go first
+export const KEPT_FACTS = 500; // that the map told us; a few hundred bytes each
+// What was asked once is kept while the server runs, up to a number of answers; the oldest go first. A failure is not kept.
+function once<T>(kept: Map<string, Promise<T>>, key: string, most: number, ask: () => Promise<T>): Promise<T> {
+  const held = kept.get(key);
+  if (held) return held;
+  const asked = ask();
+  kept.set(key, asked);
+  asked.catch(() => { if (kept.get(key) === asked) kept.delete(key); });
+  for (const old of [...kept.keys()].slice(0, -most)) kept.delete(old);
+  return asked;
+}
 export type Neighborhood = { name: string; city: string; zip_codes: string[]; outline: boolean };
 
 // One thing asked: `ask` in words, and `what` with its numbers or words as home_meets checks it (db/7_criteria.sql). A wish nobody
@@ -224,6 +235,7 @@ export function judge(every: Site[], records: Coverage["records"], addresses: nu
 }
 
 const RECORDS = "home records", OWN_PAGES = "the shown homes' own pages"; // the label of their tasks (detailTasks in fetch.ts)
+type Named = { city: boolean; county: boolean; neighborhoods: Neighborhood[]; most_like: string | null };
 export type Loading = { next_round: number | null; marker: number; still_loading: string[]; could_not_read: string[]; coverage: Coverage; done: boolean;
   first_round: boolean; lists_landing: boolean };
 export type SearchResult = Omit<Loading, "done" | "first_round" | "lists_landing"> & {
@@ -403,12 +415,19 @@ export class Homes {
     });
   }
 
+  // What the map says of a place is asked once: one search asks its city's name twice, and the map changes only with the process that reads it.
+  // This can go when a released Quack API has CACHE for a route.
+  private facts = { of: undefined as object | undefined, kept: new Map<string, Promise<unknown[]>>() };
+  private fact<T>(route: string, body: Record<string, unknown>): Promise<T[]> {
+    if (this.facts.of !== this.quack.answering) this.facts = { of: this.quack.answering, kept: new Map() };
+    return once(this.facts.kept, `${route} ${JSON.stringify(body)}`, KEPT_FACTS, () => this.quack.rows<T>(route, body)) as Promise<T[]>;
+  }
+
   // What the map knows a name in a state to be: a city first, then a county, then a neighborhood of one city or of several.
   // A name it knows as none of them, spelled nearly as a city of the state is, is taken for a slip: { kind: "like" } names that city.
   async placeNamed(name: string, state: string): Promise<{ kind: "city" | "county" } | { kind: "neighborhood"; found: Neighborhood[] }
     | { kind: "like"; city: string } | undefined> {
-    const [known] = await this.quack.rows<{ city: boolean; county: boolean; neighborhoods: Neighborhood[]; most_like: string | null }>(
-      "/places/named", { name, state });
+    const [known] = await this.fact<Named>("/places/named", { name, state });
     if (known!.city) return { kind: "city" };
     if (known!.county) return { kind: "county" };
     if (known!.neighborhoods.length) return { kind: "neighborhood", found: known!.neighborhoods };
@@ -417,13 +436,13 @@ export class Homes {
 
   // The box around the middles of some ZIP codes, or of a city's, and how many homes the Census Bureau counts there.
   async extent(zip_codes: string[] | null, city = "", state = "") {
-    return (await this.quack.rows<{ south: number | null; west: number | null; north: number | null; east: number | null; addresses: number }>("/places/extent",
+    return (await this.fact<{ south: number | null; west: number | null; north: number | null; east: number | null; addresses: number }>("/places/extent",
       { zip_codes, city, state }))[0]!;
   }
 
   // What owning and renting typically cost in some ZIP codes, or in a city's (src/money.ts).
   async local(zip_codes: string[] | null, city = "", state = ""): Promise<Local> {
-    return (await this.quack.rows<Local>("/places/money", { zip_codes, city, state }))[0]!; }
+    return (await this.fact<Local>("/places/money", { zip_codes, city, state }))[0]!; }
 
   // Where the place to be near is: an address is looked up once, at the Census Bureau, and kept while the server runs.
   private readonly spots = new Map<string, Promise<{ latitude: number; longitude: number }>>();
@@ -437,18 +456,13 @@ export class Homes {
   private async settled(near: Near): Promise<Near> {
     if (near.latitude !== undefined && near.longitude !== undefined) return near;
     const address = near.address!.trim();
-    let held = this.spots.get(address);
-    if (!held) {
-      held = this.quack.rows<{ latitude: number; longitude: number }>("/places/address", { address }).then(([found]) => {
-        if (!found) throw new NoPlace("unknown_address",
-          `The Census Bureau's map has no address "${address}". Check it, give the city and state with it, or pass the place's latitude and longitude.`);
-        return found;
-      });
-      this.spots.set(address, held);
-      held.catch(() => this.spots.delete(address));
-      for (const old of [...this.spots.keys()].slice(0, -KEPT_ADDRESSES)) this.spots.delete(old);
-    }
-    return { ...near, ...await held };
+    const held = await once(this.spots, address, KEPT_ADDRESSES, async () => {
+      const [found] = await this.quack.rows<{ latitude: number; longitude: number }>("/places/address", { address });
+      if (!found) throw new NoPlace("unknown_address",
+        `The Census Bureau's map has no address "${address}". Check it, give the city and state with it, or pass the place's latitude and longitude.`);
+      return found;
+    });
+    return { ...near, ...held };
   }
 
   // A search near a spot in a city also takes the ZIP codes around the spot, in whichever city: at most twelve, or none. Of several
@@ -456,7 +470,7 @@ export class Homes {
   async zipsNear(asked: Wants): Promise<string[]> {
     const near = spot(asked), spots = near ? [near, ...(asked.also_near ?? []).map(spotFrom)] : [];
     const [first = [], ...others] = await Promise.all(spots.map(async ({ latitude, longitude, max_miles: miles }) =>
-      (await this.quack.rows<{ zip_code: string }>("/places/zips_around", { latitude, longitude, miles, most: spots.length > 1 ? 2000 : 13 }))
+      (await this.fact<{ zip_code: string }>("/places/zips_around", { latitude, longitude, miles, most: spots.length > 1 ? 2000 : 13 }))
         .map((z) => z.zip_code)));
     const around = first.filter((zip) => others.every((zips) => zips.includes(zip)));
     return around.length > 12 ? [] : around;
@@ -490,12 +504,12 @@ export class Homes {
       } else {
         // Near a spot: the city as it was named, and the ZIP codes around the spot, whose homes may give another city's name.
         const zips = await this.zipsNear(asked);
-        const around = zips.length ? await this.quack.rows<{ zip_code: string; city: string; state: string }>("/places/zips", { zip_codes: zips }) : [];
+        const around = zips.length ? await this.fact<{ zip_code: string; city: string; state: string }>("/places/zips", { zip_codes: zips }) : [];
         return [{ city, state: where.state, looking_to }, ...around.map((z) => ({ city: z.city, state: z.state, zip_code: z.zip_code, looking_to }))];
       }
     }
     if (!zip_codes.length) return [{ city, state: where.state, zip_code: where.zip_code, looking_to }];
-    const known = new Map((await this.quack.rows<{ zip_code: string; city: string; state: string }>("/places/zips", { zip_codes }))
+    const known = new Map((await this.fact<{ zip_code: string; city: string; state: string }>("/places/zips", { zip_codes }))
       .map((z) => [z.zip_code, z]));
     // A ZIP code nobody knows, with no city beside it, would be asked of the sites as a whole state.
     const unknown = zip_codes.filter((zip_code) => !known.has(zip_code) && !city.trim());

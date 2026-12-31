@@ -31,9 +31,9 @@ WITH facts AS NOT MATERIALIZED (  -- so that each step below reads only the colu
     CASE WHEN house <> '' THEN concat('1', spelled[len(house) + 1:]) ELSE spelled END AS road
   FROM facts WHERE property_type IS DISTINCT FROM 'land'  -- an empty lot is not a home
 ), roads AS (  -- the key without the 1 that stands in for a house number; building_road: the same without its unit
-  SELECT road, whole_key[CASE WHEN regexp_matches(road, '^1 +[A-Za-z]') THEN 2 ELSE 1 END:] AS road_key,
+  SELECT road, whole_key[CASE WHEN numbered THEN 2 ELSE 1 END:] AS road_key,
     regexp_replace(road_key, ' [^ ]+$', ' -') AS building_road
-  FROM (SELECT road, street_key(road) AS whole_key FROM (SELECT DISTINCT road FROM addressed WHERE has_address))
+  FROM (SELECT road, numbered, street_key(road) AS whole_key FROM (SELECT DISTINCT road, house <> '' AS numbered FROM addressed WHERE has_address))
 ), cities AS (SELECT city, city_key(city) AS city_key FROM (SELECT DISTINCT city FROM addressed)
 ), kept AS (  -- of two records at one address the first by id
   SELECT min({'id': id, 'row': file_row_number}).row AS file_row_number,
@@ -54,7 +54,7 @@ SELECT fact.id::VARCHAR AS record_id, now() AS fetched_at,
                     CASE WHEN fact.waterfront::BOOLEAN THEN 'Waterfront' END, CASE WHEN fact.basement::BOOLEAN THEN 'Basement' END],
                    lambda f: f IS NOT NULL) AS features,
        TRY_CAST(fact.last_sold_price AS INTEGER) AS last_sold_usd, TRY_CAST(fact.last_sold_date AS DATE) AS last_sold_date,
-       address_key, building, cities.city_key
+       kept.address_key, kept.building, cities.city_key
 FROM facts fact JOIN kept USING (file_row_number) LEFT JOIN cities ON cities.city IS NOT DISTINCT FROM fact.city;
 
 -- Records landed before the address key was written in parts: the same key as today's, so that they still meet their listings.
