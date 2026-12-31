@@ -274,7 +274,7 @@ COPY (FROM alike ORDER BY zip_code, difference) TO 'db/static/data/ask/alike.par
   PARQUET_VERSION v2);
 -- Minutes by car between ZIP codes, without traffic (OpenTimes, from OpenStreetMap's roads).
 -- From a ZIP code to itself the source says 0, as it drives from one middle to the same middle. In its place stands what traffic planners take for a
--- drive within a zone: half of the mean time to the three nearest others, at least a minute. One with no other in reach is left out, as it has no pair.
+-- drive within a zone: half of the mean time to the three nearest others, at least a minute. One that no other reaches within 90 minutes is left out.
 COPY (WITH within AS (SELECT to_zip_code, greatest(1, round(list_avg(min(minutes, 3)) / 2))::USMALLINT AS minutes FROM (
     SELECT destination AS to_zip_code, CASE WHEN origin = destination THEN NULL ELSE minutes END AS minutes FROM 'data/static/landed/drive_times.parquet')
     GROUP BY to_zip_code HAVING count(minutes) > 0)
@@ -382,7 +382,8 @@ INSERT INTO said SELECT unnest([
   ('places', 'math_percent', 'Students of the school who passed the state''s math test, 2018-19.', 'percent'),
   ('places', 'graduation_percent', 'Students who finished high school in four years, 2019-20.', 'percent'),
   ('drive_times', '*', 'Minutes by car between ZIP codes, for every pair up to 90 minutes apart, without traffic. For "within 40 minutes of work": filter on '
-  'to_zip_code and join areas on from_zip_code; the ZIP code of the work is among them.', NULL),
+  'to_zip_code and join areas on from_zip_code, and '
+  'always add the ZIP code of the work itself: a remote one can be missing.', NULL),
   ('drive_times', 'from_zip_code', 'Where the drive starts.', NULL),
   ('drive_times', 'to_zip_code', 'Where it ends. From a ZIP code to itself the minutes are an estimate.', NULL),
   ('drive_times', 'minutes', 'Minutes on empty roads. In a big city at rush hour count on half as much again or double; say that it is without traffic. '
