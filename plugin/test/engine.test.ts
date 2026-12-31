@@ -465,6 +465,30 @@ test("cheapest first: a sample says what cheap is there, and then the cheap home
   expect(ran.filter((t) => t.includes("price_max=")).map((t) => t.split("=").at(-1))).toEqual(["1024", "1064"]);
 }, 60_000);
 
+test("a street is asked for by its key: every spelling of it is found, on a listing without a ZIP code too, and the statements that judge homes do not spell streets", async () => {
+  const { homes, instance, lists } = await city(), load = new Homes(instance);
+  const at = { a: "12 North Oak Street", b: "14 N Oak St", c: "9 Oakwood Dr", d: "16 Oak" };
+  for (const id of Object.keys(at)) await lists(`z:${id}`, 1000);
+  for (const [id, address] of Object.entries(at)) await homes.query("UPDATE listings SET address = ?, zip_code = CASE WHEN home_id = 'z:d' THEN NULL ELSE zip_code END WHERE home_id = ?", [address, `z:${id}`]);
+  const wants = { must_have: { street: "N. Oak St" } }, ids = (found: { home_id: string }[]) => found.map((h) => h.home_id).sort();
+  expect(ids((await load.search(RENT, wants, 10)).homes)).toEqual(["z:a", "z:b", "z:d"]);
+  expect((await load.onMap(RENT, wants, [])).total).toBe(3);
+  expect((await load.byIds(["z:a", "z:c"], wants)).map((h) => h.criteria[0]!.result)).toEqual(["met", "missed"]);
+  // written out in them, the macro was half of what planning a search cost
+  const spelled = await homes.query("SELECT function_name FROM duckdb_functions() WHERE contains(macro_definition, 'street_key') AND function_name IN ('criteria_read', 'home_meets', 'homes_that_fit', 'homes_opened')");
+  expect(spelled).toEqual([]);
+}, 60_000);
+
+test("a place two sites spell differently is on the street of the spelling that is shown", async () => {
+  const { homes, instance, lists } = await city(), load = new Homes(instance);
+  await lists("a:1", 1000);
+  await homes.query("INSERT INTO listings BY NAME SELECT listings.* REPLACE ('b:1' AS home_id, 'b' AS source, 'https://b' AS source_url, '1742 N Westland Dr' AS address) FROM listings WHERE home_id = 'a:1'");
+  await homes.query("UPDATE listings SET address = '1742 Westland' WHERE home_id = 'a:1'");
+  const on = async (street: string) => (await load.search(RENT, { must_have: { street } }, 10)).homes.map((h) => h.address);
+  expect(await on("N Westland Dr")).toEqual(["1742 N Westland Dr"]);
+  expect([await on("S Westland"), await on("Westland Ave")]).toEqual([[], []]);
+}, 60_000);
+
 test("a merge that a newer one has replaced goes at once, but never from under who reads it", async () => {
   const { homes, instance, lists } = await city(), load = new Homes(instance), rows = instance.rows.bind(instance);
   const tables = async () => (await homes.query("SELECT table_name FROM duckdb_tables() WHERE database_name = 'merged' AND starts_with(table_name, 'homes_') ORDER BY table_name")).length;
@@ -473,8 +497,8 @@ test("a merge that a newer one has replaced goes at once, but never from under w
   // one search is held up in the middle of reading its merge, while three more landings each have it made again
   let go!: () => void, reading!: () => void;
   const held = new Promise<void>((resolve) => { go = resolve; }), began = new Promise<void>((resolve) => { reading = resolve; });
-  const stop = vi.spyOn(instance, "rows").mockImplementationOnce(rows).mockImplementation((async (path: string, body: unknown) => { if (path === "/homes/rank" && JSON.stringify(body).includes("up to")) { reading(); await held; } return rows(path, body); }) as typeof instance.rows);
-  const slow = load.search(RENT, { other_wishes: ["quiet"], must_have: { max_price_usd: 5000, street: "up to" } }, 10);
+  const stop = vi.spyOn(instance, "rows").mockImplementationOnce(rows).mockImplementation((async (path: string, body: unknown) => { if (path === "/homes/rank" && JSON.stringify(body).includes('"what":"street"')) { reading(); await held; } return rows(path, body); }) as typeof instance.rows);
+  const slow = load.search(RENT, { other_wishes: ["quiet"], must_have: { max_price_usd: 5000, street: "Elm St" } }, 10);
   await began;
   for (let i = 2; i < 5; i++) { await lists(`z:${i}`, 1000 + i); expect((await load.search(RENT, {}, 10)).total_matches).toBe(i); }
   await expect.poll(tables).toBe(2); // the newest, and the one still being read

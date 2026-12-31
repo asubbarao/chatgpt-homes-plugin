@@ -94,6 +94,7 @@ export async function scenario(plans: boolean, root = ".."): Promise<Seen> {
     if (ids.length < 12 || rent.homes_in_area < 1000) throw new Error(`the made-up homes no longer fill a search: ${rent.homes_in_area} homes, ${ids.length} fit`);
     await tool("twelve with their search", "show_homes", { home_ids: ids, search: { ...AUSTIN, looking_to: "rent", marker: 0 }, ...WANTS });
     await tool("every one that fits", "homes_on_map", { search: { ...AUSTIN, looking_to: "rent" }, shown: ids, ...WANTS });
+    await tool("every one on a street", "homes_on_map", { search: { ...AUSTIN, looking_to: "rent" }, shown: ids, must_have: { street: "Duval" } });
     await tool("every home to rent in a city", "homes_on_map", { search: { ...AUSTIN, looking_to: "rent" }, shown: [] });
     await tool("a question about the homes that fit", "query_places", { homes_table: found.homes_table, sql: "SELECT h.zip_code, count(h.home_id) AS homes, median(h.price_usd) AS rent, max(a.rent) AS typical FROM homes h JOIN areas a ON a.zip_code = h.zip_code AND a.kind = 'zip' GROUP BY ALL ORDER BY rent, h.zip_code" });
     await tool("three", "compare_homes", { home_ids: ids.slice(0, 3), ...WANTS });
