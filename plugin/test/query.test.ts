@@ -67,6 +67,32 @@ test("anything but one SELECT is refused, and so is every file and setting outsi
   expect((await places.ask("SELECT count(*)::INTEGER AS n FROM areas")).rows).toEqual([{ n: 500 }]); // and the map is as it was
 });
 
+// DuckDB's parser calls a SELECT over a WITH step that writes one SELECT. DuckDB itself refuses such a step only because the route runs the question inside
+// another SELECT, so the check has to say no by itself.
+test("a WITH step that writes is refused by the check itself, wherever it stands, and one that reads is answered", async () => {
+  const writes = ["INSERT INTO quackapi_loaded VALUES ('x') RETURNING *", "INSERT INTO quackapi_loaded VALUES ('x')", "UPDATE quackapi_loaded SET extension_version = 'x' RETURNING *",
+    "DELETE FROM quackapi_loaded RETURNING *", "COPY areas TO '/tmp/out.csv'", "COPY (SELECT 1 AS a) TO 'data/asked/x.parquet'"];
+  for (const write of writes) for (const sql of [`WITH x AS (${write}) SELECT * FROM x`, `WITH x AS MATERIALIZED (${write}) SELECT 1`, `WITH a AS (SELECT 1), x AS (${write}) SELECT * FROM a`,
+    `SELECT * FROM (WITH x AS (${write}) SELECT * FROM x)`, `SELECT (WITH x AS (${write}) SELECT 1) AS n`, `WITH a AS (WITH x AS (${write}) SELECT * FROM x) SELECT * FROM a`,
+    `SELECT 1 AS n UNION ALL (WITH x AS (${write}) SELECT 1)`])
+    await expect(places.ask(sql), sql).rejects.toThrow("Only a SELECT is allowed here.");
+  // what DuckDB lets nobody write there, and other ways to act or to look elsewhere
+  for (const sql of ["WITH x AS (MERGE INTO quackapi_loaded t USING areas s ON t.extension_version = s.state WHEN MATCHED THEN DELETE RETURNING *) SELECT * FROM x", "WITH x AS (CREATE TABLE t AS SELECT 1) SELECT 1",
+    "WITH x AS (ATTACH '/tmp/o.db') SELECT 1", "WITH x AS (SET threads = 4) SELECT 1", "WITH x AS (SELECT 1 AS n) INSERT INTO quackapi_loaded SELECT n FROM x", "SELECT 1); DROP VIEW areas; SELECT * FROM (SELECT 1",
+    "EXPLAIN ANALYZE DELETE FROM quackapi_loaded", "CALL quackapi_stop()", "CONNECT 'quack:localhost'", "USE memory", "CREATE ROUTE z GET '/z' AS SELECT 1", "FROM (PIVOT 'data/asked/x.parquet' ON a USING max(b))",
+    "SUMMARIZE 'data/asked/x.parquet'", "SELECT system.main.quackapi_stop()", "SELECT list_transform([1], lambda x: quackapi_selfdispatch('SELECT 1'))", "SELECT 1 LIMIT (SELECT quackapi_stop())",
+    "SELECT count(*) FILTER (quackapi_stop() IS NULL)", "SELECT try(quackapi_get('http://127.0.0.1/health'))", "FROM sniff_csv('/etc/passwd')", "SELECT getenv('PATH')", "SELECT $saved_folder AS f"])
+    await expect(places.ask(sql), sql).rejects.toBeInstanceOf(BadQuery);
+  for (const sql of ["WITH a AS (SELECT 1 AS n UNION SELECT 2), b AS (VALUES (1)) SELECT * FROM a, b", "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT n FROM r",
+    "WITH RECURSIVE r(n) USING KEY (n) AS (SELECT 1 UNION SELECT n + 1 FROM r WHERE n < 3) FROM r", "WITH a AS (WITH b AS (SELECT 1 AS n) FROM b) FROM a", "WITH a AS (SUMMARIZE areas) FROM a",
+    "WITH a AS (FROM areas WHERE state = 'INSERT') SELECT count(*) AS n FROM a"])
+    expect((await places.ask(sql)).rows.length, sql).toBeGreaterThan(0);
+  // DuckDB makes several statements of a PIVOT that does not list its values, so it cannot be run: the answer says what to write
+  await expect(places.ask("WITH p AS (PIVOT areas ON state USING max(rent)) FROM p")).rejects.toThrow(/PIVOT.*IN \(/);
+  expect((await places.ask("WITH p AS (PIVOT (SELECT state, rent FROM areas) ON state IN ('OH', 'TX') USING max(rent)) FROM p")).rows).toEqual([{ OH: 1499, TX: 1299 }]);
+  expect((await places.ask("SELECT count(*)::INTEGER AS n FROM quackapi_loaded WHERE extension_version <> 'x'")).rows).toEqual([{ n: 1 }]); // nothing was written
+});
+
 test("a wrong name comes back with the nearest names in the dictionary, and the tools say the same to ChatGPT", async () => {
   await expect(places.ask("SELECT rent_usd FROM areas")).rejects.toThrow(/areas\.rent/);
   await expect(places.ask("SELECT * FROM zips")).rejects.toThrow(/Tables: areas/);
