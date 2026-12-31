@@ -155,10 +155,10 @@ alok asked on 2026-12-30 whether DuckDB's own Quack server should run this SQL: 
 |---|---|---|
 | A question that never ends | Stopped by `query_timeout_ms` | Ran on after the route's `TIMEOUT 3` and after the caller had gone, 20 s until the test ended. The client waits up to a day and cannot be interrupted while it does. `quack_cancel` from a second route stopped it in 25 ms, so somebody must hold the clock |
 | An answer of one 100 MB value | Refused in the process that made it | Refused by the route, after the forwarding process had grown from 98 to 954 MB. That would be the homes' process, on a machine with 1 GB |
-| A simple question over `areas`, the middle one of 15 | 18 ms | 123 ms: a connection for each question |
+| A simple question | 0.8 ms | 1.6 ms, both on a quiet Mac in [the architecture review](https://claude.ai/artifact/L5vvmtD926jW2e7Lo6skJ7) of the same day. A count over `areas` on the cloud machine, busy compiling: 18 ms against 123 ms, with a connection for each question |
 | Memory after 15 questions (both in the same small test program) | 88 MB | 70 MB |
 
-Quack started inside the homes' process was not kept either: the ceiling on address space is for a whole process, and without one a question for 1.2 GB (`len(range(150000000))`) had the test's process ended by the system. The homes would have gone with it.
+Quack started inside the homes' process was not kept either. Without the check above, the review sent it `SET memory_limit`, which changed the limit for the homes too, and `DROP TABLE`, which dropped a table of theirs. The ceiling on address space is for a whole process, and without one a question for 1.2 GB (`len(range(150000000))`) had the test's process ended by the system. The homes would have gone with it.
 
 So core Quack needs a time limit and a size limit of our own, and gives 15 to 20 MB back. To change over later, `db/serve_sql.sql`, the routes in `db/routes/sql.sql` and their callers in `plugin/src/query.ts` move, and what `plugin/src/quack.ts` asks each process about itself (`/health`, `/server`) needs another way.
 
