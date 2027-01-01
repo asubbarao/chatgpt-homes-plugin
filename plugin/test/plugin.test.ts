@@ -1096,6 +1096,11 @@ test("a refusal of animals is a whole part of a line, however it is written, and
   await land("910", ["Dogs: No", "Dogs: Yes"]);
   await land("911", ["No pets", "Pet-deposit: $300"]);
   await land("912", ["No cats", "Cats: Yes", "No dogs"]);
+  // found by the fifth reader: an animal is seen whatever character stands beside its name
+  await land("913", ["No pets", "Pets\u00a0allowed"]);
+  await land("914", ["No pets", "Dog's welcome", "Cats\u2013negotiable"]);
+  await land("915", ["No pets", "Pets\twelcome"]);
+  await land("916", ["No pets", "Carpet in a great location"]);
   const ask = async (wish: "pets_allowed" | "dogs_allowed" | "cats_allowed") => new Map((await load.search({ city: "Dogtown", state: "TX", looking_to: "rent" },
     { nice_to_have: { features: [wish] } }, 100)).homes.map((h) => [h.home_id.slice(2), h.criteria[0]!.result]));
   const wrong: string[] = [], said = { pets_allowed: await ask("pets_allowed"), dogs_allowed: await ask("dogs_allowed"), cats_allowed: await ask("cats_allowed") };
@@ -1112,7 +1117,8 @@ test("a refusal of animals is a whole part of a line, however it is written, and
   expect([said.pets_allowed.get("908"), said.dogs_allowed.get("908"), said.cats_allowed.get("908")]).toEqual([M, M, M]);
   expect([said.pets_allowed.get("909"), said.dogs_allowed.get("909"), said.cats_allowed.get("909")]).toEqual(["not_known", M, "not_known"]);
   expect([said.pets_allowed.get("912"), said.dogs_allowed.get("912"), said.cats_allowed.get("912")]).toEqual(["not_known", M, "not_known"]);
-  for (const id of ["910", "911"]) expect([id, said.pets_allowed.get(id), said.dogs_allowed.get(id), said.cats_allowed.get(id)]).toEqual([id, "not_known", "not_known", "not_known"]);
+  for (const id of ["910", "911", "913", "914", "915"]) expect([id, said.pets_allowed.get(id), said.dogs_allowed.get(id), said.cats_allowed.get(id)]).toEqual([id, "not_known", "not_known", "not_known"]);
+  expect([said.pets_allowed.get("916"), said.dogs_allowed.get("916"), said.cats_allowed.get("916")]).toEqual([M, M, M]);
   expect(await load.query("SELECT has_settled(NULL::VARCHAR[]) IS NULL AS nothing, has_settled(['pool', 'pets_spoken', 'dogs_spoken', 'cats_spoken']) AS rest")).toEqual([
     { nothing: true, rest: ["pool"] },
   ]);

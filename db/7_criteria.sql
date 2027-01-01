@@ -45,8 +45,10 @@ CREATE OR REPLACE MACRO parts_said(line) AS [
     '^absolutely ', '^'), '^pet policy: ', '^'), '^', '')
   FOR part IN string_split(translate(replace(replace(replace(lower(line), ' / ', '/'), 'dogs/cats', 'dogs or cats'), 'cats/dogs', 'cats or dogs'),
     concat(';/', chr(160)), ',, '), ',')];  -- chr(160) is the space that does not break
--- Whether some words speak of animals at all. Whole words: 'location' holds no cat, 'Pet-deposit' holds a pet.
-CREATE OR REPLACE MACRO animals_in(words, animals) AS list_has_any(string_split(translate(lower(words), ':;,/()-?.!&+*$', '              '), ' '), animals);
+-- Whether some words speak of animals at all. Whole words: 'location' holds no cat, 'Pet-deposit' and "Dog's" hold one. Whatever is no
+-- letter parts two words: the inner translate leaves the characters that are no letters, the outer turns each of them into a space.
+CREATE OR REPLACE MACRO animals_in(words, animals) AS list_has_any(string_split(translate(lower(words),
+  translate(lower(words), 'abcdefghijklmnopqrstuvwxyz', ''), repeat(' ', length(translate(lower(words), 'abcdefghijklmnopqrstuvwxyz', '')))), ' '), animals);
 -- Which animals a line speaks of, as names only has_settled reads: 'Pets: Yes', 'Pet deposit: $300', 'Dog fee: $25'.
 CREATE OR REPLACE MACRO animals_spoken(line) AS list_filter([CASE WHEN animals_in(line, ['pet', 'pets']) THEN 'pets_spoken' END,
   CASE WHEN animals_in(line, ['dog', 'dogs']) THEN 'dogs_spoken' END, CASE WHEN animals_in(line, ['cat', 'cats']) THEN 'cats_spoken' END],
