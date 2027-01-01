@@ -29,7 +29,9 @@ open("a listing that refuses pets, dogs or cats misses the wish for them", async
     "Pets are not allowed": [M, M, M], "Pets not permitted": [M, M, M], "Pets: No": [M, M, M], "No dogs or cats": [NO, M, M],
     "No dogs allowed": [NO, M, NO], "Dogs allowed: no": [NO, M, NO], "Dogs not allowed": [NO, M, NO], "No cats": [NO, NO, M], "Cats Allowed: No": [NO, NO, M],
     "Cats allowed, no dogs": [NO, M, NO], "Dogs not allowed, cats allowed": [NO, M, NO], "Dogs allowed, no cats": [NO, NO, M],
-    "No pet fee": [NO, NO, NO], "No pet deposit": [NO, NO, NO], "No dogs over 50 lbs": [NO, NO, NO], "Pet fee: none": [NO, NO, NO], "No pet rent": [NO, NO, NO], "No pet restrictions": [NO, NO, NO], "No pet limit": [NO, NO, NO],
+    "No pet fee": [NO, NO, NO], "No pet deposit": [NO, NO, NO], "No dogs over 50 lbs": [NO, NO, NO],
+    "Dogs not allowed over 50 lbs": [NO, NO, NO], "Pets not allowed in pool area": [NO, NO, NO],
+    "Pet fee: none": [NO, NO, NO], "No pet rent": [NO, NO, NO], "No pet restrictions": [NO, NO, NO], "No pet limit": [NO, NO, NO],
     "No smoking": [NO, NO, NO], Pool: [NO, NO, NO],
     "Pets allowed": [MET, NO, NO], "Dogs allowed": [MET, MET, NO], "Cats allowed": [MET, NO, MET],
   };
