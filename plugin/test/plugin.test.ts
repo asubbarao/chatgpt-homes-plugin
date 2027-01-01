@@ -1065,14 +1065,17 @@ test("a refusal of animals is a whole part of a line, however it is written, and
     "No Pets Allowed.": [M, M, M], "NO PETS!": [M, M, M], "No pets.": [M, M, M], "Pets: Not allowed": [M, M, M], "Pets: None": [M, M, M], "Pets Allowed: False": [M, M, M],
     "Pet Friendly: No": [M, M, M], "No Pets / No Smoking": [M, M, M], "No pets; no smoking": [M, M, M], "No smoking, no pets": [M, M, M], "No pets please": [M, M, M],
     "No pets are allowed": [M, M, M], "No  pets": [M, M, M], "No\u00a0pets": [M, M, M], "Absolutely no pets": [M, M, M], "Dogs: No": [NO, M, NO],
-    "Cats OK - no dogs": [NO, NO, NO], "No cats or dogs allowed": [NO, M, M], "Small dogs only, no cats": [NO, NO, M],
+    "Cats OK - no dogs": [NO, NO, NO], "No cats or dogs allowed": [NO, M, M], "Small dogs only, no cats": [NO, NO, NO],
     // found by the second reader: a comma cut the exception off its refusal, and a slash cut two animals apart
     "No pets, unless approved by owner": [NO, NO, NO], "No pets, negotiable": [NO, NO, NO], "Pets: No, but negotiable": [NO, NO, NO],
     "No pets, small dogs considered": [NO, NO, NO], "No pets; dogs allowed with deposit": [NO, NO, NO], "No pets, except service animals": [NO, NO, NO],
     // found by the third reader: hedges in other words, and "cat" inside "location"
     "No pets, will consider with deposit": [NO, NO, NO], "No pets, owner may consider": [NO, NO, NO], "No pets, may be allowed with deposit": [NO, NO, NO],
-    "No pets, without owner consent": [NO, NO, NO], "Pets: No, call for details": [NO, NO, NO], "No pets, great location": [M, M, M],
+    "No pets, without owner consent": [NO, NO, NO], "Pets: No, call for details": [NO, NO, NO], "No pets, great location": [NO, NO, NO],
     "No dogs / cats": [NO, M, M], "Cats/dogs not allowed": [NO, M, M],
+    // found by the fourth reader: a line refuses only when every part of it refuses, since nobody can list every way to take a refusal back
+    "No pets, on a case-by-case basis": [NO, NO, NO], "No pets, ask about exceptions": [NO, NO, NO], "No pets, pet fee $300": [NO, NO, NO],
+    "No pets, open to discussion": [NO, NO, NO], "No pets, kittens welcome": [NO, NO, NO],
     "Dogs/cats: no": [NO, M, M], "No dogs/cats": [NO, M, M], "No pets, no smoking, no parties": [M, M, M],
   };
   const land = (id: string, features: string[]) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'b:${id}' AS home_id, 'b' AS source, 'https://b/${id}' AS source_url,
@@ -1088,8 +1091,13 @@ test("a refusal of animals is a whole part of a line, however it is written, and
   await land("906", ["Pets: No", "Pets: Yes"]);
   await land("907", ["No pets", "Pet deposit: $300"]);
   await land("908", ["No pets", "Great location"]);
+  // found by the fourth reader: a refusal is believed for an animal only where no other line speaks of that animal
+  await land("909", ["No pets", "Cats allowed, no dogs"]);
+  await land("910", ["Dogs: No", "Dogs: Yes"]);
+  await land("911", ["No pets", "Pet-deposit: $300"]);
+  await land("912", ["No cats", "Cats: Yes", "No dogs"]);
   const ask = async (wish: "pets_allowed" | "dogs_allowed" | "cats_allowed") => new Map((await load.search({ city: "Dogtown", state: "TX", looking_to: "rent" },
-    { nice_to_have: { features: [wish] } }, 60)).homes.map((h) => [h.home_id.slice(2), h.criteria[0]!.result]));
+    { nice_to_have: { features: [wish] } }, 100)).homes.map((h) => [h.home_id.slice(2), h.criteria[0]!.result]));
   const wrong: string[] = [], said = { pets_allowed: await ask("pets_allowed"), dogs_allowed: await ask("dogs_allowed"), cats_allowed: await ask("cats_allowed") };
   for (const [i, wish] of (["pets_allowed", "dogs_allowed", "cats_allowed"] as const).entries()) for (const [n, [line, due]] of Object.entries(lines).entries()) {
     const result = said[wish].get(String(100 + n));
@@ -1102,7 +1110,12 @@ test("a refusal of animals is a whole part of a line, however it is written, and
   expect([said.pets_allowed.get("904"), said.dogs_allowed.get("904"), said.cats_allowed.get("904")]).toEqual(["not_known", "met", "not_known"]);
   for (const id of ["905", "906", "907"]) expect([id, said.pets_allowed.get(id), said.dogs_allowed.get(id), said.cats_allowed.get(id)]).toEqual([id, "not_known", "not_known", "not_known"]);
   expect([said.pets_allowed.get("908"), said.dogs_allowed.get("908"), said.cats_allowed.get("908")]).toEqual([M, M, M]);
-  expect(await load.query("SELECT has_settled(NULL::VARCHAR[]) IS NULL AS nothing, has_settled(['pool', 'pets_spoken']) AS rest")).toEqual([{ nothing: true, rest: ["pool"] }]);
+  expect([said.pets_allowed.get("909"), said.dogs_allowed.get("909"), said.cats_allowed.get("909")]).toEqual(["not_known", M, "not_known"]);
+  expect([said.pets_allowed.get("912"), said.dogs_allowed.get("912"), said.cats_allowed.get("912")]).toEqual(["not_known", M, "not_known"]);
+  for (const id of ["910", "911"]) expect([id, said.pets_allowed.get(id), said.dogs_allowed.get(id), said.cats_allowed.get(id)]).toEqual([id, "not_known", "not_known", "not_known"]);
+  expect(await load.query("SELECT has_settled(NULL::VARCHAR[]) IS NULL AS nothing, has_settled(['pool', 'pets_spoken', 'dogs_spoken', 'cats_spoken']) AS rest")).toEqual([
+    { nothing: true, rest: ["pool"] },
+  ]);
   // a home no site lists is read by the same rule as a listed one
   await load.query(`INSERT INTO records BY NAME SELECT 'pets1' AS record_id, '1 Cat St' AS street, 'Dogtown' AS city, 'TX' AS state, '00004' AS zip_code,
     'dogtown' AS city_key, ['No pets'] AS features`);

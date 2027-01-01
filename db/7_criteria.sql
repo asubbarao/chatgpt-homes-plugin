@@ -45,36 +45,48 @@ CREATE OR REPLACE MACRO parts_said(line) AS [
     '^absolutely ', '^'), '^pet policy: ', '^'), '^', '')
   FOR part IN string_split(translate(replace(replace(replace(lower(line), ' / ', '/'), 'dogs/cats', 'dogs or cats'), 'cats/dogs', 'cats or dogs'),
     concat(';/', chr(160)), ',, '), ',')];  -- chr(160) is the space that does not break
--- A part that takes the refusal back or narrows it: 'No pets, unless approved by owner', 'Pets: No, but negotiable', 'No pets, owner may consider'.
-CREATE OR REPLACE MACRO hedges(part) AS list_has_any([starts_with(part, 'unless'), starts_with(part, 'except'), starts_with(part, 'but '),
-  starts_with(part, 'may '), starts_with(part, 'with'), starts_with(part, 'call '), contains(part, ' may '), contains(part, 'negotiable'),
-  contains(part, 'consider'), contains(part, 'approv'), contains(part, 'case by case'), contains(part, 'consent'), contains(part, 'permission'),
-  contains(part, 'deposit'), contains(part, 'possible'), contains(part, 'restrict')], [true]);
--- Whether some words speak of animals at all. Whole words: 'location' holds no cat.
-CREATE OR REPLACE MACRO animals_in(words, animals) AS list_has_any(string_split(translate(lower(words), ':;,/()', '      '), ' '), animals);
--- Nothing is refused by a line that hedges. And pets are not refused by a line that goes on to speak of dogs or cats in a part that is no
--- refusal itself: 'No pets; dogs allowed with deposit', 'No pets, small dogs considered'.
-CREATE OR REPLACE MACRO pets_refused(line) AS list_transform([parts_said(line)], lambda parts: CASE WHEN len(list_filter(parts, lambda part: hedges(part))) > 0
-  THEN []::VARCHAR[] ELSE list_filter([
-    CASE WHEN list_has_any(parts, pets_refusals()) AND len([part FOR part IN parts IF animals_in(part, ['dog', 'dogs', 'cat', 'cats'])
-      AND NOT list_contains(dogs_refusals(), part) AND NOT list_contains(cats_refusals(), part)]) = 0 THEN 'not_pets_allowed' END,
+-- Whether some words speak of animals at all. Whole words: 'location' holds no cat, 'Pet-deposit' holds a pet.
+CREATE OR REPLACE MACRO animals_in(words, animals) AS list_has_any(string_split(translate(lower(words), ':;,/()-?.!&+*$', '              '), ' '), animals);
+-- Which animals a line speaks of, as names only has_settled reads: 'Pets: Yes', 'Pet deposit: $300', 'Dog fee: $25'.
+CREATE OR REPLACE MACRO animals_spoken(line) AS list_filter([CASE WHEN animals_in(line, ['pet', 'pets']) THEN 'pets_spoken' END,
+  CASE WHEN animals_in(line, ['dog', 'dogs']) THEN 'dogs_spoken' END, CASE WHEN animals_in(line, ['cat', 'cats']) THEN 'cats_spoken' END],
+  lambda name: name IS NOT NULL);
+-- Parts that may stand beside a refusal without taking it back: 'Cats allowed, no dogs', 'Sorry, no pets allowed'.
+CREATE OR REPLACE MACRO animal_takings() AS ['sorry', 'dogs allowed', 'cats allowed', 'dogs are allowed', 'cats are allowed', 'dogs ok', 'cats ok',
+  'dogs welcome', 'cats welcome', 'dogs only', 'cats only'];
+-- A line refuses only when every part of it refuses something: one of the wordings, 'no <what is no animal>' ('No smoking, no pets'),
+-- or a plain taking of the other animal (animal_takings), which the line then speaks of.
+-- Anything else beside the refusal may take it back in words nobody listed ('No pets, owner may consider', 'Cats allowed, no dogs'),
+-- so such a line refuses nothing and only speaks of animals (animals_spoken).
+CREATE OR REPLACE MACRO pets_refused(line) AS list_transform([parts_said(line)], lambda parts: CASE WHEN len([part FOR part IN parts IF CASE
+      WHEN part = '' THEN false
+      WHEN list_has_any([list_contains(pets_refusals(), part), list_contains(dogs_refusals(), part), list_contains(cats_refusals(), part),
+        list_contains(animal_takings(), part)], [true]) THEN false
+      WHEN starts_with(part, 'no ') THEN animals_in(part, ['pet', 'pets', 'dog', 'dogs', 'cat', 'cats'])
+      ELSE true END]) > 0
+  THEN []::VARCHAR[] ELSE list_concat(list_filter([
+    CASE WHEN list_has_any(parts, pets_refusals()) THEN 'not_pets_allowed' END,
     CASE WHEN list_has_any(parts, dogs_refusals()) THEN 'not_dogs_allowed' END,
-    CASE WHEN list_has_any(parts, cats_refusals()) THEN 'not_cats_allowed' END], lambda name: name IS NOT NULL) END)[1];
--- A line that speaks of animals and refuses none says pets_spoken, a name only has_settled reads: 'Pets: Yes', 'Pet deposit: $300'.
-CREATE OR REPLACE MACRO pets_said(line) AS list_transform([pets_refused(line)], lambda refused: CASE
-  WHEN len(refused) = 0 AND animals_in(line, ['pet', 'pets', 'dog', 'dogs', 'cat', 'cats']) THEN ['pets_spoken'] ELSE refused END)[1];
--- What a home's lines say together. Who refuses pets refuses dogs and cats. But where another line or another site takes pets, dogs or cats
--- or speaks of them otherwise ('Pets allowed', 'Dog fee: $25', 'Pets: Yes'), the two disagree: then the refusal of pets is not believed,
--- and of each animal only what a line says of it. A home with no lines says nothing.
-CREATE OR REPLACE MACRO has_settled(has) AS list_transform([has], lambda said: list_filter(CASE
-  WHEN said IS NULL THEN said
-  WHEN NOT list_contains(said, 'not_pets_allowed') THEN said
-  WHEN list_has_any(said, ['pets_allowed', 'dogs_allowed', 'cats_allowed', 'pets_spoken']) THEN list_filter(said, lambda name: name <> 'not_pets_allowed')
-  ELSE list_distinct(list_concat(said, ['not_dogs_allowed', 'not_cats_allowed'])) END, lambda name: name <> 'pets_spoken'))[1];
+    CASE WHEN list_has_any(parts, cats_refusals()) THEN 'not_cats_allowed' END], lambda name: name IS NOT NULL),
+    animals_spoken(array_to_string([part FOR part IN parts IF list_contains(animal_takings(), part)], ' '))) END)[1];
+CREATE OR REPLACE MACRO pets_said(line) AS list_transform([pets_refused(line)], lambda refused: CASE WHEN len(refused) = 0 THEN animals_spoken(line)
+  ELSE refused END)[1];
+-- What a home's lines say together. Who refuses pets refuses dogs and cats. But a refusal is believed only where no other line, on this site
+-- or another, speaks of that animal without refusing it ('Dogs: No' beside 'Dogs: Yes'), and a refusal of pets only where no other line speaks
+-- of any animal ('No pets' beside 'Dog fee: $25'). A home with no lines says nothing.
+CREATE OR REPLACE MACRO has_settled(has) AS list_transform([has], lambda said: CASE WHEN said IS NULL THEN said ELSE list_filter(
+  list_distinct(list_concat(said, CASE WHEN list_contains(said, 'not_pets_allowed')
+    AND NOT list_has_any(said, ['pets_allowed', 'dogs_allowed', 'cats_allowed', 'pets_spoken', 'dogs_spoken', 'cats_spoken'])
+    THEN ['not_dogs_allowed', 'not_cats_allowed'] ELSE []::VARCHAR[] END)),
+  lambda name: CASE name WHEN 'pets_spoken' THEN false WHEN 'dogs_spoken' THEN false WHEN 'cats_spoken' THEN false
+    WHEN 'not_pets_allowed' THEN NOT list_has_any(said, ['pets_allowed', 'dogs_allowed', 'cats_allowed', 'pets_spoken', 'dogs_spoken', 'cats_spoken'])
+    WHEN 'not_dogs_allowed' THEN NOT list_has_any(said, ['dogs_allowed', 'dogs_spoken'])
+    WHEN 'not_cats_allowed' THEN NOT list_has_any(said, ['cats_allowed', 'cats_spoken']) ELSE true END) END)[1];
 CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line,
   '^\s*(no|not)\b|:\s*(no|none|n/?a|false)\b|\bno (pets?|dogs?|cats?|garage|parking|pool|laundry)\b|\bnot (included|allowed|available|permitted)\b|\bpool '
   'table|hook-?ups?\b|\bunfurnished', 'i') THEN pets_said(line) ELSE list_filter([
-  CASE WHEN animals_in(line, ['pet', 'pets', 'dog', 'dogs', 'cat', 'cats']) THEN 'pets_spoken' END,
+  CASE WHEN animals_in(line, ['pet', 'pets']) THEN 'pets_spoken' END, CASE WHEN animals_in(line, ['dog', 'dogs']) THEN 'dogs_spoken' END,
+  CASE WHEN animals_in(line, ['cat', 'cats']) THEN 'cats_spoken' END,
   CASE WHEN regexp_matches(line, '(pet|dog|cat)s?[- ]?friendly|(pets?|dogs?|cats?) (allowed|welcome|ok)|(dog|bark|pet) parks?', 'i') THEN 'pets_allowed' END,
   -- a washer in the building is not one in the home
   CASE WHEN regexp_matches(line,
