@@ -1053,3 +1053,36 @@ test("a listing that refuses pets, dogs or cats misses the wish for them", async
   }
   expect(wrong).toEqual([]);
 }, 60_000);
+
+// Found by the reader of the change above. A refusal is its whole part of the line: words before it make it about something else. Plain refusals
+// come with a full stop, in capitals, after a semicolon or a slash. And where one site refuses pets and another takes them, nobody knows about dogs.
+test("a refusal of animals is a whole part of a line, however it is written, and two sites that disagree leave it open", async () => {
+  const load = new Homes(await database()), M = "missed", NO = "not missed";
+  const lines: Record<string, [string, string, string]> = {
+    "Large dogs: No": [NO, NO, NO], "Aggressive dogs: no": [NO, NO, NO], "Restrictions on pets: No": [NO, NO, NO], "Deposit required for pets: No": [NO, NO, NO],
+    "Fee for dogs: no": [NO, NO, NO], "Exotic pets: No": [NO, NO, NO], "Weight limit for pets: no": [NO, NO, NO], "Hypoallergenic unit - previously no pets": [NO, NO, NO],
+    "No pets without approval": [NO, NO, NO], "No pets allowed over 25 lbs": [NO, NO, NO], "No large dogs": [NO, NO, NO],
+    "No Pets Allowed.": [M, M, M], "NO PETS!": [M, M, M], "No pets.": [M, M, M], "Pets: Not allowed": [M, M, M], "Pets: None": [M, M, M], "Pets Allowed: False": [M, M, M],
+    "Pet Friendly: No": [M, M, M], "No Pets / No Smoking": [M, M, M], "No pets; no smoking": [M, M, M], "No smoking, no pets": [M, M, M], "No pets please": [M, M, M],
+    "No pets are allowed": [M, M, M], "No  pets": [M, M, M], "No\u00a0pets": [M, M, M], "Absolutely no pets": [M, M, M], "Dogs: No": [NO, M, NO],
+    "Cats OK - no dogs": [NO, NO, NO], "No cats or dogs allowed": [NO, M, M], "Small dogs only, no cats": [NO, NO, M],
+  };
+  const land = (id: string, features: string[]) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'b:${id}' AS home_id, 'b' AS source, 'https://b/${id}' AS source_url,
+    now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '${id} Oak St' AS address, 'Dogtown' AS city, 'TX' AS state, '00004' AS zip_code, 1500 AS price_usd,
+    'rent_monthly' AS price_kind, [${features.map(() => "?").join(", ")}] AS features`, features);
+  for (const [i, line] of Object.keys(lines).entries()) await land(String(100 + i), [line]);
+  await land("901", ["No pets", "Pets allowed"]);
+  await land("902", ["No pets allowed", "Pet friendly"]);
+  await land("903", ["Pets allowed", "No dogs"]);
+  const ask = async (wish: "pets_allowed" | "dogs_allowed" | "cats_allowed") => new Map((await load.search({ city: "Dogtown", state: "TX", looking_to: "rent" },
+    { nice_to_have: { features: [wish] } }, 60)).homes.map((h) => [h.home_id.slice(2), h.criteria[0]!.result]));
+  const wrong: string[] = [], said = { pets_allowed: await ask("pets_allowed"), dogs_allowed: await ask("dogs_allowed"), cats_allowed: await ask("cats_allowed") };
+  for (const [i, wish] of (["pets_allowed", "dogs_allowed", "cats_allowed"] as const).entries()) for (const [n, [line, due]] of Object.entries(lines).entries()) {
+    const result = said[wish].get(String(100 + n));
+    if ((result === M) !== (due[i] === M)) wrong.push(`${wish}, "${line}": ${result}`);
+  }
+  expect(wrong).toEqual([]);
+  expect([said.pets_allowed.get("901"), said.dogs_allowed.get("901"), said.cats_allowed.get("901")]).toEqual(["met", "not_known", "not_known"]);
+  expect([said.pets_allowed.get("902"), said.dogs_allowed.get("902"), said.cats_allowed.get("902")]).toEqual(["met", "not_known", "not_known"]);
+  expect([said.pets_allowed.get("903"), said.dogs_allowed.get("903"), said.cats_allowed.get("903")]).toEqual(["met", M, "not_known"]);
+}, 60_000);
