@@ -1066,6 +1066,10 @@ test("a refusal of animals is a whole part of a line, however it is written, and
     "Pet Friendly: No": [M, M, M], "No Pets / No Smoking": [M, M, M], "No pets; no smoking": [M, M, M], "No smoking, no pets": [M, M, M], "No pets please": [M, M, M],
     "No pets are allowed": [M, M, M], "No  pets": [M, M, M], "No\u00a0pets": [M, M, M], "Absolutely no pets": [M, M, M], "Dogs: No": [NO, M, NO],
     "Cats OK - no dogs": [NO, NO, NO], "No cats or dogs allowed": [NO, M, M], "Small dogs only, no cats": [NO, NO, M],
+    // found by the second reader: a comma cut the exception off its refusal, and a slash cut two animals apart
+    "No pets, unless approved by owner": [NO, NO, NO], "No pets, negotiable": [NO, NO, NO], "Pets: No, but negotiable": [NO, NO, NO],
+    "No pets, small dogs considered": [NO, NO, NO], "No pets; dogs allowed with deposit": [NO, NO, NO], "No pets, except service animals": [NO, NO, NO],
+    "Dogs/cats: no": [NO, M, M], "No dogs/cats": [NO, M, M], "No pets, no smoking, no parties": [M, M, M],
   };
   const land = (id: string, features: string[]) => load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'b:${id}' AS home_id, 'b' AS source, 'https://b/${id}' AS source_url,
     now() AS fetched_at, 'for_rent' AS status, 'unit' AS listing_level, '${id} Oak St' AS address, 'Dogtown' AS city, 'TX' AS state, '00004' AS zip_code, 1500 AS price_usd,
@@ -1074,6 +1078,7 @@ test("a refusal of animals is a whole part of a line, however it is written, and
   await land("901", ["No pets", "Pets allowed"]);
   await land("902", ["No pets allowed", "Pet friendly"]);
   await land("903", ["Pets allowed", "No dogs"]);
+  await land("904", ["No pets", "Dog fee: $25"]); // the two disagree about dogs, so of pets nothing is known either
   const ask = async (wish: "pets_allowed" | "dogs_allowed" | "cats_allowed") => new Map((await load.search({ city: "Dogtown", state: "TX", looking_to: "rent" },
     { nice_to_have: { features: [wish] } }, 60)).homes.map((h) => [h.home_id.slice(2), h.criteria[0]!.result]));
   const wrong: string[] = [], said = { pets_allowed: await ask("pets_allowed"), dogs_allowed: await ask("dogs_allowed"), cats_allowed: await ask("cats_allowed") };
@@ -1085,4 +1090,9 @@ test("a refusal of animals is a whole part of a line, however it is written, and
   expect([said.pets_allowed.get("901"), said.dogs_allowed.get("901"), said.cats_allowed.get("901")]).toEqual(["met", "not_known", "not_known"]);
   expect([said.pets_allowed.get("902"), said.dogs_allowed.get("902"), said.cats_allowed.get("902")]).toEqual(["met", "not_known", "not_known"]);
   expect([said.pets_allowed.get("903"), said.dogs_allowed.get("903"), said.cats_allowed.get("903")]).toEqual(["met", M, "not_known"]);
+  expect([said.pets_allowed.get("904"), said.dogs_allowed.get("904"), said.cats_allowed.get("904")]).toEqual(["not_known", "met", "not_known"]);
+  // a home no site lists is read by the same rule as a listed one
+  await load.query(`INSERT INTO records BY NAME SELECT 'pets1' AS record_id, '1 Cat St' AS street, 'Dogtown' AS city, 'TX' AS state, '00004' AS zip_code,
+    'dogtown' AS city_key, ['No pets'] AS features`);
+  expect(await load.query("SELECT list_sort(has) AS has FROM record_features WHERE features = ['No pets']")).toEqual([{ has: ["not_cats_allowed", "not_dogs_allowed", "not_pets_allowed"] }]);
 }, 60_000);
