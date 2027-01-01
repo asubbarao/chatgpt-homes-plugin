@@ -7,9 +7,22 @@ DROP TRIGGER IF EXISTS record_features_land ON records;
 -- The features a line of a listing names, by the names the search tool uses for them. Sites use hundreds of phrasings for the
 -- same thing. A line can name a feature and not mean the home has it: 'No pets', 'Garage: None', 'Dogs allowed: no', 'Pool table',
 -- 'Garage not included', 'Washer/dryer hookups', 'Unfurnished'. The names are the ones listed in plugin/src/homes.ts.
+-- A line that refuses animals says not_<name> (home_meets): 'No pets allowed', 'Pets: No', 'Dogs not allowed, cats allowed', 'No dogs or cats'.
+-- The refusal has to end its part of the line: 'No pet fee', 'No dogs over 50 lbs' and 'Pets not allowed in pool area' refuse nobody. Who refuses
+-- pets refuses dogs and cats; who refuses one of them says nothing of the other. Whole wordings and no pattern: a pattern takes more than it should.
+CREATE OR REPLACE MACRO refusals_of(animals) AS flatten([[replace(wording, 'X', animal) FOR wording IN ['no X', 'no X allowed', 'no X permitted',
+  'X not allowed', 'X are not allowed', 'X not permitted', 'X are not permitted', 'X allowed: no', 'X: no', 'no X or cats', 'no X or cats allowed',
+  'no dogs or X', 'no dogs or X allowed', 'no X or dogs', 'no X or dogs allowed', 'no cats or X', 'no cats or X allowed']] FOR animal IN animals]);
+-- does a part of the line end with one of the wordings, as a whole word
+CREATE OR REPLACE MACRO refused_in(parts, animals) AS
+  len([part FOR part IN parts IF len([wording FOR wording IN refusals_of(animals) IF ends_with(concat(' ', part), concat(' ', wording))]) > 0]) > 0;
+CREATE OR REPLACE MACRO pets_refused(line) AS list_transform([[trim(part) FOR part IN string_split(lower(line), ',')]], lambda parts: list_filter([
+    CASE WHEN refused_in(parts, ['pet', 'pets']) THEN 'not_pets_allowed' END,
+    CASE WHEN refused_in(parts, ['pet', 'pets', 'dog', 'dogs']) THEN 'not_dogs_allowed' END,
+    CASE WHEN refused_in(parts, ['pet', 'pets', 'cat', 'cats']) THEN 'not_cats_allowed' END], lambda name: name IS NOT NULL))[1];
 CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line,
   '^\s*(no|not)\b|:\s*(no|none|n/?a|false)\b|\bno (pets?|dogs?|cats?|garage|parking|pool|laundry)\b|\bnot (included|allowed|available|permitted)\b|\bpool '
-  'table|hook-?ups?\b|\bunfurnished', 'i') THEN []::VARCHAR[] ELSE list_filter([
+  'table|hook-?ups?\b|\bunfurnished', 'i') THEN pets_refused(line) ELSE list_filter([
   CASE WHEN regexp_matches(line, '(pet|dog|cat)s?[- ]?friendly|(pets?|dogs?|cats?) (allowed|welcome|ok)|(dog|bark|pet) parks?', 'i') THEN 'pets_allowed' END,
   -- a washer in the building is not one in the home
   CASE WHEN regexp_matches(line,

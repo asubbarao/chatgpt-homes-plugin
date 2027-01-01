@@ -1019,3 +1019,37 @@ test("land is not a home, and a price a year's fair rent is over a quarter of is
     ["xome:r3", 10, null], ["xome:r2", 5, null], ["xome:r1", null, "priced far below what it could rent for:"]]);
   expect(found.homes[2]!.price_note).toBe(`priced far below what it could rent for: $${rent * 24}, where a fair rent for its size is $${rent} a month. It may need major repairs, or not be what it seems`);
 });
+
+// Mended 2027-01-01 in db/7_criteria.sql (pets_refused): a line that refuses an animal says not_<name>, and only as much as it says.
+// Due 2027-01-08. A bet of the slow loop (loop/ledger.jsonl, 2027-01-01-seeker-1): "No pets allowed" names nothing (features_named in
+// db/7_criteria.sql), so a listing that refuses pets is shown to somebody with a dog as one that does not say. home_meets knows a way to say no:
+// not_<name>. A line may refuse one animal and take the other, or speak only of a fee or of size: that refuses nobody more than it says.
+test("a listing that refuses pets, dogs or cats misses the wish for them", async () => {
+  const load = new Homes(await database()), wishes = ["pets_allowed", "dogs_allowed", "cats_allowed"] as const;
+  const M = "missed", MET = "met", NO = "not missed"; // what each line says of a wish for pets, for dogs and for cats
+  const lines: Record<string, [string, string, string]> = {
+    "No pets allowed": [M, M, M], "No pets": [M, M, M], "Pets not allowed": [M, M, M], "Pets allowed: no": [M, M, M], "Pet policy: no pets allowed": [M, M, M], "Sorry, no pets allowed": [M, M, M],
+    "Pets are not allowed": [M, M, M], "Pets not permitted": [M, M, M], "Pets: No": [M, M, M], "No dogs or cats": [NO, M, M],
+    "No dogs allowed": [NO, M, NO], "Dogs allowed: no": [NO, M, NO], "Dogs not allowed": [NO, M, NO], "No cats": [NO, NO, M], "Cats Allowed: No": [NO, NO, M],
+    "Cats allowed, no dogs": [NO, M, NO], "Dogs not allowed, cats allowed": [NO, M, NO], "Dogs allowed, no cats": [NO, NO, M],
+    "No pet fee": [NO, NO, NO], "No pet deposit": [NO, NO, NO], "No dogs over 50 lbs": [NO, NO, NO],
+    "Dogs not allowed over 50 lbs": [NO, NO, NO], "Pets not allowed in pool area": [NO, NO, NO],
+    "Pet fee: none": [NO, NO, NO], "No pet rent": [NO, NO, NO], "No pet restrictions": [NO, NO, NO], "No pet limit": [NO, NO, NO],
+    "No smoking": [NO, NO, NO], Pool: [NO, NO, NO],
+    "Pets allowed": [MET, NO, NO], "Dogs allowed": [MET, MET, NO], "Cats allowed": [MET, NO, MET],
+  };
+  for (const [i, line] of Object.keys(lines).entries()) await load.query(`INSERT INTO listings BY NAME SELECT 'p' AS page, 'a:${i}' AS home_id, 'a' AS source, 'https://a/${i}' AS source_url, now() AS fetched_at,
+    'for_rent' AS status, 'unit' AS listing_level, '${100 + i} Elm St' AS address, 'Petville' AS city, 'TX' AS state, '00003' AS zip_code, 1500 AS price_usd, 'rent_monthly' AS price_kind, [?] AS features`, [line]);
+  const ask = async (wants: Wants) => new Map((await load.search({ city: "Petville", state: "TX", looking_to: "rent" }, wants, 50)).homes.map((h) => [Object.keys(lines)[Number(h.home_id.slice(2))]!, h.criteria[0]!.result]));
+  const wrong: string[] = [];
+  for (const [i, wish] of wishes.entries()) {
+    const nice = await ask({ nice_to_have: { features: [wish] } }), must = await ask({ must_have: { features: [wish] } });
+    expect(nice.size).toBe(Object.keys(lines).length);
+    for (const [line, says] of Object.entries(lines)) {
+      const result = nice.get(line)!, due = says[i]!;
+      if (due === NO ? result === M : result !== due) wrong.push(`${wish}, "${line}": ${result}`);
+      if (must.has(line) !== (due !== M)) wrong.push(`${wish} as a must, "${line}": ${must.has(line) ? "shown" : "left out"}`);
+    }
+  }
+  expect(wrong).toEqual([]);
+}, 60_000);
