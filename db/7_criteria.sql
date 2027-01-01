@@ -7,9 +7,88 @@ DROP TRIGGER IF EXISTS record_features_land ON records;
 -- The features a line of a listing names, by the names the search tool uses for them. Sites use hundreds of phrasings for the
 -- same thing. A line can name a feature and not mean the home has it: 'No pets', 'Garage: None', 'Dogs allowed: no', 'Pool table',
 -- 'Garage not included', 'Washer/dryer hookups', 'Unfurnished'. The names are the ones listed in plugin/src/homes.ts.
+-- A line that refuses animals says not_<name> (home_meets): 'No pets allowed', 'Pets: No', 'Dogs not allowed, cats allowed', 'No dogs or cats'.
+-- The refusal is its whole part of the line, between commas, semicolons or slashes: 'No pet fee', 'No dogs over 50 lbs', 'Pets not allowed in
+-- pool area' and 'Large dogs: No' refuse nobody. Whole wordings and no pattern: a pattern takes more than it should. A name is given for what
+-- was said, so a refusal of pets says not_pets_allowed only: what that means for dogs and cats is settled for the whole home (has_settled).
+-- Written out, and not put together from a list of animals: put together, they were made again for every line, and 200,000 lines took 13 seconds.
+CREATE OR REPLACE MACRO pets_refusals() AS [
+  'no pet', 'no pet allowed', 'no pet permitted', 'no pet please', 'no pet are allowed', 'pet not allowed', 'pet are not allowed',
+  'pet not permitted', 'pet are not permitted', 'pet allowed: no', 'pet allowed: false', 'pet allowed: none', 'pet: no', 'pet: none', 'pet: false',
+  'pet: not allowed', 'pet: not permitted', 'pet friendly: no', 'pet friendly: false', 'no pets', 'no pets allowed', 'no pets permitted',
+  'no pets please', 'no pets are allowed', 'pets not allowed', 'pets are not allowed', 'pets not permitted', 'pets are not permitted',
+  'pets allowed: no', 'pets allowed: false', 'pets allowed: none', 'pets: no', 'pets: none', 'pets: false', 'pets: not allowed',
+  'pets: not permitted', 'pets friendly: no', 'pets friendly: false'];
+CREATE OR REPLACE MACRO dogs_refusals() AS [
+  'no dog', 'no dog allowed', 'no dog permitted', 'no dog please', 'no dog are allowed', 'dog not allowed', 'dog are not allowed',
+  'dog not permitted', 'dog are not permitted', 'dog allowed: no', 'dog allowed: false', 'dog allowed: none', 'dog: no', 'dog: none', 'dog: false',
+  'dog: not allowed', 'dog: not permitted', 'dog friendly: no', 'dog friendly: false', 'no dogs', 'no dogs allowed', 'no dogs permitted',
+  'no dogs please', 'no dogs are allowed', 'dogs not allowed', 'dogs are not allowed', 'dogs not permitted', 'dogs are not permitted',
+  'dogs allowed: no', 'dogs allowed: false', 'dogs allowed: none', 'dogs: no', 'dogs: none', 'dogs: false', 'dogs: not allowed',
+  'dogs: not permitted', 'dogs friendly: no', 'dogs friendly: false', 'no dogs or cats', 'no cats or dogs', 'no dogs or cats allowed',
+  'no cats or dogs allowed', 'no dogs and cats', 'no cats and dogs',
+  'dogs or cats: no', 'cats or dogs: no', 'dogs and cats: no', 'cats and dogs: no',
+  'dogs or cats not allowed', 'cats or dogs not allowed', 'dogs or cats are not allowed', 'cats or dogs are not allowed'];
+CREATE OR REPLACE MACRO cats_refusals() AS [
+  'no cat', 'no cat allowed', 'no cat permitted', 'no cat please', 'no cat are allowed', 'cat not allowed', 'cat are not allowed',
+  'cat not permitted', 'cat are not permitted', 'cat allowed: no', 'cat allowed: false', 'cat allowed: none', 'cat: no', 'cat: none', 'cat: false',
+  'cat: not allowed', 'cat: not permitted', 'cat friendly: no', 'cat friendly: false', 'no cats', 'no cats allowed', 'no cats permitted',
+  'no cats please', 'no cats are allowed', 'cats not allowed', 'cats are not allowed', 'cats not permitted', 'cats are not permitted',
+  'cats allowed: no', 'cats allowed: false', 'cats allowed: none', 'cats: no', 'cats: none', 'cats: false', 'cats: not allowed',
+  'cats: not permitted', 'cats friendly: no', 'cats friendly: false', 'no dogs or cats', 'no cats or dogs', 'no dogs or cats allowed',
+  'no cats or dogs allowed', 'no dogs and cats', 'no cats and dogs',
+  'dogs or cats: no', 'cats or dogs: no', 'dogs and cats: no', 'cats and dogs: no',
+  'dogs or cats not allowed', 'cats or dogs not allowed', 'dogs or cats are not allowed', 'cats or dogs are not allowed'];
+-- The parts of a line as they are compared: small letters, one space between words, no full stop at the end, no 'absolutely' or 'pet policy:' in front.
+CREATE OR REPLACE MACRO parts_said(line) AS [
+  replace(replace(replace(concat('^', array_to_string(list_filter(string_split(rtrim(trim(part), '.!'), ' '), lambda word: word <> ''), ' ')),
+    '^absolutely ', '^'), '^pet policy: ', '^'), '^', '')
+  FOR part IN string_split(translate(replace(replace(replace(lower(line), ' / ', '/'), 'dogs/cats', 'dogs or cats'), 'cats/dogs', 'cats or dogs'),
+    concat(';/', chr(160)), ',, '), ',')];  -- chr(160) is the space that does not break
+-- Whether some words speak of animals at all. Whole words: 'location' holds no cat, 'Pet-deposit' and "Dog's" hold one. Whatever is no
+-- letter parts two words: the inner translate leaves the characters that are no letters, the outer turns each of them into a space.
+CREATE OR REPLACE MACRO animals_in(words, animals) AS list_has_any(string_split(translate(lower(words),
+  translate(lower(words), 'abcdefghijklmnopqrstuvwxyz', ''), repeat(' ', length(translate(lower(words), 'abcdefghijklmnopqrstuvwxyz', '')))), ' '), animals);
+-- Which animals a line speaks of, as names only has_settled reads: 'Pets: Yes', 'Pet deposit: $300', 'Dog fee: $25'.
+CREATE OR REPLACE MACRO animals_spoken(line) AS list_filter([CASE WHEN animals_in(line, ['pet', 'pets']) THEN 'pets_spoken' END,
+  CASE WHEN animals_in(line, ['dog', 'dogs']) THEN 'dogs_spoken' END, CASE WHEN animals_in(line, ['cat', 'cats']) THEN 'cats_spoken' END],
+  lambda name: name IS NOT NULL);
+-- Parts that may stand beside a refusal without taking it back: 'Cats allowed, no dogs', 'Sorry, no pets allowed'.
+CREATE OR REPLACE MACRO animal_takings() AS ['sorry', 'dogs allowed', 'cats allowed', 'dogs are allowed', 'cats are allowed', 'dogs ok', 'cats ok',
+  'dogs welcome', 'cats welcome', 'dogs only', 'cats only'];
+-- A line refuses only when every part of it refuses something: one of the wordings, 'no <what is no animal>' ('No smoking, no pets'),
+-- or a plain taking of the other animal (animal_takings), which the line then speaks of.
+-- Anything else beside the refusal may take it back in words nobody listed ('No pets, owner may consider', 'Cats allowed, no dogs'),
+-- so such a line refuses nothing and only speaks of animals (animals_spoken).
+CREATE OR REPLACE MACRO pets_refused(line) AS list_transform([parts_said(line)], lambda parts: CASE WHEN len([part FOR part IN parts IF CASE
+      WHEN part = '' THEN false
+      WHEN list_has_any([list_contains(pets_refusals(), part), list_contains(dogs_refusals(), part), list_contains(cats_refusals(), part),
+        list_contains(animal_takings(), part)], [true]) THEN false
+      WHEN starts_with(part, 'no ') THEN animals_in(part, ['pet', 'pets', 'dog', 'dogs', 'cat', 'cats'])
+      ELSE true END]) > 0
+  THEN []::VARCHAR[] ELSE list_concat(list_filter([
+    CASE WHEN list_has_any(parts, pets_refusals()) THEN 'not_pets_allowed' END,
+    CASE WHEN list_has_any(parts, dogs_refusals()) THEN 'not_dogs_allowed' END,
+    CASE WHEN list_has_any(parts, cats_refusals()) THEN 'not_cats_allowed' END], lambda name: name IS NOT NULL),
+    animals_spoken(array_to_string([part FOR part IN parts IF list_contains(animal_takings(), part)], ' '))) END)[1];
+CREATE OR REPLACE MACRO pets_said(line) AS list_transform([pets_refused(line)], lambda refused: CASE WHEN len(refused) = 0 THEN animals_spoken(line)
+  ELSE refused END)[1];
+-- What a home's lines say together. Who refuses pets refuses dogs and cats. But a refusal is believed only where no other line, on this site
+-- or another, speaks of that animal without refusing it ('Dogs: No' beside 'Dogs: Yes'), and a refusal of pets only where no other line speaks
+-- of any animal ('No pets' beside 'Dog fee: $25'). A home with no lines says nothing.
+CREATE OR REPLACE MACRO has_settled(has) AS list_transform([has], lambda said: CASE WHEN said IS NULL THEN said ELSE list_filter(
+  list_distinct(list_concat(said, CASE WHEN list_contains(said, 'not_pets_allowed')
+    AND NOT list_has_any(said, ['pets_allowed', 'dogs_allowed', 'cats_allowed', 'pets_spoken', 'dogs_spoken', 'cats_spoken'])
+    THEN ['not_dogs_allowed', 'not_cats_allowed'] ELSE []::VARCHAR[] END)),
+  lambda name: CASE name WHEN 'pets_spoken' THEN false WHEN 'dogs_spoken' THEN false WHEN 'cats_spoken' THEN false
+    WHEN 'not_pets_allowed' THEN NOT list_has_any(said, ['pets_allowed', 'dogs_allowed', 'cats_allowed', 'pets_spoken', 'dogs_spoken', 'cats_spoken'])
+    WHEN 'not_dogs_allowed' THEN NOT list_has_any(said, ['dogs_allowed', 'dogs_spoken'])
+    WHEN 'not_cats_allowed' THEN NOT list_has_any(said, ['cats_allowed', 'cats_spoken']) ELSE true END) END)[1];
 CREATE OR REPLACE MACRO features_named(line) AS CASE WHEN regexp_matches(line,
   '^\s*(no|not)\b|:\s*(no|none|n/?a|false)\b|\bno (pets?|dogs?|cats?|garage|parking|pool|laundry)\b|\bnot (included|allowed|available|permitted)\b|\bpool '
-  'table|hook-?ups?\b|\bunfurnished', 'i') THEN []::VARCHAR[] ELSE list_filter([
+  'table|hook-?ups?\b|\bunfurnished', 'i') THEN pets_said(line) ELSE list_filter([
+  CASE WHEN animals_in(line, ['pet', 'pets']) THEN 'pets_spoken' END, CASE WHEN animals_in(line, ['dog', 'dogs']) THEN 'dogs_spoken' END,
+  CASE WHEN animals_in(line, ['cat', 'cats']) THEN 'cats_spoken' END,
   CASE WHEN regexp_matches(line, '(pet|dog|cat)s?[- ]?friendly|(pets?|dogs?|cats?) (allowed|welcome|ok)|(dog|bark|pet) parks?', 'i') THEN 'pets_allowed' END,
   -- a washer in the building is not one in the home
   CASE WHEN regexp_matches(line,
@@ -54,7 +133,7 @@ CREATE OR REPLACE MACRO homes_named(p_homes) AS TABLE
 WITH own_lines AS (SELECT home_id, unnest(features) AS line FROM query_table(p_homes)),
 lines AS (SELECT line, features_named(line) AS names FROM (SELECT DISTINCT line FROM own_lines)),
 named AS (SELECT home_id, list_distinct(flatten(list(names))) AS has FROM own_lines JOIN lines USING (line) GROUP BY home_id)
-SELECT homes.*, coalesce(named.has, []) AS has FROM query_table(p_homes) homes LEFT JOIN named USING (home_id);
+SELECT homes.*, coalesce(has_settled(named.has), []) AS has FROM query_table(p_homes) homes LEFT JOIN named USING (home_id);
 -- All the steps of a merge in one statement, for tests and checks: the merge route takes them one by one.
 CREATE OR REPLACE MACRO homes_merged(p_areas, p_zips := NULL::VARCHAR[]) AS TABLE
 WITH area_listings AS (FROM listings_among(p_areas) WHERE in_part(p_zips, zip_code)), area_places AS (FROM same_places('area_listings')),
@@ -63,10 +142,10 @@ area_homes AS (FROM listed_among('area_listings', 'area_places')) FROM homes_nam
 -- What the home records' lists of features name: 683,380 homes have 64 lists between them, so each is read once, when it lands, and never by a search.
 -- A trigger keeps it in step with the records. Two
 -- landings at once can both bring a list, so it is read with DISTINCT.
-CREATE OR REPLACE TABLE record_features AS SELECT features, list_distinct(flatten([features_named(line) FOR line IN features])) AS has
+CREATE OR REPLACE TABLE record_features AS SELECT features, has_settled(list_distinct(flatten([features_named(line) FOR line IN features]))) AS has
 FROM (SELECT DISTINCT features FROM records);
 CREATE OR REPLACE TRIGGER record_features_land AFTER INSERT ON records REFERENCING NEW TABLE AS landed FOR EACH STATEMENT
-INSERT INTO record_features SELECT features, list_distinct(flatten([features_named(line) FOR line IN features])) AS has
+INSERT INTO record_features SELECT features, has_settled(list_distinct(flatten([features_named(line) FOR line IN features]))) AS has
 FROM (SELECT DISTINCT features FROM landed) ANTI JOIN record_features USING (features);
 
 -- The homes on record there that no site lists, as 'not_listed' and with no price: each its own place, read from the records where they lie and
